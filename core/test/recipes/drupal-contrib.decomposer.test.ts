@@ -119,6 +119,7 @@ describe("drupal-contrib decomposition", () => {
     );
     expect(machine).toEqual({
       drush: { service: "appserver", cmd: [":drupal-local", "drush"], wrapper: true, dir: contribDir },
+      dr: { service: "appserver", cmd: [":drupal-local", "dr"], wrapper: true, dir: contribDir },
       composer: { service: "appserver", cmds: ["composer"], wrapper: true, dir: contribDir },
       "drupal-contrib-sync": {
         service: "appserver",

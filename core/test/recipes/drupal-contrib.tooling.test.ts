@@ -77,6 +77,8 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
     await invoke("drupal-contrib-sync");
     await invoke("phpunit", "--filter", "ExampleUnitTest", "tests/src/Unit");
     await invoke("phpcs", "--version");
+    await invoke("drush", "status");
+    await invoke("dr", "status");
 
     const extension = "/app/web/modules/custom/my_module";
     expect(commands).toEqual([
@@ -95,6 +97,14 @@ test("contrib start syncs the site and tooling delivers argv from the right dire
       {
         command: ["sh", "-c", expect.any(String), "drupal-local", "phpcs", "--version"],
         cwd: extension,
+      },
+      {
+        command: ["sh", "-c", expect.any(String), "drupal-local", "drush", "status"],
+        cwd: "/app",
+      },
+      {
+        command: ["sh", "-c", expect.any(String), "drupal-local", "dr", "status"],
+        cwd: "/app",
       },
     ]);
   } finally {
