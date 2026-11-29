@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import * as LandoEventService from "@lando/engine/services/event-service";
-import { hostDisablesColor } from "@lando/renderer";
+import { hostDisablesColor, hostForcesColor } from "@lando/renderer";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { NotifyDesktopEvent } from "@lando/sdk/events";
 import {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
   RENDERER_CAPABILITIES_TTY,
   RENDERER_CAPABILITIES_VERBOSE_TTY,
@@ -36,18 +37,32 @@ describe("RendererCapabilities matrix", () => {
       [{ NO_COLOR: "1" }, false],
       [{ NO_COLOR: "0" }, false],
       [{ TERM: "dumb" }, false],
+      [{ CLICOLOR_FORCE: "1" }, true],
+      [{ CLICOLOR_FORCE: "" }, true],
+      [{ CLICOLOR_FORCE: "1", NO_COLOR: "1" }, false],
+      [{ CLICOLOR_FORCE: "1", TERM: "dumb" }, false],
     ] as const) {
       for (const isTTY of [true, false]) {
         // Given
-        const io = createBufferedRendererIO({ isTTY, noColor: hostDisablesColor(env) });
+        const io = createBufferedRendererIO({
+          isTTY,
+          noColor: hostDisablesColor(env),
+          forceColor: hostForcesColor(env),
+        });
         // When
         const caps = await runService(
           makeLandoService(io),
           Effect.map(Renderer, (r) => r.capabilities),
         );
         // Then
-        expect(caps).toEqual(isTTY ? { ...RENDERER_CAPABILITIES_TTY, color } : RENDERER_CAPABILITIES_NONE);
+        const expected = isTTY
+          ? { ...RENDERER_CAPABILITIES_TTY, color }
+          : color && hostForcesColor(env)
+            ? RENDERER_CAPABILITIES_COLOR
+            : RENDERER_CAPABILITIES_NONE;
+        expect(caps).toEqual(expected);
         expect(Object.isFrozen(caps)).toBe(true);
+        if (!isTTY && color && hostForcesColor(env)) expect(caps).toBe(RENDERER_CAPABILITIES_COLOR);
       }
     }
   });
@@ -202,5 +217,18 @@ describe("snapshot constants", () => {
       animation: false,
       notifications: false,
     });
+  });
+
+  test("forced non-TTY color is color-only and not a stripped TTY snapshot", () => {
+    expect(RENDERER_CAPABILITIES_COLOR).toEqual({
+      color: true,
+      interactive: false,
+      animation: false,
+      notifications: false,
+    });
+    expect(RENDERER_CAPABILITIES_COLOR).not.toBe(RENDERER_CAPABILITIES_VERBOSE_TTY);
+    expect(RENDERER_CAPABILITIES_COLOR.interactive).toBe(false);
+    expect(RENDERER_CAPABILITIES_COLOR.animation).toBe(false);
+    expect(RENDERER_CAPABILITIES_COLOR.notifications).toBe(false);
   });
 });

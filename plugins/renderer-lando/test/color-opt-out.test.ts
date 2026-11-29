@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { MessageWarnEvent } from "@lando/sdk/events";
+import { RENDERER_CAPABILITIES_COLOR } from "@lando/sdk/renderer";
 import { DateTime } from "effect";
 import { renderLandoLine } from "../src/format.ts";
 import { capabilitiesForIO } from "../src/renderer-capabilities.ts";
@@ -66,4 +67,43 @@ test("warning notices preserve wrapped text when color is disabled", () => {
   expect(colored).toMatch(chromaticSGR);
   expect(monochrome).not.toMatch(chromaticSGR);
   expect(stripAnsi(monochrome ?? "")).toBe(stripAnsi(colored ?? ""));
+});
+
+const warning = MessageWarnEvent.make({
+  body: "piped warning",
+  timestamp: DateTime.makeUnsafe("2026-06-18T12:00:00.000Z"),
+});
+
+test("CLICOLOR_FORCE colors a non-TTY stream", () => {
+  // Given a piped session with the host color force
+  const io = createBufferedRendererIO({ isTTY: false, forceColor: true });
+  const color = capabilitiesForIO(io).color;
+  // When
+  const line = renderLandoLine(warning, io.isTTY === true, io.terminalColumns, color);
+  // Then
+  expect(capabilitiesForIO(io)).toBe(RENDERER_CAPABILITIES_COLOR);
+  expect(color).toBe(true);
+  expect(line).toMatch(chromaticSGR);
+});
+
+test("NO_COLOR beats CLICOLOR_FORCE on a non-TTY stream", () => {
+  // Given both the opt-out and the force
+  const io = createBufferedRendererIO({ isTTY: false, noColor: true, forceColor: true });
+  const color = capabilitiesForIO(io).color;
+  // When
+  const line = renderLandoLine(warning, io.isTTY === true, io.terminalColumns, color);
+  // Then
+  expect(color).toBe(false);
+  expect(line).not.toMatch(chromaticSGR);
+});
+
+test("unset CLICOLOR_FORCE on a pipe stays monochrome", () => {
+  // Given a pipe with no host color force
+  const io = createBufferedRendererIO({ isTTY: false });
+  const color = capabilitiesForIO(io).color;
+  // When
+  const line = renderLandoLine(warning, io.isTTY === true, io.terminalColumns, color);
+  // Then
+  expect(color).toBe(false);
+  expect(line).not.toMatch(chromaticSGR);
 });

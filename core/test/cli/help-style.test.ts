@@ -79,6 +79,45 @@ describe("shouldStyleHelp", () => {
   test("treats empty NO_COLOR as unset", () => {
     expect(shouldStyleHelp({ ...styledOn, env: { NO_COLOR: "" } })).toBe(true);
   });
+
+  test("colors a pipe when CLICOLOR_FORCE is set", () => {
+    expect(
+      shouldStyleHelp({
+        ...styledOn,
+        isTTY: false,
+        env: { CLICOLOR_FORCE: "1" },
+      }),
+    ).toBe(true);
+  });
+
+  test("lets NO_COLOR beat CLICOLOR_FORCE", () => {
+    expect(
+      shouldStyleHelp({
+        ...styledOn,
+        isTTY: false,
+        env: { CLICOLOR_FORCE: "1", NO_COLOR: "1" },
+      }),
+    ).toBe(false);
+  });
+
+  test("keeps TERM=dumb off even with CLICOLOR_FORCE", () => {
+    expect(
+      shouldStyleHelp({
+        ...styledOn,
+        env: { CLICOLOR_FORCE: "1", TERM: "dumb" },
+      }),
+    ).toBe(false);
+  });
+
+  test("treats empty CLICOLOR_FORCE as unset", () => {
+    expect(
+      shouldStyleHelp({
+        ...styledOn,
+        isTTY: false,
+        env: { CLICOLOR_FORCE: "" },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("SGR helpers", () => {
