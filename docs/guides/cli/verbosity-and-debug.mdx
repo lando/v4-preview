@@ -69,7 +69,19 @@ Set `NO_COLOR` to any non-empty value and Lando prints its task tree, notices, s
 NO_COLOR=1 lando start
 ```
 
-Status still reads from the glyphs (`✓`, `✗`, `!`, `◌`), and bold and dim stay. `TERM=dumb` turns color off too and also prints one progress line per event instead of a redrawing tree. `FORCE_COLOR` does not turn Lando's color back on. Interactive prompts switch to your terminal's default colors and keep the `▶` marker on the current choice. When `lando exec`, `lando ssh`, or a service tooling task runs on your terminal, Lando also passes `NO_COLOR=1` into the container, so tools that honor the convention go plain too; a `NO_COLOR` your service already sets wins. Lando never rewrites the output of the tools you run, so a command such as `lando exec web -- ls --color=always` keeps its own colors.
+Status still reads from the glyphs (`✓`, `✗`, `!`, `◌`), and bold and dim stay. `TERM=dumb` turns color off too and also prints one progress line per event instead of a redrawing tree. `FORCE_COLOR` does not turn Lando's color back on.
+
+## Force color on a pipe
+
+Set `CLICOLOR_FORCE` to any non-empty value when you want color even if stdout or stderr is not a terminal, such as when piping into `less -R`:
+
+```sh
+CLICOLOR_FORCE=1 lando version | less -R
+```
+
+`NO_COLOR` still wins if both are set. `TERM=dumb` keeps color off too. JSON results stay uncolored: `CLICOLOR_FORCE=1 lando version --format=json` prints plain JSON. Live task-tree redraws still need a terminal.
+
+Interactive prompts switch to your terminal's default colors and keep the `▶` marker on the current choice. When `lando exec`, `lando ssh`, or a service tooling task runs on your terminal, Lando also passes `NO_COLOR=1` into the container, so tools that honor the convention go plain too; a `NO_COLOR` your service already sets wins. Lando never rewrites the output of the tools you run, so a command such as `lando exec web -- ls --color=always` keeps its own colors.
 
 <Guide>
   <Scenario id="debug-default-flip" render>

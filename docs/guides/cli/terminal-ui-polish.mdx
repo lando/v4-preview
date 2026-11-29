@@ -40,7 +40,7 @@ Anti-patterns: no undifferentiated rainbow logs, no SaaS-purple gradients, no de
 
 ## Color opt-out
 
-The host opts out of color when `NO_COLOR` holds any non-empty value or `TERM` is `dumb`. `FORCE_COLOR` does not override it. The stdio IO resolves this once as `RendererNarrationIO.noColor`; renderer code reads that fact, or the `color` capability derived from it, and never reads the environment itself.
+The host opts out of color when `NO_COLOR` holds any non-empty value or `TERM` is `dumb`. `NO_COLOR` always wins over `CLICOLOR_FORCE`. Otherwise a non-empty `CLICOLOR_FORCE` turns color on even when stderr is not a TTY. `FORCE_COLOR` does not override the opt-out and does not force color on a pipe. The stdio IO resolves these facts once as `RendererNarrationIO.noColor` and `forceColor`; renderer code reads those facts, or the `color` capability derived from them, and never reads the environment itself. Live regions and raw-mode input stay off on a pipe even when color is forced.
 
 Under the opt-out, the task tree, notices, result summaries, OSC 8 hyperlinks, help, and interactive prompts drop every foreground and background color. Bold, dim, and default-color resets may stay, and the glyphs, text, and layout must match the colored frame once escape sequences are stripped. That is why status is never color-only. `TERM=dumb` also omits the terminal stream, so the tree falls back to one line per event. Tool payload bytes pass through untouched.
 
@@ -56,7 +56,7 @@ Subscriber registration uses metadata without discovering an app or loading its 
 
 `notify.enabled: false` silences desktop notification policy. Environment overrides `LANDO_NOTIFY_ENABLED`, `LANDO_NOTIFY_THRESHOLD_MS`, and `LANDO_NOTIFY_COMMANDS` map to `notify.enabled`, `notify.thresholdMs`, and the JSON-array `notify.commands` value.
 
-Only the outer invocation (`parentInvocationId` absent) may publish one success or failure notification. Nested events carry `parentInvocationId` and stay observable, but they never independently trigger foreground presentation. The renderer decides presentation through `renderer.capabilities.notifications`. The default `lando` renderer publishes all four capabilities as true when stderr is a terminal at construction, except `color`, which is false under the [color opt-out](#color-opt-out). It does this without importing OpenTUI or probing the terminal. Notifications use OSC 99 on stderr immediately; terminals without OSC 99 support ignore them. Non-terminal stderr publishes all four capabilities as false and drops desktop notifications.
+Only the outer invocation (`parentInvocationId` absent) may publish one success or failure notification. Nested events carry `parentInvocationId` and stay observable, but they never independently trigger foreground presentation. The renderer decides presentation through `renderer.capabilities.notifications`. The default `lando` renderer publishes all four capabilities as true when stderr is a terminal at construction, except `color`, which is false under the [color opt-out](#color-opt-out). A non-TTY stderr with `CLICOLOR_FORCE` publishes color only. It does this without importing OpenTUI or probing the terminal. Notifications use OSC 99 on stderr immediately; terminals without OSC 99 support ignore them. Non-terminal stderr without a color force publishes all four capabilities as false and drops desktop notifications.
 
 <Guide>
   <Scenario id="tree-start-declares-child-labels" render={false} reason="A task tree declares each child label before the child starts">
