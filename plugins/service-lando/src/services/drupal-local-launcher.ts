@@ -10,7 +10,7 @@ const PHPSTAN_CONFIGS = [
 const DRUPAL_STANDARD = "Drupal,DrupalPractice";
 const DRUPAL_EXTENSIONS = "engine,inc,info,install,module,php,profile,test,theme,yml";
 const DRUPAL_IGNORE = "*/node_modules/*,*/vendor/*";
-const DRUSH_URI_HINT = "Run lando open --print, or set DRUSH_OPTIONS_URI.";
+const DRUSH_URI_HINT = "Run lando open --print, or set DRUSH_OPTIONS_URI or DRUPAL_URI.";
 
 const script = `lando_find_ancestor_file() {
   lando_scan_dir=\${1%/}
@@ -56,7 +56,11 @@ if [ ! -f "$lando_binary" ] || [ ! -x "$lando_binary" ]; then
     false:phpcs|false:phpcbf) lando_hint=' Run lando composer require --dev drupal/coder.' ;;
     false:phpstan) lando_hint=' Run lando composer require --dev phpstan/phpstan mglaman/phpstan-drupal phpstan/extension-installer.' ;;
     false:drush) lando_hint=' Run lando composer require drush/drush.' ;;
+    *:dr) lando_hint=' dr needs Drupal 11.4 or newer.' ;;
   esac
+  if [ "$lando_tool" = drush ] && [ -f "$lando_site_root/vendor/bin/dr" ]; then
+    lando_hint=' Drush 15 runs through dr. Run lando dr.'
+  fi
   if [ "$lando_contrib" = false ] && [ -n "$lando_hint" ]; then
     lando_display_binary="vendor/bin/$lando_tool"
   fi
@@ -65,8 +69,8 @@ if [ ! -f "$lando_binary" ] || [ ! -x "$lando_binary" ]; then
 fi
 
 case "$lando_tool" in
-  drush)
-    if [ -n "$DRUSH_OPTIONS_URI" ]; then exec "$lando_binary" "$@"; fi
+  drush|dr)
+    if [ -n "$DRUSH_OPTIONS_URI" ] || [ -n "$DRUPAL_URI" ]; then exec "$lando_binary" "$@"; fi
     for lando_arg do
       case "$lando_arg" in --) break ;; --uri|--uri=*|-l*) exec "$lando_binary" "$@" ;; esac
     done
@@ -86,7 +90,7 @@ case "$lando_tool" in
       printf '%s\\n' 'Lando returned an invalid app URL for Drush. ${DRUSH_URI_HINT}' >&2
       exit 1
     }
-    DRUSH_OPTIONS_URI="$lando_uri" exec "$lando_binary" "$@"
+    DRUSH_OPTIONS_URI="$lando_uri" DRUPAL_URI="$lando_uri" exec "$lando_binary" "$@"
     ;;
   phpcs|phpcbf)
     if lando_find_ancestor_file "$PWD" ${PHPCS_RULESETS.join(" ")} >/dev/null; then
