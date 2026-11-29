@@ -70,9 +70,13 @@ fi
 
 case "$lando_tool" in
   drush|dr)
-    if [ -n "$DRUSH_OPTIONS_URI" ] || [ -n "$DRUPAL_URI" ]; then exec "$lando_binary" "$@"; fi
+    if [ -n "$DRUSH_OPTIONS_URI" ] || [ -n "$DRUPAL_URI" ]; then
+      if [ -z "$DRUSH_OPTIONS_URI" ]; then DRUSH_OPTIONS_URI="$DRUPAL_URI"; fi
+      if [ -z "$DRUPAL_URI" ]; then DRUPAL_URI="$DRUSH_OPTIONS_URI"; fi
+      DRUSH_OPTIONS_URI="$DRUSH_OPTIONS_URI" DRUPAL_URI="$DRUPAL_URI" exec "$lando_binary" "$@"
+    fi
     for lando_arg do
-      case "$lando_arg" in --) break ;; --uri|--uri=*|-l*) exec "$lando_binary" "$@" ;; esac
+      case "$lando_arg" in --) break ;; --uri|--uri=*|--url|--url=*|-l*) exec "$lando_binary" "$@" ;; esac
     done
     lando_json=$(lando app:open --print --format=json) || {
       printf '%s\\n' 'Could not resolve this app URL for Drush. ${DRUSH_URI_HINT}' >&2

@@ -59,7 +59,7 @@ export const SNAPSHOT_HELPER_ALLOWLIST: ReadonlySet<string> = new Set([
 
 /** Per-render ceilings; root expression depth is one and byte counts are UTF-8. */
 export const SNAPSHOT_RENDER_BUDGET = Object.freeze({
-  // Drupal's overlay tree copies base tooling into each branch (~103k steps with `dr`).
+  // The bundled `drupal` recipe render walks ~103k steps with `dr` tooling.
   maxSteps: 128_000,
   maxDepth: 32,
   maxOutputBytes: 1_048_576,

@@ -132,21 +132,35 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
     });
   });
 
-  test("preserves an explicit DRUSH_OPTIONS_URI without overriding DRUPAL_URI or calling the callback", async () => {
+  test("preserves an explicit DRUSH_OPTIONS_URI, copies it to DRUPAL_URI, and skips the callback", async () => {
     const result = await runDrush({
       args: ["status"],
       uri: "https://custom.example:9443",
       callback: "failure",
     });
     expect(result).toEqual({
-      stdout: envPair("https://custom.example:9443", "unset", ["status"]),
+      stdout: envPair("https://custom.example:9443", "https://custom.example:9443", ["status"]),
       stderr: "",
       exitCode: 0,
       callbackInvoked: false,
     });
   });
 
-  test("preserves an explicit DRUPAL_URI without overriding DRUSH_OPTIONS_URI or calling the callback", async () => {
+  test("copies a user-set DRUPAL_URI onto DRUSH_OPTIONS_URI for drush without calling the callback", async () => {
+    const result = await runDrush({
+      args: ["status"],
+      drupalUri: "https://custom.example:9443",
+      callback: "failure",
+    });
+    expect(result).toEqual({
+      stdout: envPair("https://custom.example:9443", "https://custom.example:9443", ["status"]),
+      stderr: "",
+      exitCode: 0,
+      callbackInvoked: false,
+    });
+  });
+
+  test("copies a user-set DRUPAL_URI onto DRUSH_OPTIONS_URI for dr without calling the callback", async () => {
     const result = await runDrupalTool({
       tool: "dr",
       args: ["status"],
@@ -154,7 +168,7 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
       callback: "failure",
     });
     expect(result).toEqual({
-      stdout: envPair("unset", "https://custom.example:9443", ["status"]),
+      stdout: envPair("https://custom.example:9443", "https://custom.example:9443", ["status"]),
       stderr: "",
       exitCode: 0,
       callbackInvoked: false,
@@ -182,6 +196,8 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
       ["-lhttps://explicit.example"],
       ["--uri", "https://explicit.example"],
       ["-l", "https://explicit.example"],
+      ["--url=https://explicit.example"],
+      ["--url", "https://explicit.example"],
     ].map((options) => ({ options })),
   )(
     "preserves an explicit Drush URI option %p without calling the callback",
