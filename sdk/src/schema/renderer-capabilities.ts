@@ -8,7 +8,8 @@ import { Schema } from "effect";
  *
  * Snapshots are immutable. Renderers that promote capabilities must do so
  * monotonically: a supported capability never demotes within a run. The default
- * renderer publishes its TTY or non-TTY snapshot synchronously at construction.
+ * renderer publishes its TTY, color-only, or non-TTY snapshot synchronously at
+ * construction.
  */
 export const RendererCapabilities = Schema.Struct({
   color: Schema.Boolean.annotate({ description: "ANSI color output supported." }),
@@ -43,6 +44,19 @@ export const RENDERER_CAPABILITIES_TTY: RendererCapabilities = Object.freeze({
   interactive: true,
   animation: true,
   notifications: true,
+});
+
+/**
+ * Color-only snapshot for a non-TTY stream when the host forces color
+ * (`CLICOLOR_FORCE`). Live regions, raw-mode input, animation, and notifications
+ * stay off because this constant says so, not because a caller stripped TTY
+ * fields by hand.
+ */
+export const RENDERER_CAPABILITIES_COLOR: RendererCapabilities = Object.freeze({
+  color: true,
+  interactive: false,
+  animation: false,
+  notifications: false,
 });
 
 /** Verbose-mode TTY snapshot: color only; never interactive/animated/notifying. Not used under the host color opt-out. */

@@ -36,6 +36,7 @@ export {
 } from "../schema/keymap.ts";
 export { validateKeymapConfigConflicts } from "../schema/keymap-conflict.ts";
 export {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
   RENDERER_CAPABILITIES_TTY,
   RENDERER_CAPABILITIES_VERBOSE_TTY,
@@ -77,6 +78,8 @@ export interface RendererNarrationIO {
   readonly isTTY?: boolean;
   /** Resolved host color opt-out; injected IO is authoritative. */
   readonly noColor?: boolean;
+  /** Resolved host color force (`CLICOLOR_FORCE`); injected IO is authoritative. */
+  readonly forceColor?: boolean;
   /** Terminal width used by the TTY tail to account for wrapped rows. */
   readonly terminalColumns?: number | undefined;
   /** Terminal height used to bound the expanded task-detail tail. */
@@ -89,6 +92,7 @@ const NARRATION_OPTIONAL_KEYS = [
   "externalOutputStream",
   "isTTY",
   "noColor",
+  "forceColor",
   "terminalColumns",
   "terminalRows",
   "subscribeInput",

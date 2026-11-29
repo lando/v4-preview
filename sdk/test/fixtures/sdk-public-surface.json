@@ -82,6 +82,7 @@
   ],
   "rendererNarrationIOMembers": [
     "externalOutputStream",
+    "forceColor",
     "isTTY",
     "noColor",
     "subscribeInput",
@@ -1324,6 +1325,7 @@
       "KeymapConfig",
       "PanelView",
       "RENDERER_ACTION_SURFACE",
+      "RENDERER_CAPABILITIES_COLOR",
       "RENDERER_CAPABILITIES_NONE",
       "RENDERER_CAPABILITIES_TTY",
       "RENDERER_CAPABILITIES_VERBOSE_TTY",
@@ -1849,6 +1851,7 @@
       "PurgeEngineClaim",
       "PurgeForgottenEngine",
       "RENDERER_ACTION_SURFACE",
+      "RENDERER_CAPABILITIES_COLOR",
       "RENDERER_CAPABILITIES_NONE",
       "RENDERER_CAPABILITIES_TTY",
       "RENDERER_CAPABILITIES_VERBOSE_TTY",
