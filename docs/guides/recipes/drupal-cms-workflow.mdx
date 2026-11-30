@@ -97,7 +97,7 @@ lando drush updatedb -y
 lando drush config:export -y
 ```
 
-`user:login` prints a one-time login link for the admin account. `lando drush` and `lando dr` build links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`, or pass `--uri` or `-l` on one `lando drush` command, or `--url` on `lando dr`.
+`user:login` prints a one-time login link for the admin account. `lando drush` and `lando dr` build links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`. On one `lando drush` command, pass `--uri=<uri>`, `--uri <uri>`, or `-l <uri>` as a separate argument. Drush 13 ignores `-lx` and `-l=x`. On `lando dr`, pass `--url`.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 
