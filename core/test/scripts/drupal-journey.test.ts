@@ -237,6 +237,13 @@ describe("drupal journey classification", () => {
       outcome: "failed",
       reason: "Drush URI did not match the app URL.",
     });
+    const httpThenHttps = passing114Steps().map((step) =>
+      step.id === "info" ? { ...step, stdout: "http://example.lndo.site\nhttps://example.lndo.site" } : step,
+    );
+    expect(classifyDrupalJourneyContent(httpThenHttps, "11.4")).toEqual({
+      outcome: "passed",
+      exitCode: 0,
+    });
   });
 
   test("content classify requires Drush commands through lando dr on the 11.5 path", () => {

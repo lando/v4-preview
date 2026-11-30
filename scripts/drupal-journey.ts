@@ -231,9 +231,8 @@ export const classifyDrupalJourneyContent = (
     }
     const info = steps.find((step) => step.id === "info");
     const drushUri = steps.find((step) => step.id === "drush-uri");
-    const infoUrl = info === undefined ? undefined : firstHttpUrl(info.stdout);
     const statusUrl = drushUri === undefined ? undefined : firstHttpUrl(drushUri.stdout);
-    if (infoUrl === undefined || statusUrl === undefined || infoUrl !== statusUrl) {
+    if (statusUrl === undefined || info === undefined || !info.stdout.includes(statusUrl)) {
       return failed("Drush URI did not match the app URL.");
     }
     return { outcome: "passed", exitCode: 0 };
