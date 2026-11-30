@@ -74,16 +74,26 @@ fi
 
 case "$lando_tool" in
   drush|dr)
+    if [ "$lando_tool" = drush ] && head -n 16 "$lando_binary" | grep -Fq 'Instead of calling drush, call dr'; then
+      printf '%s\\n' 'Run lando dr for the Drupal core CLI.' >&2
+      exec "$lando_binary" "$@"
+    fi
     if [ -n "$DRUSH_OPTIONS_URI" ] || [ -n "$DRUPAL_URI" ]; then
       if [ -z "$DRUSH_OPTIONS_URI" ]; then DRUSH_OPTIONS_URI="$DRUPAL_URI"; fi
       if [ -z "$DRUPAL_URI" ]; then DRUPAL_URI="$DRUSH_OPTIONS_URI"; fi
       DRUSH_OPTIONS_URI="$DRUSH_OPTIONS_URI" DRUPAL_URI="$DRUPAL_URI" exec "$lando_binary" "$@"
     fi
-    for lando_arg do
-      case "$lando_arg" in --) break ;; --uri|--uri=*|--url|--url=*|-l*) exec "$lando_binary" "$@" ;; esac
-    done
+    if [ "$lando_tool" = dr ]; then
+      for lando_arg do
+        case "$lando_arg" in --) break ;; --url|--url=*) exec "$lando_binary" "$@" ;; esac
+      done
+    else
+      for lando_arg do
+        case "$lando_arg" in --) break ;; --uri|--uri=*|-l) exec "$lando_binary" "$@" ;; esac
+      done
+    fi
     lando_json=$(lando app:open --print --format=json) || {
-      printf '%s\\n' 'Could not resolve this app URL for Drush. ${DRUSH_URI_HINT}' >&2
+      printf '%s\\n' "Could not resolve this app URL for $lando_tool. ${DRUSH_URI_HINT}" >&2
       exit 1
     }
     lando_uri=$(printf '%s' "$lando_json" | php -r '
@@ -95,7 +105,7 @@ case "$lando_tool" in
         || preg_match("/[[:space:]]/", $url)) exit(1);
       echo $url;
     ') || {
-      printf '%s\\n' 'Lando returned an invalid app URL for Drush. ${DRUSH_URI_HINT}' >&2
+      printf '%s\\n' "Lando returned an invalid app URL for $lando_tool. ${DRUSH_URI_HINT}" >&2
       exit 1
     }
     DRUSH_OPTIONS_URI="$lando_uri" DRUPAL_URI="$lando_uri" exec "$lando_binary" "$@"

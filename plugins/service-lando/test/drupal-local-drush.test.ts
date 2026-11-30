@@ -22,6 +22,7 @@ const runDrupalTool = async (input: {
   readonly callback?: "success" | "failure" | "invalid" | "multiline";
   readonly missing?: boolean;
   readonly drExists?: boolean;
+  readonly drushStub?: boolean;
 }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-drush-uri-"));
   roots.push(root);
@@ -69,8 +70,9 @@ sys.stdout.write(url)
 '
 `,
   );
-  const toolScript =
-    '#!/bin/sh\nprintf "DRUSH=%s\\n" "${DRUSH_OPTIONS_URI-unset}"\nprintf "DRUPAL=%s\\n" "${DRUPAL_URI-unset}"\nprintf "ARG=%s\\n" "$@"\n';
+  const toolScript = input.drushStub
+    ? "#!/usr/bin/env sh\necho 'Instead of calling drush, call dr. See https://weitzman.github.io/blog/drush-15' >&2\nexit 1\n"
+    : '#!/bin/sh\nprintf "DRUSH=%s\\n" "${DRUSH_OPTIONS_URI-unset}"\nprintf "DRUPAL=%s\\n" "${DRUPAL_URI-unset}"\nprintf "ARG=%s\\n" "$@"\n';
   await writeFile(binary, toolScript);
   await chmod(lando, 0o755);
   await chmod(php, 0o755);
@@ -193,14 +195,11 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
   test.each(
     [
       ["--uri=https://explicit.example"],
-      ["-lhttps://explicit.example"],
       ["--uri", "https://explicit.example"],
       ["-l", "https://explicit.example"],
-      ["--url=https://explicit.example"],
-      ["--url", "https://explicit.example"],
     ].map((options) => ({ options })),
   )(
-    "preserves an explicit Drush URI option %p without calling the callback",
+    "preserves an explicit Drush --uri/-l option %p without calling the callback",
     async ({ options: uriOptions }) => {
       const args = ["user:login", ...uriOptions];
       const result = await runDrush({ args, callback: "failure" });
@@ -212,6 +211,57 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
       });
     },
   );
+
+  test.each(
+    [["--url=https://explicit.example"], ["--url", "https://explicit.example"]].map((options) => ({
+      options,
+    })),
+  )(
+    "preserves an explicit dr --url option %p without calling the callback",
+    async ({ options: urlOptions }) => {
+      const args = ["list", ...urlOptions];
+      const result = await runDrupalTool({ tool: "dr", args, callback: "failure" });
+      expect(result).toEqual({
+        stdout: envPair("unset", "unset", args),
+        stderr: "",
+        exitCode: 0,
+        callbackInvoked: false,
+      });
+    },
+  );
+
+  test("injects the app URL when drush is passed --url", async () => {
+    const args = ["status", "--url=https://explicit.example"];
+    const result = await runDrush({ args });
+    expect(result).toEqual({
+      stdout: envPair(resolvedUrl, resolvedUrl, args),
+      stderr: "",
+      exitCode: 0,
+      callbackInvoked: true,
+    });
+  });
+
+  test("injects the app URL when dr is passed --uri", async () => {
+    const args = ["list", "--uri=https://explicit.example"];
+    const result = await runDrupalTool({ tool: "dr", args });
+    expect(result).toEqual({
+      stdout: envPair(resolvedUrl, resolvedUrl, args),
+      stderr: "",
+      exitCode: 0,
+      callbackInvoked: true,
+    });
+  });
+
+  test("injects the app URL when drush is passed attached -lhttps", async () => {
+    const args = ["status", "-lhttps://explicit.example"];
+    const result = await runDrush({ args });
+    expect(result).toEqual({
+      stdout: envPair(resolvedUrl, resolvedUrl, args),
+      stderr: "",
+      exitCode: 0,
+      callbackInvoked: true,
+    });
+  });
 
   test("gives the site install hint before attempting URI resolution", async () => {
     const result = await runDrush({ args: ["status"], missing: true, callback: "failure" });
@@ -258,20 +308,36 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
     const result = await runDrush({ args: ["user:login"], callback: "failure" });
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("Could not resolve this app URL for Drush.");
+    expect(result.stderr).toContain("Could not resolve this app URL for drush.");
+  });
+
+  test("names dr when URL resolution fails for the Drupal core CLI", async () => {
+    const result = await runDrupalTool({ tool: "dr", args: ["list"], callback: "failure" });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Could not resolve this app URL for dr.");
   });
 
   test("rejects whitespace-bearing callback output", async () => {
     const result = await runDrush({ args: ["user:login"], callback: "multiline" });
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("invalid app URL for Drush");
+    expect(result.stderr).toContain("invalid app URL for drush");
   });
 
   test("rejects a callback response that is not an app URL", async () => {
     const result = await runDrush({ args: ["user:login"], callback: "invalid" });
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("invalid app URL for Drush");
+    expect(result.stderr).toContain("invalid app URL for drush");
+  });
+
+  test("hints at lando dr when vendor/bin/drush is the Drush 15 stub", async () => {
+    const result = await runDrush({ args: ["status"], drushStub: true, callback: "failure" });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Run lando dr for the Drupal core CLI.");
+    expect(result.stderr).toContain("Instead of calling drush, call dr");
+    expect(result.callbackInvoked).toBe(false);
   });
 });
