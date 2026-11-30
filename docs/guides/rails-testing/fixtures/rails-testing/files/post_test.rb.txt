@@ -1,0 +1,11 @@
+require "test_helper"
+
+class PostTest < ActiveSupport::TestCase
+  test "runs on the test database" do
+    assert_match(/_test\z/, ActiveRecord::Base.connection_db_config.database)
+  end
+
+  test "starts from the fixtures" do
+    assert_equal 2, Post.count
+  end
+end
