@@ -34,6 +34,7 @@ export const WORKFLOW_PERFORMANCE_STEP_IDS = [
   "require-drush",
   "drush-bin",
   "drush-version",
+  "drush-uri",
   "composer-stability",
   "pin-drush-15",
   "site-install",

@@ -4,6 +4,7 @@ import { buildDrupalJourneyPlan, classifyDrupalJourney } from "./drupal-journey.
 import { buildRailsJourneyPlan, classifyRailsJourney } from "./rails-journey.ts";
 import {
   DRUPAL_JOURNEY_COMPOSER_TIMEOUT_MS,
+  DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS,
   DRUPAL_JOURNEY_START_TIMEOUT_MS,
   type WorkflowPerformanceCommand,
   type WorkflowPerformanceCommandResult,
@@ -102,6 +103,9 @@ export const buildMeasuredCommands = (input: {
       (step.id === "pin-core" || step.id === "remove-drush" || step.id === "require-drush")
     ) {
       return { ...command, timeoutMs: DRUPAL_JOURNEY_COMPOSER_TIMEOUT_MS };
+    }
+    if (lane.id === "drupal-journey" && step.id === "site-install") {
+      return { ...command, timeoutMs: DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS };
     }
     return command;
   });

@@ -69,6 +69,11 @@ const expected114Plan = (name: string): readonly DrupalJourneyStep[] => [
     argv: [BINARY, "exec", "appserver", "--", "test", "-x", "/app/vendor/bin/drush"],
   },
   { id: "drush-version", argv: [BINARY, "drush", "--version"] },
+  {
+    id: "site-install",
+    argv: [BINARY, "drush", "si", "minimal", `--db-url=mysql://lando:lando@database/${name}`, "-y"],
+  },
+  { id: "drush-uri", argv: [BINARY, "drush", "status", "--field=uri"] },
   { id: "destroy", argv: [BINARY, "destroy", "-y"] },
 ];
 
@@ -88,6 +93,10 @@ const expected115Plan = (name: string): readonly DrupalJourneyStep[] => [
     argv: [BINARY, "composer", "config", "minimum-stability", "beta"],
   },
   {
+    id: "site-install",
+    argv: [BINARY, "drush", "si", "minimal", `--db-url=mysql://lando:lando@database/${name}`, "-y"],
+  },
+  {
     id: "pin-drush-15",
     argv: [
       BINARY,
@@ -99,10 +108,6 @@ const expected115Plan = (name: string): readonly DrupalJourneyStep[] => [
       "--no-interaction",
     ],
   },
-  {
-    id: "site-install",
-    argv: [BINARY, "dr", "install", "minimal", "--no-interaction"],
-  },
   { id: "dr-drush-commands", argv: [BINARY, "dr", "list"] },
   { id: "destroy", argv: [BINARY, "destroy", "-y"] },
 ];
@@ -112,7 +117,7 @@ const passing114Steps = (): readonly DrupalJourneyStepResult[] =>
     id,
     exitCode: 0,
     stdout:
-      id === "info"
+      id === "info" || id === "drush-uri"
         ? "https://example.lndo.site"
         : id === "drush-version"
           ? "Drush Commandline Tool 13.8.1"
@@ -138,23 +143,31 @@ describe("drupal journey plan", () => {
     expect(plan.some((step) => step.argv.includes("dr"))).toBe(true);
   });
 
-  test("buildDrupalJourneyPlan honors custom name in 11.4 init argv only", () => {
+  test("buildDrupalJourneyPlan honors custom name in 11.4 init and site-install argv", () => {
     // Given: a binary and a custom app name distinct from the default.
     // When: buildDrupalJourneyPlan is called with that name.
-    // Then: only the init step argv includes the custom name.
+    // Then: init --name and the MariaDB --db-url use that name.
     const name = "site-alpha";
     const plan = buildDrupalJourneyPlan({ binary: BINARY, name });
     expect(plan).toEqual(expected114Plan(name));
-    expect(plan.slice(1).some((step) => step.argv.includes(name))).toBe(false);
+    expect(plan[0]?.argv).toContain(name);
+    expect(plan.find((step) => step.id === "site-install")?.argv).toContain(
+      `--db-url=mysql://lando:lando@database/${name}`,
+    );
   });
 
-  test("buildDrupalJourneyPlan 11.5 smoke pins Drupal 11.5 and Drush 15 through lando dr", () => {
+  test("buildDrupalJourneyPlan 11.5 smoke installs with Drush 13 then pins Drupal 11.5 and Drush 15", () => {
     // Given: the 11.5 variant.
     // When: buildDrupalJourneyPlan is called.
-    // Then: Composer pins 11.5.0-beta1 with the Drush 15 SHA and runs lando dr list.
+    // Then: Drush 13 si runs before the 11.5/Drush 15 pin, then lando dr list.
     const plan = buildDrupalJourneyPlan({ binary: BINARY, variant: "11.5" });
     expect(plan).toEqual(expected115Plan("drupal-journey-115"));
     expect(drupalJourneyAppName({ variant: "11.5" })).toBe("drupal-journey-115");
+    const installIndex = plan.findIndex((step) => step.id === "site-install");
+    const pinIndex = plan.findIndex((step) => step.id === "pin-drush-15");
+    expect(installIndex).toBeGreaterThan(-1);
+    expect(pinIndex).toBeGreaterThan(installIndex);
+    expect(plan[installIndex]?.argv).not.toContain("dr");
   });
 });
 
@@ -212,6 +225,17 @@ describe("drupal journey classification", () => {
     expect(classifyDrupalJourneyContent(passing114Steps(), "11.4")).toEqual({
       outcome: "passed",
       exitCode: 0,
+    });
+  });
+
+  test("content classify requires Drush URI to match the app URL on the 11.4 path", () => {
+    // Given: 11.4 steps whose drush status --field=uri differs from info.
+    const steps = passing114Steps().map((step) =>
+      step.id === "drush-uri" ? { ...step, stdout: "https://other.lndo.site" } : step,
+    );
+    expect(classifyDrupalJourneyContent(steps, "11.4")).toMatchObject({
+      outcome: "failed",
+      reason: "Drush URI did not match the app URL.",
     });
   });
 
@@ -305,7 +329,12 @@ done
 if [ "$1" = "init" ] && [ -n "$name" ]; then mkdir -p "$name"; fi
 case "$1" in
   info) printf '%s\\n' 'https://example.lndo.site' ;;
-  drush) printf '%s\\n' 'Drush Commandline Tool 13.8.1' ;;
+  drush)
+    case "$2" in
+      --version) printf '%s\\n' 'Drush Commandline Tool 13.8.1' ;;
+      status) printf '%s\\n' 'https://example.lndo.site' ;;
+    esac
+    ;;
   dr) printf '%s\\n' 'updatedb' ;;
 esac
 exit 0
@@ -335,14 +364,16 @@ exit 0
           "composer",
           "exec",
           "drush",
+          "drush",
+          "drush",
           "destroy",
           "init",
           "start",
           "info",
           "exec",
           "composer",
+          "drush",
           "composer",
-          "dr",
           "dr",
           "destroy",
           "",

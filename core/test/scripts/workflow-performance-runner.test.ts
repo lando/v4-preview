@@ -219,6 +219,8 @@ describe("workflow performance runner", () => {
       "require-drush",
       "drush-bin",
       "drush-version",
+      "site-install",
+      "drush-uri",
       "destroy",
     ]);
     const firstSample = report.lanes[0]?.samples[0];

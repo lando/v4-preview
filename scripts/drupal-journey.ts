@@ -43,6 +43,8 @@ export const DRUPAL_114_JOURNEY_STEP_IDS = [
   "require-drush",
   "drush-bin",
   "drush-version",
+  "site-install",
+  "drush-uri",
   "destroy",
 ] as const;
 
@@ -52,8 +54,8 @@ export const DRUPAL_115_JOURNEY_STEP_IDS = [
   "info",
   "composer-json",
   "composer-stability",
-  "pin-drush-15",
   "site-install",
+  "pin-drush-15",
   "dr-drush-commands",
   "destroy",
 ] as const;
@@ -104,6 +106,12 @@ const composerRequire = (binary: string, ...packages: readonly string[]): readon
   "--no-interaction",
 ];
 
+/** Drush 13 `si` against the recipe MariaDB. `lando dr install` is SQLite-only. */
+const siteInstall = (binary: string, name: string): DrupalJourneyStep => ({
+  id: "site-install",
+  argv: [binary, "drush", "si", "minimal", `--db-url=mysql://lando:lando@database/${name}`, "-y"],
+});
+
 export const buildDrupalJourneyPlan = (options: DrupalJourneyPlanOptions): readonly DrupalJourneyStep[] => {
   const name = drupalJourneyAppName(options);
   const { binary } = options;
@@ -121,6 +129,7 @@ export const buildDrupalJourneyPlan = (options: DrupalJourneyPlanOptions): reado
         id: "composer-stability",
         argv: [binary, "composer", "config", "minimum-stability", "beta"],
       },
+      siteInstall(binary, name),
       {
         id: "pin-drush-15",
         argv: composerRequire(
@@ -128,10 +137,6 @@ export const buildDrupalJourneyPlan = (options: DrupalJourneyPlanOptions): reado
           `drupal/core-recommended:${DRUPAL_JOURNEY_CORE_115}`,
           `drush/drush:${DRUPAL_JOURNEY_DRUSH_15}@dev`,
         ),
-      },
-      {
-        id: "site-install",
-        argv: [binary, "dr", "install", "minimal", "--no-interaction"],
       },
       { id: "dr-drush-commands", argv: [binary, "dr", "list"] },
       { id: "destroy", argv: [binary, "destroy", "-y"] },
@@ -167,11 +172,20 @@ export const buildDrupalJourneyPlan = (options: DrupalJourneyPlanOptions): reado
       argv: [binary, "exec", "appserver", "--", "test", "-x", "/app/vendor/bin/drush"],
     },
     { id: "drush-version", argv: [binary, "drush", "--version"] },
+    siteInstall(binary, name),
+    { id: "drush-uri", argv: [binary, "drush", "status", "--field=uri"] },
     { id: "destroy", argv: [binary, "destroy", "-y"] },
   ];
 };
 
 const stdoutHasUrl = (stdout: string): boolean => stdout.includes("http://") || stdout.includes("https://");
+
+const firstHttpUrl = (text: string): string | undefined => {
+  const match = text.match(/https?:\/\/[^\s"'<>]+/u);
+  const url = match?.[0];
+  if (url === undefined) return undefined;
+  return url.replace(/[),.;]+$/u, "").replace(/\/$/u, "");
+};
 
 const expectedStepIds = (variant: DrupalJourneyVariant): readonly DrupalJourneyStepId[] =>
   variant === "11.5" ? DRUPAL_115_JOURNEY_STEP_IDS : DRUPAL_114_JOURNEY_STEP_IDS;
@@ -214,6 +228,13 @@ export const classifyDrupalJourneyContent = (
     const drushVersion = steps.find((step) => step.id === "drush-version");
     if (drushVersion === undefined || !drushVersion.stdout.includes(DRUPAL_JOURNEY_DRUSH_13)) {
       return failed(`Drush ${DRUPAL_JOURNEY_DRUSH_13} was not reported.`);
+    }
+    const info = steps.find((step) => step.id === "info");
+    const drushUri = steps.find((step) => step.id === "drush-uri");
+    const infoUrl = info === undefined ? undefined : firstHttpUrl(info.stdout);
+    const statusUrl = drushUri === undefined ? undefined : firstHttpUrl(drushUri.stdout);
+    if (infoUrl === undefined || statusUrl === undefined || infoUrl !== statusUrl) {
+      return failed("Drush URI did not match the app URL.");
     }
     return { outcome: "passed", exitCode: 0 };
   }
