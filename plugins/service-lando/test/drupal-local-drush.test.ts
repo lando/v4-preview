@@ -232,7 +232,8 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
     });
     expect(result).toEqual({
       stdout: "",
-      stderr: "vendor/bin/drush is not installed. Run lando dr for the Drupal core CLI.\n",
+      stderr:
+        "vendor/bin/drush is not installed. Run lando composer require drush/drush, or lando dr for the Drupal core CLI.\n",
       exitCode: 1,
       callbackInvoked: false,
     });
