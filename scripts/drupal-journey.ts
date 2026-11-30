@@ -51,7 +51,9 @@ export const DRUPAL_115_JOURNEY_STEP_IDS = [
   "start",
   "info",
   "composer-json",
+  "composer-stability",
   "pin-drush-15",
+  "site-install",
   "dr-drush-commands",
   "destroy",
 ] as const;
@@ -116,12 +118,20 @@ export const buildDrupalJourneyPlan = (options: DrupalJourneyPlanOptions): reado
         argv: [binary, "exec", "appserver", "--", "test", "-f", "/app/composer.json"],
       },
       {
+        id: "composer-stability",
+        argv: [binary, "composer", "config", "minimum-stability", "beta"],
+      },
+      {
         id: "pin-drush-15",
         argv: composerRequire(
           binary,
           `drupal/core-recommended:${DRUPAL_JOURNEY_CORE_115}`,
           `drush/drush:${DRUPAL_JOURNEY_DRUSH_15}@dev`,
         ),
+      },
+      {
+        id: "site-install",
+        argv: [binary, "dr", "install", "minimal", "--no-interaction"],
       },
       { id: "dr-drush-commands", argv: [binary, "dr", "list"] },
       { id: "destroy", argv: [binary, "destroy", "-y"] },

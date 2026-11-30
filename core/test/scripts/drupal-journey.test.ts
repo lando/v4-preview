@@ -84,6 +84,10 @@ const expected115Plan = (name: string): readonly DrupalJourneyStep[] => [
     argv: [BINARY, "exec", "appserver", "--", "test", "-f", "/app/composer.json"],
   },
   {
+    id: "composer-stability",
+    argv: [BINARY, "composer", "config", "minimum-stability", "beta"],
+  },
+  {
     id: "pin-drush-15",
     argv: [
       BINARY,
@@ -94,6 +98,10 @@ const expected115Plan = (name: string): readonly DrupalJourneyStep[] => [
       "--with-all-dependencies",
       "--no-interaction",
     ],
+  },
+  {
+    id: "site-install",
+    argv: [BINARY, "dr", "install", "minimal", "--no-interaction"],
   },
   { id: "dr-drush-commands", argv: [BINARY, "dr", "list"] },
   { id: "destroy", argv: [BINARY, "destroy", "-y"] },
@@ -333,6 +341,8 @@ exit 0
           "info",
           "exec",
           "composer",
+          "composer",
+          "dr",
           "dr",
           "destroy",
           "",
