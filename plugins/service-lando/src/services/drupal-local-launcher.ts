@@ -59,7 +59,7 @@ if [ ! -f "$lando_binary" ] || [ ! -x "$lando_binary" ]; then
     *:dr) lando_hint=' dr needs Drupal 11.4 or newer.' ;;
   esac
   if [ "$lando_tool" = drush ] && [ -f "$lando_site_root/vendor/bin/dr" ]; then
-    lando_hint=' Drush 15 runs through dr. Run lando dr.'
+    lando_hint=' Run lando dr for the Drupal core CLI.'
   fi
   if [ "$lando_contrib" = false ] && [ -n "$lando_hint" ]; then
     lando_display_binary="vendor/bin/$lando_tool"

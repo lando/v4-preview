@@ -223,7 +223,7 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
     });
   });
 
-  test("hints that Drush 15 runs through dr when vendor/bin/dr exists", async () => {
+  test("hints at the Drupal core CLI when vendor/bin/dr exists and drush is missing", async () => {
     const result = await runDrush({
       args: ["status"],
       missing: true,
@@ -232,7 +232,7 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
     });
     expect(result).toEqual({
       stdout: "",
-      stderr: "vendor/bin/drush is not installed. Drush 15 runs through dr. Run lando dr.\n",
+      stderr: "vendor/bin/drush is not installed. Run lando dr for the Drupal core CLI.\n",
       exitCode: 1,
       callbackInvoked: false,
     });
