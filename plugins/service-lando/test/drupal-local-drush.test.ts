@@ -22,7 +22,7 @@ const runDrupalTool = async (input: {
   readonly callback?: "success" | "failure" | "invalid" | "multiline";
   readonly missing?: boolean;
   readonly drExists?: boolean;
-  readonly drushStub?: boolean;
+  readonly drushStub?: "proxy" | "direct";
 }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-drush-uri-"));
   roots.push(root);
@@ -70,10 +70,24 @@ sys.stdout.write(url)
 '
 `,
   );
-  const toolScript = input.drushStub
-    ? "#!/usr/bin/env sh\necho 'Instead of calling drush, call dr. See https://weitzman.github.io/blog/drush-15' >&2\nexit 1\n"
-    : '#!/bin/sh\nprintf "DRUSH=%s\\n" "${DRUSH_OPTIONS_URI-unset}"\nprintf "DRUPAL=%s\\n" "${DRUPAL_URI-unset}"\nprintf "ARG=%s\\n" "$@"\n';
-  await writeFile(binary, toolScript);
+  const stubScript =
+    "#!/usr/bin/env sh\necho 'Instead of calling drush, call dr. See https://weitzman.github.io/blog/drush-15' >&2\nexit 1\n";
+  const toolScript =
+    '#!/bin/sh\nprintf "DRUSH=%s\\n" "${DRUSH_OPTIONS_URI-unset}"\nprintf "DRUPAL=%s\\n" "${DRUPAL_URI-unset}"\nprintf "ARG=%s\\n" "$@"\n';
+  const composerProxy = `#!/usr/bin/env sh
+dir=$(cd "\${0%[/\\\\]*}" > /dev/null; cd '../drush/drush' && pwd)
+"\${dir}/drush" "$@"
+`;
+  if (input.drushStub === "proxy") {
+    const packageDir = join(root, "vendor", "drush", "drush");
+    await mkdir(packageDir, { recursive: true });
+    const packageBin = join(packageDir, "drush");
+    await writeFile(binary, composerProxy);
+    await writeFile(packageBin, stubScript);
+    await chmod(packageBin, 0o755);
+  } else {
+    await writeFile(binary, input.drushStub === "direct" ? stubScript : toolScript);
+  }
   await chmod(lando, 0o755);
   await chmod(php, 0o755);
   await chmod(binary, input.missing ? 0o644 : 0o755);
@@ -332,8 +346,17 @@ const runDrush = (input: Omit<Parameters<typeof runDrupalTool>[0], "tool">) =>
     expect(result.stderr).toContain("invalid app URL for drush");
   });
 
-  test("hints at lando dr when vendor/bin/drush is the Drush 15 stub", async () => {
-    const result = await runDrush({ args: ["status"], drushStub: true, callback: "failure" });
+  test("hints at lando dr when Composer-proxied vendor/bin/drush is the Drush 15 stub", async () => {
+    const result = await runDrush({ args: ["status"], drushStub: "proxy", callback: "failure" });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Run lando dr for the Drupal core CLI.");
+    expect(result.stderr).toContain("Instead of calling drush, call dr");
+    expect(result.callbackInvoked).toBe(false);
+  });
+
+  test("hints at lando dr when a non-proxy vendor/bin/drush is the Drush 15 stub", async () => {
+    const result = await runDrush({ args: ["status"], drushStub: "direct", callback: "failure" });
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("Run lando dr for the Drupal core CLI.");

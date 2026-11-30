@@ -74,9 +74,16 @@ fi
 
 case "$lando_tool" in
   drush|dr)
-    if [ "$lando_tool" = drush ] && head -n 16 "$lando_binary" | grep -Fq 'Instead of calling drush, call dr'; then
-      printf '%s\\n' 'Run lando dr for the Drupal core CLI.' >&2
-      exec "$lando_binary" "$@"
+    if [ "$lando_tool" = drush ]; then
+      # Composer writes vendor/bin/drush as a proxy; the stub is vendor/drush/drush/drush.
+      lando_stub_source="$lando_binary"
+      if [ -f "$lando_site_root/vendor/drush/drush/drush" ]; then
+        lando_stub_source="$lando_site_root/vendor/drush/drush/drush"
+      fi
+      if head -n 16 "$lando_stub_source" | grep -Fq 'Instead of calling drush, call dr'; then
+        printf '%s\\n' 'Run lando dr for the Drupal core CLI.' >&2
+        exec "$lando_binary" "$@"
+      fi
     fi
     if [ -n "$DRUSH_OPTIONS_URI" ] || [ -n "$DRUPAL_URI" ]; then
       if [ -z "$DRUSH_OPTIONS_URI" ]; then DRUSH_OPTIONS_URI="$DRUPAL_URI"; fi

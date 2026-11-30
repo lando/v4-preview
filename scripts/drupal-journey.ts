@@ -106,7 +106,11 @@ const composerRequire = (binary: string, ...packages: readonly string[]): readon
   "--no-interaction",
 ];
 
-/** Drush 13 `si` against the recipe MariaDB. `lando dr install` is SQLite-only. */
+/**
+ * Drush 13 `si` against the recipe MariaDB. `lando dr install` is SQLite-only.
+ * `lando:lando` and the app-name database are the bundled mariadb defaults
+ * (`user`/`password` `lando`, `database` = app name).
+ */
 const siteInstall = (binary: string, name: string): DrupalJourneyStep => ({
   id: "site-install",
   argv: [binary, "drush", "si", "minimal", `--db-url=mysql://lando:lando@database/${name}`, "-y"],
