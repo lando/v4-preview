@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as ConfigLayer from "@lando/engine/services/config";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { LandofileService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import {
   appConfigMcpSpecs,
@@ -32,7 +33,11 @@ const layer = Layer.merge(
 );
 const run = (options: AppConfigOptions) =>
   Effect.runPromise(
-    appConfig({ ...options, cwd: dir }).pipe(Effect.provide(layer), Effect.provide(ConfigLayer.layer)),
+    appConfig({ ...options, cwd: dir }).pipe(
+      Effect.provide(layer),
+      Effect.provide(ConfigLayer.layer),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
   );
 
 describe("raw and merged inspection", () => {
@@ -166,6 +171,7 @@ describe("raw and merged inspection", () => {
         Effect.provideService(RedactionService, redaction),
         Effect.provide(layer),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
     expect(text).toBe("[redacted] [redacted] [redacted] base-canary=with-equals-suffix");
@@ -193,6 +199,7 @@ describe("raw and merged inspection", () => {
           Effect.provideService(RedactionService, redaction),
           Effect.provide(layer),
           Effect.provide(ConfigLayer.layer),
+          Effect.provide(PrivateFileAccessService.layer),
         ),
       );
       expect(text).toBe("[redacted] wordpress-seo [redacted]-seo");
