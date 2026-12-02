@@ -125,3 +125,9 @@ Setting up keyboard-configuration (1.221) ...
 # Ordinary fields containing a key-like suffix
 <button accesskey="h">Help</button>
 oauth_key=public-metadata
+
+# Remote addresses without userinfo credentials
+https://host/@user
+git@github.com:org/repo
+https://host:8443?next=someone@example.test
+https://host:8443#@user
