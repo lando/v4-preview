@@ -298,7 +298,7 @@ const buildEntry = Effect.fnUntraced(function* (
   marker: string,
   lastWrittenChecksum: string,
   sourceHash: string,
-  operation: "manage" | "detect-adoption",
+  operation: "create" | "manage" | "detect-adoption",
   existing: LedgerEntry | undefined,
   backup?: string,
 ): Effect.fn.Return<LedgerEntry | undefined, ManagedFileError> {
@@ -354,17 +354,17 @@ const decideFile = (
         const desiredFile = composeFileContent(mf.format, marker, body);
         const desiredChecksum = sha256Hex(desiredFile);
 
-        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
-          return { action: "skip-adopted", relPath, abs };
         if (disk === null) {
           return {
             action: "create",
             relPath,
             abs,
             write: desiredFile,
-            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredChecksum, sourceHash, "manage", entry),
+            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredChecksum, sourceHash, "create", entry),
           };
         }
+        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
+          return { action: "skip-adopted", relPath, abs };
 
         const markerPresent = hasFileMarker(mf.format, disk, marker);
         if (!markerPresent) {
@@ -513,9 +513,6 @@ const decideBlock = (
             ? { found: false, slice: "", before: "", after: "" }
             : findBlock(prefix, marker, disk);
 
-        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
-          return { action: "skip-adopted", relPath, abs };
-
         if (disk === null) {
           const newContent = insertBlock(disk, desiredBlock);
           return {
@@ -523,9 +520,11 @@ const decideBlock = (
             relPath,
             abs,
             write: newContent,
-            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredSliceHash, sourceHash, "manage", entry),
+            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredSliceHash, sourceHash, "create", entry),
           };
         }
+        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
+          return { action: "skip-adopted", relPath, abs };
 
         if (!location.found) {
           if (entry) {
