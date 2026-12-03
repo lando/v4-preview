@@ -233,7 +233,12 @@ describe("recipe option parity", () => {
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('php: "8.4"');
       expect(yaml).toContain("webroot: web");
-      expect(Bun.YAML.parse(yaml)).toMatchObject({ tooling: { drush: { cmd: [":drupal-local", "drush"] } } });
+      expect(Bun.YAML.parse(yaml)).toMatchObject({
+        tooling: {
+          drush: { cmd: [":drupal-local", "drush"] },
+          dr: { cmd: [":drupal-local", "dr"] },
+        },
+      });
       expect(yaml).toContain("allowOverride: true");
       expect(yaml).not.toContain("via:");
     });
@@ -281,7 +286,12 @@ describe("recipe option parity", () => {
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('php: "8.4"');
       expect(yaml).toContain("webroot: web");
-      expect(Bun.YAML.parse(yaml)).toMatchObject({ tooling: { drush: { cmd: [":drupal-local", "drush"] } } });
+      expect(Bun.YAML.parse(yaml)).toMatchObject({
+        tooling: {
+          drush: { cmd: [":drupal-local", "drush"] },
+          dr: { cmd: [":drupal-local", "dr"] },
+        },
+      });
       expect(yaml).toContain("lando-drupal-cms-scaffold");
       expect(yaml).not.toContain("drupal-cms-scaffold:");
       expect(yaml).not.toContain("recommended-project");

@@ -27,7 +27,7 @@ The first `lando start` downloads Drupal CMS 2, project-local Drush, and the PHP
 lando drupal-cms-install
 ```
 
-`lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. The generated PHP ini sets a 512M memory limit for Drush and web requests.
+`lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. The generated PHP ini sets a 512M memory limit for Drush and web requests. `lando dr install` is Drupal core's installer: it always uses SQLite at `sites/default/files/.sqlite` and ignores the recipe database.
 
 To scaffold and install in `docroot/` instead of `web/`, pass `--answer=webroot=docroot` to `lando init`. For a new scaffold, use one directory name, not a nested path.
 
@@ -62,7 +62,7 @@ Each prints `200`. Anything else means Drupal didn't render the page, so check `
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, `.lando/php/drupal-cms.ini` at 512M, Git installed at build for the pinned SVG Image source |
 | `database` | `type: mariadb:11.4` |
-| Tooling | `lando drush`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
+| Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` when you want those instead.
 
@@ -97,7 +97,7 @@ lando drush updatedb -y
 lando drush config:export -y
 ```
 
-`user:login` prints a one-time login link for the admin account. `lando drush` builds links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` under `services.appserver.environment` and run `lando start`, or pass Drush `--uri` on one command.
+`user:login` prints a one-time login link for the admin account. `lando drush` and `lando dr` build links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`. On one `lando drush` command, pass `--uri=<uri>`, `--uri <uri>`, or `-l <uri>` as a separate argument. Drush 13 ignores `-lx` and `-l=x`. On `lando dr`, pass `--url`.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 

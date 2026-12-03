@@ -212,13 +212,13 @@ describe("drupal-journey workflow", () => {
     }
   });
 
-  test("sets timeout-minutes: 90 on every job", async () => {
+  test("sets timeout-minutes: 150 on every job", async () => {
     // Given / When
     const workflow = await readWorkflow();
 
     // Then
     for (const id of PLATFORM_IDS) {
-      expect(jobBlock(workflow, id)).toContain("timeout-minutes: 90");
+      expect(jobBlock(workflow, id)).toContain("timeout-minutes: 150");
     }
   });
 
@@ -277,6 +277,8 @@ describe("drupal-journey workflow", () => {
       const job = jobBlock(workflow, id);
       expect(job).toContain('BINARY="$GITHUB_WORKSPACE/dist/');
       expect(job).toContain('"$BINARY" destroy -y');
+      expect(job).toContain('/drupal-app/drupal-journey"');
+      expect(job).toContain('/drupal-app/drupal-journey-115"');
       expect(job).not.toContain("&& dist/");
     }
   });

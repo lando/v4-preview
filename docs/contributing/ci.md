@@ -939,13 +939,13 @@ The live Drupal recipe path is a separate gate from compile smoke and from linux
 
 The generated workflow is `.github/workflows/drupal-journey.yml`, produced by `scripts/build-drupal-journey-workflow.ts`. Do not hand-edit the YAML. The gate script is `scripts/drupal-journey.ts`.
 
-The live path is `lando init --recipe drupal`, `lando start` (first start scaffolds Drupal and Drush), `lando info`, README Drush check (`drush`), then `lando destroy -y`. It runs on all six compile targets.
+The live path splits by Drupal version. Both variants `lando init --recipe drupal`, `lando start` (first start scaffolds Drupal and Drush), and `lando info`. On 11.4 it pins `drupal/core-recommended:11.4.14`, removes Drush, checks `lando dr` as the core CLI, then requires `drush/drush:13.8.1`, installs a site with `lando drush si minimal -y` against MariaDB, and checks `lando drush status --field=uri` against the app URL. On 11.5+ it sets Composer `minimum-stability` to `beta` (prefer-stable stays true), installs a site with stock Drush 13 `lando drush si minimal -y` against the Lando database, pins `drupal/core-recommended:11.5.0-beta1` with Drush `15.x-dev#7ae9ff370832be9c1d28611cf2865995e8c38e8b`, and lists Drush commands through `lando dr`. Do not use `lando dr install`: that is SQLite-only. Each variant ends with `lando destroy -y`. It runs on all six compile targets.
 
 The journey runs on its schedule and manual dispatch, not on pull requests. Linux x64 uses Ubuntu 26.04; Linux arm64 uses `ubuntu-24.04-arm`. Darwin and Windows use self-hosted labels `[self-hosted, lando-virt, <OS>, <ARCH>]`, restricted to `main`. A missing runner is a job error, not a skip.
 
 darwin-x64 uses `--provider=docker`. The job must not install Docker Desktop. Other cells use the default provider `lando`.
 
-Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_ROOT` for that run. Timeout is 90 minutes. The path is Composer-heavy.
+Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_ROOT` for that run. Timeout is 150 minutes. The path is Composer-heavy.
 
 ## Rails journey
 

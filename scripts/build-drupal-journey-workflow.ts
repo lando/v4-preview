@@ -28,7 +28,7 @@ const renderJob = (cell: PlatformReadinessCell): string => {
   return `  drupal-journey-${cell.id}:
 ${renderCadenceIf(cell.cadence)}    needs: [${CONTAINER_HELPER_JOB_ID}]
     runs-on: ${renderRunsOn(cell.runsOn)}
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -52,6 +52,7 @@ ${renderSetupStep(cell, binary)}
         run: |
           BINARY="$GITHUB_WORKSPACE/${binary}"
           (cd "\${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "\${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence

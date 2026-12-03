@@ -48,6 +48,8 @@ lando drush site:install standard \
 
 Match the database name in `--db-url` to the app name (here `drupal-demo`). Drush prints the admin username and a generated password when install finishes. Save that password.
 
+`lando dr install` is Drupal core's installer. It always uses SQLite at `sites/default/files/.sqlite` and ignores the recipe database. Use `lando drush site:install` with `--db-url` for MariaDB, MySQL, or Postgres.
+
 Then confirm the site:
 
 ```sh
@@ -63,7 +65,7 @@ lando open --print
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database` |
 | `database` | `type: mariadb:11.4` |
-| Tooling | `lando drush`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
+| Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, or `--answer=drupal=10` when you want those instead.
 
@@ -115,7 +117,7 @@ lando drush cache:rebuild
 lando drush updatedb -y
 ```
 
-`user:login` prints a one-time login link for the admin account. `lando drush` builds links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` under `services.appserver.environment` and run `lando start`, or pass Drush `--uri` on one command.
+`user:login` prints a one-time login link for the admin account. `lando drush` and `lando dr` build links from the current app URL, including a nondefault proxy port. To pin another URL, set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment` and run `lando start`. On one `lando drush` command, pass `--uri=<uri>`, `--uri <uri>`, or `-l <uri>` as a separate argument. Drush 13 ignores `-lx` and `-l=x`. On `lando dr`, pass `--url`.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 

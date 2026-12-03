@@ -59,7 +59,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -156,6 +156,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence
@@ -171,7 +172,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -268,6 +269,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence
@@ -283,7 +285,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, macOS, ARM64]
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -338,6 +340,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence
@@ -353,7 +356,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, macOS, X64]
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -408,6 +411,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence
@@ -423,7 +427,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, Windows, X64]
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -486,6 +490,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando-windows-x64.exe"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence
@@ -501,7 +506,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: [container-helper]
     runs-on: [self-hosted, lando-virt, Windows, ARM64]
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       COMPOSER_PROCESS_TIMEOUT: "2000"
     steps:
@@ -564,6 +569,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando-windows-arm64.exe"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
+          (cd "${{ runner.temp }}/drupal-app/drupal-journey-115" && "$BINARY" destroy -y) || true
           "$BINARY" poweroff || true
 
       - name: Upload evidence

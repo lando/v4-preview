@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import {
   DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS,
+  DRUPAL_JOURNEY_COMPOSER_TIMEOUT_MS,
   DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS,
+  DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS,
   DRUPAL_JOURNEY_START_TIMEOUT_MS,
   runWorkflowPerformanceCommand,
   timeoutMsForPerformanceCommand,
@@ -103,7 +105,13 @@ describe("workflow performance command runner", () => {
     expect(timeoutMsForPerformanceCommand("start")).toBe(180_000);
     expect(DRUPAL_JOURNEY_START_TIMEOUT_MS).toBe(900_000);
     expect(DRUPAL_JOURNEY_START_TIMEOUT_MS).toBeGreaterThan(timeoutMsForPerformanceCommand("start"));
-    expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBe(1_800_000);
+    expect(DRUPAL_JOURNEY_COMPOSER_TIMEOUT_MS).toBe(600_000);
+    expect(DRUPAL_JOURNEY_COMPOSER_TIMEOUT_MS).toBeGreaterThan(timeoutMsForPerformanceCommand("pin-core"));
+    expect(DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS).toBe(300_000);
+    expect(DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS).toBeGreaterThan(
+      timeoutMsForPerformanceCommand("site-install"),
+    );
+    expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBe(2_700_000);
     expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBeGreaterThan(DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS);
     expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBeLessThan(360 * 60_000);
   });

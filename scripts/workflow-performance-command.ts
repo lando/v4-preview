@@ -35,8 +35,12 @@ const PHASE_COMMAND_TIMEOUT_MS: Partial<Readonly<Record<WorkflowPerformanceStepI
 
 /** Drupal first-start scaffolds via build.app (Composer-heavy). Lane-local only; does not raise global start. */
 export const DRUPAL_JOURNEY_START_TIMEOUT_MS = 900_000;
-/** Drupal journey sample covers init + scaffold-on-start + checks; keep other lanes on the default. */
-export const DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS = 1_800_000;
+/** Drupal 11.4 pin/remove/require Composer steps after start. Lane-local only. */
+export const DRUPAL_JOURNEY_COMPOSER_TIMEOUT_MS = 600_000;
+/** Drupal 11.4 `drush si` against MariaDB after require-drush. Lane-local only. */
+export const DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS = 300_000;
+/** Drupal journey sample covers init + scaffold-on-start + 11.4 Composer pins + site install + checks; keep other lanes on the default. */
+export const DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS = 2_700_000;
 
 export const timeoutMsForPerformanceCommand = (id: WorkflowPerformanceStepId): number =>
   PHASE_COMMAND_TIMEOUT_MS[id] ?? DEFAULT_WORKFLOW_PERFORMANCE_COMMAND_TIMEOUT_MS;
