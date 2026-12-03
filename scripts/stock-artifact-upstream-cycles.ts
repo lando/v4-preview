@@ -50,6 +50,7 @@ export type UpstreamCycleFinding = {
 export type UpstreamCycleReport = {
   readonly findings: readonly UpstreamCycleFinding[];
   readonly fetchError?: string;
+  readonly failedProducts?: readonly string[];
 };
 
 export type UpstreamCycleLookupOptions = {
@@ -188,10 +189,14 @@ export const collectStockArtifactUpstreamCycles = async (
   const products = [...new Set(services.map(({ product }) => product))].sort();
   const feeds = new Map<string, readonly EndOfLifeCycle[]>();
   const failures: string[] = [];
+  const failedProducts: string[] = [];
   const fetched = await Promise.all(products.map((product) => fetchProductCycles(product, fetchJson)));
   for (const result of fetched) {
     if (result.cycles !== undefined) feeds.set(result.product, result.cycles);
-    if (result.error !== undefined) failures.push(`${result.product}: ${result.error}`);
+    if (result.error !== undefined) {
+      failures.push(`${result.product}: ${result.error}`);
+      failedProducts.push(result.product);
+    }
   }
   const findings: UpstreamCycleFinding[] = [];
   for (const { service, product, versions } of services) {
@@ -214,5 +219,5 @@ export const collectStockArtifactUpstreamCycles = async (
   });
   return failures.length === 0
     ? { findings }
-    : { findings, fetchError: `Failed to fetch ${failures.join("; ")}` };
+    : { findings, failedProducts, fetchError: `Failed to fetch ${failures.join("; ")}` };
 };

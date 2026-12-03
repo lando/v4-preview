@@ -260,8 +260,8 @@ test("upstream fetch failure warns once and still prints the age table", async (
       .filter((line) => line.startsWith("::warning title=Newer upstream cycles::"));
     expect(warnings).toHaveLength(1);
     expect(stdout).toContain("## Stale (");
-    expect(stdout).toContain("## Newer upstream cycles");
-    expect(stdout).toContain("None.");
+    expect(stdout).toMatch(/## Newer upstream cycles\n\nNot checked: Failed to fetch /u);
+    expect(stdout).not.toMatch(/## Newer upstream cycles\n\nNone\./u);
     expect(stdout).not.toContain("::warning title=Newer upstream cycle::");
   } finally {
     await rm(root, { recursive: true, force: true });

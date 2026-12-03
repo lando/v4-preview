@@ -10,6 +10,7 @@ import {
 import {
   type UpstreamCycleFinding,
   type UpstreamCycleLookupOptions,
+  type UpstreamCycleReport,
   collectStockArtifactUpstreamCycles,
 } from "./stock-artifact-upstream-cycles.ts";
 
@@ -23,11 +24,38 @@ export const runStockArtifactAgeCanary = async (
   return rows;
 };
 
+const formatNewerUpstreamCycles = (
+  findings: readonly UpstreamCycleFinding[],
+  fetchError: string | undefined,
+  failedProducts: readonly string[],
+): readonly string[] => {
+  const lines: string[] = ["## Newer upstream cycles", ""];
+  if (findings.length > 0) {
+    lines.push("| Service | Catalog max | Newer cycle | Release date |", "| --- | --- | --- | --- |");
+    for (const row of findings) {
+      lines.push(`| \`${row.service}\` | \`${row.catalogMax}\` | \`${row.cycle}\` | ${row.releaseDate} |`);
+    }
+  }
+  if (fetchError !== undefined) {
+    const detail = findings.length > 0 && failedProducts.length > 0 ? failedProducts.join(", ") : fetchError;
+    if (findings.length > 0) lines.push("");
+    lines.push(`Not checked: ${detail}`);
+    return lines;
+  }
+  if (findings.length === 0) lines.push("None.");
+  return lines;
+};
+
 export const formatCanarySummary = (
   lookups: readonly TagLookup[],
   now: number,
-  findings: readonly UpstreamCycleFinding[] = [],
+  upstream: {
+    readonly findings?: readonly UpstreamCycleFinding[];
+    readonly fetchError?: string;
+    readonly failedProducts?: readonly string[];
+  } = {},
 ): string => {
+  const findings = upstream.findings ?? [];
   const lines = [
     "# Stock artifact age canary",
     "",
@@ -57,15 +85,7 @@ export const formatCanarySummary = (
       lines.push(`| \`${row.tag}\` | ${observation} |`);
     }
   }
-  lines.push("", "## Newer upstream cycles", "");
-  if (findings.length === 0) {
-    lines.push("None.");
-  } else {
-    lines.push("| Service | Catalog max | Newer cycle | Release date |", "| --- | --- | --- | --- |");
-    for (const row of findings) {
-      lines.push(`| \`${row.service}\` | \`${row.catalogMax}\` | \`${row.cycle}\` | ${row.releaseDate} |`);
-    }
-  }
+  lines.push("", ...formatNewerUpstreamCycles(findings, upstream.fetchError, upstream.failedProducts ?? []));
   return `${lines.join("\n")}\n`;
 };
 
@@ -76,7 +96,7 @@ const warning = (title: string, message: string) => {
 
 export const loadNewerUpstreamCycles = async (
   options: UpstreamCycleLookupOptions = {},
-): Promise<{ readonly findings: readonly UpstreamCycleFinding[]; readonly fetchError?: string }> => {
+): Promise<UpstreamCycleReport> => {
   try {
     return await collectStockArtifactUpstreamCycles(options);
   } catch (error) {
@@ -90,7 +110,7 @@ if (import.meta.main) {
     const lookups = await runStockArtifactAgeCanary();
     const now = Date.now();
     const upstream = await loadNewerUpstreamCycles({ now: () => now });
-    markdown = formatCanarySummary(lookups, now, upstream.findings);
+    markdown = formatCanarySummary(lookups, now, upstream);
     for (const row of lookups) {
       if (row.verdict === "stale") {
         warning(

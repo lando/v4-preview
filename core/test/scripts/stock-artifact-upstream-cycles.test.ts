@@ -181,6 +181,7 @@ test("a fetch failure is one warning payload and still returns findings from oth
     },
   });
   expect(report.fetchError).toBe("Failed to fetch postgresql: HTTP 503");
+  expect(report.failedProducts).toEqual(["postgresql"]);
   expect(report.findings).toEqual([
     { service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" },
   ]);
@@ -193,6 +194,7 @@ test("a fetch failure is one warning payload and still returns findings from oth
   });
   expect(caught).toEqual({
     findings: [],
+    failedProducts: ["redis"],
     fetchError: "Failed to fetch redis: network down",
   });
 });
@@ -201,9 +203,29 @@ test("the canary summary lists newer upstream cycles", () => {
   const markdown = formatCanarySummary(
     [{ tag: "redis:7", verdict: "fresh", rebuiltAtMs: now, source: "hub-last-updated" }],
     now,
-    [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
+    { findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }] },
   );
   expect(markdown).toContain("## Newer upstream cycles");
   expect(markdown).toContain("| `redis` | `7` | `8.12` | 2026-11-22 |");
   expect(formatCanarySummary([], now)).toContain("## Newer upstream cycles\n\nNone.");
+});
+
+test("a total upstream fetch failure prints Not checked instead of None", () => {
+  const markdown = formatCanarySummary([], now, {
+    fetchError: "Failed to fetch redis: HTTP 503",
+    failedProducts: ["redis"],
+  });
+  expect(markdown).toContain("## Newer upstream cycles\n\nNot checked: Failed to fetch redis: HTTP 503");
+  expect(markdown).not.toContain("## Newer upstream cycles\n\nNone.");
+});
+
+test("a partial upstream fetch failure lists findings and names products that failed", () => {
+  const markdown = formatCanarySummary([], now, {
+    findings: [{ service: "redis", catalogMax: "7", cycle: "8.12", releaseDate: "2026-11-22" }],
+    fetchError: "Failed to fetch postgresql: HTTP 503",
+    failedProducts: ["postgresql"],
+  });
+  expect(markdown).toContain("| `redis` | `7` | `8.12` | 2026-11-22 |");
+  expect(markdown).toContain("Not checked: postgresql");
+  expect(markdown).not.toContain("## Newer upstream cycles\n\nNone.");
 });
