@@ -7,6 +7,11 @@ import {
   type TagLookup,
   makeStockArtifactLookup,
 } from "./stock-artifact-registry.ts";
+import {
+  type UpstreamCycleFinding,
+  type UpstreamCycleLookupOptions,
+  collectStockArtifactUpstreamCycles,
+} from "./stock-artifact-upstream-cycles.ts";
 
 export const runStockArtifactAgeCanary = async (
   options: LookupOptions = {},
@@ -18,7 +23,11 @@ export const runStockArtifactAgeCanary = async (
   return rows;
 };
 
-const formatCanarySummary = (lookups: readonly TagLookup[], now: number): string => {
+export const formatCanarySummary = (
+  lookups: readonly TagLookup[],
+  now: number,
+  findings: readonly UpstreamCycleFinding[] = [],
+): string => {
   const lines = [
     "# Stock artifact age canary",
     "",
@@ -48,6 +57,15 @@ const formatCanarySummary = (lookups: readonly TagLookup[], now: number): string
       lines.push(`| \`${row.tag}\` | ${observation} |`);
     }
   }
+  lines.push("", "## Newer upstream cycles", "");
+  if (findings.length === 0) {
+    lines.push("None.");
+  } else {
+    lines.push("| Service | Catalog max | Newer cycle | Release date |", "| --- | --- | --- | --- |");
+    for (const row of findings) {
+      lines.push(`| \`${row.service}\` | \`${row.catalogMax}\` | \`${row.cycle}\` | ${row.releaseDate} |`);
+    }
+  }
   return `${lines.join("\n")}\n`;
 };
 
@@ -56,11 +74,23 @@ const warning = (title: string, message: string) => {
   process.stdout.write(`::warning title=${title}::${escaped}\n`);
 };
 
+export const loadNewerUpstreamCycles = async (
+  options: UpstreamCycleLookupOptions = {},
+): Promise<{ readonly findings: readonly UpstreamCycleFinding[]; readonly fetchError?: string }> => {
+  try {
+    return await collectStockArtifactUpstreamCycles(options);
+  } catch (error) {
+    return { findings: [], fetchError: error instanceof Error ? error.message : String(error) };
+  }
+};
+
 if (import.meta.main) {
   let markdown: string;
   try {
     const lookups = await runStockArtifactAgeCanary();
-    markdown = formatCanarySummary(lookups, Date.now());
+    const now = Date.now();
+    const upstream = await loadNewerUpstreamCycles({ now: () => now });
+    markdown = formatCanarySummary(lookups, now, upstream.findings);
     for (const row of lookups) {
       if (row.verdict === "stale") {
         warning(
@@ -70,6 +100,13 @@ if (import.meta.main) {
       } else if (row.verdict === "unknown") {
         warning("Unknown stock image age", `${row.tag}: ${row.detail}`);
       }
+    }
+    if (upstream.fetchError !== undefined) warning("Newer upstream cycles", upstream.fetchError);
+    for (const row of upstream.findings) {
+      warning(
+        "Newer upstream cycle",
+        `${row.service}: catalog ${row.catalogMax}; upstream ${row.cycle} (${row.releaseDate})`,
+      );
     }
   } catch (error) {
     warning("Stock artifact age canary failed", error instanceof Error ? error.message : String(error));
