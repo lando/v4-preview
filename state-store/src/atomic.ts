@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type FileHandle, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { type FileHandle, link, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -44,8 +44,8 @@ const removeCreatedFile = async (
 };
 
 /**
- * Thrown by a `beforeCommit` precondition to abandon a staged write. The temp
- * file is removed and the target is never renamed.
+ * A staged write did not meet its commit precondition. The temp file is
+ * removed and the target is left untouched.
  */
 export class AtomicCommitAborted extends Error {
   constructor() {
@@ -128,9 +128,8 @@ export const writeFileAtomic = async (
 };
 
 /**
- * Atomically replace `path` with `content` under the ambient `Scope`. The write
- * is uninterruptible (a started rename always finishes), and a finalizer cleans
- * up the temp file when the rename did not commit (interrupt or failure).
+ * Atomically publish `content` under the ambient `Scope`. The write is
+ * uninterruptible and a finalizer cleans up the temp file on failure.
  *
  * The error channel surfaces the raw filesystem cause for callers to map.
  */
@@ -144,6 +143,8 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
     readonly syncFile?: (handle: FileHandle) => Promise<void>;
     readonly syncDirectory?: (path: string) => Promise<void>;
     readonly beforeCommit?: () => Promise<void>;
+    /** Publish only if `path` is absent. A collision raises `AtomicCommitAborted`. */
+    readonly createOnly?: boolean;
   } = {},
 ): Effect.fn.Return<void, unknown, Scope.Scope> {
   const id = options.randomId?.() ?? randomUUID();
@@ -169,7 +170,17 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
             identity = createdIdentity;
           },
           renameFile: async (from, to) => {
-            await rename(from, to);
+            if (options.createOnly) {
+              try {
+                await link(from, to);
+              } catch (cause) {
+                if (isErrnoCode(cause, "EEXIST")) throw new AtomicCommitAborted();
+                throw cause;
+              }
+              await removeCreatedFile(from, identity);
+            } else {
+              await rename(from, to);
+            }
             committed = true;
           },
         }),
