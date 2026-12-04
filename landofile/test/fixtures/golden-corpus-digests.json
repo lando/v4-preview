@@ -1928,6 +1928,10 @@
       "digest": "4ff19c6e50bb123cf52e292c5866ba6b2f7f8d0709a1dc183ed0751bdaa6a8d4"
     },
     {
+      "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-authored-task",
+      "digest": "4ca4ff86c21f2e6fe48f6247d6868b75f27a9d166870dda436ff468d798dece1"
+    },
+    {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-custom-image",
       "digest": "73cec1681f3ba86cc4551f886f3a5dacff7a759e87882c3b77157ea3c5fe2027"
     },
@@ -1946,6 +1950,14 @@
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-primary",
       "digest": "1f22fd1015406e0e727ec31054dd19664ef6b5e966319d047433510cc20e9633"
+    },
+    {
+      "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-service-names",
+      "digest": "284619b8a68345c51c48f91131a345ee51d00c4865a8220780f568e9e50dfd80"
+    },
+    {
+      "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-worker",
+      "digest": "b6131e2ed429978bfb028a849c5888b012f2c8be9205c21fc94e7f040a393b42"
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",

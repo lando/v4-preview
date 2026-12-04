@@ -1,0 +1,10 @@
+name: xdebug-worker
+services:
+  app:
+    type: "php:8.3"
+    primary: true
+    xdebug: true
+  worker:
+    type: "php:8.3"
+    via: cli
+    xdebug: develop

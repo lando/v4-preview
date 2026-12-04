@@ -200,6 +200,13 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   }
 
   if (name === undefined) {
+    if (catalogEntry?.source === "tooling") {
+      // A fresh catalog can own a colon alias for a task, but nested scripts keep their canonical route.
+      const task = cache.entries.find(
+        (candidate) => candidate.id === catalogEntry.id && candidate.sourceKind === "tooling",
+      );
+      if (task !== undefined) return normalizedToolingRoute(task, cache.aliasPolicy);
+    }
     if (!aliasesEnabled && isKnownAlias) return { _tag: "alias-disabled", token } as const;
     return { _tag: "not-tooling" } as const;
   }
