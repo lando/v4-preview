@@ -15,6 +15,8 @@ export interface InitAppOptions {
   readonly source?: "git" | "tarball" | "npm" | "registry";
   readonly url?: string;
   readonly ref?: string;
+  /** Opt-in for the directly selected Git source; never inherited by parent manifests. */
+  readonly hostCredentialOrigin?: string;
   readonly package?: string;
   readonly id?: string;
   readonly path?: string;

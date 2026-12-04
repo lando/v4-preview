@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { service as processRunner } from "@lando/engine/services/process-runner";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
@@ -13,8 +14,7 @@ import { makeGitTransport } from "@lando/source-acquisition/git";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { startGitHttpServer } from "../_support/git-http-server.ts";
-import { createGitRepository } from "../_support/git-repository.ts";
-import { withEnvVar } from "../_support/temp-cwd.ts";
+import { createGitRepository, runFixtureGit } from "../_support/git-repository.ts";
 
 const Lock = Schema.Struct({
   includes: Schema.Array(
@@ -62,8 +62,9 @@ const withRepository = async (
       { kind: "commit", message: "v2", files: { "fragment.yml": SECOND, "extra.yml": SECOND } },
       { kind: "git", args: ["tag", "v2"] },
     ]);
+    await runFixtureGit(repository.bare, ["config", "uploadpack.allowReachableSHA1InWant", "true"]);
     const acquisitions: Array<Parameters<GitTransport["fetch"]>[0]> = [];
-    const transport = makeGitTransport(processRunner);
+    const transport = makeGitTransport(processRunner, { http: makeSourceGitHttp(), systemCaPems: () => [] });
     const unused = async (): Promise<never> => {
       throw new Error("Unexpected non-git acquisition");
     };
@@ -100,22 +101,14 @@ const withRepository = async (
     };
     const lock = async () =>
       Schema.decodeUnknownSync(Lock)(Bun.YAML.parse(await Bun.file(join(appRoot, ".lando.lock.yml")).text()));
-    const config = join(root, "gitconfig");
-    await writeFile(config, "[protocol]\n version = 2\n[http]\n proxy =\n");
-    await withEnvVar("GIT_CONFIG_NOSYSTEM", "1", () =>
-      withEnvVar("GIT_CONFIG_COUNT", "0", () =>
-        withEnvVar("GIT_CONFIG_GLOBAL", config, () =>
-          body({ root, server, repository, acquisitions, load, lock, url: server.url("remote.git") }),
-        ),
-      ),
-    );
+    await body({ root, server, repository, acquisitions, load, lock, url: server.url("remote.git") });
   } finally {
     await server.stop();
     await rm(root, { recursive: true, force: true });
   }
 };
 
-describe.skipIf(Bun.which("git") === null)("Landofile Git HTTP includes (requires git on PATH)", () => {
+describe.skipIf(Bun.which("git") === null)("Landofile bundled Git HTTP includes", () => {
   test("a tag pin writes its version and peeled commit to the lock", async () => {
     // Given
     await withRepository(async ({ url, load, lock, repository, acquisitions }) => {

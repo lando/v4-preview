@@ -137,6 +137,12 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_COMPILED_CLI and native terminal",
   },
   {
+    id: "compiled-git-sources",
+    paths: ["core/test/build/git-sources-compiled.integration.test.ts"],
+    jobs: [{ workflow: "ci.yml", job: "build-linux-x64" }],
+    needs: "LANDO_TEST_COMPILED_CLI and Git only for the fixture server",
+  },
+  {
     id: "compiled-template-rendering",
     paths: ["core/test/build/template-rendering-compiled.integration.test.ts"],
     jobs: builds,

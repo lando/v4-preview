@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 import type { ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { makeGitTransport } from "../src/git.ts";
+import { makeHostGitTransportForTest } from "../src/git.ts";
 import { makeTestProcessRunner } from "../src/testing.ts";
 
 const commit = "a".repeat(40);
@@ -35,7 +35,7 @@ test.each([
     },
   };
   const selected = proxy === "" && url.includes("remote.test") ? { ...trust, proxy: { noProxy: [] } } : trust;
-  const transport = makeGitTransport(runner, { trust: selected, systemCaPems: () => [] });
+  const transport = makeHostGitTransportForTest(runner, { trust: selected, systemCaPems: () => [] });
   await transport.resolve?.({ url });
   expect(observed).toHaveLength(1);
   expect(observed[0]?.args).toContain(`http.proxy=${proxy}`);
@@ -46,7 +46,7 @@ test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
   "SSH trust is untouched for %s",
   async (url) => {
     const observed: ProcessSpawnOptions[] = [];
-    const transport = makeGitTransport(
+    const transport = makeHostGitTransportForTest(
       {
         ...makeTestProcessRunner(),
         run: (input) => {
@@ -69,7 +69,7 @@ test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
 
 test("undefined trust leaves inherited proxy and CA behavior unchanged", async () => {
   const observed: ProcessSpawnOptions[] = [];
-  const transport = makeGitTransport({
+  const transport = makeHostGitTransportForTest({
     ...makeTestProcessRunner(),
     run: (input) => {
       observed.push(input);
@@ -107,7 +107,7 @@ test.each([true, false])(
           };
         }),
     };
-    const transport = makeGitTransport(runner, {
+    const transport = makeHostGitTransportForTest(runner, {
       trust: { ...trust, caPems: ["custom-pem"], trustHost },
       systemCaPems: () => ["system-pem"],
     });
@@ -124,7 +124,7 @@ test.each([true, false])(
 
 test("git failure redacts proxy credentials and still cleans up its CA bundle", async () => {
   let bundle: string | undefined;
-  const transport = makeGitTransport(
+  const transport = makeHostGitTransportForTest(
     {
       ...makeTestProcessRunner(),
       run: (input) => {
@@ -157,7 +157,7 @@ test("one transport resolves network trust once for ls-remote and fetch", async 
         stderr: "",
       }),
   };
-  const transport = makeGitTransport(runner, {
+  const transport = makeHostGitTransportForTest(runner, {
     trust: async () => {
       resolutions += 1;
       return trust;
@@ -180,7 +180,7 @@ test("a failed trust resolution is retried by the next git command", async () =>
     ...makeTestProcessRunner(),
     run: () => Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD\n`, stderr: "" }),
   };
-  const transport = makeGitTransport(runner, {
+  const transport = makeHostGitTransportForTest(runner, {
     trust: async () => {
       resolutions += 1;
       if (resolutions === 1) throw new Error("config unreadable");

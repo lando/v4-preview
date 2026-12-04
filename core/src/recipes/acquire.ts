@@ -91,6 +91,9 @@ export const acquireInitRecipe = async (
         await resolveGitRecipeSource({
           url: flags.url ?? "",
           sources: requireSources(),
+          ...(options.hostCredentialOrigin === undefined
+            ? {}
+            : { hostCredentialOrigin: options.hostCredentialOrigin }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           ...path,
           ...(ref === undefined ? {} : { ref }),
