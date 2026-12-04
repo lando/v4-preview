@@ -639,10 +639,10 @@ expect(kept.filter((name) => name.startsWith("scratch-ignored-"))).toEqual([]);
 `} />
     </Step>
   </Scenario>
-  <Scenario id="fork-applies-fork-ignore" render={false} reason="Implicit, sourced, named, and override-free full forks leave out the paths .lando/fork-ignore lists, a flag adds to them, and an app with only a TypeScript Landofile gets the same file (#3099)">
+  <Scenario id="fork-applies-fork-ignore" render={false} reason="Implicit, sourced, named, and override-free full forks leave out the paths .lando/fork-ignore lists">
     <Step name="fork-with-the-file">
       <UseFixture name="fork-project-layers" />
-      <Run runtime="library" displayCode={'lando scratch --fork --detach --exclude=coverage/ --format=json'} code={`
+      <Run runtime="library" displayCode={'lando scratch --fork --detach --format=json'} code={`
 const { lstat, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "fork-project-layers");
@@ -656,8 +656,10 @@ const copied = (flags: readonly string[]) => Effect.gen(function* () {
   const started = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--format=json", ...flags]);
   expect(started.exitCode, started.stdout).toBe(0);
   const handle = JSON.parse(started.stdout).result.handle;
-  expect(handle.app.root).not.toBe(app);
-  return yield* present(handle.app.root).pipe(Effect.ensuring(Effect.gen(function* () {
+  return yield* Effect.gen(function* () {
+    expect(handle.app.root).not.toBe(app);
+    return yield* present(handle.app.root);
+  }).pipe(Effect.ensuring(Effect.gen(function* () {
     const cleanup = yield* context.runCli(["lando", "scratch:destroy", handle.id, "--yes"]).pipe(Effect.orDie);
     expect(cleanup.exitCode).toBe(0);
   })));
@@ -674,6 +676,43 @@ expect(yield* copied([])).toEqual(listed);
 expect(yield* copied(["--source", "."])).toEqual(listed);
 expect(yield* copied(["--name", "named"])).toEqual(listed);
 expect(yield* copied(["--no-local-overrides"])).toEqual(listed);
+expect(yield* present(app)).toEqual(files);
+expect(yield* Effect.promise(() => readFile(join(app, policy), "utf8"))).toBe(rules);
+`} />
+    </Step>
+  </Scenario>
+  <Scenario id="fork-combines-fork-ignore" render={false} reason="A flag adds to .lando/fork-ignore rules, and a rule can omit the policy from the copy without changing the source">
+    <Step name="combine-exclusions">
+      <UseFixture name="fork-project-layers" />
+      <Run runtime="library" displayCode={'lando scratch --fork --source . --detach --exclude=coverage/ --format=json'} code={`
+const { lstat, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = join(context.testDir, "fork-project-layers");
+const policy = join(".lando", "fork-ignore");
+const files = ["generated/big.txt", "db.dump", "nested/old.dump", "coverage/report.txt", "src/kept.txt", policy];
+const present = (root: string) => Effect.promise(async () => {
+  const found = await Promise.all(files.map((file) => lstat(join(root, file)).then(() => true, () => false)));
+  return files.filter((_, index) => found[index]);
+});
+const copied = (flags: readonly string[]) => Effect.gen(function* () {
+  const started = yield* context.runCli(["lando", "scratch", "--fork", "--detach", "--format=json", ...flags]);
+  expect(started.exitCode, started.stdout).toBe(0);
+  const handle = JSON.parse(started.stdout).result.handle;
+  return yield* Effect.gen(function* () {
+    expect(handle.app.root).not.toBe(app);
+    return yield* present(handle.app.root);
+  }).pipe(Effect.ensuring(Effect.gen(function* () {
+    const cleanup = yield* context.runCli(["lando", "scratch:destroy", handle.id, "--yes"]).pipe(Effect.orDie);
+    expect(cleanup.exitCode).toBe(0);
+  })));
+});
+const rules = "\uFEFF# Build output and database dumps\r\n\r\n   \r\ngenerated/\r\n*.dump\r\n";
+yield* Effect.promise(async () => {
+  await Promise.all(files.map((file) => Bun.write(join(app, file), file)));
+  await Bun.write(join(app, policy), rules);
+  await Bun.write(join(app, ".gitignore"), "src/\n");
+  await Bun.write(join(app, ".dockerignore"), "src/\n");
+});
 expect(yield* copied(["--source", ".", "--exclude=coverage/"])).toEqual(["src/kept.txt", policy]);
 
 yield* Effect.promise(() => Bun.write(join(app, policy), rules + "/.lando/fork-ignore\r\n"));
@@ -682,7 +721,10 @@ expect(yield* present(app)).toEqual(files);
 expect(yield* Effect.promise(() => readFile(join(app, policy), "utf8"))).toBe(rules + "/.lando/fork-ignore\r\n");
 `} />
     </Step>
+  </Scenario>
+  <Scenario id="fork-applies-fork-ignore-to-typescript" render={false} reason="Named and unnamed full forks from a TypeScript-only app apply .lando/fork-ignore">
     <Step name="fork-a-typescript-only-app">
+      <UseFixture name="fork-project-layers" />
       <Run runtime="library" displayCode={'lando scratch --fork --source typescript --detach --format=json'} code={`
 const { lstat } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
