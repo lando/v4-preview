@@ -1968,6 +1968,10 @@
       "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/config-unset-block-scalar",
+      "digest": "af149a82e090576d7cc659b076c519ae65aaa69f30cacdb69e0589f563092330"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/dual-form-conflict",
       "invalid": {
         "status": "invalid",
