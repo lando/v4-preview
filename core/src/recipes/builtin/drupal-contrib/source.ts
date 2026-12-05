@@ -72,6 +72,10 @@ export const source = {
         ...drupalTool("drush", "Run Drush for the scaffolded Drupal site in /app."),
         ...contribToolingDir,
       },
+      dr: {
+        ...drupalTool("dr", "Run dr for the scaffolded Drupal site in /app."),
+        ...contribToolingDir,
+      },
       composer: {
         ...composerTool,
         description: "Run Composer for the scaffolded Drupal site in /app.",

@@ -663,7 +663,7 @@ The catalog is bundled from `@lando/service-lando` and focused `@lando/service-*
 
 | Type id | Base | Notable options |
 |---|---|---|
-| `php` | `lando` | `via`, `composer`, `xdebug`, `dbClient`, `webroot`, `allowOverride`, `uploadDirs` with Lando-owned Apache; launchers `:php-local` (project scripts and Composer binaries from any app directory) and `:drupal-local` (Drupal site tools with Drupal lint defaults) (§8.5) |
+| `php` | `lando` | `via`, `composer`, `xdebug`, `dbClient`, `webroot`, `allowOverride`, `uploadDirs` with Lando-owned Apache; launchers `:php-local` (project scripts and Composer binaries from any app directory) and `:drupal-local` (Drupal site tools with Drupal lint defaults and the app URL for Drush and `dr`) (§8.5) |
 | `node` | `lando` | `command`, `globals`, `port`, `packageRoot`, `packageCache`; `:node-local` on all Node services; package-manager wrappers and `:node-install-run` only with a supported catalog-owned toolchain (§8.5) |
 | `python` | `lando` | `framework`, `port`; `:python-local` on catalog-owned images with Lando's uv install (§8.5) |
 | `ruby` | `lando` | `framework`, `port`; app-mount presets exclude `.bundle` and `vendor/bundle`, where `BUNDLE_PATH=vendor/bundle` keeps gems with container-built native extensions; the rest of `vendor` is not excluded by the type. Launcher `:ruby-local` runs through Bundler when a Gemfile lockfile is present (§8.5) |

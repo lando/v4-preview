@@ -76,6 +76,9 @@ describe("lando init — Drupal recipe", () => {
       expect(landofile).toContain("webroot: web");
       expect(landofile).toContain("allowOverride: true");
       expect(landofile).toContain("- :drupal-local\n      - drush");
+      expect(Bun.YAML.parse(landofile)).toMatchObject({
+        tooling: { dr: { service: "appserver", cmd: [":drupal-local", "dr"], wrapper: true } },
+      });
       expect(landofile).toContain("lando-drupal-scaffold");
       expect(landofile).toContain("build:");
       expect(landofile).not.toContain("drupal-scaffold:");

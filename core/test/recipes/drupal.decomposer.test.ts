@@ -89,6 +89,12 @@ describe("drupal decomposition", () => {
           cmd: [":drupal-local", "drush"],
           wrapper: true,
         },
+        dr: {
+          service: "appserver",
+          description: "Run dr inside the appserver service.",
+          cmd: [":drupal-local", "dr"],
+          wrapper: true,
+        },
         composer: {
           service: "appserver",
           description: "Run Composer inside the appserver service.",
