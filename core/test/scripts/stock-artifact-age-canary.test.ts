@@ -202,9 +202,13 @@ test("the CLI reports stale and unknown ages without failing, even if the summar
     const summary = join(root, "summary.md");
     await Bun.write(
       preload,
-      `globalThis.fetch = async (url) => String(url).startsWith("https://hub.docker.com/")
-        ? Response.json({ last_updated: "2020-01-01T00:00:00Z" })
-        : new Response(null, { status: 404 });`,
+      `globalThis.fetch = async (url) => {
+        const href = String(url);
+        if (href.startsWith("https://endoflife.date/")) return Response.json([]);
+        return href.startsWith("https://hub.docker.com/")
+          ? Response.json({ last_updated: "2020-01-01T00:00:00Z" })
+          : new Response(null, { status: 404 });
+      };`,
     );
     const run = async (path: string) => {
       const child = Bun.spawn([process.execPath, "--preload", preload, script], {
@@ -224,6 +228,41 @@ test("the CLI reports stale and unknown ages without failing, even if the summar
     expect(markdown).toMatch(/## Unknown \([1-9]\d*\)/u);
     expect(stdout).toContain(markdown);
     expect(await run(root)).toContain("::warning title=Stock artifact age canary summary::");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("upstream fetch failure warns once and still prints the age table", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-stock-artifact-canary-upstream-"));
+  try {
+    const preload = join(root, "fake-registry.ts");
+    const script = resolve(import.meta.dirname, "../../../scripts/stock-artifact-age-canary.ts");
+    await Bun.write(
+      preload,
+      `globalThis.fetch = async (url) => {
+        const href = String(url);
+        if (href.startsWith("https://endoflife.date/")) return new Response(null, { status: 503 });
+        return href.startsWith("https://hub.docker.com/")
+          ? Response.json({ last_updated: "2020-01-01T00:00:00Z" })
+          : new Response(null, { status: 404 });
+      };`,
+    );
+    const child = Bun.spawn([process.execPath, "--preload", preload, script], {
+      env: { ...process.env, GITHUB_STEP_SUMMARY: "" },
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const [stdout, status] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    expect(status).toBe(0);
+    const warnings = stdout
+      .split("\n")
+      .filter((line) => line.startsWith("::warning title=Newer upstream cycles::"));
+    expect(warnings).toHaveLength(1);
+    expect(stdout).toContain("## Stale (");
+    expect(stdout).toMatch(/## Newer upstream cycles\n\nNot checked: Failed to fetch /u);
+    expect(stdout).not.toMatch(/## Newer upstream cycles\n\nNone\./u);
+    expect(stdout).not.toContain("::warning title=Newer upstream cycle::");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

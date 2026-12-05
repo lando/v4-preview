@@ -262,7 +262,7 @@ Only the trusted audit reporting job receives `issues: write`. Serialized runs p
 
 ### Review stock image updates
 
-The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary. It reports stock images older than 90 days and images whose age it could not determine. The report is advisory: age is not a security verdict, and a registry failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
+The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary. It reports stock images older than 90 days, images whose age it could not determine, and newer upstream product cycles than the service catalogs (skipping node, Tomcat, and Xdebug, which have their own bump workflows). The report is advisory: age is not a security verdict, and a registry failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
 
 The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag.
 
