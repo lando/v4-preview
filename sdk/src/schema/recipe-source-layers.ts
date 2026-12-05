@@ -77,19 +77,18 @@ export const compileSourceCondition = (
   path: readonly (string | number)[],
 ): Result.Result<ExpressionNode, RecipeSourceCompileError> => {
   const fail = (message: string, suggestion?: string) =>
-    Result.fail(
-      recipeSourceFailure(source.id, "condition-invalid", path, message, [
-        { path, message, ...(suggestion === undefined ? {} : { suggestion }) },
-      ]),
-    );
+    Result.fail(recipeSourceFailure(source.id, "condition-invalid", path, message, suggestion));
   const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
     filePath: `recipe:${source.id}`,
   });
   if (Result.isFailure(parsed)) return fail(parsed.failure.message);
-  if (!parsed.success.whole || parsed.success.segments.length !== 1)
-    return fail("Condition must be a single whole expression.");
   const segment = parsed.success.segments[0];
-  if (segment?.kind !== "InterpolationSegment") return fail("Condition must be a single whole expression.");
+  if (
+    !parsed.success.whole ||
+    parsed.success.segments.length !== 1 ||
+    segment?.kind !== "InterpolationSegment"
+  )
+    return fail("Condition must be a single whole expression.");
   for (const scope of expressionScopeRoots(segment.expression))
     if (scope !== "options") return fail(`Condition cannot read scope '${scope}'; only options are allowed.`);
   if (!expressionTouchesOnlyScopes(segment.expression, ["options"]))

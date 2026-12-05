@@ -20,15 +20,7 @@ export const composeRecipeSources = (
     }
     for (const [index, file] of (declaration.value.files ?? []).entries()) {
       if ("drop" in file) files.delete(file.dest);
-      else
-        files.set(file.dest, {
-          value: file,
-          origin: declaration.origin,
-          evidence: declaration.evidence,
-          evaluation: declaration.evaluation,
-          declaration,
-          prefix: ["files", index],
-        });
+      else files.set(file.dest, { ...declaration, value: file, declaration, prefix: ["files", index] });
     }
   }
   const postInit = ordered.flatMap((declaration) =>

@@ -26,21 +26,31 @@ export class RecipeSourceCompileError extends Schema.TaggedError<RecipeSourceCom
   },
 ) {}
 
+const compileError = (
+  recipeId: string,
+  reason: RecipeSourceCompileError["reason"],
+  message: string,
+  issues: RecipeSourceCompileError["issues"],
+) =>
+  new RecipeSourceCompileError({
+    recipeId,
+    reason,
+    issues,
+    message,
+    remediation:
+      "Correct the indicated source declaration using supported typed options, authored config and pure conditions.",
+  });
+
 export const recipeSourceFailure = (
   recipeId: string,
   reason: RecipeSourceCompileError["reason"],
   path: readonly (string | number)[],
   message: string,
-  [first, ...rest]: readonly ValidationIssue[] = [],
+  suggestion?: string,
 ) =>
-  new RecipeSourceCompileError({
-    recipeId,
-    reason,
-    issues: [first ?? { path, message }, ...rest],
-    message,
-    remediation:
-      "Correct the indicated source declaration using supported typed options, authored config and pure conditions.",
-  });
+  compileError(recipeId, reason, message, [
+    { path, message, ...(suggestion === undefined ? {} : { suggestion }) },
+  ]);
 
 export const recipeSchemaFailure = (
   recipeId: string,
@@ -49,17 +59,15 @@ export const recipeSchemaFailure = (
   input: unknown,
   authoredPath: (path: readonly (string | number)[]) => readonly (string | number)[],
   message: string,
-) =>
-  recipeSourceFailure(
-    recipeId,
-    reason,
-    authoredPath([]),
-    message,
-    validationIssuesFromSchemaIssue(issue, { input }).map((entry) => ({
-      ...entry,
-      path: authoredPath(entry.path),
-    })),
-  );
+) => {
+  const [first, ...rest] = validationIssuesFromSchemaIssue(issue, { input }).map((entry) => ({
+    ...entry,
+    path: authoredPath(entry.path),
+  }));
+  return first === undefined
+    ? recipeSourceFailure(recipeId, reason, authoredPath([]), message)
+    : compileError(recipeId, reason, message, [first, ...rest]);
+};
 
 export const recipeOptionSuggestion = (source: RecipeSource, name: string) =>
   suggestionForUnknownKey(

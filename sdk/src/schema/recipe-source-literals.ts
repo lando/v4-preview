@@ -21,9 +21,10 @@ import {
 } from "./recipe-source-error.ts";
 
 /**
- * Whether an authored recipe config string at `path` reads only scopes the resulting Landofile admits
- * there: load and plan scopes everywhere, invocation scopes at executable tooling and event positions,
- * the self `service` fact where a service process may read it, and secrets only at binding sites.
+ * Why an authored recipe config string at `path` is refused, or undefined when it reads only scopes the
+ * resulting Landofile admits there: load and plan scopes everywhere, invocation scopes at executable
+ * tooling and event positions, the self `service` fact where a service process may read it, and
+ * secrets only at binding sites.
  */
 const expressionAdmissionIssue = (
   template: ExpressionTemplate,
@@ -68,11 +69,7 @@ export const validateSourceConfig = (
   path: readonly (string | number)[] = [],
 ): Result.Result<void, RecipeSourceCompileError> => {
   const fail = (message: string, suggestion?: string) =>
-    Result.fail(
-      recipeSourceFailure(source.id, "config-invalid", authoredPath(path), message, [
-        { path: authoredPath(path), message, ...(suggestion === undefined ? {} : { suggestion }) },
-      ]),
-    );
+    Result.fail(recipeSourceFailure(source.id, "config-invalid", authoredPath(path), message, suggestion));
   if (typeof value === "string") {
     const parsed = parseExpressionEither(value, {
       filePath: `recipe:${source.id}`,

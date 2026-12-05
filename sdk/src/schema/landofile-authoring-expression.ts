@@ -139,16 +139,18 @@ const kindMismatch = (
   analysis: AuthoringTemplateAnalysis,
   expectedType: AuthoringExpressionExpectedType,
 ): string | undefined => {
-  if (!template.whole && expectedType !== "string")
-    return "This field does not take text, but this template builds text. Use one {{ }} with nothing around it.";
+  if (!template.whole)
+    return expectedType === "string"
+      ? undefined
+      : "This field does not take text, but this template builds text. Use one {{ }} with nothing around it.";
   if (expectedType === "unknown") return undefined;
   const inferred = analysis.inferredType;
   const planTime = analysis.scopes.filter((head) => PLAN_TIME_SCOPES.has(head));
   const planTimeText = `Plan-time ${named("scope", planTime)} can only fill text fields`;
   // No branch fits: a text branch refuses the value and every other branch refuses the scope.
-  if (template.whole && planTime.length > 0 && inferred !== "unknown" && inferred !== "string")
+  if (planTime.length > 0 && inferred !== "unknown" && inferred !== "string")
     return `${planTimeText}, but the expression returns ${withArticle(inferred)}.`;
-  if (template.whole && inferred !== "unknown" && inferred !== expectedType)
+  if (inferred !== "unknown" && inferred !== expectedType)
     return `The expression returns ${withArticle(inferred)}, which this field does not accept.`;
   return planTime.length > 0 && expectedType !== "string" ? `${planTimeText}.` : undefined;
 };

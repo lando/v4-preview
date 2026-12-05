@@ -74,8 +74,8 @@ and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 fill text fields.` Helpers with a known return type must match the site, so
 `name: "{{ number(env.PORT) }}"` fails too, with `The expression returns a
 number, which this field does not accept.` A field that accepts several
-types still reports each of these once. Unknown keys
-and reserved map keys fail the same as before.
+types reports each of these once. Unknown keys and reserved map keys fail
+the same as before.
 
 A success `value` is the authored shape: a plain field comes back as the
 literal, and an expression field comes back as a parsed

@@ -37,6 +37,11 @@ test.each([
     "Condition reads undeclared option 'missing'.",
   ],
   [
+    { variants: [{ when: "{{ options.missing }} or more", config: {} }] },
+    ["variants", 0, "when"],
+    "Condition must be a single whole expression.",
+  ],
+  [
     { config: { "x-value": "{{ recipe.missing }}" } },
     ["config", "x-value"],
     "Expression reads undeclared recipe option 'missing'.",
@@ -60,6 +65,43 @@ test.each([
   expect(compileRecipeSource({ ...base, ...extra }, context)).toMatchObject({
     _tag: "Failure",
     failure: { issues: [{ path, message: "Condition cannot read scope 'env'; only options are allowed." }] },
+  });
+});
+
+const login = { type: "command", cmd: "login", stdin: { prompt: "token" } };
+const stdinSecret = { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } };
+
+test.each([
+  [
+    { options: { token: stdinSecret } },
+    ["options", "token", "disposition"],
+    "Secret disposition does not resolve to a matching sink.",
+  ],
+  [
+    { options: { token: stdinSecret }, postInit: [login, login] },
+    ["options", "token", "disposition"],
+    "Secret disposition matches more than one action sink.",
+  ],
+  [
+    {
+      options: { token: { type: { kind: "secret" }, disposition: { kind: "secret-store", field: "db" } } },
+      postInit: [login],
+    },
+    ["options", "token", "disposition"],
+    "Secret option has conflicting dispositions or action bindings.",
+  ],
+  [
+    {
+      options: { token: { type: { kind: "string" } } },
+      postInit: [{ type: "command", cmd: "login", secretEnv: { TOKEN: "token" } }],
+    },
+    ["postInit", 0, "secretEnv", "TOKEN"],
+    "Secret action binding must name a declared secret option.",
+  ],
+])("reports the authored secret declaration a disposition failure names %#", (extra, path, message) => {
+  expect(compileRecipeSource({ ...base, ...extra }, context)).toMatchObject({
+    _tag: "Failure",
+    failure: { reason: "secret-invalid", issues: [{ path, message }] },
   });
 });
 

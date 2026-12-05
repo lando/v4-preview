@@ -21,59 +21,30 @@ export { RECIPE_SOURCE_VARIANT_BUDGET } from "./recipe-source-layers.ts";
 export type CompiledRecipeManifest = RecipeManifest & { readonly snapshot: RecipeSnapshot };
 
 const secretDiagnostic = (source: RecipeSource, error: RecipeSecretDispositionError) => {
+  const fail = (path: readonly (string | number)[], message: string) =>
+    recipeSourceFailure(source.id, "secret-invalid", path, message);
   const option = source.options?.[error.promptName];
   if (option?.type?.kind !== "secret") {
     for (const [index, action] of (source.postInit ?? []).entries()) {
       if (action.type !== "command" && action.type !== "bun") continue;
       if (action.stdin?.prompt === error.promptName)
-        return recipeSourceFailure(
-          source.id,
-          "secret-invalid",
-          ["postInit", index, "stdin", "prompt"],
-          error.message,
-        );
+        return fail(["postInit", index, "stdin", "prompt"], error.message);
       for (const [key, name] of Object.entries(action.secretEnv ?? {}))
-        if (name === error.promptName)
-          return recipeSourceFailure(
-            source.id,
-            "secret-invalid",
-            ["postInit", index, "secretEnv", key],
-            error.message,
-          );
+        if (name === error.promptName) return fail(["postInit", index, "secretEnv", key], error.message);
     }
   }
   const path = ["options", error.promptName, "disposition"];
   switch (error.reason) {
     case "missing":
-      return recipeSourceFailure(source.id, "secret-invalid", path, "Secret option requires a disposition.");
+      return fail(path, "Secret option requires a disposition.");
     case "multiple":
-      return recipeSourceFailure(
-        source.id,
-        "secret-invalid",
-        path,
-        "Secret option has conflicting dispositions or action bindings.",
-      );
+      return fail(path, "Secret option has conflicting dispositions or action bindings.");
     case "default-value":
-      return recipeSourceFailure(
-        source.id,
-        "secret-invalid",
-        ["options", error.promptName, "default"],
-        "Secret option cannot have a default.",
-      );
+      return fail(["options", error.promptName, "default"], "Secret option cannot have a default.");
     case "sink-unresolved":
-      return recipeSourceFailure(
-        source.id,
-        "secret-invalid",
-        path,
-        "Secret disposition does not resolve to a matching sink.",
-      );
+      return fail(path, "Secret disposition does not resolve to a matching sink.");
     case "sink-ambiguous":
-      return recipeSourceFailure(
-        source.id,
-        "secret-invalid",
-        path,
-        "Secret disposition matches more than one action sink.",
-      );
+      return fail(path, "Secret disposition matches more than one action sink.");
     default:
       return error.reason satisfies never;
   }
