@@ -19,7 +19,7 @@ without compiling every platform binary during docs tests.
 
 Stage 7 compiles the canonical CLI entry (`./core/bin/lando.ts`).
 
-Every release binary is compiled with Bun bytecode enabled. Windows targets must compile on a Windows host so Bun embeds the Lando icon and Windows version info. See [Platform scope](../../contributing/release.md#platform-scope) for target selection. Use Bun 1.4.3 or newer; `.bun-version` pins the CI compiler.
+Every release binary is compiled with Bun bytecode enabled. Windows targets must compile on a Windows host so Bun embeds the Lando icon and Windows version info. See [Platform scope](../../contributing/release.md#platform-scope) for target selection. Use Bun 1.4.5 or newer; `.bun-version` pins the CI compiler.
 
 ```sh
 --compile --bytecode

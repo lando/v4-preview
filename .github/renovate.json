@@ -10,7 +10,7 @@
   "minimumReleaseAge": "3 days",
   "osvVulnerabilityAlerts": true,
   "constraints": {
-    "bun": "1.4.3"
+    "bun": "1.4.5"
   },
   "customManagers": [
     {
