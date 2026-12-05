@@ -117,7 +117,7 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
-// ==== Site checks: kind-independent failures first, so every branch of a multi-kind site reports them alike.
+// ==== Site checks: every branch of a multi-kind site words a shared failure alike, so it reports once.
 const PLAN_TIME_SCOPES: ReadonlySet<string> = new Set(["app", "proxy", "service", "services"]);
 
 const named = (noun: string, names: readonly string[]): string =>
@@ -133,23 +133,24 @@ const unknownNames = (analysis: AuthoringTemplateAnalysis): string | undefined =
 const withArticle = (kind: AuthoringExpressionExpectedType): string =>
   `${kind === "array" || kind === "object" ? "an" : "a"} ${kind}`;
 
-// Each failing branch names the kind it expected; together they list what the site accepts.
+// A branch reports a mismatch only when every branch of its site rejects, so the message names no kind.
 const kindMismatch = (
   template: ExpressionTemplate,
   analysis: AuthoringTemplateAnalysis,
   expectedType: AuthoringExpressionExpectedType,
 ): string | undefined => {
-  const expected = `Expected ${expectedType === "unknown" ? "a whole value" : expectedType}, but`;
   if (!template.whole && expectedType !== "string")
-    return `${expected} this template makes a string. Use one {{ }} with nothing around it.`;
+    return "This field does not take text, but this template builds text. Use one {{ }} with nothing around it.";
   if (expectedType === "unknown") return undefined;
-  const planTime = analysis.scopes.filter((head) => PLAN_TIME_SCOPES.has(head));
-  if (planTime.length > 0 && expectedType !== "string")
-    return `${expected} plan-time ${named("scope", planTime)} can only fill text.`;
   const inferred = analysis.inferredType;
-  return template.whole && inferred !== "unknown" && inferred !== expectedType
-    ? `${expected} the expression returns ${withArticle(inferred)}.`
-    : undefined;
+  const planTime = analysis.scopes.filter((head) => PLAN_TIME_SCOPES.has(head));
+  const planTimeText = `Plan-time ${named("scope", planTime)} can only fill text fields`;
+  // No branch fits: a text branch refuses the value and every other branch refuses the scope.
+  if (template.whole && planTime.length > 0 && inferred !== "unknown" && inferred !== "string")
+    return `${planTimeText}, but the expression returns ${withArticle(inferred)}.`;
+  if (template.whole && inferred !== "unknown" && inferred !== expectedType)
+    return `The expression returns ${withArticle(inferred)}, which this field does not accept.`;
+  return planTime.length > 0 && expectedType !== "string" ? `${planTimeText}.` : undefined;
 };
 
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.

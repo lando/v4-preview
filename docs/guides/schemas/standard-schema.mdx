@@ -70,9 +70,11 @@ At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `{{-` / `-}}` inside the braces is still whole. Plan-time scopes (`app`,
 `proxy`, `services`) fail there because they only ever fill text:
-`packageCache: "{{ app.name }}"` reports `Expected boolean, but plan-time
-scope "app" can only fill text.` Helpers with a known return type must
-match the site, so `name: "{{ number(env.PORT) }}"` fails too. Unknown keys
+`packageCache: "{{ app.name }}"` reports `Plan-time scope "app" can only
+fill text fields.` Helpers with a known return type must match the site, so
+`name: "{{ number(env.PORT) }}"` fails too, with `The expression returns a
+number, which this field does not accept.` A field that accepts several
+types still reports each of these once. Unknown keys
 and reserved map keys fail the same as before.
 
 A success `value` is the authored shape: a plain field comes back as the
@@ -150,7 +152,17 @@ const planner = yield* Effect.promise(async () =>
   }),
 );
 const plannerIssue = ("issues" in planner && planner.issues ? planner.issues : [])[0];
-expect(plannerIssue?.message).toBe('Expected boolean, but plan-time scope "app" can only fill text.');`}
+expect(plannerIssue?.message).toBe('Plan-time scope "app" can only fill text fields.');
+const typed = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "{{ number(env.STANDARD_DEMO_PORT) }}",
+    services: { web: { type: "node:22", environment: { LIST: '{{ split(env.STANDARD_DEMO_LIST, ",") }}' } } },
+  }),
+);
+expect(("issues" in typed && typed.issues ? typed.issues : []).map((issue) => issue.message)).toEqual([
+  "The expression returns a number, which this field does not accept.",
+  "The expression returns an array, which this field does not accept.",
+]);`}
         displayCode={`import { LandofileStandardSchema } from "@lando/sdk/schema/standard";
 
 const valid = await LandofileStandardSchema["~standard"].validate({
@@ -175,7 +187,7 @@ const planner = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
   services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
 });
-// planner.issues[0].message: 'Expected boolean, but plan-time scope "app" can only fill text.'`}
+// planner.issues[0].message: 'Plan-time scope "app" can only fill text fields.'`}
       />
     </Step>
   </Scenario>

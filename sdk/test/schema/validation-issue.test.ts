@@ -393,43 +393,43 @@ describe("schema issue traversal", () => {
     ]);
   });
 
+  const composite =
+    "This field does not take text, but this template builds text. Use one {{ }} with nothing around it.";
   test.each([
-    ["x {{ env.FLAG }}", "this template makes a string. Use one {{ }} with nothing around it."],
-    ["{{ app.name }}", 'plan-time scope "app" can only fill text.'],
-    ["{{ lower(env.FLAG) }}", "the expression returns a string."],
-  ])("names each kind a non-string site accepts for %s", (value, reason) => {
-    // Given
-    const source = Schema.Struct({ value: Schema.Union([Schema.Number, Schema.Boolean]) });
-    const schema = Schema.make<Schema.Codec<unknown>>(
-      deriveAuthoringAst(source.ast, {
-        partial: true,
-        rootExpression: false,
-        slotFor: (kind) => authoringExpressionSlot(kind).ast,
-      }),
-    );
+    [
+      "environment",
+      '{{ split(env.FLAG, ",") }}',
+      "The expression returns an array, which this field does not accept.",
+    ],
+    [
+      "environment",
+      "{{ length(app.name) }}",
+      'Plan-time scope "app" can only fill text fields, but the expression returns a number.',
+    ],
+    ["mailFrom", "x {{ env.FLAG }}", composite],
+    ["mailFrom", "{{ app.name }}", 'Plan-time scope "app" can only fill text fields.'],
+    [
+      "mailFrom",
+      "{{ lower(env.FLAG) }}",
+      "The expression returns a string, which this field does not accept.",
+    ],
+    ["allowOverride", "x {{ env.FLAG }}", composite],
+    ["allowOverride", "{{ app.name }}", 'Plan-time scope "app" can only fill text fields.'],
+    [
+      "allowOverride",
+      "{{ length(env.FLAG) }}",
+      "The expression returns a number, which this field does not accept.",
+    ],
+  ] as const)("reports a %s value kind mismatch once for %s", (field, value, message) => {
+    // Given: environment and mailFrom accept several value kinds; allowOverride accepts one.
+    const service = field === "environment" ? { environment: { NOTE: value } } : { [field]: value };
+    const input = { services: { api: service } };
+    const issue = issuesFor(LandofileAuthoringFragmentNative, input);
     // When
-    const messages = validationIssuesFromSchemaIssue(issuesFor(schema, { value }));
+    const messages = validationIssuesFromSchemaIssue(issue, { input });
     // Then
-    expect(messages.map(({ message }) => message)).toEqual([
-      `Expected number, but ${reason}`,
-      `Expected boolean, but ${reason}`,
-    ]);
-  });
-
-  test("names the one kind a boolean field accepts for a composite template", () => {
-    // Given
-    const issue = issuesFor(LandofileAuthoringFragmentNative, {
-      services: { api: { allowOverride: "x {{ env.FLAG }}" } },
-    });
-    // When
-    const messages = validationIssuesFromSchemaIssue(issue);
-    // Then
-    expect(messages).toEqual([
-      {
-        path: ["services", "api", "allowOverride"],
-        message: "Expected boolean, but this template makes a string. Use one {{ }} with nothing around it.",
-        kind: "value",
-      },
+    expect(messages.map(({ path, message }) => ({ path, message }))).toEqual([
+      { path: ["services", "api", field, ...(field === "environment" ? ["NOTE"] : [])], message },
     ]);
   });
 });
