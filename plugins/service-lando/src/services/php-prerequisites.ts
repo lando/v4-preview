@@ -95,7 +95,8 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
 export const composerCommandFor = (release: PhpComposerRelease): string =>
   [
     "set -eux",
-    `php -r '$url = "${release.url}"; $target = "/tmp/composer.phar"; if (copy($url, $target) !== true) { exit(1); } $actual = hash_file("sha256", $target); if ($actual === false || !hash_equals("${release.sha256}", $actual)) { fwrite(STDERR, "Composer checksum mismatch\\n"); exit(1); }'`,
+    `curl -fsSL --compressed --retry 3 --retry-max-time 90 --max-time 30 -o /tmp/composer.phar ${release.url}`,
+    `{ echo "${release.sha256}  /tmp/composer.phar" | sha256sum -c - || { printf 'Composer checksum mismatch\\n' >&2; exit 1; }; }`,
     "install -m 0755 /tmp/composer.phar /usr/local/bin/composer",
     "rm -f /tmp/composer.phar",
   ].join(" && ");

@@ -18,6 +18,7 @@ import {
 import {
   PHP_COMPOSER_RELEASES,
   PHP_PREREQUISITES_STEP_ID,
+  composerCommandFor,
   phpPrerequisiteBuildSteps,
   phpPrerequisitesBuildKeyInputs,
 } from "../src/services/php-prerequisites.ts";
@@ -142,6 +143,24 @@ describe("stock PHP prerequisite plan", () => {
       expect(plan.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
     });
   }
+
+  test("downloads Composer with curl --compressed and reports checksum mismatch", () => {
+    // Given / When: the stock Composer install command is rendered.
+    const command = composerCommandFor(PHP_COMPOSER);
+
+    // Then: the download is compressed, hashed in text mode, and mismatch wording is ours.
+    expect(command).toContain("--compressed");
+    expect(command).toContain("--max-time 30");
+    expect(command).toContain("--retry-max-time 90");
+    expect(command).toContain("sha256sum -c");
+    expect(command).toContain("Composer checksum mismatch");
+    expect(command).toContain(
+      `curl -fsSL --compressed --retry 3 --retry-max-time 90 --max-time 30 -o /tmp/composer.phar ${PHP_COMPOSER.url}`,
+    );
+    expect(command).toContain(`${PHP_COMPOSER.sha256}  /tmp/composer.phar`);
+    expect(command).toContain("install -m 0755 /tmp/composer.phar /usr/local/bin/composer");
+    expect(command).toContain("rm -f /tmp/composer.phar");
+  });
 
   test("carries exact executable and build-key identities", async () => {
     const plan = await composePhpPlan();
