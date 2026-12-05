@@ -12,6 +12,7 @@ import type {
   PathSegment,
 } from "./ast.ts";
 import { matchLiteralEscape } from "./literal-escapes.ts";
+import { decodeExpressionEscape } from "./string-escape.ts";
 import { scanInterpolationEnd, scanLiteralExpressionEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
 
 export interface ParseExpressionOptions {
@@ -70,6 +71,8 @@ const parseError = (
   let remediation = REMEDIATION;
   if (message === UNTERMINATED_LITERAL_EXPRESSION)
     remediation = "Close the literal expression with }}, or write $${ to keep an incomplete opener as text.";
+  else if (message === "Invalid escape in expression string.")
+    remediation = "Write \\\\ for a literal backslash, or use a supported JSON escape.";
   else if (
     message === "Unterminated shell parameter expression." ||
     message === "Shell parameter names must be identifiers." ||
@@ -269,7 +272,11 @@ class ExpressionLexer {
     }
 
     const value = this.cursor.slice(start, this.cursor.offset());
-    return { kind: "number", value, literal: Number(value), line: position.line, column: position.column };
+    const literal = Number(value);
+    if (!Number.isFinite(literal)) {
+      throw parseError(this.context, "Expression number exceeds the finite range.", position, this.source);
+    }
+    return { kind: "number", value, literal, line: position.line, column: position.column };
   }
 
   private readString(position: Position, quote: '"' | "'"): Token {
@@ -286,11 +293,18 @@ class ExpressionLexer {
       }
 
       if (char === "\\") {
-        this.cursor.advance(1);
-        const escaped = this.cursor.current();
-        if (escaped === undefined) break;
-        value += this.decodeEscape(escaped, quote);
-        this.cursor.advance(1);
+        const start = this.cursor.offset();
+        const decoded = decodeExpressionEscape(this.cursor.slice(start + 1, start + 6), quote);
+        if (decoded === undefined) {
+          throw parseError(
+            this.context,
+            "Invalid escape in expression string.",
+            this.cursor.position(),
+            this.source,
+          );
+        }
+        value += decoded.value;
+        this.cursor.advance(decoded.width + 1);
         continue;
       }
 
@@ -298,14 +312,6 @@ class ExpressionLexer {
     }
 
     throw parseError(this.context, "Unterminated string literal in expression.", position, this.source);
-  }
-
-  private decodeEscape(escaped: string, quote: '"' | "'"): string {
-    if (escaped === "n") return "\n";
-    if (escaped === "r") return "\r";
-    if (escaped === "t") return "\t";
-    if (escaped === quote || escaped === "\\") return escaped;
-    return escaped;
   }
 }
 

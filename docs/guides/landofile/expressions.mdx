@@ -420,6 +420,20 @@ An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outsi
 
 A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, which doesn't expand `${HOME}`, so an escaped `$${HOME}` would reach it as literal text. Write `$HOME` there instead. `lando app:config:lint` reports `$${HOME}` in a host command as `landofile.host-shell`; see [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax).
 
+## Write text inside an expression
+
+Put text inside `{{ }}` in single or double quotes: `{{ default(env.GREETING, 'hello') }}`. A backslash in that text starts an escape, and Lando accepts the JSON set: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX`. Inside single quotes, `\'` is an apostrophe. Any other escape, such as `\q` or `\x41`, fails the load with `LandofileValidationError`, the message `Invalid escape in expression string.`, and the path of the value. Write `\\` for a literal backslash.
+
+The expression sits inside a YAML value, and YAML decodes its own quotes first. See [Type and quote values](./your-landofile.mdx#type-and-quote-values) for those rules. Single-quoted YAML passes backslashes through untouched, so it pairs well with a double-quoted expression string. Inside double-quoted YAML, write each backslash twice. Both of these produce `a`, a tab, then `b`:
+
+```yaml
+environment:
+  ONE: '{{ default(env.LANDO_EXPRESSIONS_UNSET, "a\tb") }}'
+  TWO: "{{ default(env.LANDO_EXPRESSIONS_UNSET, 'a\\tb') }}"
+```
+
+Write a number in an expression as plain decimal digits, like `8080`, `-1`, or `0.5`.
+
 ## Find a bad expression
 
 A plan-time expression that points at nothing, like `{{ app.nope }}`, fails with `ConfigExpressionError` and the message `Expression resolved to a missing value.` The `lando app:cache:refresh` error does not say where. Run lint to get the YAML path:
@@ -704,6 +718,54 @@ expect(JSON.parse(config.stdout).result.landofile["x-ci"]).toBe(literal);
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);
 expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="expression-string-escapes" render={false} reason="Regression for #3038: expression strings decode the JSON escapes and refuse every other escape at the value path.">
+    <Step name="read-expression-strings">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const bs = String.fromCharCode(92);
+const unset = "env.LANDO_EXPRESSIONS_UNSET";
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(file, [
+  "name: expression-strings", "primary: app", "services:", "  app:", '    type: "node:22"', "    environment:",
+  ...lines.map((line) => "      " + line), "",
+].join("\n")));
+const options = { env: { LANDO_EXPRESSIONS_UNSET: undefined } };
+
+yield* write([
+  "ONE: '{{ default(" + unset + ', "a' + bs + 'tb") }}' + "'",
+  'TWO: "{{ default(' + unset + ", 'a" + bs + bs + "tb') }}" + '"',
+  "JSON: '{{ default(" + unset + ', "' + [bs + '"', bs + bs, bs + "/", bs + "b", bs + "f", bs + "n", bs + "r", bs + "u00e9"].join("") + '") }}' + "'",
+  'APOSTROPHE: "{{ default(' + unset + ", 'it" + bs + bs + "'s') }}" + '"',
+  'DECIMAL: "{{ default(' + unset + ', 0.5) }}"',
+]);
+const config = yield* context.runCli("lando app:config --format=json", options);
+expect(config.exitCode, config.stdout).toBe(0);
+const tab = String.fromCharCode(9);
+expect(JSON.parse(config.stdout).result.landofile.services.app.environment).toEqual({
+  ONE: "a" + tab + "b",
+  TWO: "a" + tab + "b",
+  JSON: '"' + bs + "/" + String.fromCharCode(8, 12, 10, 13, 0xe9),
+  APOSTROPHE: "it's",
+  DECIMAL: "0.5",
+});
+
+for (const escape of ["q", "x41", "a", "u12"]) {
+  yield* write(["BAD: '{{ default(" + unset + ', "a' + bs + escape + '") }}' + "'"]);
+  const refused = yield* context.runCli("lando app:config --format=json", options);
+  expect(refused.exitCode, escape + refused.stdout).toBe(1);
+  const error = JSON.parse(refused.stdout).error;
+  expect(error, escape).toMatchObject({ _tag: "LandofileValidationError", message: "Invalid escape in expression string." });
+  expect(error.remediation, escape).toContain(bs + bs);
+  expect(error.issues, escape).toEqual([
+    expect.objectContaining({ path: ["services", "app", "environment", "BAD"] }),
+  ]);
+  const lint = yield* context.runCli("lando app:config:lint --format=json", options);
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  expect(JSON.parse(lint.stdout).result.valid).toBe(false);
+}
 }`} />
     </Step>
   </Scenario>
