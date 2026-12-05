@@ -387,6 +387,25 @@ describe("runWithRendererHandling redaction", () => {
     expect(io.stdout()).not.toContain(secret);
   });
 
+  test("masks a multi-line value in undecorated text rendered for a styled stdout", async () => {
+    // Given a command that joins output lines itself, rendered where stdout is styled
+    const io = createBufferedRendererIO({ stdoutIsTTY: false, colorMode: "always" });
+    const lines = ['web stdout: password="first', "multi-line-canary", 'last"', "web stdout: after-line"];
+
+    // When
+    await runWithRendererHandling(Effect.succeed({ lines }), {
+      runtime: Layer.empty,
+      rendererMode: "lando",
+      io,
+      render: (result) => result.lines.join("\n"),
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+
+    // Then
+    expect(io.stdout()).toBe("web stdout: password=[redacted]\nweb stdout: after-line\n");
+  });
+
   test("does not splice redaction into painted SGR on a decorated TTY", async () => {
     const io = createBufferedRendererIO({ isTTY: true, stdoutIsTTY: true, terminalColumns: 80 });
     // Probe the old post-paint path: a redactor that would turn ESC[32m into
