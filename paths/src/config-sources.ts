@@ -4,17 +4,22 @@ import type { HostPlatform } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
 import { ROOT_ENV_VARIABLES, envOverlayWithVariables } from "./overlay.ts";
 import { nonEmpty, normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
-import { DuplicateYamlKeyError, parseMinimalYaml } from "./yaml-min.ts";
+import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
 
 /** Effect-free diagnostic for consumers that have to select state before runtime bootstrap. */
-export class AmbiguousConfigFile extends Error {
+export class InvalidConfigFile extends Error {
   readonly remediation: string;
   constructor(
     readonly path: string,
-    override readonly cause: DuplicateYamlKeyError,
+    override readonly cause: Error,
   ) {
-    super(`Invalid YAML in config file ${path}: ${cause.message}`);
-    this.remediation = `Edit ${path}. ${cause.remediation}`;
+    super(
+      `${cause instanceof MinimalYamlError ? "Invalid YAML in config file" : "Failed to read global config"} ${path}: ${cause.message}`,
+    );
+    this.remediation =
+      cause instanceof MinimalYamlError
+        ? `Edit ${path}. ${cause.remediation}`
+        : `Fix permissions on ${path} or restore it, then retry the config command.`;
   }
 
   override toString(): string {
@@ -46,7 +51,7 @@ export type ConfigLayer =
       readonly layer: "config-file" | "config-drop-in";
       readonly file: string;
       readonly tree: Record<string, unknown>;
-      readonly error?: string | AmbiguousConfigFile;
+      readonly error?: InvalidConfigFile;
     };
 
 export const configRecord = (value: unknown): value is Record<string, unknown> =>
@@ -56,12 +61,11 @@ const readLayer = (file: string, layer: "config-file" | "config-drop-in"): Confi
   try {
     return { layer, file, tree: parseMinimalYaml(readFileSync(file, "utf8")) };
   } catch (error) {
-    if (error instanceof DuplicateYamlKeyError)
-      return { layer, file, tree: {}, error: new AmbiguousConfigFile(file, error) };
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    if (!(error instanceof Error)) throw error;
+    if ("code" in error && error.code === "ENOENT") {
       return { layer, file, tree: {} };
     }
-    return { layer, file, tree: {}, error: error instanceof Error ? error.message : String(error) };
+    return { layer, file, tree: {}, error: new InvalidConfigFile(file, error) };
   }
 };
 
@@ -103,12 +107,13 @@ export const readGlobalConfigSources = (inputs: ConfigSourceInputs): readonly Co
         .filter((name) => name.endsWith(".yml"))
         .sort();
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      if (!(error instanceof Error)) throw error;
+      if (!("code" in error && error.code === "ENOENT")) {
         layers.push({
           layer: "config-drop-in",
           file: join(userConfRoot, "config.d"),
           tree: {},
-          error: String(error),
+          error: new InvalidConfigFile(join(userConfRoot, "config.d"), error),
         });
       }
     }

@@ -5,7 +5,10 @@ export interface YamlLocation {
 }
 
 export class MinimalYamlError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly remediation = "Fix the YAML syntax with `lando config edit` or edit the file directly.",
+  ) {
     super(message);
     this.name = "MinimalYamlError";
   }
@@ -13,7 +16,6 @@ export class MinimalYamlError extends Error {
 
 export class DuplicateYamlKeyError extends MinimalYamlError {
   readonly _tag = "DuplicateYamlKeyError";
-  readonly remediation = "Keep one entry for the key, combining its settings if needed.";
 
   constructor(
     readonly key: string,
@@ -22,6 +24,7 @@ export class DuplicateYamlKeyError extends MinimalYamlError {
   ) {
     super(
       `Duplicate key ${JSON.stringify(key)} at line ${repeated.line}, column ${repeated.column} (first declared at line ${first.line}, column ${first.column}).`,
+      "Keep one entry for the key, combining its settings if needed.",
     );
     this.name = this._tag;
   }

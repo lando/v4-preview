@@ -2,6 +2,7 @@
 
 import type {
   BunSelfReentryError,
+  ConfigError,
   FileIoError,
   InteractionRequiredError,
   LandoCommandError,
@@ -118,6 +119,7 @@ export class UpdatePermissionError extends Schema.TaggedError<UpdatePermissionEr
 
 export type UpdateError =
   | BunSelfReentryError
+  | ConfigError
   | FileIoError
   | InteractionRequiredError
   | NotImplementedError

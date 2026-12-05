@@ -10,7 +10,7 @@ import {
   normalizeHostPlatform,
   resolveLandoRoots,
 } from "@lando/paths";
-import { AmbiguousConfigFile } from "@lando/paths/config-sources";
+import { InvalidConfigFile } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction";
 
 import {
@@ -1666,7 +1666,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   const roots = yield* Effect.try({
     try: () => uninstallRoots(options),
     catch: (error) => {
-      if (error instanceof AmbiguousConfigFile) return new ConfigError(error);
+      if (error instanceof InvalidConfigFile) return new ConfigError(error);
       throw error;
     },
   });
