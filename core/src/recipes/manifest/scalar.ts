@@ -52,13 +52,15 @@ const parseInlineArray = (value: string, at: ScalarLocation): ReadonlyArray<unkn
       continue;
     }
     if (char === undefined || /\s/.test(char)) continue;
+    // Only a token's first character opens a quote or a nested collection; later ones are
+    // plain text that the shared codec reports as flow punctuation inside the item.
     if ((char === '"' || char === "'") && tokenStart) {
       quote = char;
       tokenStart = false;
-    } else if (char === "[" || char === "{") {
+    } else if ((char === "[" || char === "{") && tokenStart) {
       depth++;
       tokenStart = true;
-    } else if (char === "]" || char === "}") {
+    } else if ((char === "]" || char === "}") && depth > 0) {
       depth--;
       tokenStart = false;
     } else if (char === ",") {

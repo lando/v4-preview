@@ -99,6 +99,12 @@ test.each<{ text: string; context: "block" | "flow"; offset: number; message: st
   { text: "@x", context: "block", offset: 0, message: "reserved by YAML" },
   { text: "`x", context: "block", offset: 0, message: "reserved by YAML" },
   { text: "%x", context: "block", offset: 0, message: "directive indicator" },
+  ...["&x", "*x", "!x", "*/5 * * * *"].map((text) => ({
+    text,
+    context: "block" as const,
+    offset: 0,
+    message: "anchor, alias, or tag",
+  })),
   { text: "|2", context: "block", offset: 0, message: "block scalar indicator" },
   { text: ">-1", context: "block", offset: 0, message: "block scalar indicator" },
   ...[",a", "]a", "}a"].map((text) => ({

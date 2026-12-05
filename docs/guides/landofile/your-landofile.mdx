@@ -113,6 +113,7 @@ Lando also refuses unquoted values that YAML reads as structure. It doesn't gues
 | --- | --- | --- |
 | `cmd: echo a: b` or `x-note: ends with:` | A `: ` inside the value, or a `:` at its end, starts a nested map in YAML | `cmd: "echo a: b"` |
 | `x-user: @admin` | The value starts with `@`, `` ` ``, `%`, `,`, `]`, `}`, or with `- `, `? `, or `: ` | `x-user: "@admin"` |
+| `x-cron: */5 * * * *` | The value starts with `*`, `&`, or `!` but isn't a complete alias, anchor, or merge directive | `x-cron: "*/5 * * * *"` |
 | `name:demo` | No space after the key's colon | `name: demo` |
 | `- - 80` | A list nested on one line | `- [80]` |
 | `[a, b{c]` | `,`, `[`, `]`, `{`, or `}` inside an unquoted item of a `[...]` list | `[a, "b{c"]` |
@@ -707,6 +708,7 @@ const cases = [
   { lines: ["x-note: ends with:"], line: 2, column: 18, remediation: quoteIt },
   { lines: ["tooling:", "  say:", "    cmd: echo a: b"], line: 4, column: 16, remediation: quoteIt },
   { lines: ["x-user: @admin"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-cron: */5 * * * *"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note: - b"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
   { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },

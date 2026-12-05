@@ -148,7 +148,7 @@ const parseList = (
       );
     }
 
-    const mapMatch = value.match(/^([A-Za-z_][A-Za-z0-9_-]*):(?=\s|$)(.*)$/);
+    const mapMatch = value.match(/^([A-Za-z0-9_-]+):(?=\s|$)(.*)$/);
     if (mapMatch !== null) {
       const [, firstKey, firstRawValue] = mapMatch as [string, string, string];
       const [item, nextIndex] = parseListItemMap(lines, index, {

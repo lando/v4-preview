@@ -140,6 +140,8 @@ export const plainYamlScalarProblem = (
     return problem(0, "YAML reads this indicator as a sequence entry, not a plain scalar.");
   if (/^[?:](?:[ \t]|$)/.test(text))
     return problem(0, "YAML reads this as a mapping indicator, not a plain scalar.");
+  if (/^[&*!]/.test(text))
+    return problem(0, "YAML reads this leading character as an anchor, alias, or tag, not a plain scalar.");
   if (/^[@`]/.test(text)) return problem(0, "This leading character is reserved by YAML.");
   if (text.startsWith("%"))
     return problem(0, "YAML reserves this leading character as a directive indicator.");
