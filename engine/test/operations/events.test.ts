@@ -1048,12 +1048,12 @@ describe("hostEvents runtime", () => {
     withEventsPlan(
       {
         ...eventPlan(),
+        primaryService: ServiceName.make("web"),
         services: {
           web: {
             name: ServiceName.make("web"),
             type: "test",
             provider: ProviderId.make("test"),
-            primary: true,
             image: "alpine:3",
             mounts: [],
             environment: {},
@@ -1069,7 +1069,8 @@ describe("hostEvents runtime", () => {
       compileEffectiveEvents({
         landofile: { events: {} },
         hostEvents: events,
-        services: { web: { primary: true } },
+        services: { web: {} },
+        primary: "web",
         ...(extras.skipHostEvents === true ? { skipHostEvents: true } : {}),
       }),
     );
@@ -1444,11 +1445,10 @@ describe("hostEvents runtime", () => {
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 
 describe("scoped start events", () => {
-  const service = (name: string, primary: boolean) => ({
+  const service = (name: string) => ({
     name: ServiceName.make(name),
     type: "test",
     provider: ProviderId.make("test"),
-    primary,
     image: "alpine:3",
     mounts: [],
     environment: {},
@@ -1464,11 +1464,16 @@ describe("scoped start events", () => {
     hostEvents: HostEvents = {},
   ) =>
     withEventsPlan(
-      { ...eventPlan(), services: { web: service("web", true), worker: service("worker", false) } },
+      {
+        ...eventPlan(),
+        primaryService: ServiceName.make("worker"),
+        services: { web: service("web"), worker: service("worker") },
+      },
       compileEffectiveEvents({
         landofile: { events: landofileEvents },
         hostEvents,
-        services: { web: { primary: true }, worker: {} },
+        services: { web: {}, worker: {} },
+        primary: "worker",
       }),
     );
   const runPostStart = (
@@ -1518,8 +1523,11 @@ describe("scoped start events", () => {
     );
   };
 
-  test("skips a project step that targets a stopped service outside the scope", async () => {
-    const plan = twoServicePlan({ "post-start": [{ cmd: "echo worker", service: "worker" }] });
+  test.each([
+    ["explicit", { cmd: "echo worker", service: "worker" }],
+    ["default", "echo worker"],
+  ] as const)("skips a project step when its %s service is stopped outside the scope", async (_, step) => {
+    const plan = twoServicePlan({ "post-start": [step] });
     const result = await runPostStart(plan, { worker: "exited" }, ["web"]);
     expect(result.notices).toContain("Skipped events.post-start[0]: service worker is not running.");
     expect(result.invocations).toHaveLength(0);

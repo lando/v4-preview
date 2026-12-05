@@ -17,7 +17,6 @@ import {
   prepareServiceComposition,
 } from "../services/feature-preparation.ts";
 import { declareAppEndpoints } from "./app-endpoint-projection.ts";
-import { planServicePrimary } from "./effective-events.ts";
 import { type ServiceEndpointProjection, unavailable } from "./endpoint-availability.ts";
 import { bindRoute, endpointsForRoutes } from "./endpoint-routes.ts";
 import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.ts";
@@ -28,6 +27,7 @@ import { servicePlanError } from "./service-types.ts";
 
 export const projectEndpoints = Effect.fnUntraced(function* (input: {
   readonly services: readonly ResolvedServiceSeed[];
+  readonly primaryService: ServiceName | undefined;
   readonly unavailable: ReadonlyMap<string, readonly PlannerIssue[]>;
   readonly landofile: LandofileShape;
   readonly provenance?: LandofileProvenance | undefined;
@@ -85,7 +85,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         type: resolution.normalizedConfig.type ?? serviceType.id,
         serviceTypeId: serviceType.id,
         provider: input.provider,
-        primary: planServicePrimary(name, resolution.normalizedConfig.primary),
+        primary: name === input.primaryService,
         defaultFeatures: loaded.success.defaultFeatures,
         ...(resolution.connection === undefined ? {} : { connection: resolution.connection }),
         ...(resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: resolution.nonSqlCreds }),

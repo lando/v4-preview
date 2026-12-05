@@ -119,7 +119,7 @@ test("tagged defects normalize without changing typed primary and cleanup roles"
 });
 
 test("debug diagnostics retain the redacted pretty cause in the existing structured stderr channel", async () => {
-  const previous = activeLogLevel;
+  const previous = activeLogLevel();
   const io = createBufferedRendererIO();
   const secret = "debug-private-defect-token";
   setActiveLogLevel("debug");

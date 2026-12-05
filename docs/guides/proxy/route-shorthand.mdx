@@ -22,11 +22,11 @@ backend selector, not a public host listener.
 
 ```yaml
 name: route-shorthand-demo
+primary: app
 services:
   app:
     type: "node:22"
     port: 8080
-    primary: true
     routes:
       - app.lndo.site
       - "*.app.lndo.site"
@@ -88,11 +88,11 @@ Write an object route for a scheme (including HTTP-only deep wildcards) or filte
 ## Object form
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
     port: 8080
-    primary: true
     routes:
       - hostname: api.lndo.site
         scheme: https

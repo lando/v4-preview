@@ -78,7 +78,6 @@ describe("go:1.22 ServiceType", () => {
 
     expect(plan.type).toBe("go:1.22");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "golang:1.22" });
-    expect(plan.primary).toBe(true);
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);

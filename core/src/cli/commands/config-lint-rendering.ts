@@ -35,6 +35,15 @@ const renderViolation = (violation: ConfigLintViolation, landofilePath?: string)
   } else if (scopeText.length > 0) {
     lines.push(`    scopes: ${scopeText}`);
   }
+  for (const related of violation.related ?? []) {
+    const relatedSource = related.source;
+    const file =
+      relatedSource !== undefined && "file" in relatedSource
+        ? ` at ${escapeDiagnosticText(relatedSource.file)}`
+        : "";
+    const layer = relatedSource === undefined ? "" : ` (${relatedSource.layer} layer)`;
+    lines.push(`    related: ${formatPath(related.path)}${file}${layer}`);
+  }
   if (violation.suggestion !== undefined) {
     for (const [index, line] of violation.suggestion.split("\n").entries()) {
       lines.push(`${index === 0 ? "    fix: " : "       | "}${escapeDiagnosticText(line)}`);

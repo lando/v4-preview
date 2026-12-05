@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 
 import { ListenerObservation } from "../schema/listener-observation.ts";
-import { AbsolutePath, ProviderId } from "../schema/primitives.ts";
+import { AbsolutePath, PortNumber, ProviderId } from "../schema/primitives.ts";
 import { ServiceDataVersionFinding } from "../schema/service-data-version.ts";
 import { newerStateRemediation, sanitizeStateWriter } from "./state-version-remediation.ts";
 
@@ -209,12 +209,28 @@ export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyErro
   ),
 }) {}
 
+export const PublishRefusal = Schema.Struct({
+  reason: Schema.Literals(["permission-denied", "occupied"]).annotate({
+    description: "Why the container engine refused the host-port publication.",
+  }),
+  hostPorts: Schema.NonEmptyArray(PortNumber).annotate({
+    description: "Pinned host ports identified in the engine's refusal.",
+  }),
+  unprivilegedPortStart: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+    description: "Engine-reported lowest unprivileged port, when available.",
+  }),
+});
+export type PublishRefusal = typeof PublishRefusal.Type;
+
 export class ServiceStartError extends Schema.TaggedError<ServiceStartError>()("ServiceStartError", {
   ...ProviderErrorBase,
   service: Schema.String,
   logTail: Schema.optional(ServiceStartLogTail),
   listener: Schema.optional(ListenerObservation),
   dataVersion: Schema.optionalKey(ServiceDataVersionFinding),
+  publishRefusal: Schema.optionalKey(PublishRefusal).annotate({
+    description: "Classified engine refusal to publish one or more of the service's pinned host ports.",
+  }),
 }) {}
 
 export class ServiceExecError extends Schema.TaggedError<ServiceExecError>()("ServiceExecError", {

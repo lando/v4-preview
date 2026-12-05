@@ -15,10 +15,10 @@ to move both:
 
 ```yaml
 name: node-demo
+primary: app
 services:
   app:
     type: node
-    primary: true
 ```
 
 Save the configuration as `.lando.yml`, then create `.nvmrc` beside it with this version constraint:
@@ -205,10 +205,10 @@ The value is one hostname, with no scheme or port, such as `app.my-app.lndo.site
 Start the dev server on the service's port and bind it to every interface:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 5173
     command: [":node-install-run", "dev"]
 ```
@@ -291,10 +291,10 @@ Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
 Node has no default healthcheck or readiness probe, even with an authored `command:`. A command might be a server, an asset watcher, or a queue worker. Add `readiness:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running. Use `healthcheck:` separately for ongoing native monitoring. A command string is enough, and the official `node` image ships `curl`:
 
 ```yaml
+primary: app
 services:
   app:
     type: node
-    primary: true
     command: ["node", "server.js"]
     readiness: curl -fsS http://localhost:3000/
 ```
@@ -316,10 +316,10 @@ This Landofile pins the Node version and runs the service as the non-root
 
 ```yaml
 name: my-app
+primary: app
 services:
   app:
     type: node:lts
-    primary: true
     user: node
 ```
 
@@ -393,7 +393,7 @@ mount plan, then run `lando yarn install` if your service does not install on st
 
   <Scenario id="yarn-pnp-keeps-node-modules-in-the-bind" render={false} reason="Yarn Plug'n'Play leaves node_modules in the app bind, and the node-modules linker keeps the volume">
     <Step name="pnp-has-no-node-modules-volume">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: yarn-pnp\nservices:\n  app:\n    type: node:lts\n    primary: true\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: yarn-pnp\nprimary: app\nservices:\n  app:\n    type: node:lts\n"));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "yarn-pnp", private: true, packageManager: "yarn@4.5.3" })));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
@@ -454,10 +454,10 @@ service beside a Yarn service keeps `lando pnpm`, `lando pnpx`, and
 When names collide, say which service you mean in the Landofile:
 
 ```yaml
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
   worker:
     type: node:lts
 tooling:
@@ -525,20 +525,20 @@ Lando rejects `packageCache` on one. A mount you author at
 
   <Scenario id="shared-package-cache" render={false} reason="Plan-time JSON proof of the shared Node package cache mount and opt-out">
     <Step name="plan">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n"));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout).toMatch(/lando-cache-node-packages/);
 expect(lastRun.stdout).toMatch(/\/var\/lib\/lando\/node-cache/);`} displayCode={`lando info --format=json`} />
     </Step>
     <Step name="opt-out">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n    packageCache: false\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n    packageCache: false\n"));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={`lando info --format=json`} />
     </Step>
     <Step name="custom-image-rejects-package-cache">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    primary: true\n    packageCache: false\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    packageCache: false\n"));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).not.toBe(0);
 expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a custom image or build, so packageCache is not allowed/);`} displayCode={`lando info --format=json`} />
@@ -614,10 +614,10 @@ A service `command` can install before it serves. Start an argv-list
 `command` with `:node-install-run` and name a `package.json` script:
 
 ```yaml
+primary: app
 services:
   app:
     type: node:lts
-    primary: true
     command: [":node-install-run", "start"]
 ```
 
@@ -638,7 +638,7 @@ covers where a marker is recognized and how a bad one fails.
 
   <Scenario id="launchers-follow-package-manager" render={false} reason="Node launchers lower through the selected manager and install-run is refused for a Bun project">
     <Step name="start-with-pnpm">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-launchers\nservices:\n  app:\n    type: node:lts\n    primary: true\n    command: [\":node-install-run\", \"start\"]\ntooling:\n  vite:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-launchers\nprimary: app\nservices:\n  app:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\ntooling:\n  vite:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n"));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-launchers", private: true, packageManager: "pnpm@9.15.0", scripts: { start: "node server.js" } })));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);

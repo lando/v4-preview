@@ -8,7 +8,6 @@ const validPlanInput = {
   name: ServiceName.make("web"),
   type: "apache",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "httpd:2.4-alpine" },
   environment: {},
   workingDirectory: PortablePath.make("/app"),

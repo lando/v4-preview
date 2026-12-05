@@ -211,7 +211,10 @@ describe("lando app:config:lint (source dispatch)", () => {
   test("an unchanged wrong type is one readable machine finding with both scopes", async () => {
     // Given
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: wrong-type\nservices:\n  api:\n    primary: maybe\n");
+      await writeFile(
+        join(dir, ".lando.yml"),
+        "name: wrong-type\nservices:\n  api:\n    allowOverride: maybe\n",
+      );
       // When
       const result = await runCli(["app:config:lint", "--format=json"], dir);
       // Then
@@ -222,7 +225,7 @@ describe("lando app:config:lint (source dispatch)", () => {
       expect(envelope.result.violations).toEqual([
         expect.objectContaining({
           rule: "landofile.validation",
-          path: ["services", "api", "primary"],
+          path: ["services", "api", "allowOverride"],
           message: "Expected boolean",
           scopes: ["fragment", "effective"],
         }),

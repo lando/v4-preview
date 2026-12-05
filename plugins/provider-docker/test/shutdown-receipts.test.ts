@@ -15,7 +15,6 @@ const plan = Schema.decodeUnknownSync(AppPlan)({
       name: "web",
       type: "compose",
       provider: "docker",
-      primary: true,
       artifact: { kind: "ref", ref: "busybox:1.37" },
       environment: {},
       mounts: [],

@@ -10,10 +10,10 @@ Start a Node and Postgres environment, inspect it, run a command inside Node, th
 
 ```yaml
 name: app-lifecycle-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   db:
     type: postgres
 ```
@@ -365,10 +365,10 @@ This app gives `app` a `build.app` step that counts its runs in `build-runs.log`
 
 ```yaml
 name: app-lifecycle-keep
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     build:
       app:
         - echo run >> /app/build-runs.log

@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AppPlanCacheWriter } from "@lando/engine/cache/service";
 import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import { prepareImportDump } from "@lando/sql/dump-file";
-import { Effect, Layer, Schema } from "effect";
+import { Deferred, Effect, Layer, Schema } from "effect";
 import { runWithProcessAbortSignal } from "../../../src/cli/compiled-runtime";
 import { runWithProcessSignalReraise } from "../../../src/cli/process-signals";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
@@ -98,6 +99,21 @@ try {
             );
           }
           record("ready", { pid: process.pid });
+          if (mode === "cache-wait" || mode === "cache-drain") {
+            const writer = yield* AppPlanCacheWriter;
+            const pending = yield* Deferred.make<void>();
+            yield* writer.submit(
+              join(directory, "plan.bin"),
+              Deferred.succeed(pending, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Effect.sync(() => record("cache-write-canceled"))),
+              ),
+            );
+            yield* Deferred.await(pending);
+            record("cache-write-started");
+            if (mode === "cache-wait") return yield* Effect.never;
+            return {};
+          }
           if (mode === "complete" || mode === "ignored") {
             yield* Effect.sleep(350);
             return {};
@@ -110,13 +126,13 @@ try {
       );
       const runtime = Layer.effectDiscard(
         Effect.gen(function* () {
-          yield* Effect.addFinalizer(() =>
+          yield* Effect.addFinalizer((exit) =>
             Effect.gen(function* () {
               if (mode.startsWith("boot")) {
                 record("runtime-finalizing");
                 yield* Effect.sleep(180);
               }
-              record("runtime-finalized");
+              record("runtime-finalized", exit._tag);
               if (mode === "boot-cleanup-error") {
                 return yield* Effect.die(
                   new CleanupError({
@@ -132,7 +148,7 @@ try {
             return yield* Effect.never;
           }
         }),
-      );
+      ).pipe(Layer.provideMerge(AppPlanCacheWriter.layer));
       await runWithRendererHandling(operation, {
         runtime,
         signal,

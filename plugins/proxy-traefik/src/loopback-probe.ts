@@ -35,18 +35,23 @@ export const probeHttp = ({
   port,
   role,
   timeoutMs,
+  expectHeader,
 }: {
   readonly host?: string;
   readonly port: number;
   readonly role: "http" | "https";
   readonly timeoutMs: number;
+  readonly expectHeader?: readonly [name: string, value: string];
 }): Promise<boolean> =>
   new Promise((resolve) => {
     const request = (role === "https" ? https : http).request(
       { host, port, path: "/", method: "GET", timeout: timeoutMs, rejectUnauthorized: false },
       (response) => {
         response.resume();
-        resolve(response.statusCode !== undefined);
+        resolve(
+          response.statusCode !== undefined &&
+            (expectHeader === undefined || response.headers[expectHeader[0]] === expectHeader[1]),
+        );
       },
     );
     request.once("timeout", () => {

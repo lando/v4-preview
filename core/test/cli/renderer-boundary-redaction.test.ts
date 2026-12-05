@@ -30,13 +30,11 @@ const planService = (
         readonly rootPassword?: string;
       };
     };
-    readonly primary?: boolean;
   } = {},
 ) => ({
   name,
   type: "test",
   provider: "test",
-  primary: extra.primary ?? true,
   environment: extra.environment ?? {},
   mounts: [],
   endpoints: [],
@@ -87,7 +85,6 @@ test("collected plan credentials preserve package names while masking distinct p
       environment: { MARIADB_USER: "magento", MARIADB_PASSWORD: "magento", MARIADB_DATABASE: "magento" },
     }),
     appserver: planService("appserver", {
-      primary: false,
       environment: { DB_PASSWORD: "distinct-private-password", stripeSecretKey: "sk_test_canary" },
     }),
   });

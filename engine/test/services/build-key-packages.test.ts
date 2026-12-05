@@ -22,7 +22,6 @@ const key = (buildSteps: ReadonlyArray<PackageStep>) => {
     name: ServiceName.make("web"),
     type: "node:22",
     provider: ProviderId.make("test"),
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],

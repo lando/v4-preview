@@ -1,7 +1,7 @@
 name: node-init-off
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     init: false
     command: ["node", "server.mjs"]

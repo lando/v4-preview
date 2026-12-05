@@ -26,13 +26,13 @@ Empty declares no recipe options. The only prompt is the app name, which `--name
 
 Because the Landofile declares no services, there's nothing to start yet. `lando start` has no work to do until you add one. Initialization tells you to edit the generated `.lando.yml` and declare services for your stack.
 
-In the app directory, edit `.lando.yml` and add a `services` block. Keep the generated name, runtime, and recipe metadata in place. This is yours to write, not something init produced:
+In the app directory, edit `.lando.yml` to add the service and name it as `primary`. Keep the generated name, runtime, and recipe metadata in place:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 From your app directory, run `lando start`, then `lando info` to inspect the service.

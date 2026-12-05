@@ -175,7 +175,7 @@ describe("classifyAcquisition", () => {
     expect(decision.httpsPort).not.toBe(TRAEFIK_HTTPS_PORT);
   });
 
-  test("Given preferred occupied and a fallback chosen, When classifying, Then mode is occupied-hop", () => {
+  test("Given both preferred ports are occupied, When classifying, Then both fallbacks record occupancy", () => {
     // Given: 80/443 held by nginx; 8080/8443 bind successfully.
     const input = tryListInput({
       httpFirstFree: 8080,
@@ -187,13 +187,16 @@ describe("classifyAcquisition", () => {
     // When: classification runs.
     const decision = classifyAcquisition(input);
 
-    // Then: fallback is occupied-hop, not a silent high-port degrade.
-    expect(decision.mode).toBe("occupied-hop");
-    expect(decision.httpPort).toBe(8080);
-    expect(decision.httpsPort).toBe(8443);
+    // Then: both schemes explain the change.
+    expect(decision).toMatchObject({
+      mode: "fallback",
+      httpPort: 8080,
+      httpsPort: 8443,
+      fallbackReasons: { http: "occupied", https: "occupied" },
+    });
   });
 
-  test("Given darwin cannot bind 80, When 8080 TCP-binds, Then try-list fallback is chosen", () => {
+  test("Given a preferred bind fails with an unrecognized error, When classifying, Then the fallback reason is unknown", () => {
     // Given: darwin, preferred ports fail with other-error, 8080/8443 are free.
     const input = tryListInput({
       platform: "darwin",
@@ -209,10 +212,13 @@ describe("classifyAcquisition", () => {
     expect(decision.notices).toMatchObject([
       { kind: "info", message: expect.stringMatching(/8080.*8443.*lando info/) },
     ]);
-    // Then: walk the try list; do not snap to degraded-high-ports 38080/38443.
-    expect(decision.mode).not.toBe("degraded-high-ports");
-    expect(decision.httpPort).toBe(8080);
-    expect(decision.httpsPort).toBe(8443);
+    // Then: both schemes give neutral alternate-port information.
+    expect(decision).toMatchObject({
+      mode: "fallback",
+      httpPort: 8080,
+      httpsPort: 8443,
+      fallbackReasons: { http: "unknown", https: "unknown" },
+    });
   });
 
   test("Given 80 EADDRINUSE and HTTP GET failure, When 8080 TCP-binds, Then freeness is probeBind not GET", () => {

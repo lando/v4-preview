@@ -34,10 +34,10 @@ test.each([
       makeLandoRuntime: (options) => { bootstrap = options.bootstrap; return Layer.empty; },
     }));
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: "plain",
-      activeResultFormat: "text",
-      activeJq: undefined,
-      activeJsonControl: { mode: "off" },
+      activeRendererMode: () => "plain",
+      activeResultFormat: () => "text",
+      activeJq: () => undefined,
+      activeJsonControl: () => ({ mode: "off" }),
       emitJsonListModeIfRequested: () => false,
       resetActiveCommandInvocation: () => {},
       setActiveCommandId: () => {},

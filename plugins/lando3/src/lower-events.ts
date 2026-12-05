@@ -22,6 +22,8 @@ const LIFECYCLE = new Set(
 
 export interface EventLoweringInput {
   readonly services: unknown;
+  /** The first legacy claim, even if the service could not be converted. */
+  readonly legacyPrimary: string | undefined;
   /** Services a recipe contributes; Lando 3 put them ahead of authored services. */
   readonly recipeServices: ReadonlyArray<string>;
   /** Tasks converted from this document. */
@@ -30,14 +32,13 @@ export interface EventLoweringInput {
   readonly inheritedTools: ReadonlySet<string>;
 }
 
-export const defaultEventService = (services: unknown, recipeServices: ReadonlyArray<string>): string => {
+const defaultEventService = ({ services, legacyPrimary, recipeServices }: EventLoweringInput): string => {
+  if (legacyPrimary !== undefined) return legacyPrimary;
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>
         hasPlainObjectPrototype(entry[1]),
       )
     : [];
-  const primary = authored.find(([, service]) => service.api === 4 && service.primary === true);
-  if (primary !== undefined) return primary[0];
   const recipe = recipeServices.includes("appserver") ? "appserver" : recipeServices[0];
   if (recipe !== undefined) return recipe;
   const api3 = authored.find(([, service]) => (service.api ?? 3) === 3 && service.type !== "compose");
@@ -56,7 +57,7 @@ const commandText = (value: unknown, path: ReadonlyArray<string | number>, repor
 export const lowerEvents = (value: unknown, input: EventLoweringInput, report: Report): V4Wire => {
   const events: Record<string, unknown> = {};
   if (!hasPlainObjectPrototype(value)) return events;
-  const appDefault = defaultEventService(input.services, input.recipeServices);
+  const appDefault = defaultEventService(input);
   for (const [event, steps] of Object.entries(value)) {
     const path = ["events", event];
     const tool = /^(?:pre|post)-(.+)$/u.exec(event)?.[1];

@@ -1,0 +1,23 @@
+name: scalar-values
+primary: app
+services:
+  app:
+    type: "node:22"
+x-typed:
+  enabled: true
+  nothing: null
+  port: 8080
+  ratio: 1.5
+x-text:
+  capital: True
+  word: yes
+  tilde: ~
+  exponent: 1e3
+  hex: 0x1F
+  ports: 8080:80
+  path: C:\Users\me
+x-quoted:
+  version: "8.3"
+  escaped: "\x41\tB"
+  literal: 'C:\temp\new'
+  apostrophe: 'it''s'

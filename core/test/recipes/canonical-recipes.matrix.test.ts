@@ -300,10 +300,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             answersEntry.name,
           );
           expect(appPlan.services, `[${recipeId}] AppPlanner.plan returned no services record`).toBeDefined();
-          const primaries = Object.values(appPlan.services).filter((service) => service.primary);
           const expectedPrimary = EXPECTED_PRIMARY_SERVICE[recipeId];
           expect(
-            primaries.map((service) => String(service.name)),
+            appPlan.primaryService === undefined ? [] : [String(appPlan.primaryService)],
             `[${recipeId}] default exec target`,
           ).toEqual(expectedPrimary === undefined ? [] : [expectedPrimary]);
         });

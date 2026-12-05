@@ -426,7 +426,6 @@ test("delivers output from every daemon build of an artifact in order", async ()
       name: serviceName,
       type: "node",
       provider: providerId,
-      primary: true,
       artifact: {
         kind: "build",
         context: AbsolutePath.make(context),
@@ -492,7 +491,6 @@ test("keeps the source-image naming build out of the forwarded output", async ()
     name: serviceName,
     type: "node",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "alpine:3.20" },
     user: "node",
     environment: {},
@@ -590,7 +588,6 @@ test("redacts proxy credentials carried in artifact build args", async () => {
       name: serviceName,
       type: "node",
       provider: providerId,
-      primary: true,
       artifact: {
         kind: "build",
         context: AbsolutePath.make(context),

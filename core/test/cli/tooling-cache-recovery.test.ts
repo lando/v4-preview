@@ -19,6 +19,7 @@ import { toolingMetadataStatus } from "../../src/cli/tooling-cache-status.ts";
 import { readCliAppCommandCache } from "../../src/cli/tooling-command-cache.ts";
 import { type ToolingRoute, resolveToolingRoute, toolingRouteFailure } from "../../src/cli/tooling-router.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { SOURCE_CLI_DEADLINE_MS, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 test.each([
   {
@@ -93,62 +94,55 @@ test.each([
   }
 });
 
-test.each(["manifest edit", "new nested candidate", "oversize", "symlink"])(
-  "refreshes Node command discovery after %s",
-  async (change) => {
-    const cwd = await mkdtemp(join(tmpdir(), "lando-node-command-index-"));
-    const manifest = join(cwd, "package.json");
-    const env = {
-      ...process.env,
-      LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
-      LANDO_USER_DATA_ROOT: join(cwd, "data"),
-      LANDO_USER_CONF_ROOT: join(cwd, "conf"),
-    };
-    const help = async (name: string) => {
-      const child = Bun.spawn(
-        [process.execPath, join(import.meta.dirname, "../../bin/lando.ts"), "help", name, "--format=json"],
-        { cwd, env, stdout: "pipe", stderr: "pipe" },
-      );
-      const [stdout, stderr, exit] = await Promise.all([
-        child.stdout.text(),
-        child.stderr.text(),
-        child.exited,
-      ]);
-      return { stdout, stderr, exit };
-    };
-    try {
-      await mkdir(join(cwd, "web"));
-      await writeFile(
-        join(cwd, ".lando.yml"),
-        "name: node-index\nservices:\n  web:\n    type: node:22\n    packageRoot: web\n",
-      );
-      const old = '{"packageManager":"npm@10.10.0"} ';
-      const next = '{"packageManager":"pnpm@10.10.0"}';
-      await writeFile(manifest, old);
-      expect((await help("npm")).exit).toBe(0);
-      if (change === "manifest edit") await writeFile(manifest, next);
-      if (change === "new nested candidate") await writeFile(join(cwd, "web", "package.json"), next);
-      if (change === "oversize") await truncate(manifest, 2 ** 21);
-      if (change === "symlink") {
-        const target = join(cwd, "other.json");
-        await writeFile(target, old);
-        await rm(manifest);
-        await symlink(target, manifest, "file");
+for (const change of ["manifest edit", "new nested candidate", "oversize", "symlink"] as const) {
+  const managerChanges = change === "manifest edit" || change === "new nested candidate";
+  test(
+    `refreshes Node command discovery after ${change}`,
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "lando-node-command-index-"));
+      const manifest = join(cwd, "package.json");
+      const env = {
+        ...process.env,
+        LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
+        LANDO_USER_DATA_ROOT: join(cwd, "data"),
+        LANDO_USER_CONF_ROOT: join(cwd, "conf"),
+      };
+      const help = (name: string) =>
+        runSource({ root: cwd, env, deadlineMs: SOURCE_CLI_DEADLINE_MS }, ["help", name, "--format=json"]);
+      try {
+        await mkdir(join(cwd, "web"));
+        await writeFile(
+          join(cwd, ".lando.yml"),
+          "name: node-index\nservices:\n  web:\n    type: node:22\n    packageRoot: web\n",
+        );
+        const old = '{"packageManager":"npm@10.10.0"} ';
+        const next = '{"packageManager":"pnpm@10.10.0"}';
+        await writeFile(manifest, old);
+        expect((await help("npm")).exitCode).toBe(0);
+        if (change === "manifest edit") await writeFile(manifest, next);
+        if (change === "new nested candidate") await writeFile(join(cwd, "web", "package.json"), next);
+        if (change === "oversize") await truncate(manifest, 2 ** 21);
+        if (change === "symlink") {
+          const target = join(cwd, "other.json");
+          await writeFile(target, old);
+          await rm(manifest);
+          await symlink(target, manifest, "file");
+        }
+        if (managerChanges) {
+          expect((await help("pnpm")).exitCode).toBe(0);
+          expect((await help("npm")).stdout).toContain("UnknownCommandError");
+        } else {
+          const result = await help("npm");
+          expect(result.exitCode).not.toBe(0);
+          expect(result.stdout + result.stderr).toContain("LandofileValidationError");
+        }
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
       }
-      if (change === "manifest edit" || change === "new nested candidate") {
-        expect((await help("pnpm")).exit).toBe(0);
-        expect((await help("npm")).stdout).toContain("UnknownCommandError");
-      } else {
-        const result = await help("npm");
-        expect(result.exit).not.toBe(0);
-        expect(result.stdout + result.stderr).toContain("LandofileValidationError");
-      }
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  },
-  15_000,
-);
+    },
+    sourceCliTestTimeout(managerChanges ? 3 : 2),
+  );
+}
 
 const helpRequested = (route: ToolingRoute, argv: ReadonlyArray<string>): boolean => {
   switch (route._tag) {

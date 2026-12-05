@@ -19,7 +19,6 @@ const service: ServicePlan = {
   name: ServiceName.make("cache"),
   type: "redis",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "redis:7-alpine" },
   environment: {},
   mounts: [],

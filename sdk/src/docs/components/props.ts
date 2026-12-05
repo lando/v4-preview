@@ -5,6 +5,7 @@ import { KEBAB_CASE_ID_PATTERN, patternString } from "../../schema/string-forms.
 import { GuideSkip, GuideTimeout } from "../guide-execution-fields.ts";
 import { GuideFrontmatter, GuideId } from "../guide-frontmatter.ts";
 import { runCapture } from "./run-capture.ts";
+import { stepEnv } from "./step-env.ts";
 
 /** Scenario/step id token — same kebab alphabet as GuideId, distinct schema identity. */
 export const ComponentId = GuideId.annotate({ identifier: "ComponentId" });
@@ -179,6 +180,7 @@ export const RunProps = Schema.Union([
     answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     expectExit: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
     capture: Schema.optionalKey(runCapture),
+    env: Schema.optionalKey(stepEnv),
   }),
   Schema.Struct({
     shell: Schema.String,
@@ -206,6 +208,7 @@ export const VerifyProps = Schema.Struct({
   file: Schema.optionalKey(Schema.String),
   errorTag: Schema.optionalKey(Schema.String),
   expect: Schema.optionalKey(MatcherSchema),
+  env: Schema.optionalKey(stepEnv),
 })
   .pipe(
     Schema.check(
@@ -219,6 +222,12 @@ export const VerifyProps = Schema.Struct({
     Schema.check(
       Schema.makeFilter((input) => input.expectExit === undefined || input.command !== undefined, {
         message: "<Verify> expectExit requires a command target.",
+        toJsonSchema: () => [{}, true],
+      }),
+    ),
+    Schema.check(
+      Schema.makeFilter((input) => input.env === undefined || input.command !== undefined, {
+        message: "<Verify> env requires a command target.",
         toJsonSchema: () => [{}, true],
       }),
     ),

@@ -47,7 +47,7 @@ export const compiledCommandInputFromArgv = (
   if (policy.tail === "all") {
     // A passthrough command owns every token after its name: no result-format
     // extraction, no short-option normalization, no flag parsing of the tail.
-    const effectiveResultFormat = inputOptions.resultFormat ?? activeResultFormat;
+    const effectiveResultFormat = inputOptions.resultFormat ?? activeResultFormat();
     const flags: Record<string, unknown> = { format: effectiveResultFormat };
     if (effectiveResultFormat === "json") flags.json = true;
     const input = {
@@ -56,7 +56,7 @@ export const compiledCommandInputFromArgv = (
       flags,
       args: {},
       ...inputOptions,
-      rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+      rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
       resultFormat: effectiveResultFormat,
       hostIo: "cli" as const,
     };
@@ -70,10 +70,10 @@ export const compiledCommandInputFromArgv = (
     standaloneGlobals !== undefined && standaloneGlobals.length > 0
       ? resolveResultFormat({
           argv: standaloneGlobals,
-          rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+          rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
         })
       : undefined;
-  const effectiveResultFormat = inputOptions.resultFormat ?? formatResolution?.format ?? activeResultFormat;
+  const effectiveResultFormat = inputOptions.resultFormat ?? formatResolution?.format ?? activeResultFormat();
 
   if (command === undefined) {
     const flags: Record<string, unknown> = {};
@@ -84,7 +84,7 @@ export const compiledCommandInputFromArgv = (
       flags,
       args: {},
       ...inputOptions,
-      rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+      rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
       resultFormat: effectiveResultFormat,
       hostIo: "cli" as const,
     };
@@ -125,7 +125,7 @@ export const compiledCommandInputFromArgv = (
     flags,
     args,
     ...inputOptions,
-    rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+    rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
     resultFormat: effectiveResultFormat,
     hostIo: "cli" as const,
   };

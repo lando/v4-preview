@@ -18,7 +18,6 @@ export const networkPlan = Schema.decodeUnknownSync(AppPlan)({
         name,
         type: "generic",
         provider: "docker",
-        primary: name === "web",
         artifact: { kind: "ref", ref: "example/web:latest" },
         environment: {},
         mounts: [],

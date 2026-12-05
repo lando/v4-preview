@@ -102,12 +102,19 @@ export const envOverlayWithVariables = (
     const path = segments.map(segmentToKey);
     if (path[0] === "hostEvents") continue;
     if (path[0] === "appEnv" || path[0] === "appLabels") continue;
+    if (path[0] === "router" && path[1] === "portHelper") continue;
     if (
       path[0] === "serviceDefaults" &&
       !(path.length === 2 && (path[1] === "environment" || path[1] === "labels"))
     )
       continue;
-    assign(name, path, parseOverlayValue(value, path));
+    const parsed = parseOverlayValue(value, path);
+    if (path.length === 1 && path[0] === "router" && isNonArrayObject(parsed)) {
+      const { portHelper: _portHelper, ...router } = parsed;
+      assign(name, path, router);
+    } else {
+      assign(name, path, parsed);
+    }
   }
   for (const [name, path] of FRIENDLY_ENV_OVERLAYS) {
     const value = env[name];

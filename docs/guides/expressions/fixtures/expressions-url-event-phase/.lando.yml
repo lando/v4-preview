@@ -1,8 +1,8 @@
 name: url-event-phase
+primary: web
 services:
   web:
     type: nginx
-    primary: true
 events:
   pre-start:
     - service: web

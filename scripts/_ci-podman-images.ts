@@ -6,6 +6,7 @@ import {
   VARNISH_IMAGES,
   phpImageFor,
 } from "@lando/service-lando/services/default-images";
+import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik-image.ts";
 import nodeReleases from "../plugins/service-lando/node/releases.json" with { type: "json" };
 
 const identityImages = [
@@ -39,7 +40,7 @@ const commonImages = [
   `docker.io/library/${NGINX_DEFAULT_IMAGE}`,
   "docker.io/opensearchproject/opensearch:2",
   "docker.io/library/solr:9",
-  "docker.io/library/traefik:v3.3",
+  `docker.io/library/${TRAEFIK_IMAGE}`,
   "docker.io/valkey/valkey:8",
 ];
 
@@ -88,6 +89,9 @@ const parallelPulls = `          pull_images() {
             podman_images+=(
 ${identityImages.map((image) => `              ${image}`).join("\n")}
             )
+          elif test "\${{ matrix.suite }}" = engine; then
+            # The Composer package-install case builds on the stock PHP 8.3 image.
+            podman_images+=(docker.io/library/${phpImageFor("8.3", "apache")})
           fi
           podman_images+=(
             # Every supported Node major is pre-pulled from the service-type table.

@@ -74,6 +74,19 @@ If the engine behind that socket stops, Lando's error names the command that sta
 
 Lando cannot connect through a context that uses TLS or `ssh://`, or to a TCP `DOCKER_HOST` with `DOCKER_TLS_VERIFY` set. Doctor and `lando start` fail with the context name or `DOCKER_HOST` before sending anything. Select a context whose endpoint is a local socket, or set `DOCKER_HOST` to the engine's socket, then retry.
 
+<Guide>
+  <Scenario id="docker-context-endpoint" render={false} reason="Docker context selection and TLS refusal">
+    <Step name="current-context">
+      <UseFixture name="docker-context" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .context.source + " " + .context.contextName + " " + .context.endpoint'`} env={{ DOCKER_CONFIG: "./docker-context", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expect={{ stdout: { regex: "^context colima unix:///home/me/\\.colima/default/docker\\.sock\\s*$" } }} />
+    </Step>
+    <Step name="tls-context">
+      <UseFixture name="docker-context-tls" />
+      <Verify command={`lando doctor --provider=docker --section provider --jq '.result.checks[] | select(.name == "docker-endpoint") | .status + " " + .context.source + " " + .context.contextName + " " + .context.reason'`} env={{ DOCKER_CONFIG: "./docker-context-tls", DOCKER_CONTEXT: "", DOCKER_HOST: "", LANDO_DOCKER_DESKTOP: "" }} expectExit={1} expect={{ stdout: { regex: "^fail context remote-tls tls\\s*$" } }} />
+    </Step>
+  </Scenario>
+</Guide>
+
 ## How setup chooses a provider
 
 `lando setup` (including `--yes`) picks the first of:

@@ -17,7 +17,7 @@ lando start
 
 Init writes `.lando.yml` in `drupal-demo/`. `--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
-If something else owns 80 or 443, Lando falls back to the next free port, starting with `:8080` / `:8443`. `lando info` shows the URL it picked.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Verify the first start
 

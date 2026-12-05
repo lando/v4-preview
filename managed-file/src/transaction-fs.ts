@@ -5,7 +5,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
-import { transactionError } from "./transaction-error.ts";
+import { transactionError, withTransactionFailure } from "./transaction-error.ts";
 import type { Entry, FileState, Stage } from "./transaction-journal.ts";
 import { createPrivateFile, statMaybe, targetPath } from "./transaction-private-file.ts";
 
@@ -64,7 +64,8 @@ const verifyPrivateFile = async (
   try {
     await privateFileAccess.verify(path);
   } catch (cause) {
-    if (cause instanceof PrivateFileAccessError) throw transactionError("conflict", "prepare", path);
+    if (cause instanceof PrivateFileAccessError)
+      throw withTransactionFailure(transactionError("conflict", "prepare", path), cause);
     throw cause;
   }
   const read = await snapshot(path);

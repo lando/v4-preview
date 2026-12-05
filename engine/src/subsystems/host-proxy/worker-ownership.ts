@@ -122,9 +122,13 @@ export const removeOwnedHostProxyWorkerState = (
 export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
   function* (
     userDataRoot: string,
-    options: Omit<TerminateHostProxyWorkerOptions, "paths">,
+    options: Omit<TerminateHostProxyWorkerOptions, "paths"> & {
+      readonly removeDir?: (path: string) => Promise<void>;
+    },
   ): Effect.fn.Return<void, never> {
     const paths = makeLandoPaths({ userDataRoot });
+    const removeDir = (dir: string) =>
+      Effect.promise(() => options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true }));
     const entries = yield* Effect.promise(() =>
       readdir(paths.hostProxyRunRoot, { withFileTypes: true }).catch(() => []),
     );
@@ -147,11 +151,7 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
         },
         Effect.fnUntraced(function* (claim) {
           if (!(yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess))) {
-            yield* changeWorkerClaim(
-              claim,
-              "reap-stale",
-              Effect.promise(() => rm(runDir, { recursive: true, force: true })),
-            );
+            yield* changeWorkerClaim(claim, "reap-stale", removeDir(runDir));
             return;
           }
           const record = yield* readWorkerRecordAt(recordPath);
@@ -165,19 +165,11 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
                 ? resolve(paths.hostProxyRunRoot, sanitizeAppName(legacyRecord.appId))
                 : resolve(paths.hostProxyRunDir(legacyRecord.appId, state.appRoot));
             if (legacyDir !== runDir) return;
-            yield* terminateControlRecord(
-              legacyRecord,
-              { ...options, claim },
-              Effect.promise(() => rm(legacyDir, { recursive: true, force: true })),
-            );
+            yield* terminateControlRecord(legacyRecord, { ...options, claim }, removeDir(legacyDir));
             return;
           }
           if (resolve(paths.hostProxyRunDir(record.appId, record.appRoot)) !== runDir) return;
-          yield* terminateControlRecord(
-            record,
-            { ...options, claim },
-            Effect.promise(() => rm(runDir, { recursive: true, force: true })),
-          );
+          yield* terminateControlRecord(record, { ...options, claim }, removeDir(runDir));
         }),
       ).pipe(Effect.catch(() => Effect.void));
     }

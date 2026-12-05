@@ -1,6 +1,6 @@
 name: nuxt-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000

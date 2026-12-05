@@ -151,7 +151,7 @@ test("includes update compiles noncanonical typed sites with the merged root rec
         "",
       ].join("\n"),
     );
-    await writeFile(join(dir, ".lando.base.yml"), 'services:\n  web:\n    primary: "{{ recipe.flag }}"\n');
+    await writeFile(join(dir, ".lando.base.yml"), 'services:\n  web:\n    init: "{{ recipe.flag }}"\n');
     // When
     const result = await Effect.runPromise(
       appIncludesUpdate({ cwd: dir, check: true }).pipe(Effect.provide(testStateStoreLayer)),

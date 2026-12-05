@@ -62,12 +62,12 @@ const appPlanFixture: AppPlan = {
   slug: "fixture-app",
   root: AbsolutePath.make("/workspace/fixture-app"),
   provider: ProviderId.make("lando"),
+  primaryService: ServiceName.make("web"),
   services: {
     [ServiceName.make("web")]: {
       name: ServiceName.make("web"),
       type: "nginx",
       provider: ProviderId.make("lando"),
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],
@@ -149,8 +149,9 @@ describe("binary cache encoding policy", () => {
       name: "app-command",
       magic: APP_COMMAND_MAGIC,
       version: COMMAND_INDEX_SCHEMA_VERSION,
-      fixture: "app-command-v16.bin",
+      fixture: "app-command-v17.bin",
       previousFixtures: [
+        "app-command-v16.bin",
         "app-command-v15.bin",
         "app-command-v14.bin",
         "app-command-v13.bin",

@@ -103,10 +103,10 @@ describe("LandofileService layer", () => {
           "  type: node:22",
           "  environment:",
           "    MODE: shared",
+          "primary: web",
           "services:",
           "  web:",
           "    <<: *service-defaults",
-          "    primary: true",
         ].join("\n"),
       );
       process.chdir(dir);
@@ -114,11 +114,11 @@ describe("LandofileService layer", () => {
       const resolved = await discover();
 
       expect(resolved).toMatchObject({
+        primary: "web",
         services: {
           web: {
             type: "node:22",
             environment: { MODE: "shared" },
-            primary: true,
           },
         },
       });

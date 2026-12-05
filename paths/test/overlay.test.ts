@@ -2,6 +2,16 @@ import { describe, expect, test } from "bun:test";
 
 import { envOverlay } from "../src/overlay.ts";
 
+test("environment overlays cannot supply installation port-helper policy", () => {
+  expect(
+    envOverlay({
+      LANDO_ROUTER_PORT_HELPER: "false",
+      LANDO_CONFIG__ROUTER__PORT_HELPER: "false",
+      LANDO_CONFIG__ROUTER: '{"portHelper":false,"httpPort":8080}',
+    }),
+  ).toEqual({ router: { httpPort: 8080 } });
+});
+
 describe("envOverlay hostEvents drop", () => {
   test("drops LANDO_CONFIG__HOST_EVENTS at path length 1", () => {
     const overlay = envOverlay({

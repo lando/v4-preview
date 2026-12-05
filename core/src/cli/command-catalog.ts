@@ -185,12 +185,19 @@ export const buildCommandCatalog = (
     entries[entries.indexOf(entry)] = resolved;
     for (const token of resolved.tokens) byToken.set(token, resolved);
   };
+  const nestedScripts = new Set(
+    (cache?.entries ?? []).flatMap((command) =>
+      command.sourceKind === "bun-script" && command.id.slice(4).includes(":") ? [command.id] : [],
+    ),
+  );
   for (const entry of [...entries]) {
     const aliases =
       entry.source === "built-in"
         ? (builtIns[entry.id]?.aliases ?? [])
         : entry.source === "tooling"
-          ? [entry.id.slice(4)]
+          ? [entry.id.slice(4)].filter(
+              (token) => !token.includes(":") || (!reserved(token) && !nestedScripts.has(entry.id)),
+            )
           : entry.plugin === undefined
             ? []
             : commandDescriptorAliases(entry.plugin.descriptor);

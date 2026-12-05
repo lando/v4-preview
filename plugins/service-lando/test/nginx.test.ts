@@ -234,7 +234,6 @@ describe("nginx ServiceType", () => {
   test("uses the authored service name in endpoint and lando env", async () => {
     const plan = await composeNginxPlan({ type: "nginx" }, "proxy");
 
-    expect(plan.primary).toBe(false);
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "proxy", primary: true },
     ]);

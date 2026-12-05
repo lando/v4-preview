@@ -101,10 +101,10 @@ Read the authored Landofile first, then plan it and compile its commands.
 
 ```yaml
 name: cache-refresh-demo
+primary: app
 services:
   app:
     type: "node:lts"
-    primary: true
 tooling:
   hello:
     service: app

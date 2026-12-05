@@ -9,7 +9,7 @@ import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/tran
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
-import { bringDown, bringUp, makePodmanApiClient, layer as providerLayer } from "@lando/provider-lando";
+import { bringDown, bringUp, layer as providerLayer } from "@lando/provider-lando";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import {
   type CurrentExecutableAppPlan,
@@ -22,6 +22,7 @@ import { AppPlanner, PathsService, RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import * as ServiceLando from "../../src/index.ts";
 import { acquireTempAppRoot, writeFixture } from "./live-app-scope.ts";
+import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 import { PhpAcceptanceError, type PhpEvidence } from "./php-ownership-evidence.ts";
 
 export const web = ServiceName.make("web");
@@ -49,7 +50,7 @@ export const requireWeb = (plan: CurrentExecutableAppPlan) => {
 export type PhpStack = {
   readonly plan: CurrentExecutableAppPlan;
   readonly authoredPlan: CurrentExecutableAppPlan;
-  readonly api: ReturnType<typeof makePodmanApiClient>;
+  readonly api: ReturnType<typeof makeLiveBuildApi>;
 };
 
 export type PhpFixture = {
@@ -107,7 +108,7 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
   yield* Effect.promise(() => chmod(root, 0o755));
   yield* writeFixture(root, "index.php", phpPage);
   if (fixture.dockerfile !== undefined) yield* writeFixture(root, "Dockerfile", fixture.dockerfile);
-  const api = makePodmanApiClient(socketPath);
+  const api = makeLiveBuildApi(socketPath);
   const provider = yield* RuntimeProvider.pipe(
     Effect.provide(
       providerLayer({ platform: "linux", podmanApi: api, sanitizeAppliedPlan: stripHostProxyRunLando }),
@@ -123,20 +124,12 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
     ...authoredPlan,
     networking: { perAppBridge: authoredPlan.networking?.perAppBridge ?? null },
   };
-  const built: Array<Parameters<typeof provider.removeArtifact>[0]> = [];
   // Register BEFORE build/apply: even a partially failed bringUp owns resources needing teardown.
   evidence.cleanup = "pending";
   yield* Effect.addFinalizer(() =>
     bringDown(isolatedPlan, { api, volumes: true, purgeCaches: true }).pipe(
       Effect.provide(makeTestStateStore().layer),
       Effect.timeout("60 seconds"),
-      Effect.tap(() =>
-        Effect.forEach(built, (artifact) =>
-          provider
-            .removeArtifact({ ...artifact, pruneParents: true })
-            .pipe(Effect.tap((result) => Effect.sync(() => expect(result.kind).toBe("removed")))),
-        ),
-      ),
       Effect.tap((result) =>
         Effect.sync(() => {
           evidence.cleanup = "completed";
@@ -159,14 +152,13 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
   evidence.phase = "build";
   const buildKey = yield* buildKeyForService(provider, service);
   const artifact = yield* provider.buildArtifact({
-    labels: { "dev.lando.test": crypto.randomUUID() },
+    labels: liveBuildLabels(),
     app: authoredPlan.id,
     service: web,
     plan: authoredPlan,
     buildKey,
     ref: `lando-build-test-${crypto.randomUUID()}-php-ownership`,
   });
-  built.push(artifact);
   evidence.facts.builtRef = artifact.ref;
   const plan: CurrentExecutableAppPlan = {
     ...isolatedPlan,

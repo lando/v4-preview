@@ -41,7 +41,7 @@ import { joinFor, normalizeHostPlatform } from "./paths-platform.ts";
 
 export type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
 export { isPathWithin } from "./containment.ts";
-export { normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
+export { expandHostHomePath, normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
 export { sameRealpath } from "./realpath-equivalence.ts";
 
 // --- root resolution ---------------------------------------------------------

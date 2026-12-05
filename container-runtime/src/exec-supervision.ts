@@ -227,6 +227,7 @@ export const supervisedExecStream = (
             ctx: options.ctx,
             raw: true,
             containerId: container.Id,
+            outputCancelled: () => command.signal?.aborted === true || cancelFrame !== undefined,
             onExecCreated: (id) => {
               execId = id;
             },

@@ -49,7 +49,6 @@ const firstDerivedConsumer: Readonly<Record<string, readonly [name: string, comm
   "source-store-acceptance-darwin-arm64": ["Build command registry manifest", "build:manifest"],
   "source-store-acceptance-windows-x64": ["Build command registry manifest", "build:manifest"],
   "nightly-tier-unit-tests-linux-x64": ["Run nightly-tier unit tests", "bun run test:selection nightly-tier"],
-  "refresh-test-timings-linux-x64": ["Refresh unit-test timings", "bun run scripts/update-test-timings.ts"],
   "distribution-rehearsal-linux-x64": ["Build command registry manifest", "build:manifest"],
 };
 
@@ -179,7 +178,7 @@ test.skipIf(process.platform === "win32").each([true, false])(
       "file-sync-contract-linux-x64": { result: "neutral_new" },
       "file-sync-contract-darwin-arm64": { result: "abandoned" },
       "provider-lando-e2e-linux-x64": { result: "skipped" },
-      "refresh-test-timings-linux-x64": { result: "cancelled" },
+      "nightly-tier-unit-tests-linux-x64": { result: "cancelled" },
       "runtime-bundle-manifest-live": { result: "success" },
     });
     expect(result.exitCode, result.stderr).toBe(0);
@@ -198,7 +197,7 @@ test.skipIf(process.platform === "win32").each([true, false])(
       "container-helper",
       "file-sync-contract-darwin-arm64 (abandoned)",
       "file-sync-contract-linux-x64 (neutral_new)",
-      "refresh-test-timings-linux-x64 (timed out or cancelled)",
+      "nightly-tier-unit-tests-linux-x64 (timed out or cancelled)",
     ]);
     expect(body).toContain("https://example.invalid/fork/core4/actions/runs/42");
     expect(commands).toContain("repo=fork/core4");
@@ -286,18 +285,15 @@ test("nightly managed-runtime jobs provision the binary under test before runnin
   }
 });
 
-test.each([
-  ["nightly-tier-unit-tests-linux-x64", "Run nightly-tier unit tests"],
-  ["refresh-test-timings-linux-x64", "Refresh unit-test timings"],
-])("%s downloads the current run's container helper before tests", async (id, consumerName) => {
+test("nightly-tier downloads the current run's container helper before tests", async () => {
   for (const source of [renderNightlyWorkflow(), await Bun.file(workflowPath).text()]) {
     const { jobs } = Bun.YAML.parse(source) as Workflow;
-    const job = jobs[id];
+    const job = jobs["nightly-tier-unit-tests-linux-x64"];
     expect(job?.needs).toContain("container-helper");
     const steps = job?.steps ?? [];
     const download = steps.findIndex((step) => step.name === "Download container helper");
     const restore = steps.findIndex((step) => step.name === "Restore container helper permissions");
-    const consumer = steps.findIndex((step) => step.name === consumerName);
+    const consumer = steps.findIndex((step) => step.name === "Run nightly-tier unit tests");
 
     expect(download).toBeGreaterThanOrEqual(0);
     expect(steps[download]).toEqual({

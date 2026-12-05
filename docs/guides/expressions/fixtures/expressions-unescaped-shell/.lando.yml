@@ -1,7 +1,7 @@
 name: unescaped-shell
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       GREETING: "${HOME}"

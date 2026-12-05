@@ -18,8 +18,8 @@ const renderHelpFailure = (error: PluginCommandDiagnostic, context?: CliInvocati
     ...(context === undefined ? {} : { context }),
     commandId: "cli:help",
     error,
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
   });
 
 export const tryPluginCommandHelp = async (
@@ -43,7 +43,8 @@ export const tryPluginCommandHelp = async (
   const aliases = row.tokens?.filter((token) => token !== row.id) ?? [];
   const name = typeableName({ canonicalId: row.id, builtInAliases: aliases });
   const definitions = pluginFlagDefinitions(spec);
-  if (isEnvelopeResultFormat(activeResultFormat)) {
+  const format = activeResultFormat();
+  if (isEnvelopeResultFormat(format)) {
     await printMachineHelpTarget(
       {
         canonicalId: row.id,
@@ -58,7 +59,7 @@ export const tryPluginCommandHelp = async (
         input: commandHelpInput(spec, definitions),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(spec, definitions)),
       },
-      activeResultFormat,
+      format,
       catalog.context,
     );
   } else {
@@ -69,7 +70,7 @@ export const tryPluginCommandHelp = async (
           styled: shouldStyleHelp({
             isTTY: catalog.context?.io.stdoutIsTTY === true,
             env: catalog.context?.env ?? {},
-            rendererMode: activeRendererMode,
+            rendererMode: activeRendererMode(),
           }),
         }),
         catalog.context,
@@ -105,7 +106,7 @@ export const printPluginTopicHelp = async (
         style: shouldStyleHelp({
           isTTY: catalog.context?.io.stdoutIsTTY === true,
           env: catalog.context?.env ?? {},
-          rendererMode: activeRendererMode,
+          rendererMode: activeRendererMode(),
         }),
       }),
       catalog.context,

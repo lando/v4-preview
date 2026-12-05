@@ -23,11 +23,23 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
- * logs-input.ts; plugins/proxy-traefik, plugins/ca-mkcert, plugins/renderer-lando,
+ * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
  * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
+  {
+    feature: "macos-loopback-forwarder-inspection",
+    guide: "docs/guides/subsystems/proxy-traefik.mdx",
+    sources: [
+      "plugins/proxy-traefik/src/doctor-loopback-forwarder.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-host.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-plan.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
   {
     feature: "global-config-file",
     guide: "docs/guides/config/global-config.mdx",
@@ -487,9 +499,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["landofile/src/lint-secret-literals.ts"],
   },
   {
+    feature: "app-primary-service",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "landofile-scalar-rules",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/yaml/scalar-codec.ts"],
   },
   {
     feature: "landofile-author-packages",
@@ -515,5 +537,13 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-mcp",
     guide: "docs/guides/agent-native/mcp.mdx",
     sources: ["core/src/cli/command-specs/meta/mcp.ts"],
+  },
+  {
+    feature: "docker-endpoint-selection",
+    guide: "docs/guides/setup/provider-selection.mdx",
+    sources: [
+      "plugins/provider-docker/src/docker-endpoint.ts",
+      "plugins/provider-docker/src/docker-endpoint-check.ts",
+    ],
   },
 ];

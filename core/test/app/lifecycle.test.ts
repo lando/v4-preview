@@ -49,7 +49,6 @@ const webService: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make(TestRuntimeProvider.id),
-  primary: true,
   artifact: { kind: "ref", ref: "node:lts" },
   command: ["node", "server.js"],
   environment: {},
@@ -326,7 +325,7 @@ const appLayer = (
   });
 };
 
-const landofileYaml = `name: embedded-app\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: node:lts\n    primary: true\n`;
+const landofileYaml = `name: embedded-app\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n`;
 
 const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-lifecycle-")));

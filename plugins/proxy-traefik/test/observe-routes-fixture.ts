@@ -28,7 +28,6 @@ export const acquisition: AcquisitionState = {
   mode: "direct",
   httpPort: 38080,
   httpsPort: 38443,
-  notices: [],
   fingerprint: { bindAddress: "127.0.0.1", http: [38080], https: [38443] },
 };
 export const liveGraph = () => ({

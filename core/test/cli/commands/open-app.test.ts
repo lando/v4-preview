@@ -215,7 +215,6 @@ describe("openForPlan", () => {
             name,
             provider: providerId,
             type: "generic",
-            primary: false,
             environment: {},
             mounts: [],
             endpoints: [{ kind: "published", protocol: "http", port: 80, publication: {} }],

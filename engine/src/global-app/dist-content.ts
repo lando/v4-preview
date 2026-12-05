@@ -113,7 +113,7 @@ const stringMountBindSource = (entry: string): string | undefined => {
 
 const mountBindSource = (mount: MountInput): string | undefined => {
   if (typeof mount === "string") return stringMountBindSource(mount);
-  return (mount.type ?? "bind") === "bind" && mount.source !== undefined ? mount.source : undefined;
+  return (mount.type ?? "bind") === "bind" && mount.createHostPath !== false ? mount.source : undefined;
 };
 
 export const bindMountSources = (services: Readonly<Record<string, ServiceConfig>>): ReadonlyArray<string> =>

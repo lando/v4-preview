@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderCapabilityError } from "@lando/sdk/errors";
-import { type AppPlan, type LandoCommandWarning, type ServiceName, planDataId } from "@lando/sdk/schema";
+import { type AppPlan, type ServiceName, planDataId } from "@lando/sdk/schema";
 import {
   type ApplyResult,
   type EnvironmentValueResolverSession,
@@ -16,15 +16,14 @@ import {
   boundCredentialAttempt,
   credentialBudgetMs,
 } from "./activation-credential-attempt.ts";
+import { completeActivationCredentials } from "./activation-credential-completion.ts";
 import {
   type CredentialAttempt,
   type DatabaseTarget,
   type HealthyContinuation,
   activationDatabaseTargets,
-  credentialFailureDetail,
   credentialGateError,
   credentialGateFailure,
-  credentialRecovery,
   credentialWorkAfterApply,
 } from "./activation-credential-policy.ts";
 import { observeUnmanagedCredentials } from "./activation-credential-warnings.ts";
@@ -41,11 +40,6 @@ import { coordinatedServiceVolume } from "./volume-coordination.ts";
 type CredentialPhase =
   | { readonly kind: "inline"; readonly containerId: string }
   | { readonly kind: "residual" | "observe-only" };
-
-type ConvergenceContext = Extract<
-  LandoCommandWarning,
-  { code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" }
->["context"];
 
 export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredentialWorker")(function* (input: {
   readonly plan: AppPlan;
@@ -264,10 +258,10 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
 
   const finish = Effect.fnUntraced(function* (applied: ApplyResult) {
     const attempted = yield* Ref.get(early);
-    const results = yield* Effect.forEach(
+    return yield* completeActivationCredentials(
       targets.values(),
       Effect.fnUntraced(function* (target) {
-        const { service, connection } = target;
+        const { service } = target;
         const done = attempted.get(service.name)?.result;
         const work = credentialWorkAfterApply(target, {
           action: applied.services?.[service.name]?.action,
@@ -275,38 +269,12 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           attempted: done,
           failedBefore: failedBefore(remembered, service.name),
         });
-        const result =
-          work === "skip"
-            ? done
-            : yield* attempt(target, applied.createdVolumes, {
-                kind: work === "observe" ? "observe-only" : "residual",
-              }).pipe(Effect.onExit(settle(service.name)));
-        if (result?.kind === "failed") {
-          const { reason, mutation, completed } = result.failure;
-          yield* publishCommandWarnings([
-            {
-              code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
-              message: `Could not verify or apply database credentials for ${service.name}. ${credentialFailureDetail(result.failure)}`,
-              remediation: credentialRecovery(result.failure),
-              context: {
-                service: service.name,
-                family: connection.family,
-                reason,
-                ...(mutation === undefined ? {} : ({ mutation } satisfies Partial<ConvergenceContext>)),
-                ...(completed === undefined || completed.length === 0
-                  ? {}
-                  : ({ completed: completed.join(",") } satisfies Partial<ConvergenceContext>)),
-              },
-            },
-          ]);
-        }
-        return [service.name, result] as const;
+        if (work === "skip") return done;
+        return yield* attempt(target, applied.createdVolumes, {
+          kind: work === "observe" ? "observe-only" : "residual",
+        }).pipe(Effect.onExit(settle(service.name)));
       }),
-      { concurrency: "unbounded" },
     ).pipe(Effect.ensuring(remember));
-    return results.flatMap(([, result]) =>
-      result?.kind === "verified" && result.change !== undefined ? [result.change] : [],
-    );
   });
   // A refused gate fails the apply before `finish`, so its settled outcomes are recorded on their own.
   return { continueHealthyDependency, finish, rememberGateOutcomes: remember };

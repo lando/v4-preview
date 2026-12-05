@@ -292,6 +292,16 @@ export const DebuggerConfig = Schema.Struct({
 });
 export type DebuggerConfig = typeof DebuggerConfig.Type;
 
+export const InstallationRouterConfig = Schema.Struct({
+  ...RouterConfig.fields,
+  portHelper: Schema.Boolean.pipe(
+    withDefaultKey(true, {
+      description: "Allow Lando to install and activate the host port helper for HTTP and HTTPS.",
+    }),
+  ),
+}).annotate({ identifier: "InstallationRouterConfig", title: "Installation Router Config" });
+export type InstallationRouterConfig = typeof InstallationRouterConfig.Type;
+
 /**
  * Global configuration resolved at the `global` bootstrap level.
  *
@@ -402,7 +412,7 @@ export const GlobalConfig = Schema.Struct({
   ).annotate({
     description: "Global ingress proxy settings (global proxy). Distinct from network.proxy HTTP egress.",
   }),
-  router: Schema.optionalKey(RouterConfig).annotate({
+  router: Schema.optionalKey(InstallationRouterConfig).annotate({
     description: "Global shared-router bind address and port policy (global router).",
   }),
   scanner: Schema.optionalKey(ScannerConfig).annotate({

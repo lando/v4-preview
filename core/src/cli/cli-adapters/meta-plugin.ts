@@ -95,8 +95,8 @@ export const runMetaMcp = async (
     ...(signal === undefined ? {} : { signal }),
     commandRuntime,
     sessionRuntime,
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
     invocation: getActiveCommandInvocation() ?? {
       commandId: "meta:mcp",
       argv: input.argv,

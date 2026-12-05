@@ -8,6 +8,11 @@ const uniqueRequested = (requested: ReadonlyArray<ServiceName>): ReadonlyArray<S
   ...new Map(requested.map((name) => [String(name), name])).values(),
 ];
 
+const chooseServiceRemediation = (available: ReadonlyArray<string>): string =>
+  available.length === 0
+    ? "Add a service to the Landofile, then retry with a defined service name."
+    : `Choose one of: ${available.join(", ")}.`;
+
 const unknownService = (plan: AppPlan, service: ServiceName, requested: ReadonlyArray<ServiceName>) =>
   new ServiceNotFoundError({
     providerId: String(plan.provider),
@@ -18,7 +23,7 @@ const unknownService = (plan: AppPlan, service: ServiceName, requested: Readonly
       requested: requested.map(String),
       available: Object.keys(plan.services),
     },
-    remediation: `Choose one of: ${Object.keys(plan.services).join(", ")}.`,
+    remediation: chooseServiceRemediation(Object.keys(plan.services)),
   });
 
 const filteredPlan = (plan: AppPlan, orderedNames: ReadonlyArray<string>): AppPlan => {
@@ -55,10 +60,7 @@ export const validateRequested = (
           requested: unique.map(String),
           available,
         },
-        remediation:
-          available.length === 0
-            ? "Add a service to the Landofile, then retry with a defined service name."
-            : `Choose one of: ${available.join(", ")}.`,
+        remediation: chooseServiceRemediation(available),
       }),
     );
   }

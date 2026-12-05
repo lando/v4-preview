@@ -12,11 +12,11 @@ import {
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
+import { mkcertCaRoot } from "../src/caroot-location.ts";
 import {
   LOCAL_CA_MAINTAINER_ID,
   type LocalCaHostAccess,
   makeLocalCaHostMaintainer,
-  mkcertCaRoot,
 } from "../src/uninstall-trust.ts";
 
 // rootA's serial is 0x1000: mkcert names its entries after the decimal form.

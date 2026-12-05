@@ -286,6 +286,30 @@ describe("component prop schemas", () => {
     );
   });
 
+  test("accepts string env only on command targets", () => {
+    const env = { DOCKER_CONFIG: "./docker-context", NO_COLOR: "1" };
+    expect(expectRight(decodeRunPropsEither({ command: "lando doctor", env }))).toEqual({
+      command: "lando doctor",
+      env,
+    });
+    expect(expectRight(decodeVerifyPropsEither({ command: "lando doctor", env }))).toEqual({
+      command: "lando doctor",
+      env,
+    });
+
+    for (const rejected of [
+      decodeRunPropsEither({ shell: "lando doctor", env }),
+      decodeRunPropsEither({ runtime: "library", code: "x", displayCode: "y", env }),
+      decodeVerifyPropsEither({ event: "post-start", env }),
+      decodeVerifyPropsEither({ file: "config.json", env }),
+      decodeVerifyPropsEither({ errorTag: "LandofileValidationError", env }),
+      decodeRunPropsEither({ command: "lando doctor", env: { "1BAD": "x" } }),
+      decodeRunPropsEither({ command: "lando doctor", env: { "BAD-NAME": "x" } }),
+      decodeRunPropsEither({ command: "lando doctor", env: { PORT: 8080 } }),
+    ])
+      expectParseError(rejected);
+  });
+
   test("accepts a single Inspect target and rejects zero or multiple targets", () => {
     expect(expectRight(decodeInspectPropsEither({ file: "package.json" }))).toEqual({
       file: "package.json",
@@ -335,7 +359,7 @@ describe("component prop schemas", () => {
     expectSchemaRoundTrip("GuideProps", GuideProps, {});
     expectSchemaRoundTrip("ScenarioProps", ScenarioProps, { id: "reader", render: true });
     expectSchemaRoundTrip("StepProps", StepProps, { name: "start-app" });
-    expectSchemaRoundTrip("RunProps", RunProps, { command: "lando start" });
+    expectSchemaRoundTrip("RunProps", RunProps, { command: "lando start", env: { NO_COLOR: "1" } });
     expectSchemaRoundTrip("VerifyProps", VerifyProps, { event: "post-start", expect: { regex: "ready" } });
     expectSchemaRoundTrip("CleanupProps", CleanupProps, {});
     expectSchemaRoundTrip("VariableProps", VariableProps, { name: "siteName", value: "node-postgres" });

@@ -34,7 +34,7 @@ lando init --recipe django --name=my-django --yes \
 
 The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on. Answer `celery=true` to add a worker with `command: celery -A config worker --loglevel=info` and `endpoints: []`, so it gets no route. The Python services share `/app/.venv` automatically. On a fresh clone, `lando start` installs `requirements.txt` for both services. After editing it in a running app, run `lando restart`.
 
-Python has no default healthcheck; add `healthcheck:` if start should wait for your application to serve requests. The Celery worker uses `restart: unless-stopped`. If missing code or dependencies make its process exit, start succeeds with a warning and a `restarting` worker row. An exhausted healthcheck still fails start regardless of restart policy. The worker retries and starts on its own once the application is installed. Check it with:
+Python has no default healthcheck; add `healthcheck:` if start should wait for your application to serve requests. The Celery worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Django and Celery with `lando pip` before the first `lando start`. That command starts `web` and the services it depends on, and leaves the worker down until the project exists. An exhausted healthcheck still fails start regardless of restart policy. Check the worker with:
 
 ```sh
 lando logs --service=worker
@@ -61,7 +61,7 @@ The generated Landofile writes `DJANGO_SETTINGS_MODULE: config.settings` into `e
 
 `lando start` keeps the web container running for project setup; it does not start Django's server. The route from `lando info` reaches your app only while the server is running.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For the day-to-day path (`django-admin`, `DATABASE_URL` in settings, `runserver` bind), see [Run the Django recipe](/guides/recipes/django-workflow/).
 

@@ -46,7 +46,7 @@ most IDE schema stores still speak draft-07:
 
 Schema snapshot codegen writes these files to `docs/public/schemas/` as
 gitignored, derived outputs. `bun run docs:build` regenerates them before
-Astro copies them to `/core4/schemas/` on the docs site.
+Astro copies them to `/v4-preview/schemas/` on the docs site.
 
 Both are closed objects (an unknown key is an error, matching
 `lando app:config:lint`) and carry generated descriptions, so hover text in
@@ -54,8 +54,8 @@ your editor reads the same as the schema reference.
 
 `landofile.schema.json` describes the file as authored, not as resolved. At a
 boolean, number, list, or object field it accepts the literal type or one
-whole-value `{{ ... }}` string, so `primary: "{{ recipe.primary }}"` and
-`httpPort: "{{ number(env.PORT) }}"` are valid; `primary: maybe` is not.
+whole-value `{{ ... }}` string, so `packageCache: "{{ recipe.packageCache }}"` and
+`httpPort: "{{ number(env.PORT) }}"` are valid; `packageCache: maybe` is not.
 The same rule applies inside a build declaration. For example, `build.args`
 can be `"{{ { MODE: env.BUILD_MODE } }}"` in the Landofile. The runtime schema
 checks the resulting argument map, not the expression that produced it. Use
@@ -78,7 +78,7 @@ shape with every expression already resolved. Validate authored YAML against
 against `landofile-shape.json`.
 
 The docs build publishes the Landofile editor schema at
-`https://aaronfeledy.github.io/core4/schemas/landofile.schema.json`. The
+`https://lando.github.io/v4-preview/schemas/landofile.schema.json`. The
 SDK exports that URL as `LANDOFILE_EDITOR_SCHEMA_URL` from
 `@lando/sdk/schema`, and a test holds the two in agreement, so tooling
 imports the constant instead of hard-coding the string:

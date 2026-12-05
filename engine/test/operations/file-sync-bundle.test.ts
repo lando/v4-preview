@@ -131,7 +131,7 @@ test("a partial record merge keeps a carried accelerated service's sync session"
   const web = Object.values(acceleratedPlan.services)[0];
   const first = acceleratedPlan.fileSync[0];
   if (web === undefined || first === undefined) throw new Error("Missing accelerated fixture");
-  const adminer = { ...web, name: ServiceName.make("adminer"), primary: false };
+  const adminer = { ...web, name: ServiceName.make("adminer") };
   const adminerSession = {
     ...first,
     session: {

@@ -1,8 +1,8 @@
 name: planetscale-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     env_file:
       - .env
   db:

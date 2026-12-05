@@ -86,6 +86,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RouteProviderMismatchError: "sdk/test/schema/route-provider.test.ts",
   ProxyConfig: "sdk/test/contract/router-service.test.ts",
   RouterConfig: "sdk/test/schema/router-config.test.ts",
+  InstallationRouterConfig: "sdk/test/schema/router-config.test.ts",
   ProxyAuthority: "sdk/test/contract/router-service.test.ts",
   AppRouteOwner: "sdk/test/contract/router-service.test.ts",
   ProxyApplyResult: "sdk/test/contract/router-service.test.ts",

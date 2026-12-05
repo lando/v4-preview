@@ -17,14 +17,22 @@ import { type HostChange, HostChangeId } from "@lando/sdk/schema";
 import type { HostChangeProposal } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 
-import { chooseHelperBindPorts, isOurSocketHelperHolder } from "./port-acquisition.ts";
+import {
+  DESIRED_HTTPS_PORT,
+  DESIRED_HTTP_PORT,
+  chooseHelperBindPorts,
+  isOurSocketHelperHolder,
+} from "./port-acquisition.ts";
 import {
   type ProbedAcquisition,
   preferredEacces,
   probeCurrent,
   resolveTryLists,
 } from "./port-acquisition-helpers.ts";
+import { PORT_HELPER_OPT_OUT_HINT } from "./port-acquisition-notices.ts";
 import { ownedRouterPorts, usableHelperHopTargets } from "./port-acquisition-ownership.ts";
+import { type AcquisitionState, readAcquisitionState } from "./port-acquisition-record.ts";
+import { samePublishEngine } from "./port-engine-verdicts.ts";
 import type { SocketProxyDependencies, TraefikProxyDependencies } from "./proxy-types.ts";
 import type { SocketProxyArtifactClassification } from "./socket-proxy-helper.ts";
 import {
@@ -48,6 +56,7 @@ export interface SocketHelperPlan {
   readonly httpTarget: number;
   readonly httpsTarget: number;
   readonly script: string;
+  readonly refusalEvidence?: AcquisitionState;
 }
 
 type PlanningDependencies = TraefikProxyDependencies & { readonly socketProxy: SocketProxyDependencies };
@@ -65,11 +74,31 @@ const isTakeover = (ownership: SocketProxyArtifactClassification): boolean =>
 /** Read-only: whether setup should install, retarget, or take over the helper, and exactly how. */
 export const planSocketHelper = Effect.fnUntraced(function* (
   dependencies: PlanningDependencies,
+  approvedRefusal?: AcquisitionState,
 ): Effect.fn.Return<SocketHelperPlan | undefined, unknown> {
   const socketProxy = dependencies.socketProxy;
   const lists = resolveTryLists(dependencies);
   const linuxLike = dependencies.paths.platform === "linux" || dependencies.paths.platform === "wsl";
   if (!linuxLike || lists.bindAddress !== "127.0.0.1" || !socketProxy.hasHostSystemd()) return undefined;
+  if (lists.httpTryList[0] !== DESIRED_HTTP_PORT || lists.httpsTryList[0] !== DESIRED_HTTPS_PORT)
+    return undefined;
+  const engine = yield* dependencies.globalApp
+    .publishEngine?.({ ready: false })
+    .pipe(Effect.catch(() => Effect.succeed(undefined))) ?? Effect.succeed(undefined);
+  const previous =
+    engine === undefined
+      ? undefined
+      : (approvedRefusal ?? (yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths)));
+  const refusalEvidence =
+    previous !== undefined &&
+    samePublishEngine(previous.engine, engine) &&
+    previous.fingerprint.bindAddress === lists.bindAddress &&
+    previous.fingerprint.http[0] === DESIRED_HTTP_PORT &&
+    previous.fingerprint.https[0] === DESIRED_HTTPS_PORT &&
+    (previous.refusedBy?.http !== undefined || previous.refusedBy?.https !== undefined)
+      ? previous
+      : undefined;
+  if (engine?.rootless === false && refusalEvidence === undefined) return undefined;
   const probed = yield* probeCurrent(dependencies, lists);
   const installed = yield* isSocketProxyInstalled(socketProxy);
   const serving = installed && helperOwnsPreferred(probed);
@@ -80,7 +109,12 @@ export const planSocketHelper = Effect.fnUntraced(function* (
   const takeover = isTakeover(ownership);
   if ((ownership.kind === "foreign" && !takeover) || ownership.kind === "unmarked") return undefined;
   const retarget = ownership.kind === "owned" && serving;
-  if (!preferredEacces(probed) && !retarget && !takeover) return undefined;
+  const engineDenied =
+    (refusalEvidence?.refusedBy?.http === "engine" &&
+      refusalEvidence.fallbackReasons?.http === "permission-denied") ||
+    (refusalEvidence?.refusedBy?.https === "engine" &&
+      refusalEvidence.fallbackReasons?.https === "permission-denied");
+  if (!preferredEacces(probed) && !engineDenied && !retarget && !takeover) return undefined;
   const occupied = [...Object.entries(probed.httpBinds), ...Object.entries(probed.httpsBinds)]
     .filter(([, bind]) => bind.kind === "EADDRINUSE")
     .map(([port]) => Number(port));
@@ -101,7 +135,15 @@ export const planSocketHelper = Effect.fnUntraced(function* (
   const repair = current.kind === "already-installed" && !serving;
   const install = repair ? yield* inspectSocketProxyInstall({ ...target, rewriteMatching: true }) : current;
   if (install.kind !== "script") return undefined;
-  return { ownership, takeover, repair, httpTarget, httpsTarget, script: install.script };
+  return {
+    ownership,
+    takeover,
+    repair,
+    httpTarget,
+    httpsTarget,
+    script: install.script,
+    ...(refusalEvidence === undefined ? {} : { refusalEvidence }),
+  };
 });
 
 const summaryFor = (plan: SocketHelperPlan): string => {
@@ -150,7 +192,7 @@ export const socketHelperProposal = (
     owner: "@lando/proxy-traefik",
     stage: "proxy",
     summary: summaryFor(plan),
-    reason: reasonFor(plan),
+    reason: `${reasonFor(plan)} ${PORT_HELPER_OPT_OUT_HINT}`,
     consent:
       plan.ownership.kind === "foreign" && plan.ownership.reason === "unattributed"
         ? "interactive-only"
@@ -175,7 +217,9 @@ export const socketHelperProposal = (
   return {
     change,
     apply: Effect.fnUntraced(function* (steps) {
-      const fresh = yield* planSocketHelper(dependencies).pipe(Effect.catch(() => Effect.succeed(undefined)));
+      const fresh = yield* planSocketHelper(dependencies, plan.refusalEvidence).pipe(
+        Effect.catch(() => Effect.succeed(undefined)),
+      );
       if (fresh === undefined) {
         if (yield* isSocketProxyInstalled(dependencies.socketProxy)) return { changed: false };
         return yield* Effect.fail(stale("the helper is no longer needed or can no longer be installed"));

@@ -347,6 +347,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
       provider,
       plan: finalPlan,
       services: selected.map((service) => service.name),
+      credentialUnready: applied.credentialUnready,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     const servicesStarted = startedServices(

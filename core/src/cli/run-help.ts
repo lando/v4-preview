@@ -73,14 +73,14 @@ const coldHelpStyle = (catalog: PluginCommandCatalog) => ({
   style: shouldStyleHelp({
     isTTY: catalog.context?.io.stdoutIsTTY === true,
     env: catalog.context?.env ?? {},
-    rendererMode: activeRendererMode,
+    rendererMode: activeRendererMode(),
   }),
 });
 
 export const printAllHelp = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat)) return printHelpCatalogPage(catalog);
+  if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
   const result = await readHelpCache(catalog.context);
   if (result === undefined) return;
   const { cache, toolingMetadata } = result;
@@ -108,7 +108,7 @@ export const printAllHelp = async (
 };
 
 const printTopicHelp = async (topic: HelpTopic, catalog: PluginCommandCatalog): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat)) return printHelpCatalogPage(catalog);
+  if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
   const result = await readHelpCache(catalog.context);
   if (result === undefined) return;
   const { cache } = result;
@@ -142,7 +142,7 @@ export const rejectUnknownHelpFlags = async (
 export const printRootHelpPage = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat)) return printHelpCatalogPage(catalog);
+  if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
   const result = await readHelpCache(catalog.context);
   if (result === undefined) return;
   const { cache, toolingMetadata } = result;
@@ -167,9 +167,10 @@ export const printHelpCatalogPage = async (
 ): Promise<void> => {
   const result = await readHelpCache(catalog.context);
   if (result === undefined) return;
+  const format = activeResultFormat();
   await printHelpCatalogJson(
     result.cache,
-    isEnvelopeResultFormat(activeResultFormat) ? activeResultFormat : "json",
+    isEnvelopeResultFormat(format) ? format : "json",
     result.toolingMetadata,
     await catalog.list(),
     catalog.context,
@@ -213,8 +214,8 @@ export const dispatchHelpTarget = async (
                   source: route.availability.source,
                   remediation: "Enable this task in the app's tooling definition before running it.",
                 }),
-                rendererMode: activeRendererMode,
-                resultFormat: activeResultFormat,
+                rendererMode: activeRendererMode(),
+                resultFormat: activeResultFormat(),
               });
             case "Ready":
             case "Unavailable": {
@@ -246,7 +247,7 @@ export const dispatchHelpTarget = async (
           if (!token.startsWith("app:")) {
             if (await tryPluginCommandHelp(token, catalog)) return;
             if (await catalog.topic(token)) {
-              if (isEnvelopeResultFormat(activeResultFormat)) return printHelpCatalogPage(catalog);
+              if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
               await printPluginTopicHelp(token, catalog);
               return;
             }
@@ -255,8 +256,8 @@ export const dispatchHelpTarget = async (
             ...(catalog.context === undefined ? {} : { context: catalog.context }),
             commandId: route.commandId,
             error: toolingRouteFailure(route),
-            rendererMode: activeRendererMode,
-            resultFormat: activeResultFormat,
+            rendererMode: activeRendererMode(),
+            resultFormat: activeResultFormat(),
           });
         case "not-tooling":
           if (helpCommand !== undefined) return printCommandHelp(helpCommand, catalog.context);
@@ -266,8 +267,8 @@ export const dispatchHelpTarget = async (
             ...(catalog.context === undefined ? {} : { context: catalog.context }),
             commandId: "cli:unknown-command",
             error: unknownCommandError(token),
-            rendererMode: activeRendererMode,
-            resultFormat: activeResultFormat,
+            rendererMode: activeRendererMode(),
+            resultFormat: activeResultFormat(),
             usage: true,
           });
         default:
@@ -280,7 +281,7 @@ export const dispatchHelpTarget = async (
   }
   if (await tryPluginCommandHelp(token, catalog)) return;
   if (await catalog.topic(token)) {
-    if (isEnvelopeResultFormat(activeResultFormat)) return printHelpCatalogPage(catalog);
+    if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
     await printPluginTopicHelp(token, catalog);
     return;
   }
@@ -288,8 +289,8 @@ export const dispatchHelpTarget = async (
     ...(catalog.context === undefined ? {} : { context: catalog.context }),
     commandId: "cli:unknown-command",
     error: unknownCommandError(token, await catalog.unknownCommandGuidance([token])),
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
     usage: true,
   });
 };

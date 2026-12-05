@@ -307,7 +307,6 @@ test("refuses a dotenv file that is a loaded Landofile include fragment", async 
         name: "web",
         type: "php:8.3",
         provider: "lando",
-        primary: true,
         environment: {},
         mounts: [],
         endpoints: [],

@@ -46,9 +46,10 @@ test.each([
     const input: AppPlan = {
       ...plan,
       root: AbsolutePath.make("/old"),
+      primaryService: web.name,
       services: {
+        [worker]: { ...web, name: worker, mounts: [appBind] },
         [web.name]: { ...web, mounts: [replaced] },
-        [worker]: { ...web, name: worker, primary: false, mounts: [appBind] },
       },
       fileSync: [
         { engineId: "mutagen", session },
@@ -78,6 +79,19 @@ test.each([
     expect(result?.fileSync).toEqual(input.fileSync.slice(1));
   },
 );
+
+test("mount cwd refuses a plan without a primary when multiple services could receive the bind", () => {
+  const { primaryService: _, ...withoutPrimary } = plan;
+  const worker = ServiceName.make("worker");
+  const input: AppPlan = {
+    ...withoutPrimary,
+    services: { [web.name]: web, [worker]: { ...web, name: worker } },
+  };
+
+  const result = addScratchCwdMount(input, PortablePath.make("/caller"), "/cwd");
+
+  expect(result).toBeUndefined();
+});
 
 test("mount cwd removes only the rebound app bind's file-sync session", async () => {
   // Given an app bind with a nonliteral session key and an independent session.
@@ -116,7 +130,7 @@ test("mount cwd removes only the rebound app bind's file-sync session", async ()
   });
 });
 
-test("mount cwd replaces an occupied target when no app bind exists", async () => {
+test("mount cwd uses the planned primary and replaces an occupied target", () => {
   // Given a volume at the requested target and a shallower tmpfs.
   const input: AppPlan = {
     ...plan,

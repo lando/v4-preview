@@ -37,7 +37,6 @@ test.each(["text", "json"] as const)("surfaces the failing build step in %s outp
             name: service,
             type: "node",
             provider: providerId,
-            primary: true,
             artifact: { kind: "ref", ref: "alpine:3.22" },
             environment: {},
             mounts: [],

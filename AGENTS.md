@@ -35,6 +35,7 @@ Keep this file compact: add only repo-specific facts an agent would likely miss.
 - Biome configuration is `biome.jsonc`: Biome parses `biome.json` as strict JSON and rejects the rationale comments there. Biome 2's `recommended` preset demoted rules Biome 1 raised as errors, so `biome.jsonc` re-pins each one at `error` and `core/test/build/biome-config-pins.test.ts` fails when a pin is weakened. `bun run fix` applies fixable diagnostics; reformat-only commits are listed in `.git-blame-ignore-revs`.
 - Also run `bun run lint` and any touched boundary/codegen/guide gate: `check:boundaries`, `check:guide-coverage`, `check:guide-drift`, `check:public-transcripts`, `check:telemetry-inventory`, or `lint:guides`. Debug one boundary rule with `bun run scripts/check-boundaries.ts <rule-id>`.
 - Pre-PR quality script is `bun run gate:pr`: typecheck, lint, codegen:check, check:boundaries, and guide-drift against `origin/main`. Use that instead of typecheck+lint alone before pushing.
+- CI skips draft PRs. Run `bun run gate:pr` and `bun run test:affected --run` locally, then use `gh pr ready` to run CI.
 - Focused tests run by path, e.g. `bun test core/test/unit/bootstrap.test.ts`. Single-package scripts use Bun filters, e.g. `bun run --filter='@lando/core' typecheck`.
 - Before handing off a change, run the whole test directory of every package it touches (`bun test plugins/proxy-traefik/test`, `bun test engine/test/planner`, ...). A file list misses sibling tests that pin the old behavior, and per-package runs cost seconds, not a shard.
 - That path is a filter, not a path: a stale or misspelled one emits a `did not match any test files` diagnostic and exits nonzero. Scripted spot-check loops must require both command success and a positive test count; never infer a pass only from the absence of failures.
@@ -135,6 +136,7 @@ Keep this file compact: add only repo-specific facts an agent would likely miss.
 
 ## Working Tree Discipline
 
+- `main` uses a merge queue: `gh pr merge --squash` enqueues; never use `--admin` to bypass it.
 - Parallel agent work: give each track its own worktree, bootstrapped (`bun run bootstrap`) before the agent starts, and confirm the agent actually started before treating the worktree as owned. Tracks run only focused tests; run full shards once, serially, on the merged tree, because concurrent shard runs on one host cause spurious timeouts. Review every track's diff before merging it, and land the result as one commit per lifecycle or behavior change, with behavior changes named in the PR.
 - Generated outputs and `dist/`/`.tsbuildinfo` can appear after typecheck/build/codegen; clean with `bun run clean` when needed.
 - Do not commit or stage unrelated generated drift. If a generator change is intentional, include the generator and its emitted outputs in the same change.

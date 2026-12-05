@@ -21,7 +21,6 @@ const service = (projectUser?: ServicePlan["projectUser"]): ServicePlan => ({
   name: ServiceName.make("web"),
   type: "php:8.3",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   ...(projectUser === undefined ? {} : { projectUser }),
   home: { state: "persisted", target: "/var/www", store: "lando-home", user: "www-data" },

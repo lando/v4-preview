@@ -369,12 +369,11 @@ const planWithConfig = (
 
 const appMountOnlyServiceType = makeLegacyServiceTypeFake({
   id: "appmount-only",
-  toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+  toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) =>
     Schema.decodeUnknownSync(ServicePlan)({
       name: ServiceName.make(name),
       type: "appmount-only",
       provider,
-      primary,
       artifact: { kind: "ref", ref: "appmount-only:latest" },
       environment: {},
       workingDirectory: PortablePath.make("/app"),
@@ -401,13 +400,12 @@ const appMountOnlyServiceType = makeLegacyServiceTypeFake({
 
 const socketOnlyServiceType = makeLegacyServiceTypeFake({
   id: "socket-only",
-  toServicePlan: ({ name, service, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+  toServicePlan: ({ name, service, provider = ProviderId.make("lando"), metadata }) =>
     Schema.decodeUnknownSync(ServicePlan)({
       name: ServiceName.make(name),
       type: "socket-only",
       artifact: { kind: "ref", ref: "alpine:3.22" },
       provider,
-      primary,
       ...(service.user === undefined ? {} : { user: service.user }),
       environment: {},
       mounts: [],
@@ -429,13 +427,12 @@ const socketOnlyServiceType = makeLegacyServiceTypeFake({
 
 const publishedEndpointServiceType = makeLegacyServiceTypeFake({
   id: "published-endpoint",
-  toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+  toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
     Schema.decodeUnknownSync(ServicePlan)({
       name: ServiceName.make(name),
       type: "published-endpoint",
       artifact: { kind: "ref", ref: "alpine:3.22" },
       provider,
-      primary,
       environment: {},
       mounts: [],
       endpoints: [{ kind: "published", protocol: "http", port: 8080, name, publication: {} }],
@@ -1942,18 +1939,11 @@ describe("AppPlannerLayer.layer", () => {
       let featureApplyCalls = 0;
       const cachedType = makeLegacyServiceTypeFake({
         id: "cached-type",
-        toServicePlan: ({
-          name,
-          appRoot,
-          provider = ProviderId.make("lando"),
-          primary = false,
-          metadata,
-        }) => {
+        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) => {
           return Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "cached-type",
             provider,
-            primary,
             artifact: { kind: "ref", ref: "cached-type:latest" },
             environment: {},
             workingDirectory: PortablePath.make("/app"),
@@ -2082,18 +2072,11 @@ describe("AppPlannerLayer.layer", () => {
       const cachedType = makeLegacyServiceTypeFake({
         id: "env-file-cache-type",
         normalizeConfig: ({ environment: _environment, ...normalizedConfig }) => normalizedConfig,
-        toServicePlan: ({
-          name,
-          appRoot,
-          provider = ProviderId.make("lando"),
-          primary = false,
-          metadata,
-        }) => {
+        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) => {
           return Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "env-file-cache-type",
             provider,
-            primary,
             artifact: { kind: "ref", ref: "env-file-cache-type:latest" },
             environment: {},
             workingDirectory: PortablePath.make("/app"),
@@ -2578,13 +2561,12 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const buildStepServiceType = makeLegacyServiceTypeFake({
         id: "build-step-backed",
-        toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "build-step-backed",
             artifact: { kind: "ref", ref: "alpine:3.22" },
             provider,
-            primary,
             environment: {},
             mounts: [],
             endpoints: [],
@@ -3320,12 +3302,11 @@ describe("AppPlannerLayer.layer", () => {
       let fileSyncEngineIdReads = 0;
       const serviceType = makeLegacyServiceTypeFake({
         id: "accelerated-appmount",
-        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "accelerated-appmount",
             provider,
-            primary,
             artifact: { kind: "ref", ref: "accelerated-appmount:latest" },
             environment: {},
             workingDirectory: PortablePath.make("/app"),
@@ -4694,7 +4675,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("seeds composed services with normalized primary, host facts, and deduped base defaults", async () => {
+  test("seeds composed services with the authored election, host facts, and deduped base defaults", async () => {
     await withTempCwd(async () => {
       const duplicatedDefaultId = LANDO_BASE_DEFAULT_FEATURE_IDS[0] ?? "lando.user-id";
       let duplicatedFeatureApplications = 0;
@@ -4709,6 +4690,7 @@ describe("AppPlannerLayer.layer", () => {
                 if (id === duplicatedDefaultId) {
                   duplicatedFeatureApplications += 1;
                   ctx.addEnv("LANDO_HOST_OS", ctx.host?.os ?? "missing");
+                  ctx.addEnv("IS_APP_PRIMARY", ctx.primary ? "yes" : "no");
                 }
               }),
           },
@@ -4767,11 +4749,11 @@ describe("AppPlannerLayer.layer", () => {
             {
               name: "myapp",
               runtime: 4,
+              primary: ServiceName.make("api"),
               services: {
                 [ServiceName.make("api")]: {
                   type: serviceType.id,
                   image: "alpine:3.22",
-                  primary: true,
                   home: false,
                 },
               },
@@ -4785,7 +4767,8 @@ describe("AppPlannerLayer.layer", () => {
       );
 
       const servicePlan = appPlan.services[ServiceName.make("api")];
-      expect(servicePlan?.primary).toBe(true);
+      expect(appPlan.primaryService).toBe(ServiceName.make("api"));
+      expect(servicePlan?.environment.IS_APP_PRIMARY).toBe("yes");
       expect(servicePlan?.environment.LANDO_HOST_OS).toBe(process.platform);
       expect(duplicatedFeatureApplications).toBe(1);
     });
@@ -5020,12 +5003,11 @@ describe("AppPlannerLayer.layer", () => {
     const makeMatrixServiceType = (id: string): ServiceType =>
       makeLegacyServiceTypeFake({
         id,
-        toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: id,
             provider,
-            primary,
             artifact: { kind: "ref", ref: `${id}:latest` },
             environment: {},
             mounts: [],
@@ -5206,12 +5188,11 @@ describe("AppPlannerLayer.layer", () => {
     test("resolves exact artifact pins, preserves image overrides, and rejects incomplete pins", async () => {
       const basePinnedType = makeLegacyServiceTypeFake({
         id: "fake-db",
-        toServicePlan: ({ name, service, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, service, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "fake-db",
             provider,
-            primary,
             artifact: { kind: "ref", ref: service.image ?? "fake-db:latest" },
             environment: {},
             mounts: [],
@@ -5819,13 +5800,12 @@ describe("Compose runtime knobs", () => {
 
   const knobInjectingServiceType = makeLegacyServiceTypeFake({
     id: "knob-injecting",
-    toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+    toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
       Schema.decodeUnknownSync(ServicePlan)({
         name: ServiceName.make(name),
         type: "knob-injecting",
         artifact: { kind: "ref", ref: "alpine:3.22" },
         provider,
-        primary,
         environment: {},
         mounts: [],
         endpoints: [],

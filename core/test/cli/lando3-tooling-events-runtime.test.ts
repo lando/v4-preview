@@ -93,7 +93,6 @@ const service = (name: string) => ({
   name: ServiceName.make(name),
   type: "compose",
   provider: ProviderId.make("test"),
-  primary: name === "appserver",
   environment: {},
   mounts: [],
   endpoints: [],
@@ -117,6 +116,7 @@ const run = (landofile: LandofileShape, failOn?: string) => {
     slug: "brackets",
     root: AbsolutePath.make(process.cwd()),
     provider: ProviderId.make("test"),
+    primaryService: ServiceName.make("appserver"),
     services: {
       [ServiceName.make("appserver")]: service("appserver"),
       [ServiceName.make("node")]: service("node"),

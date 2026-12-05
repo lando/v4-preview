@@ -51,6 +51,7 @@ import {
   lastFormatFlag,
   rejectJsonControlConflicts,
 } from "./invocation-selections";
+import { withInvocationSession } from "./invocation-session-state";
 import { matchLandoFlag } from "./lando-flags";
 import { resolveLogLevel } from "./log-level-selection";
 import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
@@ -95,8 +96,8 @@ const failUnknownCommand = async (
     ...(context === undefined ? {} : { context }),
     commandId: "cli:unknown-command",
     error: unknownCommandError(argv[0] ?? "", suggest ? await catalog.unknownCommandGuidance(argv) : {}),
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
     usage: true,
   });
 };
@@ -258,7 +259,7 @@ const runCompiledCli = async (
       await dispatchHelpTarget(target, catalog, signal);
       return;
     }
-    if (isEnvelopeResultFormat(activeResultFormat)) {
+    if (isEnvelopeResultFormat(activeResultFormat())) {
       setActiveCommandId("cli:help");
       await printHelpCatalogPage(catalog);
       return;
@@ -356,7 +357,7 @@ const runCompiledCli = async (
     if (await emitJsonListModeIfRequested(entry.spec.resultSchema, context)) return;
     if (entry.status.kind === "deferred") {
       const error = notImplementedErrorForCommand(entry.spec.id);
-      if (isEnvelopeResultFormat(activeResultFormat)) {
+      if (isEnvelopeResultFormat(activeResultFormat())) {
         await runCompiledCommand(Effect.fail(error), Layer.empty, () => undefined, { context });
         return;
       }
@@ -441,8 +442,8 @@ const runCompiledCli = async (
             message: `\`lando ${name}\` is a project task and has no version of its own.`,
             remediation: `Run \`lando version\` for Lando's version, or \`lando ${name} -- --version\` to pass --version to the task.`,
           }),
-          rendererMode: activeRendererMode,
-          resultFormat: activeResultFormat,
+          rendererMode: activeRendererMode(),
+          resultFormat: activeResultFormat(),
           usage: true,
         });
         return;
@@ -473,7 +474,7 @@ const runCompiledCli = async (
     case "plugin-unloaded": {
       // The command's tokens stay its own, but an envelope request after the
       // name still chooses how the load failure is reported.
-      if (!isEnvelopeResultFormat(activeResultFormat)) {
+      if (!isEnvelopeResultFormat(activeResultFormat())) {
         const output = preCommandOutputMode({ argv: tokens.argv, env: context.env });
         if (output.rendererMode === "json") {
           setActiveRendererMode(output.rendererMode);
@@ -497,8 +498,8 @@ const runCompiledCli = async (
             context,
             commandId: route.commandId,
             error: toolingRouteFailure(route, hint),
-            rendererMode: activeRendererMode,
-            resultFormat: activeResultFormat,
+            rendererMode: activeRendererMode(),
+            resultFormat: activeResultFormat(),
           });
           return;
         }
@@ -534,7 +535,10 @@ export interface RunCliOptions {
   readonly context?: CliInvocationContext;
 }
 
-export const runCli = async (options: RunCliOptions): Promise<void> => {
+export const runCli = (options: RunCliOptions): Promise<void> =>
+  withInvocationSession(() => runCliInvocation(options));
+
+const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   if (options.signal?.aborted) return;
   let landoGlobals: ReadonlyArray<string> | undefined;
   // A caller that names only a discovery cwd still runs the invocation there.

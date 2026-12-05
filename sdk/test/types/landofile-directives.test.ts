@@ -57,14 +57,14 @@ describe("Landofile merge directive typing", () => {
     const layer = sdk.defineLandofile({
       services: {
         web: {
-          primary: "{{ recipe.flag }}",
+          init: "{{ recipe.flag }}",
           build: { args: { MODE: "development" } },
           healthcheck: { retries: "{{ recipe.retries }}" },
         },
       },
     });
     assertType<Accepts<typeof layer>>(true);
-    expect(layer.services.web.primary).toBe("{{ recipe.flag }}");
+    expect(layer.services.web.init).toBe("{{ recipe.flag }}");
   });
 
   test("effective Landofile types stay marker-free", () => {

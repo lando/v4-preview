@@ -1,5 +1,5 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import type { ServiceStorageResetError } from "@lando/sdk/errors";
+import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
@@ -91,6 +91,7 @@ interface StartActivation {
   readonly signal: AbortSignal | undefined;
   readonly noSnapshot?: boolean | undefined;
   readonly managed: StartManagedScope | undefined;
+  readonly pendingStartPolicy?: StartExecution["pendingStartPolicy"];
   readonly resetStorage?: never;
   readonly reviewed?: never;
 }
@@ -187,6 +188,18 @@ function activate<A, E, R, TE, TR>(
           request.operation === "start" &&
           resetSelection === undefined &&
           digest(services ?? null) === digest(pending.record.services ?? null);
+        if (
+          request.operation === "start" &&
+          request.pendingStartPolicy === "same-scope" &&
+          pending &&
+          !sameAttempt
+        ) {
+          const command = recordedStartCommand(pending.record);
+          return yield* new PendingStartScopeError({
+            message: `Cannot start the selected services while an unfinished \`${command}\` is pending.`,
+            remediation: `Run \`${command}\` in the app root to finish that attempt, then retry tooling.`,
+          });
+        }
         const selectedProvider = yield* registry.select(plan);
         yield* requireOwningEngine(selectedProvider, target.app.kind, [
           placement.plan,
@@ -391,11 +404,16 @@ export const withStorageResetActivation = <A, E, R>(
     body,
   );
 
+export interface StartExecution {
+  readonly beforeStart?: Effect.Effect<void>;
+  readonly pendingStartPolicy?: "same-scope";
+}
+
 export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(function* (
   options: StartAppOptions | undefined,
   target: ResolvedAppTarget,
   managed?: StartManagedScope,
-  execution: { readonly beforeStart?: Effect.Effect<void> } = {},
+  execution: StartExecution = {},
 ): Effect.fn.Return<StartAppResult, AppActivationError, AppActivationServices> {
   return yield* withAppActivation(
     {
@@ -405,6 +423,7 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
       signal: options?.signal,
       noSnapshot: options?.noSnapshot,
       managed,
+      pendingStartPolicy: execution.pendingStartPolicy,
     },
     (admission) =>
       Effect.gen(function* () {

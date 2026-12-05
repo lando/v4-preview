@@ -6,7 +6,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { InitTargetExistsError } from "@lando/sdk/errors";
 import type { ConfigTranslateDiagnostic, RecipeManifest } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape, RecipeDecomposerFactory } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { encodeRecipeLandofile } from "./init-pipeline/encoding.ts";
 import {
   type RecipeInitBlockedError,
@@ -117,20 +117,25 @@ export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(functio
       readConditions: [{ path: ".lando.ts", expectedBefore: { present: false } }],
     })
     .pipe(
-      Effect.catch((error) =>
+      Effect.catchCause((cause) =>
         Effect.gen(function* () {
-          const journal = yield* transactions
-            .readJournal(plan.appRoot)
-            .pipe(Effect.orElseSucceed(() => null));
-          return yield* Effect.fail(
-            new RecipeInitCommitError({
-              phase: error.phase,
-              reason: error.reason,
-              message: plan.redact(
-                `Recipe static publication failed (${error.phase}/${error.reason})${error.path === "" ? "" : ` at ${error.path}`}. No post-init actions ran; published files were not rolled back.`,
-              ),
-              remediation: plan.redact(error.remediation),
-              ...(journal === null ? {} : { transactionId: journal.id, transactionState: journal.state }),
+          const journal = Cause.hasFails(cause)
+            ? yield* transactions.readJournal(plan.appRoot).pipe(Effect.orElseSucceed(() => null))
+            : null;
+          return yield* Effect.failCause(cause).pipe(
+            mapFailures((error) => {
+              const detail = error.detail ?? error.message;
+              const remediation = plan.redact(error.remediation);
+              return new RecipeInitCommitError({
+                phase: error.phase,
+                reason: error.reason,
+                message: plan.redact(
+                  `Recipe static publication failed (${error.phase}/${error.reason})${error.path === "" ? "" : ` at ${error.path}`}. ${detail} No post-init actions ran; published files were not rolled back.`,
+                ),
+                remediation,
+                cause: { _tag: error._tag, reason: error.reason, message: plan.redact(detail), remediation },
+                ...(journal === null ? {} : { transactionId: journal.id, transactionState: journal.state }),
+              });
             }),
           );
         }),

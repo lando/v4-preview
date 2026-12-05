@@ -29,10 +29,7 @@ const tag = <A, E extends { readonly _tag: string }>(result: Exit.Exit<A, E>) =>
 
 describe("authored source replacement", () => {
   test("inherits required service fields from lower layers without persisting them", async () => {
-    await write(
-      ".lando.base.yml",
-      "name: inherited\nservices:\n  web:\n    type: node:22\n    primary: true\n",
-    );
+    await write(".lando.base.yml", "name: inherited\nprimary: web\nservices:\n  web:\n    type: node:22\n");
     await write(".lando.yml", "services:\n  web:\n    environment:\n      MODE: old\n");
     const result = await run(appConfigSet({ cwd: dir, key: "services.web.environment.MODE", value: "new" }));
     expect(result.changed).toBe(true);
@@ -40,10 +37,10 @@ describe("authored source replacement", () => {
   });
 
   test("inserts an absent canonical source before local rather than after it", async () => {
-    await write(".lando.upstream.yml", "name: precedence\nservices:\n  web:\n    primary: true\n");
-    await write(".lando.local.yml", "services:\n  web:\n    primary: wrong\n");
+    await write(".lando.upstream.yml", "name: precedence\nservices:\n  web:\n    init: true\n");
+    await write(".lando.local.yml", "services:\n  web:\n    init: wrong\n");
     const result = await exit(
-      appConfigSet({ cwd: dir, key: "services.web.primary", value: "false", type: "boolean" }),
+      appConfigSet({ cwd: dir, key: "services.web.init", value: "false", type: "boolean" }),
     );
     expect(tag(result)).toBe("LandofileWriteValidationError");
     expect(await Bun.file(file()).exists()).toBe(false);
@@ -85,7 +82,7 @@ describe("authored source replacement", () => {
 
   test("repairs malformed old YAML before parsing and writes the exact edited buffer", async () => {
     await write(".lando.yml", ":\n  - broken\n::::\n");
-    const buffer = "# author comment\nname: repaired\nservices:\n  web:\n    primary: true\n";
+    const buffer = "# author comment\nname: repaired\nprimary: web\nservices:\n  web:\n    image: nginx\n";
     const result = await run(
       appConfigEdit({ cwd: dir, editorRunner: async () => ({ kind: "edited", content: buffer }) }),
     );
@@ -125,7 +122,7 @@ describe("authored source replacement", () => {
   test("persists expressions and directives as authored rather than decoded defaults or ASTs", async () => {
     await write(
       ".lando.yml",
-      'name: authored\nservices:\n  web:\n    primary: "{{ eq(1, 1) }}"\n    environment: !override\n      MODE: source\n',
+      'name: authored\nservices:\n  web:\n    init: "{{ eq(1, 1) }}"\n    environment: !override\n      MODE: source\n',
     );
     await run(appConfigSet({ cwd: dir, key: "x-added", value: "yes" }));
     const content = await readFile(file(), "utf8");
@@ -138,7 +135,7 @@ describe("authored source replacement", () => {
   test("keeps the exact template directive and authored expression text", async () => {
     await write(".lando.yml", "template: none\nname: authored\n");
     const content =
-      'template: none\n# retained\nname: authored\nservices:\n  web:\n    primary: "{{ eq(1, 1) }}"\n';
+      'template: none\n# retained\nname: authored\nservices:\n  web:\n    init: "{{ eq(1, 1) }}"\n';
     await run(appConfigEdit({ cwd: dir, editorRunner: async () => ({ kind: "edited", content }) }));
     expect(await readFile(file(), "utf8")).toBe(content);
   });

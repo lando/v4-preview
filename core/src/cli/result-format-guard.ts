@@ -21,7 +21,7 @@ export const refusalOutputMode = (
   requested: ResultFormat,
 ): { readonly rendererMode: "json" | "plain"; readonly resultFormat: ResultFormat } => {
   if (requested === "ndjson") return { rendererMode: "json", resultFormat: "ndjson" };
-  if (activeRendererMode === "json" || activeJsonControl.mode !== "off" || activeJq !== undefined)
+  if (activeRendererMode() === "json" || activeJsonControl().mode !== "off" || activeJq() !== undefined)
     return { rendererMode: "json", resultFormat: "json" };
   return { rendererMode: "plain", resultFormat: "text" };
 };
@@ -42,10 +42,10 @@ export const rejectUnsupportedResultFormat = async (
     readonly remediationSuffix?: string;
   } = {},
 ): Promise<boolean> => {
-  if (supportsResultFormat(command, activeResultFormat)) return false;
+  if (supportsResultFormat(command, activeResultFormat())) return false;
   const refusal = unsupportedResultFormatError({
     commandId,
-    value: activeResultFormat,
+    value: activeResultFormat(),
     supported: commandResultFormats(command),
   });
   await renderPreCommandFailure({
@@ -60,7 +60,7 @@ export const rejectUnsupportedResultFormat = async (
             source: refusal.source,
             remediation: `${refusal.remediation} ${options.remediationSuffix}`,
           }),
-    ...refusalOutputMode(activeResultFormat),
+    ...refusalOutputMode(activeResultFormat()),
     ...(options.payloadStdout === true ? { payloadStdout: true } : {}),
     usage: true,
   });

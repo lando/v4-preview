@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mergeGlobalConfigSources, readGlobalConfigSources } from "@lando/paths/config-sources";
 import { envOverlay } from "@lando/paths/overlay";
 import type { LogLevel } from "@lando/sdk/schema";
@@ -12,16 +13,26 @@ export interface CliTelemetryState {
   readonly source: CliTelemetrySource;
 }
 
-export let activeLogLevel: LogLevel = "none";
+interface CliOutputSelections {
+  logLevel: LogLevel;
+  rendererMode: LibraryRendererMode;
+}
 
+const defaults: Readonly<CliOutputSelections> = { logLevel: "none", rendererMode: "lando" };
+const baseline = { ...defaults };
+const outputSelections = new AsyncLocalStorage<CliOutputSelections>();
+const currentOutputSelections = () => outputSelections.getStore() ?? baseline;
+
+export const withCliOutputSelections = <A>(run: () => A): A => outputSelections.run({ ...defaults }, run);
+
+export const activeLogLevel = (): LogLevel => currentOutputSelections().logLevel;
 export const setActiveLogLevel = (level: LogLevel): void => {
-  activeLogLevel = level;
+  currentOutputSelections().logLevel = level;
 };
 
-export let activeRendererMode: LibraryRendererMode = "lando";
-
+export const activeRendererMode = (): LibraryRendererMode => currentOutputSelections().rendererMode;
 export const setActiveRendererMode = (mode: LibraryRendererMode): void => {
-  activeRendererMode = mode;
+  currentOutputSelections().rendererMode = mode;
 };
 
 const DEFAULT_LOWER_TIER_NOTIFY_COMMANDS = new Set(["meta:update"]);
@@ -146,6 +157,6 @@ export const cliRuntimeOptions = <TBootstrap extends BootstrapLevel>(
     options.bootstrap === "none"
       ? (options.telemetry ?? false)
       : resolveCliTelemetryState(options.telemetry, env).enabled,
-  logLevel: options.logLevel ?? activeLogLevel,
-  renderer: options.renderer ?? activeRendererMode,
+  logLevel: options.logLevel ?? activeLogLevel(),
+  renderer: options.renderer ?? activeRendererMode(),
 });

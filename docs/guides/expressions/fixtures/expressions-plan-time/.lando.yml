@@ -1,8 +1,8 @@
 name: Expressions Demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       CACHE_PREFIX: "{{ app.name }}:"
       APP_LABEL: "{{ default(env.LANDO_EXPRESSIONS_UNSET, 'dflt') }}-{{ app.name }}"

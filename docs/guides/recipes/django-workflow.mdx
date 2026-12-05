@@ -17,7 +17,7 @@ lando start
 
 `--yes` keeps Celery off. The named init creates `django-demo/` and writes only `.lando.yml` there. Change into that directory before app commands. Start brings up Python, Postgres, and Redis. The web container stays up without starting Django. Drop a Django project in so `manage.py` exists, then serve it.
 
-If something else owns 80 or 443, `lando info` shows `:8080` / `:8443`.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Django with pip and django-admin
 
@@ -54,9 +54,14 @@ Add a Celery worker at init with `--answer=celery=true`:
 lando init --recipe django --name=django-celery --yes --answer=celery=true
 ```
 
-From the generated app directory, run `lando start`. It succeeds and warns that the worker is restarting if you haven't installed Celery or configured `config.celery` yet. The `web` service is available for the install.
+The worker's command needs Celery and a `config.celery` module, so set both up before the first `lando start`. From the generated app directory, install the packages:
 
-Add `celery[redis]` to `requirements.txt` alongside Django (and `psycopg[binary]` for Postgres), then run `lando restart` to install them. If this is a new project, create `config` with `lando exec web -- django-admin startproject config .`.
+```sh
+lando pip install 'Django>=5,<6' 'psycopg[binary]>=3' 'celery[redis]'
+lando pip freeze --local > requirements.txt
+```
+
+The app is stopped, so `lando pip` starts `web` and the services it depends on, then runs. `web` idles without a Django project, and the worker stays down. If this is a new project, create `config` with `lando exec web -- django-admin startproject config .`.
 
 Create `config/celery.py`:
 
@@ -82,7 +87,13 @@ import os
 CELERY_BROKER_URL = os.environ["REDIS_URL"]
 ```
 
-The worker runs `celery -A config worker --loglevel=info` and retries until the app and packages are ready. Check `lando logs --service=worker` for `ready`. After changing code or dependencies, run `lando restart -s worker` to reload the worker without restarting the database or web service. [Set the stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) if Celery tasks need more time to finish.
+Now start the app:
+
+```sh
+lando start
+```
+
+The worker runs `celery -A config worker --loglevel=info`. Check `lando logs --service=worker` for `ready`. After changing code or dependencies, run `lando restart -s worker` to reload the worker without restarting the database or web service. [Set the stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) if Celery tasks need more time to finish.
 
 ## Connect Django to Postgres and Redis
 
@@ -241,6 +252,7 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
     <Step name="install-on-web">
       <UseFixture name="celery-project" />
       <Run command="lando init . --recipe django --name=django-shared-env --answer=celery=true --answer=database=sqlite --yes" />
+      <Run command="lando pip install 'Django>=5,<6' 'psycopg[binary]>=3' 'celery[redis]'" />
       <Run command="lando start --format=json" />
       <Run command={`lando exec web -- python -c 'from config.celery import add; assert add.delay(20, 22).get(timeout=30) == 42'`} />
       <Verify command={`lando exec worker --format=json -- python -c 'import django, sys; assert sys.prefix == "/app/.venv"; print(django.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/django/__init__\\.py" } }} />

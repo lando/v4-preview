@@ -1,5 +1,5 @@
 name: php-patch-demo
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true

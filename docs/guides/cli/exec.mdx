@@ -10,7 +10,7 @@ tags: [docs, cli, exec]
 
 `lando exec` runs a one-off command inside a running service. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
 
-Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the primary service. Everything after `--` belongs to the command inside the service, including its flags. Replace `appserver`, `db`, the user, and the working directory with values from your app.
+Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the [primary service](../landofile/your-landofile.mdx#choose-the-default-service). If your app has no primary service, name one. Everything after `--` belongs to the command inside the service, including its flags. Replace `appserver`, `db`, the user, and the working directory with values from your app.
 
 ```sh
 lando exec -- echo hello world
@@ -120,13 +120,13 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
   </Scenario>
 </Guide>
 
-The fixture's `app` service is `node:22` and marked `primary: true`, so it is the default target when no service name is given.
+The fixture's `app` service is `node:22`, and the Landofile sets `primary: app`, so it is the default target when no service name is given.
 
 ## Exit codes
 
 `app:exec` sets its own command exit code to the executed command's `exitCode`. A non-zero result is mirrored onto the CLI process, so `lando exec` propagates the target command's failure to the shell.
 
-If the output stream ends on its own before Lando sees the command's exit status, `lando exec` fails with `ServiceExecError` instead of reporting a successful exit. Lando does not run the command again. The command may have finished or may still be running, so check what it changed before you rerun it. The same rule applies to `lando ssh`, `lando shell --service`, `lando run`, and streamed tooling tasks.
+If the output stream ends on its own before Lando sees the command's exit status, `lando exec` fails with `ServiceExecError` instead of reporting a successful exit. The same happens when the stream breaks off partway through a piece of output: Lando passes on the output that arrived intact, and the error's details give how many bytes of the cut-off piece arrived and how many were expected, even if the command itself succeeded. Lando does not run the command again. The command may have finished or may still be running, so check what it changed before you rerun it. The same rule applies to `lando ssh`, `lando shell --service`, `lando run`, and streamed tooling tasks.
 
 ## Interrupt a command
 
@@ -162,6 +162,6 @@ Each data frame carries a complete line of stdout or stderr, or up to 64 KiB whe
 
 The stream also carries `event` frames, shaped `{"_tag":"event","event":"<name>","payload":{...}}`. They carry progress events starting with `cli-app:exec-init`, plus `message.warn` and `message.info` from Lando or plugins, but omit internal startup markers. A `message.warn` payload has the warning's text in `body` and any `code`, `remediation`, and `context`. A warning carried by the event subscription appears as a `message.warn` frame. Read the terminal `envelope.warnings` for the bounded list, including warnings raised after the subscription closes, subject to the [warning limits](../scripting-with-json.mdx). Events keep their own order, but a data frame waits for a complete line and can arrive before or after a nearby event. Read frames by `_tag`, not by position.
 
-An empty stream emits no data frames. When Lando observes the command exit, the result frame carries an [`ExecAppResult`](../../reference/schemas/exec-app-result.mdx) with the app, service, command, and exit code. If the stream ends on its own without an exit status, any output frames already received still count as output, not proof of completion. The final envelope has `ok: false` and `error._tag: "ServiceExecError"`, with no `result` or command exit code. Lando itself exits with status `1`.
+An empty stream emits no data frames. When Lando observes the command exit, the result frame carries an [`ExecAppResult`](../../reference/schemas/exec-app-result.mdx) with the app, service, command, and exit code. If the stream ends on its own without an exit status, or breaks off partway through output, any output frames already received still count as output, not proof of completion. The final envelope has `ok: false` and `error._tag: "ServiceExecError"`, with no `result` or command exit code. Lando itself exits with status `1`.
 
 If your reader falls far enough behind that Lando has to drop events rather than stall the command, the result's `warnings` include `LANDO_EVENT_FRAMES_DROPPED` with the count; output frames are never dropped. The result omits stdout and stderr when the live frames delivered them. YAML and library calls without a live sink collect stdout and stderr in the result instead, including empty strings for an empty capture; that uses memory proportional to the output.

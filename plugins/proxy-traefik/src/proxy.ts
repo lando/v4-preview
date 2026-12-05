@@ -31,15 +31,20 @@ import * as HttpClient from "effect/http/HttpClient";
 import { makeRouteApplication } from "./apply-routes.ts";
 import { ensureDashboardFile } from "./dashboard.ts";
 import { deferredRouter } from "./deferred-router.ts";
-import { TRAEFIK_DIAGNOSTICS_ID, renderTraefikFallbackConfig } from "./diagnostics.ts";
+import { renderTraefikFallbackConfig } from "./diagnostics.ts";
 import { migrateLegacyRoutes } from "./legacy-routes.ts";
+import { stopLoopbackForwarder, userForwarderHost } from "./loopback-forwarder-host.ts";
+import { planLoopbackForwarder } from "./loopback-forwarder-plan.ts";
+import { FORWARDER_PORTS } from "./loopback-forwarder-plist.ts";
 import { makeRouteObserver } from "./observe-routes.ts";
 import { fingerprintsEqual } from "./port-acquisition-helpers.ts";
+import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-state.ts";
 import {
-  persistPortAcquisition,
-  readAcquisitionState,
-  writeAcquisitionState,
-} from "./port-acquisition-state.ts";
+  approvedPortHelperRemoval,
+  cutoverPortHelper,
+  planPortHelperRemoval,
+} from "./port-helper-removal.ts";
+import { portSelectionFromState } from "./port-selection.ts";
 import {
   ROUTE_FILE_PREFIX,
   ROUTE_FILE_SUFFIX,
@@ -59,6 +64,7 @@ import {
   assertAdvertisedForward,
   mapSetupError,
   publishAcquisitionNotices,
+  publishHelperWarning,
 } from "./proxy-setup.ts";
 import type { TraefikProxyDependencies, TraefikRouterLists, TraefikRouterPin } from "./proxy-types.ts";
 import { isOwnerRouteFileName } from "./route-file-metadata.ts";
@@ -67,6 +73,7 @@ import { invalidateAcknowledgement, routeReloadLockKey } from "./route-reload-st
 import { advertisedRouterBindAddress, normalizeRouterBindAddress } from "./router-bind-address.ts";
 import { type AuthorityPorts, DEFAULT_AUTHORITY_PORTS, authoritiesFor } from "./routing.ts";
 import { writeSecretAtomic } from "./secret-file.ts";
+import { serveRouterPorts } from "./serve-router-ports.ts";
 import { isSocketProxyInstalled, stopSockets } from "./socket-proxy-install.ts";
 import { planSocketHelper, socketHelperProposal } from "./socket-proxy-plan.ts";
 import { liveSocketProxy } from "./socket-proxy-setup.ts";
@@ -240,6 +247,25 @@ const resolveSocketProxy = (dependencies: TraefikProxyDependencies) =>
   dependencies.socketProxy !== undefined ? Effect.succeed(dependencies.socketProxy) : resolveLiveSocketProxy;
 
 const releaseHelperSockets = Effect.fnUntraced(function* (dependencies: TraefikProxyDependencies) {
+  const { loopbackForwarder, paths } = dependencies;
+  if (loopbackForwarder !== undefined && paths.userDataRoot !== undefined) {
+    const stopped = yield* stopLoopbackForwarder(loopbackForwarder, paths.userDataRoot).pipe(
+      Effect.catch(() => Effect.succeed(false)),
+    );
+    if (!stopped)
+      yield* publishHelperWarning(
+        dependencies,
+        {
+          kind: "helper",
+          reason: "stop-failed",
+          message:
+            "Lando could not unload the macOS loopback forwarder. Its listeners might still be active.",
+          remediation: "Inspect the forwarder with `lando doctor`, then run `lando setup` to repair it.",
+        },
+        { httpPort: String(FORWARDER_PORTS.http), httpsPort: String(FORWARDER_PORTS.https) },
+      );
+    return;
+  }
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
   if (previous?.mode !== "socket-helper" || previous.helperInstalled !== true) return;
   const socketProxy = yield* resolveSocketProxy(dependencies);
@@ -282,27 +308,76 @@ export const makeTraefikRouterService = (
     pendingReload.delete(appKey);
   });
   let authorityPorts: AuthorityPorts | undefined;
-  let defaultDomain: string | undefined;
   const guardRouterMutation = <A, E>(operation: Effect.Effect<A, E>) =>
     dependencies.stateStore.withLock(routeReloadLockKey(), operation, {
       wait: "operation",
       resource: "the router configuration",
     });
+  const { loopbackForwarder, paths } = dependencies;
+  const root = paths.platform === "darwin" ? paths.userDataRoot : undefined;
+  const mac =
+    loopbackForwarder === undefined || root === undefined ? undefined : { host: loopbackForwarder, root };
 
-  const acquire = Effect.fn("TraefikRouter.acquirePorts")(function* (config: ProxyConfig) {
-    yield* dependencies.globalApp.ensureProviderReady ?? Effect.void;
+  const acquire = Effect.fn("TraefikRouter.acquirePorts")(function* (
+    config: ProxyConfig,
+    options?: Parameters<RouterServiceShape["setup"]>[1],
+  ) {
+    const engine =
+      dependencies.globalApp.publishEngine === undefined
+        ? yield* (dependencies.globalApp.ensureProviderReady ?? Effect.void).pipe(Effect.as(undefined))
+        : yield* dependencies.globalApp.publishEngine({ ready: true });
     yield* dependencies.fileSystem.mkdir(dynamicConfigDir(dependencies.paths));
+    const domain = normalizeDefaultDomain(config.defaultDomain);
     const socketProxy = yield* resolveSocketProxy(dependencies);
-    return yield* persistPortAcquisition({
+    const intent = options?.intent ?? "ensure";
+    const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
+    const acquisition = {
       ...dependencies,
-      ...(socketProxy === undefined ? {} : { socketProxy }),
+      ...(socketProxy === undefined
+        ? {}
+        : {
+            socketProxy: {
+              ...socketProxy,
+              intent,
+              ...(options?.hostChanges === undefined ? {} : { hostChanges: options.hostChanges }),
+            },
+          }),
       ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
       ...(config.routerPin === undefined ? {} : { routerPin: routerPinFromConfig(config.routerPin) }),
+    };
+    const remove =
+      config.portHelper === false && intent === "configure"
+        ? approvedPortHelperRemoval(paths.platform, options?.hostChanges)
+        : undefined;
+    const selection = serveRouterPorts(acquisition, {
+      engine,
+      ...(intent !== "configure" || options?.hostChanges === undefined
+        ? {}
+        : { forwarderApproval: options.hostChanges }),
+      rescan: options?.reacquirePorts === true,
+      helperPolicy: config.portHelper !== false ? "enabled" : remove === undefined ? "retain" : "bypass",
+      prepareConfig: Effect.gen(function* () {
+        yield* migrateLegacyRoutes(dependencies);
+        yield* dependencies.fileSystem.writeAtomic(defaultDomainFile(dependencies.paths), `${domain}\n`);
+        yield* ensureDashboardFile(dependencies, domain);
+      }),
     });
+    const decision =
+      remove === undefined
+        ? yield* selection
+        : yield* cutoverPortHelper(acquisition, { select: selection, remove });
+    const advertised = advertisedPorts(decision);
+    authorityPorts = advertised;
+    yield* publishAcquisitionNotices(dependencies, { previous, decision, intent });
+    return advertised;
   });
   return {
     ...RouterService.of({
       ...ROUTER_IDENTITY,
+      portSelection: Effect.map(
+        Effect.suspend(() => readAcquisitionState(dependencies.fileSystem, dependencies.paths)),
+        portSelectionFromState,
+      ),
       observeRoutes: makeRouteObserver(dependencies, pendingReload),
       // Only a recorded acquisition proves the ports; a guessed default could name the wrong port.
       routeAuthorities: Effect.fn("RouterService.routeAuthorities")(function* (routes) {
@@ -312,20 +387,7 @@ export const makeTraefikRouterService = (
           : authoritiesFor(routes, { http: acquisition.httpPort, https: acquisition.httpsPort });
       }),
       prepare: Effect.fn("RouterService.prepare")(
-        (config) =>
-          guardRouterMutation(
-            Effect.gen(function* () {
-              const decision = yield* acquire(config);
-              yield* migrateLegacyRoutes(dependencies);
-              defaultDomain = normalizeDefaultDomain(config.defaultDomain);
-              yield* dependencies.fileSystem.writeAtomic(
-                defaultDomainFile(dependencies.paths),
-                `${defaultDomain}\n`,
-              );
-              authorityPorts = advertisedPorts(decision);
-              yield* ensureDashboardFile(dependencies, defaultDomain);
-            }),
-          ),
+        (config) => guardRouterMutation(acquire(config).pipe(Effect.asVoid)),
         mapFailures((cause) => {
           const mapped = mapSetupError(cause);
           return mapped instanceof RouterWatcherError
@@ -340,6 +402,23 @@ export const makeTraefikRouterService = (
       ),
       planHostChanges: Effect.fn("RouterService.planHostChanges")(
         function* (config) {
+          if (config.portHelper === false) {
+            const socketProxy = yield* resolveSocketProxy(dependencies);
+            return yield* planPortHelperRemoval({
+              ...dependencies,
+              ...(socketProxy === undefined ? {} : { socketProxy }),
+            });
+          }
+          if (mac !== undefined) {
+            const proposal = yield* planLoopbackForwarder({
+              ...mac,
+              dependencies: {
+                ...dependencies,
+                ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
+              },
+            }).pipe(Effect.catch(() => Effect.succeed(undefined)));
+            return proposal === undefined ? [] : [proposal];
+          }
           const socketProxy = yield* resolveSocketProxy(dependencies);
           if (socketProxy === undefined) return [];
           const planning = {
@@ -357,55 +436,7 @@ export const makeTraefikRouterService = (
         (config, options) =>
           guardRouterMutation(
             Effect.gen(function* () {
-              yield* dependencies.globalApp.ensureProviderReady ?? Effect.void;
-              yield* dependencies.fileSystem.mkdir(dynamicConfigDir(dependencies.paths));
-              yield* migrateLegacyRoutes(dependencies);
-              const socketProxy = yield* resolveSocketProxy(dependencies);
-              const intent = options?.intent ?? "ensure";
-              const previousAcquisition = yield* readAcquisitionState(
-                dependencies.fileSystem,
-                dependencies.paths,
-              );
-              const decision = yield* persistPortAcquisition(
-                {
-                  ...dependencies,
-                  ...(socketProxy === undefined
-                    ? {}
-                    : {
-                        socketProxy: {
-                          ...socketProxy,
-                          intent,
-                          ...(options?.hostChanges === undefined ? {} : { hostChanges: options.hostChanges }),
-                        },
-                      }),
-                  ...(config.router === undefined ? {} : { router: routerListsFromConfig(config.router) }),
-                  ...(config.routerPin === undefined
-                    ? {}
-                    : { routerPin: routerPinFromConfig(config.routerPin) }),
-                },
-                { rescan: options?.reacquirePorts === true },
-              );
-              defaultDomain = normalizeDefaultDomain(config.defaultDomain);
-              yield* dependencies.fileSystem.writeAtomic(
-                defaultDomainFile(dependencies.paths),
-                `${defaultDomain}\n`,
-              );
-              const advertised = advertisedPorts(decision);
-              authorityPorts = advertised;
-              const acquisitionPairChanged =
-                previousAcquisition === undefined ||
-                previousAcquisition.mode !== decision.mode ||
-                previousAcquisition.httpPort !== decision.httpPort ||
-                previousAcquisition.httpsPort !== decision.httpsPort;
-              yield* publishAcquisitionNotices(dependencies, {
-                ...decision,
-                notices:
-                  intent === "configure" || acquisitionPairChanged
-                    ? decision.notices
-                    : decision.notices.filter((notice) => notice.kind === "helper"),
-              });
-              yield* ensureDashboardFile(dependencies, defaultDomain);
-              yield* dependencies.globalApp.ensureRunning([TRAEFIK_PROXY_ID, TRAEFIK_DIAGNOSTICS_ID]);
+              const advertised = yield* acquire(config, options);
               yield* finalizeRouterStartup(dependencies, advertised, "setup");
             }),
           ),
@@ -518,6 +549,9 @@ export const layer = (stateStore: PluginStateStore) =>
       const events = yield* Effect.serviceOption(EventService);
       const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
       const socketProxy = yield* resolveLiveSocketProxy;
+      const runner = yield* Effect.serviceOption(ProcessRunner);
+      const loopbackForwarder =
+        paths.platform === "darwin" ? userForwarderHost(Option.getOrUndefined(runner)) : undefined;
       const httpClient = yield* HttpClient.HttpClient;
       return yield* deferredRouter(
         ROUTER_IDENTITY,
@@ -548,6 +582,7 @@ export const layer = (stateStore: PluginStateStore) =>
               globalApp,
               stateStore,
               ...(socketProxy === undefined ? {} : { socketProxy }),
+              ...(loopbackForwarder === undefined ? {} : { loopbackForwarder }),
               ...(events._tag === "Some" ? { events: events.value } : {}),
               ...Option.match(registry, {
                 onNone: () => ({}),

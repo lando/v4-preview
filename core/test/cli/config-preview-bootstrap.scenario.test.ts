@@ -56,7 +56,7 @@ for (const global of [false, true]) {
             [
               command,
               verb,
-              "services.web.primary",
+              "services.web.init",
               ...(verb === "set" ? ["false", "--type=boolean"] : []),
               "--dry-run",
               "--format=json",

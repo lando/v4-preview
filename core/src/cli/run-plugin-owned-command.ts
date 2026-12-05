@@ -188,7 +188,7 @@ const runPluginOwnedCommand = (
   runWithProcessAbortSignal(
     async (signal) => {
       await import("../runtime/bundled-plugins");
-      const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, activeResultFormat);
+      const parsed = pluginOwnedCommandInputFromArgv(spec, tokens, activeResultFormat());
       const request = commandStdioRequest(spec, parsed.args);
       const flagError = pluginOwnedCliFlagError(spec, tokens);
       if (flagError !== undefined) {
@@ -211,8 +211,8 @@ const runPluginOwnedCommand = (
         stdoutIsTTY:
           options.io?.stdoutIsTTY === true || (options.io === undefined && process.stdout.isTTY === true),
         stdinIsTTY: stdinSource.isTTY === true,
-        resultFormat: activeResultFormat,
-        rendererMode: activeRendererMode,
+        resultFormat: activeResultFormat(),
+        rendererMode: activeRendererMode(),
       };
       if (signal.aborted) return;
       // Derive refusals from argv alone, without invoking plugin parsers before the lifecycle.

@@ -34,6 +34,7 @@ export const makePlan = (routes: RoutePlan[], serviceNames: string[]): AppPlan =
     slug: "myapp",
     root: AbsolutePath.make("/srv/apps/myapp"),
     provider: ProviderId.make("test"),
+    ...(serviceNames[0] === undefined ? {} : { primaryService: ServiceName.make(serviceNames[0]) }),
     services: Object.fromEntries(
       serviceNames.map((name) => [
         name,
@@ -41,7 +42,6 @@ export const makePlan = (routes: RoutePlan[], serviceNames: string[]): AppPlan =
           name: ServiceName.make(name),
           provider: ProviderId.make("test"),
           type: "generic",
-          primary: true,
           environment: {},
           mounts: [],
           routes: [],

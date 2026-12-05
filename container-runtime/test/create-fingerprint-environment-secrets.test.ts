@@ -20,7 +20,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:latest" },
   environment: { TOKEN: "${secret:TEST}" },
   mounts: [],

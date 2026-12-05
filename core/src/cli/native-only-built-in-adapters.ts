@@ -40,14 +40,15 @@ export const runNativeOnlyBuiltIn = async (
             Effect.gen(function* () {
               const events = yield* EventService;
               const privateFileAccess = yield* PrivateFileAccessService;
-              const postInitIO = yield* makeInitOutput(activeResultFormat);
+              const format = activeResultFormat();
+              const postInitIO = yield* makeInitOutput(format);
               const options = initOptionsFromInput(input, context);
               const renderer = yield* Renderer;
               const nonInteractive =
-                options.nonInteractive === true || initUsesMachineOutput(activeResultFormat, renderer.id);
+                options.nonInteractive === true || initUsesMachineOutput(format, renderer.id);
               const interaction = yield* makeInteractionPrompter(signal);
               const onPrepared = yield* makeInitReview({
-                format: activeResultFormat,
+                format,
                 yes: options.yes === true,
                 nonInteractive,
                 ...(context?.io.terminalColumns === undefined ? {} : { columns: context.io.terminalColumns }),

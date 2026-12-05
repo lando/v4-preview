@@ -120,16 +120,18 @@ export const runCompiledCommand = <A, E, R, RE>(
     readonly signal?: AbortSignal;
   } = {},
 ): Promise<void> => {
-  const spec = landoSpecForId(activeCommandId);
+  const commandId = activeCommandId();
+  const resultFormat = activeResultFormat();
+  const spec = landoSpecForId(commandId);
   const effectiveRuntime =
     options.preCommand === true ||
     spec?.bootstrap === undefined ||
-    activeCommandId === "meta:config" ||
-    activeCommandId === "meta:doctor" ||
-    activeCommandId === "meta:uninstall"
+    commandId === "meta:config" ||
+    commandId === "meta:doctor" ||
+    commandId === "meta:uninstall"
       ? runtime
       : resolveCompiledCommandRuntime(
-          activeCommandId,
+          commandId,
           spec.bootstrap,
           runtime,
           options.runtimeForBootstrap ?? ((bootstrap) => makeCompiledRuntime(bootstrap, options.context)),
@@ -144,11 +146,11 @@ export const runCompiledCommand = <A, E, R, RE>(
       : (value: A) => specCompletion(value, getActiveCommandInvocation()));
   const invocation = getActiveCommandInvocation();
   const projectResultKeys = activeProjectResultKeys();
-  const jqExpression = activeJq;
+  const jqExpression = activeJq();
   // A command-owned document survives only on a plain success: --jq and
   // --json=<keys> select inside the envelope, so they take the envelope path.
   const documentOutput =
-    spec?.documentOutput?.format === activeResultFormat &&
+    spec?.documentOutput?.format === resultFormat &&
     (spec.documentOutput.when?.(invocation) ?? true) &&
     projectResultKeys === undefined &&
     jqExpression === undefined;
@@ -158,10 +160,10 @@ export const runCompiledCommand = <A, E, R, RE>(
       Exclude<R, EventService | Renderer>,
       RE | ConfigError | LandoRuntimeBootstrapError
     >,
-    rendererMode: activeRendererMode,
+    rendererMode: activeRendererMode(),
     // Under --format=ndjson, a pre-command failure is one stream result frame, so ndjson passes through.
-    resultFormat: activeResultFormat,
-    command: activeCommandId,
+    resultFormat,
+    command: commandId,
     ...(options.preCommand !== true && invocation !== undefined ? { invocation } : {}),
     resultSchema: options.resultSchema ?? spec?.resultSchema ?? EmptyResultSchema,
     ...(options.preCommand === true ? {} : compiledCommandTransportOptions(spec, options.streamingMode)),
@@ -169,7 +171,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     ...(projectResultKeys === undefined ? {} : { projectResultKeys }),
     ...(jqExpression === undefined ? {} : { jqExpression }),
     ...(documentOutput ? { documentOutput: true } : {}),
-    deprecationWarnings: activeDeprecationWarnings && options.deprecationWarnings !== false,
+    deprecationWarnings: activeDeprecationWarnings() && options.deprecationWarnings !== false,
     suppressDeprecationDiagnostics: options.suppressDeprecationDiagnostics === true,
     ...(completion === undefined ? {} : { completion }),
     ...(options.renderEffect === undefined ? {} : { renderEffect: options.renderEffect }),
@@ -185,8 +187,7 @@ export const runCompiledCommand = <A, E, R, RE>(
     formatError: (
       failure: import("@lando/sdk/command-result").ProjectedFailure,
       redactor: import("@lando/sdk/secrets").Redactor,
-    ) =>
-      commandErrorMessage(failure, activeCommandId, redactor, options.context?.env, options.usage === true),
+    ) => commandErrorMessage(failure, commandId, redactor, options.context?.env, options.usage === true),
     formatErrorAlreadyRedacted: true,
     ...(options.tracer === undefined ? {} : { tracer: options.tracer }),
   };

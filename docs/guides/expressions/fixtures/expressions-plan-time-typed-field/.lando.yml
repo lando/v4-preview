@@ -3,4 +3,4 @@ name: plan-time-typed-field
 services:
   app:
     type: "node:22"
-    primary: "{{ app.name }}"
+    packageCache: "{{ app.name }}"

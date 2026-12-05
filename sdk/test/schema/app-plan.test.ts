@@ -27,7 +27,6 @@ const servicePlanFixture: typeof ServicePlan.Encoded = {
   name: "web",
   type: "node",
   provider: "lando",
-  primary: true,
   environment: { NODE_ENV: "development" },
   mounts: [
     {
@@ -190,7 +189,6 @@ describe("ServicePlan", () => {
     expect(decoded.name).toBe(ServiceName.make("web"));
     expect(decoded.type).toBe("node");
     expect(decoded.provider).toBe(ProviderId.make("lando"));
-    expect(decoded.primary).toBe(true);
     expect(decoded.environment).toEqual({ NODE_ENV: "development" });
     expect(decoded.mounts).toHaveLength(1);
     const mount = decoded.mounts[0];
@@ -338,7 +336,7 @@ describe("AppPlan", () => {
   test("rejects malformed nested service inside `services` record", () => {
     const result = Schema.decodeUnknownResult(AppPlan)({
       ...appPlanFixture,
-      services: { web: { ...servicePlanFixture, primary: "yes" } },
+      services: { web: { ...servicePlanFixture, provider: 123 } },
     });
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) {
@@ -346,7 +344,7 @@ describe("AppPlan", () => {
       const issues = SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue).issues;
       expect(
         issues.some(
-          (issue) => (issue.path ?? []).includes("services") && (issue.path ?? []).includes("primary"),
+          (issue) => (issue.path ?? []).includes("services") && (issue.path ?? []).includes("provider"),
         ),
       ).toBe(true);
     }

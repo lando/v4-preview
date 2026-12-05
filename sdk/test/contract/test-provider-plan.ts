@@ -18,7 +18,6 @@ export const testProviderPlan: AppPlan = {
       name: ServiceName.make("web"),
       type: "node",
       provider: ProviderId.make("test"),
-      primary: true,
       artifact: { kind: "ref", ref: "node:22-alpine" },
       environment: {},
       mounts: [],

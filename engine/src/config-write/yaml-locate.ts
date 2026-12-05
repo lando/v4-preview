@@ -18,32 +18,7 @@ export interface YamlLine {
   readonly code: string;
 }
 
-// Only a value's opening quote starts quoted mode. Apostrophes in plain text are literal.
-export const commentOffset = (text: string): number => {
-  let quote = /^["']/.test(text.trimStart()) ? text.trimStart()[0] : undefined;
-  let opened = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote !== undefined) {
-      if (!opened) {
-        if (char === quote) opened = true;
-        continue;
-      }
-      if (quote === '"' && char === "\\") {
-        i += 1;
-        continue;
-      }
-      if (char === quote) {
-        if (quote === "'" && text[i + 1] === "'") {
-          i += 1;
-          continue;
-        }
-        quote = undefined;
-      }
-    } else if (char === "#" && (i === 0 || /\s/.test(text[i - 1] ?? ""))) return i;
-  }
-  return text.length;
-};
+export const commentOffset = (text: string): number => stripYamlLineComment(text).length;
 
 export const scanYamlLines = (source: string): Result.Result<readonly YamlLine[], UnsupportedEdit> => {
   const lines: YamlLine[] = [];
@@ -88,7 +63,7 @@ export interface LocatedEdit {
   readonly emptyFlowParent?: boolean;
 }
 
-const entriesIn = (lines: readonly YamlLine[], segment: string | number, flowComments: boolean) => {
+const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
   const indent = lines.find((line) => line.code.trim() !== "")?.indent ?? 0;
   const entries: LocatedEntry[] = [];
   const keys = new Set<string>();
@@ -105,9 +80,7 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number, flowCom
     const keyEnd = line.start + line.indent + prefixLength;
     const afterKey = line.body.slice(prefixLength);
     const raw = afterKey.trimStart();
-    const value = (
-      flowComments && raw.startsWith("[") ? stripYamlLineComment(raw) : raw.slice(0, commentOffset(raw))
-    ).trimEnd();
+    const value = stripYamlLineComment(raw).trimEnd();
     const valueStart = keyEnd + afterKey.length - raw.length;
     let boundary = lineIndex + 1;
     while (boundary < lines.length) {
@@ -133,14 +106,13 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number, flowCom
 export const locateYamlEdit = (
   lines: readonly YamlLine[],
   segments: ValidationIssuePath,
-  { flowComments = false } = {},
 ): Result.Result<LocatedEdit, UnsupportedEdit> => {
   let scope = lines;
   let parent: LocatedEntry | undefined;
   for (let i = 0; i < segments.length; i += 1) {
     const segment = segments[i];
     if (segment === undefined) return unsupported("Missing path segment.");
-    const found = entriesIn(scope, segment, flowComments);
+    const found = entriesIn(scope, segment);
     if (Result.isFailure(found)) return Result.fail(found.failure);
     const { entries, keys, indent } = found.success;
     const entry = typeof segment === "string" ? entries[keys.indexOf(segment)] : entries[segment];

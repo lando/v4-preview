@@ -66,7 +66,6 @@ const planWithHostPort = (hostPort: number): AppPlan => {
     name: serviceName,
     type: "web",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
     environment: {},
     mounts: [],
@@ -484,7 +483,7 @@ describe("Podman publish-port recreate", () => {
     );
   });
 
-  test.each(["environment", "command"] as const)(
+  test.each(["environment", "command", "SSH key bind"] as const)(
     "recreates with the new create config when %s changes with reconcile=false",
     async (field) => {
       // Given an original container created through the same fake API.
@@ -501,12 +500,25 @@ describe("Podman publish-port recreate", () => {
       await Effect.runPromise(bringUp(original, { api: fake.api, ctx, reconcile: false }));
       const environment = { MODE: field === "environment" ? "after" : "before" };
       const command = field === "command" ? ["sleep", "120"] : ["sleep", "60"];
+      const keyMount: ServicePlan["mounts"] =
+        field === "SSH key bind"
+          ? [
+              {
+                type: "bind",
+                source: String.raw`C:\Users\Lando Dev\.ssh`,
+                target: PortablePath.make("/root/.ssh"),
+                readOnly: true,
+                realization: "passthrough",
+                createHostPath: false,
+              },
+            ]
+          : [];
       const updated: AppPlan = {
         ...base,
-        services: { [serviceName]: { ...service, environment, command } },
+        services: { [serviceName]: { ...service, environment, command, mounts: keyMount } },
       };
 
-      // When ordinary start applies a change to only the environment or command.
+      // When ordinary start applies a change to only one create-config field.
       await Effect.runPromise(bringUp(updated, { api: fake.api, ctx, reconcile: false }));
 
       // Then the old container is removed between creates and the replacement uses the new config.
@@ -520,7 +532,25 @@ describe("Podman publish-port recreate", () => {
       }).toMatchObject({
         createCount: 2,
         lifecycle: ["POST", "DELETE", "POST"],
-        lastConfig: { Env: [`MODE=${environment.MODE}`], Cmd: command },
+        lastConfig: {
+          Env: [`MODE=${environment.MODE}`],
+          Cmd: command,
+          ...(field === "SSH key bind"
+            ? {
+                HostConfig: {
+                  Mounts: [
+                    {
+                      Type: "bind",
+                      Source: String.raw`C:\Users\Lando Dev\.ssh`,
+                      Target: "/root/.ssh",
+                      ReadOnly: true,
+                      BindOptions: { CreateMountpoint: false },
+                    },
+                  ],
+                },
+              }
+            : {}),
+        },
       });
     },
   );

@@ -41,19 +41,20 @@ import { resolveTrace, setActiveTrace } from "./trace-selection";
  */
 
 const jsonControlConflict = (): JsonJqConflictError | JsonProjectionError | undefined => {
-  if (activeJsonControl.mode === "list" && activeJq !== undefined) {
+  const control = activeJsonControl();
+  if (control.mode === "list" && activeJq() !== undefined) {
     return new JsonJqConflictError({
       message: "Cannot combine --jq with bare --json.",
       remediation: "cannot use --jq with bare --json; pass --json key1,key2 or omit --json",
     });
   }
   if (
-    (activeJsonControl.mode === "keys" || activeJq !== undefined) &&
-    !isEnvelopeResultFormat(activeResultFormat)
+    (control.mode === "keys" || activeJq() !== undefined) &&
+    !isEnvelopeResultFormat(activeResultFormat())
   ) {
     return new JsonProjectionError({
       message: "JSON projection requires an envelope format.",
-      keys: activeJsonControl.mode === "keys" ? [...activeJsonControl.keys] : [],
+      keys: control.mode === "keys" ? [...control.keys] : [],
       available: [],
       reason: "format_conflict",
       remediation: "Use --format=json or --format=yaml, or omit --format when projecting or using --jq.",
@@ -73,7 +74,7 @@ export const rejectJsonControlConflicts = async (
     context,
     commandId: "cli:json-control",
     error,
-    ...refusalOutputMode(activeResultFormat),
+    ...refusalOutputMode(activeResultFormat()),
     ...(payloadStdout ? { payloadStdout: true } : {}),
     usage: true,
   });
@@ -120,7 +121,7 @@ const applyFormatSelections = (
   const extracted = extractFormatFlags(deprecationWarnings.remainingArgv);
   const formatResolution = resolveResultFormat({
     argv: deprecationWarnings.remainingArgv,
-    rendererMode: activeRendererMode,
+    rendererMode: activeRendererMode(),
   });
   setActiveResultFormat(formatResolution.format);
   // Bare --json lists command result keys; without a command, retain root text help.
@@ -131,7 +132,7 @@ const applyFormatSelections = (
   setActiveJq(extracted.jq);
   if (
     extracted.jq !== undefined &&
-    activeJsonControl.mode === "off" &&
+    activeJsonControl().mode === "off" &&
     formatResolution.source !== "format"
   ) {
     setActiveResultFormat("json");

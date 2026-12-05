@@ -66,8 +66,8 @@ const withSlowRebuildNotice = <A, E, R>(
     // Progress belongs to an interactive terminal: piped stderr and machine output never gain a line.
     enabled &&
     invocation.io.isTTY === true &&
-    activeRendererMode !== "json" &&
-    !isMachineResultFormat(activeResultFormat)
+    activeRendererMode() !== "json" &&
+    !isMachineResultFormat(activeResultFormat())
       ? Effect.gen(function* () {
           const notice = yield* Effect.forkChild(
             Effect.sleep(SLOW_REBUILD_NOTICE_DELAY).pipe(

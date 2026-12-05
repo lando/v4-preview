@@ -105,9 +105,9 @@ const routerProposals = Effect.fnUntraced(function* (
   if (Option.isNone(router) || router.value.planHostChanges === undefined) return [];
   if (unavailableRouterReason(router.value) !== undefined) return [];
   const defaultDomain = yield* resolveProxyDefaultDomain;
-  const { router: ports, routerPin } = yield* resolveRouterConfigForApp();
+  const config = yield* resolveRouterConfigForApp();
   return yield* router.value
-    .planHostChanges({ defaultDomain, router: ports, routerPin })
+    .planHostChanges({ defaultDomain, ...config })
     .pipe(Effect.tapError((cause) => recorder.recordFailure("proxy", cause)));
 });
 

@@ -11,10 +11,10 @@ Add `type: php:8.3` under `services` in `.lando.yml` to serve PHP with Apache on
 
 ```yaml
 name: php-demo
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
 ```
 
 Put an `index.php` in that directory, then run from the host:
@@ -74,11 +74,11 @@ generates a FastCGI upstream pointing at that service on port `9000`:
 
 ```yaml
 name: php-fpm-nginx
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
     via: fpm
-    primary: true
   edge:
     type: nginx
     backend: appserver

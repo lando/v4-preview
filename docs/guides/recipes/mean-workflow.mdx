@@ -17,7 +17,7 @@ lando start
 
 The named init creates `mean-demo/`. Change into it before app commands. `--yes` accepts initialization without prompts; it applies to `lando init`, not `lando start`.
 
-When `api` starts, it installs the dependencies in `package.json` with npm and then runs the `start` script, `node server.js`, which serves the scaffold on port `3000`. `database` starts alongside it. That install runs each time the `api` process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. If it fails, the server never starts and `lando logs --service api` shows the npm error. Open the URL `lando info` prints to see `Hello from Lando`. If host ports 80 or 443 are already taken, those URLs may use fallback ports such as `:8080` and `:8443`.
+When `api` starts, it installs the dependencies in `package.json` with npm and then runs the `start` script, `node server.js`, which serves the scaffold on port `3000`. `database` starts alongside it. That install runs each time the `api` process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. If it fails, the server never starts and `lando logs --service api` shows the npm error. Open the URL `lando info` prints to see `Hello from Lando`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## See what the recipe writes
 

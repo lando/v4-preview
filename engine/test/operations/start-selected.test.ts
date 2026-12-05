@@ -33,7 +33,6 @@ const db: ServicePlan = {
   ...web,
   name: ServiceName.make("db"),
   type: "postgres",
-  primary: false,
   command: ["postgres"],
   endpoints: [],
 };
@@ -42,7 +41,6 @@ const redis: ServicePlan = {
   ...web,
   name: ServiceName.make("redis"),
   type: "redis",
-  primary: false,
   command: ["redis-server"],
   endpoints: [],
 };

@@ -46,17 +46,17 @@ Review this plan against these completed contracts, not against their current ab
 
 | Future issue | Assumed guarantee | Explicit limit retained by this plan |
 | --- | --- | --- |
-| [#1734](https://github.com/AaronFeledy/core4/issues/1734) | SDK `ExecutionSessionService`, opaque handles, schema-backed boundary data and tagged errors | Handles are in-process; no public workflow AST |
-| [#1735](https://github.com/AaronFeledy/core4/issues/1735) | One retained runtime, caller-context capture, tier-correct Scope-owned sessions | No hidden tier escalation or detached session |
-| [#1736](https://github.com/AaronFeledy/core4/issues/1736) | Config-backed scratch from authoring-wire data and an authoritative source root; retained managed-root provenance | No caller-supplied AppPlan or YAML round trip |
-| [#1737](https://github.com/AaronFeledy/core4/issues/1737) | Invocation-local admission, explicit roots/mounts/secret references, narrowing child policy | Not a filesystem/network sandbox or implicit engine-socket grant |
-| [#1738](https://github.com/AaronFeledy/core4/issues/1738) | Borrowed apps survive; session-acquired scratch is foreground, owned and destroyed exactly once | Session acquire requires literal `detached: false` |
-| [#1739](https://github.com/AaronFeledy/core4/issues/1739) | Host argv/shell and service processes, stdin/EOF, cancellation, repeatable real terminal results | `ExecutionProcess.output` is bounded, single-reader and lossy; no inferred owner-network attachment |
-| [#1740](https://github.com/AaronFeledy/core4/issues/1740) | Private local artifacts, exact-byte reads, explicit retention and exact-id cross-session grants | Not a GitHub artifact/cache service; possession alone is not authorization |
-| [#1741](https://github.com/AaronFeledy/core4/issues/1741) | Public host facade and SDK-only plugin service access, existing command-completion semantics | Plugin code does not import core or private engine modules |
-| [#1742](https://github.com/AaronFeledy/core4/issues/1742), [#1743](https://github.com/AaronFeledy/core4/issues/1743) | Documented usage and local-development performance/lifecycle proof | Installed-but-unused plugin must preserve those budgets |
+| [#1734](https://github.com/lando/v4-preview/issues/1734) | SDK `ExecutionSessionService`, opaque handles, schema-backed boundary data and tagged errors | Handles are in-process; no public workflow AST |
+| [#1735](https://github.com/lando/v4-preview/issues/1735) | One retained runtime, caller-context capture, tier-correct Scope-owned sessions | No hidden tier escalation or detached session |
+| [#1736](https://github.com/lando/v4-preview/issues/1736) | Config-backed scratch from authoring-wire data and an authoritative source root; retained managed-root provenance | No caller-supplied AppPlan or YAML round trip |
+| [#1737](https://github.com/lando/v4-preview/issues/1737) | Invocation-local admission, explicit roots/mounts/secret references, narrowing child policy | Not a filesystem/network sandbox or implicit engine-socket grant |
+| [#1738](https://github.com/lando/v4-preview/issues/1738) | Borrowed apps survive; session-acquired scratch is foreground, owned and destroyed exactly once | Session acquire requires literal `detached: false` |
+| [#1739](https://github.com/lando/v4-preview/issues/1739) | Host argv/shell and service processes, stdin/EOF, cancellation, repeatable real terminal results | `ExecutionProcess.output` is bounded, single-reader and lossy; no inferred owner-network attachment |
+| [#1740](https://github.com/lando/v4-preview/issues/1740) | Private local artifacts, exact-byte reads, explicit retention and exact-id cross-session grants | Not a GitHub artifact/cache service; possession alone is not authorization |
+| [#1741](https://github.com/lando/v4-preview/issues/1741) | Public host facade and SDK-only plugin service access, existing command-completion semantics | Plugin code does not import core or private engine modules |
+| [#1742](https://github.com/lando/v4-preview/issues/1742), [#1743](https://github.com/lando/v4-preview/issues/1743) | Documented usage and local-development performance/lifecycle proof | Installed-but-unused plugin must preserve those budgets |
 
-The foundation merge gate is [#1733](https://github.com/AaronFeledy/core4/issues/1733); the tracker is [#1732](https://github.com/AaronFeledy/core4/issues/1732). Its transitive cancellation, redaction, scratch-provenance and completion dependencies remain authoritative. This plan adds only the residual contracts explicitly named below.
+The foundation merge gate is [#1733](https://github.com/lando/v4-preview/issues/1733); the tracker is [#1732](https://github.com/lando/v4-preview/issues/1732). Its transitive cancellation, redaction, scratch-provenance and completion dependencies remain authoritative. This plan adds only the residual contracts explicitly named below.
 
 ### Evidence baseline and upstream pins
 

@@ -673,7 +673,7 @@ describe("setup classification after helper install", () => {
     expect(installScript).not.toContain("127.0.0.1:8080");
   });
 
-  test("records occupied-hop when elevate exits nonzero and does not throw", async () => {
+  test("records fallback when elevate exits nonzero and does not throw", async () => {
     // Given: preferred ports EACCES and elevation is refused (helper fail continues try-list).
     const files = new Map<string, string>();
     const events: LandoEvent[] = [];
@@ -719,7 +719,7 @@ describe("setup classification after helper install", () => {
     );
     await Effect.runPromise(Effect.scoped(service.setup(config, { intent: "configure", hostChanges })));
 
-    // Then: try-list continues to occupied-hop and setup still succeeds.
+    // Then: try-list continues to fallback ports and setup still succeeds.
     const raw = files.get(acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }));
     const decoded = Schema.decodeUnknownSync(AcquisitionState)(JSON.parse(raw ?? "null"));
     expect(events.filter((event) => event._tag === "message.warn")).toMatchObject([
@@ -729,7 +729,11 @@ describe("setup classification after helper install", () => {
         remediation: expect.stringContaining("lando setup"),
       },
     ]);
-    expect(decoded.mode).toBe("occupied-hop");
+    expect(events.filter((event) => event._tag === "message.info")).toMatchObject([
+      { body: expect.stringMatching(/^Using ports 8080 and 8443\./u) },
+    ]);
+    expect(decoded.mode).toBe("fallback");
+    expect(decoded.fallbackReasons).toEqual({ http: "permission-denied", https: "permission-denied" });
     expect(decoded.httpPort).toBe(DEFAULT_HTTP_TRY_LIST[1]);
     expect(decoded.httpsPort).toBe(DEFAULT_HTTPS_TRY_LIST[1]);
   });

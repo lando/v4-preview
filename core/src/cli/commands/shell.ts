@@ -1,7 +1,7 @@
 import { withAgentContextEnv } from "@lando/engine/config/agent-env";
 import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
 import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
-import { availableServiceList, unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
+import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
 import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
 import {
   appliedAppPlan,
@@ -17,7 +17,7 @@ import {
   type DeprecatedSurfaceError,
   type ShellExecError,
   ShellRequiresTtyError,
-  ToolingExecError,
+  type ToolingExecError,
 } from "@lando/sdk/errors";
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
@@ -164,31 +164,7 @@ const recordHostFlagDeprecation = (enabled: boolean): Effect.Effect<void, Deprec
   );
 };
 
-const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError => {
-  const list = availableServiceList(services);
-  return new ToolingExecError({
-    message:
-      list.length === 0
-        ? "shell requires a service: the app has no services."
-        : `shell requires a service: the app has no primary service (available: ${list}).`,
-    tool: "app:shell",
-    remediation:
-      list.length === 0
-        ? "Add a service to the Landofile before running lando shell."
-        : `Pass --service with one of: ${list}, or mark a service primary: true.`,
-  });
-};
-
-const resolveService = (
-  serviceName: string | undefined,
-  plan: AppPlan,
-): Effect.Effect<ServicePlan, ToolingExecError> => {
-  if (serviceName === undefined || serviceName.length === 0) {
-    const primary = Object.values(plan.services).find((service) => service.primary === true);
-    return primary === undefined
-      ? Effect.fail(noPrimaryServiceError(plan.services))
-      : Effect.succeed(primary);
-  }
+const resolveService = (serviceName: string, plan: AppPlan): Effect.Effect<ServicePlan, ToolingExecError> => {
   const match = Object.values(plan.services).find((service) => String(service.name) === serviceName);
   return match === undefined
     ? Effect.fail(

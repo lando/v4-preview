@@ -107,8 +107,14 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service-type configuration: native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
-    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints"],
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
+    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints", "primary"],
+    reasons: [
+      {
+        id: "unknown-primary-service",
+        summary: "The app primary names a service the effective app does not define.",
+      },
+    ],
   },
   "landofile.hostname": {
     stages: ["resolve", "planning"],

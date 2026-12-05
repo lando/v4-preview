@@ -38,7 +38,6 @@ export const optionalWebDatabase = {
 
 export const staticWebService = (webroot: string) => ({
   type: "static:nginx",
-  primary: false,
   appMount: { target: "/app" },
   webroot,
   routes: defaultRoutes,

@@ -396,6 +396,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine, @lando/container-runtime",
   },
+  LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
+    summary: "An approved port helper removal did not complete.",
+    remediation: "Run `lando setup` or `lando doctor --fix` to retry port helper cleanup.",
+    context: { reason: "Why removal did not proceed or finish." },
+    owner: "@lando/proxy-traefik",
+  },
   LANDO_ROUTER_HELPER_UNAVAILABLE: {
     summary: "The router cannot use its socket helper on the preferred ports.",
     remediation:

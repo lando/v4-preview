@@ -304,7 +304,7 @@ describe("Traefik RouterService", () => {
     expect([...harness.files.keys()]).toContain(
       "/lando/global/proxy-traefik/dynamic/certs/default-example.test.crt",
     );
-    expect(harness.ensured).toEqual([]);
+    expect(harness.ensured).toEqual([["traefik", "traefik-diagnostics"]]);
   });
 
   test("apply reports selected external authorities and atomically replaces stale routes", async () => {

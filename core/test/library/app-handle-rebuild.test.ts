@@ -30,10 +30,10 @@ test("App.rebuild delegates to the rebuild lifecycle and runs pre/post rebuild e
     `name: embedded-rebuild
 runtime: 4
 provider: ${TestRuntimeProvider.id}
+primary: cache
 services:
   cache:
     type: redis
-    primary: true
   queue:
     type: redis
 events:
@@ -76,10 +76,10 @@ test("App.rebuild executes built-in command events from a fresh embedded runtime
     `name: embedded-command-events
 runtime: 4
 provider: ${TestRuntimeProvider.id}
+primary: cache
 services:
   cache:
     type: redis
-    primary: true
 events:
   pre-rebuild:
     - command: app:config
@@ -133,10 +133,10 @@ test("App.start runs initialization events through the captured runtime", async 
     `name: embedded-start
 runtime: 4
 provider: ${TestRuntimeProvider.id}
+primary: cache
 services:
   cache:
     type: redis
-    primary: true
 events:
   pre-init:
     - cmd: printf pre-init >> ${marker}
