@@ -5,13 +5,13 @@
  * supervised exec process tree (`exec-run`), and the scaffold engine exposed as
  * stable PATH commands `/usr/local/bin/lando-create-project`,
  * `/usr/local/bin/lando-drupal-scaffold`, `/usr/local/bin/lando-drupal-cms-scaffold`,
- * and `/usr/local/bin/lando-drupal-contrib-sync`.
+ * `/usr/local/bin/lando-drupal-contrib-sync`, and `/usr/local/bin/lando-wordpress-plugin-sync`.
  *
  * It also carries the login-profile hook that keeps a service's PATH in login
  * shells; see `CONTAINER_HELPER_PROFILE_STUB` and `CONTAINER_HELPER_PROFILE_HOOK`.
  *
  * The directory mount is stable above content-addressed helper versions. Every
- * service also gets the four command mounts, which bind immutable per-architecture
+ * service also gets the five command mounts, which bind immutable per-architecture
  * shims that execute the current helper through that mounted directory: the binary
  * is static and image-independent, the command uses its own service's Composer when
  * it runs, and gating on an authored type string would break a custom-imaged service
@@ -60,6 +60,7 @@ export const CONTAINER_HELPER_COMMANDS = [
   "lando-drupal-scaffold",
   "lando-drupal-cms-scaffold",
   "lando-drupal-contrib-sync",
+  "lando-wordpress-plugin-sync",
 ] as const;
 
 export const CONTAINER_HELPER_COMMAND_TARGETS: ReadonlySet<string> = new Set(

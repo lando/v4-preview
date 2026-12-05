@@ -51,6 +51,10 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
     name: "drupal-contrib-canon",
     extras: { php: "8.3", database: "mariadb:11.4", project: "example" },
   },
+  "wordpress-plugin": {
+    name: "wordpress-plugin-canon",
+    extras: { php: "8.3", database: "mariadb:11.4", slug: "example" },
+  },
   fastapi: { name: "fastapi-canon" },
   rails: { name: "rails-canon" },
   jekyll: { name: "jekyll-canon" },
@@ -79,6 +83,7 @@ const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   drupal: "appserver",
   "drupal-cms": "appserver",
   "drupal-contrib": "appserver",
+  "wordpress-plugin": "appserver",
   fastapi: "web",
   rails: "web",
   jekyll: "builder",

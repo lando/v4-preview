@@ -337,6 +337,37 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("wordpress-plugin init writes a nested app mount, /app site volume, and helper tooling", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        full: false,
+        recipe: "wordpress-plugin",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "plugin-defaults", slug: "example" },
+        postInitIO: { out: () => {}, err: () => {} },
+      });
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.webroot).toBe(PortablePath.make("/app"));
+      expect(appserver?.framework).toBe("wordpress");
+      expect(appserver?.mounts).toEqual(["site:/app"]);
+      expect(appserver?.appMount).toEqual({
+        target: "/app/wp-content/plugins/example",
+      });
+      expect(landofile.events).toEqual({ "post-start": [{ task: "wordpress-plugin-sync" }] });
+      expect(landofile.tooling?.["wordpress-plugin-sync"]).toMatchObject({
+        arguments: false,
+        cmd: ["lando-wordpress-plugin-sync", "plugin", "example", "latest"],
+      });
+      expect(landofile.tooling?.phpunit).toMatchObject({
+        wrapper: true,
+        cmd: [":php-local", "phpunit"],
+      });
+    });
+  });
+
   test("composer false emits a boolean and drops composer tooling", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({

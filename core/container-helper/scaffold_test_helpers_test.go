@@ -39,6 +39,8 @@ func TestScaffoldKillProcess(t *testing.T) {
 		code = runDrupalCmsScaffold(args, streams, crash)
 	case contribSyncCommand:
 		code = runDrupalContribSync(args, streams, crash)
+	case wordpressPluginSyncCommand:
+		code = runWordpressPluginSync(args, streams, crash)
 	default:
 		code = runCreateProject(args, streams, crash)
 	}
@@ -117,6 +119,7 @@ esac
 	env["LANDO_DRUPAL_APP_ROOT"] = appRoot
 	env["LANDO_DRUPAL_CMS_APP_ROOT"] = appRoot
 	env["LANDO_DRUPAL_CONTRIB_APP_ROOT"] = appRoot
+	env["LANDO_WORDPRESS_PLUGIN_APP_ROOT"] = appRoot
 	for name, value := range overrides {
 		env[name] = value
 	}
@@ -157,6 +160,8 @@ func (f *scaffoldFixture) run(t *testing.T, command string, args ...string) int 
 	case "drupal-cms-scaffold":
 		return runDrupalCmsScaffold(args, f.streams, nil)
 	case contribSyncCommand:
+		return dispatch("lando-"+command, args, f.streams)
+	case wordpressPluginSyncCommand:
 		return dispatch("lando-"+command, args, f.streams)
 	default:
 		return runCreateProject(args, f.streams, nil)

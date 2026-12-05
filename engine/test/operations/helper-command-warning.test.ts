@@ -13,7 +13,7 @@ const bind = (target: string): MountPlan => ({
 });
 const hostProxy = { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } };
 const scaffold =
-  "lando-create-project, lando-drupal-scaffold, lando-drupal-cms-scaffold, lando-drupal-contrib-sync";
+  "lando-create-project, lando-drupal-scaffold, lando-drupal-cms-scaffold, lando-drupal-contrib-sync, lando-wordpress-plugin-sync";
 
 const cases: ReadonlyArray<{
   readonly name: string;

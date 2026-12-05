@@ -1,0 +1,114 @@
+---
+id: wordpress-plugin
+provider: test
+timeout: 90000
+tags: [recipe, wordpress, wordpress-plugin, php]
+---
+
+# Start a WordPress plugin app
+
+Run a local WordPress site around your plugin or theme checkout. Init writes a
+Landofile into that checkout, and the first start installs WordPress into the
+`/app` volume.
+
+You need Lando installed, provider setup complete, and the router enabled:
+this recipe cannot plan with the router disabled because it needs
+`services.appserver.url`. Run init from the plugin or theme root so
+`.lando.yml` lands next to the plugin PHP file or `style.css`:
+
+```sh
+lando init . --recipe wordpress-plugin --name=example --yes --answer=slug=example
+lando start
+lando info
+```
+
+`--yes` keeps WordPress `latest`, PHP 8.4, Apache, MariaDB 11.4, Composer 2,
+type `plugin`, and slug `example`. The site's webroot is always `/app`. Change
+the slug with `--answer=slug=my-plugin` so it matches the directory WordPress
+should load. Use `--answer=type=theme` for a theme checkout. Lando does not
+detect the slug at init.
+
+The first `lando start` downloads WordPress around your plugin, which takes a
+few minutes. `lando info` shows the app URL. The site lives in a named volume
+at `/app`, and your plugin is mounted at `/app/wp-content/plugins/<slug>` (or
+`themes` for a theme). WordPress core stays in that volume, so your repository
+holds only the plugin or theme.
+
+The first sync prints the generated admin username `admin`, email
+`admin@<hostname>`, and password. That password is stored before
+`wp core install`, so a kill before or after install retries with that
+password and does not reset the admin account. That password is shown only in
+the `lando wordpress-plugin-sync` output for an install or reinstall. Reset it
+later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the
+password stored in the sync record is stale, and a reinstall restores the
+stored one.
+
+Run PHPUnit from the plugin root so `phpunit.xml.dist` applies:
+
+{/* lando-lint: not-e2e PHPUnit and WP-CLI need a started WordPress site */}
+```sh
+lando phpunit
+lando wp plugin list
+```
+
+Every `lando start` brings the site in line with `recipe.options.wordpress` and
+the published URL; run `lando wordpress-plugin-sync` to do it without
+restarting. It reinstalls when database credentials or the database type/version
+(`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`) change. The
+plugin's `composer.json` is installed in place and never edited. With no
+`composer.lock`, that install writes `composer.lock` and `vendor/` into the
+checkout. Sync installs those dependencies before it activates the plugin, so a
+fresh checkout with no `vendor/` can `require` `vendor/autoload.php`.
+
+## Choose stack options
+
+Pass `--answer` for nginx plus FPM, another PHP, another database, or another
+WordPress version. PHP 8.6 is a valid `--answer=php=8.6`.
+
+```sh
+lando init . --recipe wordpress-plugin --name=example --yes \
+  --answer=slug=hello \
+  --answer=type=theme \
+  --answer=php=8.5 \
+  --answer=webserver=nginx \
+  --answer=database=mysql:8.0 \
+  --answer=wordpress=6.6.2
+```
+
+`lando destroy -y` removes the app containers and networks and keeps its named
+volumes, including the WordPress site at `/app`.
+
+<Guide>
+  <Scenario id="reader-path" render>
+    <Step name="scaffold">
+      <Variable name="appName" value="wordpress-plugin" display="example" />
+      <Run command="lando init --recipe wordpress-plugin --name={{appName}} --yes --answer=slug=example" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-wordpress-plugin-sync\",\\s*\"plugin\",\\s*\"example\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: ":php-local" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="non-default-options" render>
+    <Step name="init">
+      <Variable name="appName" value="wordpress-plugin-nginx" display="example-theme" />
+      <Run command="lando init --recipe wordpress-plugin --name={{appName}} --yes --answer=slug=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/themes/hello" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mysql:8\\.0\"" } }} />
+    </Step>
+  </Scenario>
+</Guide>

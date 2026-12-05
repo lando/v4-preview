@@ -41,6 +41,8 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 		return runDrupalCmsScaffold(args, streams, nil)
 	case "lando-" + drupalContribSyncCommand:
 		return runDrupalContribSync(args, streams, nil)
+	case "lando-" + wordpressPluginSyncCommand:
+		return runWordpressPluginSync(args, streams, nil)
 	}
 	if len(args) > 0 {
 		switch args[0] {
@@ -62,6 +64,6 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 			return runProbeTCP(args[1:], streams)
 		}
 	}
-	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | lando-drupal-contrib-sync <type> <project> <constraint>")
+	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | lando-drupal-contrib-sync <type> <project> <constraint> | lando-wordpress-plugin-sync <type> <slug> <version>")
 	return 64
 }
