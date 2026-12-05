@@ -39,7 +39,6 @@ export {
   RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
   RENDERER_CAPABILITIES_TTY,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
   RendererCapabilities,
   type RendererCapabilities as RendererCapabilitiesType,
 } from "../schema/renderer-capabilities.ts";
@@ -78,7 +77,7 @@ export interface RendererNarrationIO {
   readonly isTTY?: boolean;
   /** Resolved host color opt-out; injected IO is authoritative. */
   readonly noColor?: boolean;
-  /** Resolved host color force (`CLICOLOR_FORCE`); injected IO is authoritative. */
+  /** Resolved host color force (`FORCE_COLOR` or `CLICOLOR_FORCE`); injected IO is authoritative. */
   readonly forceColor?: boolean;
   /** Terminal width used by the TTY tail to account for wrapped rows. */
   readonly terminalColumns?: number | undefined;

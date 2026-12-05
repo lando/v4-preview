@@ -148,6 +148,7 @@ export const createStdioRendererIO = (
     NO_COLOR: sourceEnv.NO_COLOR,
     TERM: sourceEnv.TERM,
     CLICOLOR_FORCE: sourceEnv.CLICOLOR_FORCE,
+    FORCE_COLOR: sourceEnv.FORCE_COLOR,
   });
   const terminalNewlines = options.terminalNewlines !== false && platform === "win32";
   const stdoutNewlines = terminalNewlineNormalizer(terminalNewlines && stdout.isTTY === true);

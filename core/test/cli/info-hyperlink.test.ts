@@ -92,6 +92,13 @@ describe("renderInfoAppResult URL hyperlinks", () => {
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
+  test("decorates a forced pipe without OSC 8 hyperlinks", () => {
+    const out = renderInfoAppResult(result, { ...tty(), isTTY: false, forceColor: true });
+    expect(out).toContain(`${ESC}[`);
+    expect(out).not.toContain(`${ESC}]8;`);
+    expect(stripAnsi(out)).toBe(stripAnsi(renderInfoAppResult(result, tty())));
+  });
+
   test("keeps endpoints plain under the plain renderer on a TTY", () => {
     const out = renderInfoAppResult(result, { ...tty(), mode: "plain" });
     expect(out).toContain("https://my-app.lndo.site");

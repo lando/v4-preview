@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
 const sourceCliPath = resolve(coreRoot, "bin/lando.ts");
 const bunBinDir = dirname(process.execPath);
-const spawnPath = `${bunBinDir}:${process.env.PATH ?? ""}`;
+const spawnPath = `${bunBinDir}${delimiter}${process.env.PATH ?? ""}`;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI assertions must match the terminal escape byte.
 const chromaticSgr = /\x1b\[(?:\d+;)*(?:3[0-7]|9[0-7]|4[0-7]|10[0-7]|[34]8(?:;\d+)+)(?:;\d+)*m/;
@@ -61,32 +61,48 @@ const isolationEnv = (overrides: Record<string, string> = {}): Record<string, st
   ...overrides,
 });
 
-describe("CLICOLOR_FORCE on a piped CLI", () => {
-  test("keeps --format=json stdout ANSI-free", async () => {
-    const result = await runCommand(
-      [process.execPath, sourceCliPath, "version", "--format=json"],
-      isolationEnv({ CLICOLOR_FORCE: "1" }),
-    );
-    expect(result.exitCode, result.stderr + result.stdout).toBe(0);
-    expect(result.stdout).not.toMatch(chromaticSgr);
-    expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, command: "meta:version" });
-  }, 30_000);
+describe("host color force on a piped CLI", () => {
+  test.each(["CLICOLOR_FORCE", "FORCE_COLOR"])(
+    "keeps --format=json stdout ANSI-free with %s",
+    async (variable) => {
+      const result = await runCommand(
+        [process.execPath, sourceCliPath, "version", "--format=json"],
+        isolationEnv({ [variable]: "1" }),
+      );
+      expect(result.exitCode, result.stderr + result.stdout).toBe(0);
+      expect(result.stdout).not.toContain("\x1b[");
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, command: "meta:version" });
+    },
+    30_000,
+  );
 
-  test("colors help on a pipe", async () => {
-    const result = await runCommand(
-      [process.execPath, sourceCliPath, "--help"],
-      isolationEnv({ CLICOLOR_FORCE: "1" }),
-    );
-    expect(result.exitCode, result.stderr + result.stdout).toBe(0);
-    expect(result.stdout).toMatch(chromaticSgr);
-  }, 30_000);
+  test.each([
+    [{ CLICOLOR_FORCE: "1" }, true],
+    [{ FORCE_COLOR: "1" }, true],
+    [{ FORCE_COLOR: "0" }, false],
+    [{ FORCE_COLOR: "1", NO_COLOR: "1" }, false],
+    [{ CLICOLOR_FORCE: "1", NO_COLOR: "1" }, false],
+  ] as const)(
+    "styles piped help according to %j",
+    async (env, colored) => {
+      const result = await runCommand([process.execPath, sourceCliPath, "--help"], isolationEnv(env));
+      expect(result.exitCode, result.stderr + result.stdout).toBe(0);
+      expect(chromaticSgr.test(result.stdout)).toBe(colored);
+    },
+    30_000,
+  );
 
-  test("lets NO_COLOR beat CLICOLOR_FORCE on help", async () => {
-    const result = await runCommand(
-      [process.execPath, sourceCliPath, "--help"],
-      isolationEnv({ CLICOLOR_FORCE: "1", NO_COLOR: "1" }),
-    );
-    expect(result.exitCode, result.stderr + result.stdout).toBe(0);
-    expect(result.stdout).not.toMatch(chromaticSgr);
-  }, 30_000);
+  test.each([true, false])(
+    "dims piped failure details only with forced color (%s)",
+    async (force) => {
+      const result = await runCommand(
+        [process.execPath, sourceCliPath, "absolutely-no-such-command"],
+        isolationEnv(force ? { FORCE_COLOR: "1" } : {}),
+      );
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr.includes("\x1b[2mcode: UnknownCommandError")).toBe(force);
+      expect(result.stderr).toContain("UnknownCommandError");
+    },
+    30_000,
+  );
 });

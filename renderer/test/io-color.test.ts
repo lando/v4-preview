@@ -51,9 +51,16 @@ test.each([
   [{}, false],
   [{ CLICOLOR_FORCE: "" }, false],
   [{ CLICOLOR_FORCE: "1" }, true],
-  [{ CLICOLOR_FORCE: "0" }, true],
+  [{ CLICOLOR_FORCE: "0" }, false],
+  [{ CLICOLOR_FORCE: "false" }, false],
+  [{ FORCE_COLOR: "0", CLICOLOR_FORCE: "1" }, true],
+  [{ FORCE_COLOR: "1", CLICOLOR_FORCE: "false" }, true],
+  [{ FORCE_COLOR: "false" }, false],
+  [{ FORCE_COLOR: "" }, false],
+  [{ FORCE_COLOR: "0" }, false],
+  [{ FORCE_COLOR: "1", NO_COLOR: "0" }, true],
   [{ CLICOLOR_FORCE: "1", NO_COLOR: "1" }, true],
-  [{ FORCE_COLOR: "1" }, false],
+  [{ FORCE_COLOR: "1" }, true],
 ] as const)("resolves the host color force from %j", (env, expected) => {
   // Given / When
   const io = createStdioRendererIO(stream(false), stream(false), undefined, { env });
@@ -70,12 +77,12 @@ test("reconstruction keeps the color facts resolved at construction", () => {
   const env: Record<string, string | undefined> = {
     NO_COLOR: "1",
     TERM: "dumb",
-    CLICOLOR_FORCE: "1",
+    FORCE_COLOR: "1",
   };
   const io = createStdioRendererIO(stream(), stream(), undefined, { env });
   env.NO_COLOR = undefined;
   env.TERM = "xterm-256color";
-  env.CLICOLOR_FORCE = undefined;
+  env.FORCE_COLOR = undefined;
   // When
   const rebuilt = withStdioTerminalNewlines(io, false);
   // Then

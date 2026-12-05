@@ -2,7 +2,6 @@ import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sd
 import {
   RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
   type RendererCapabilities,
   renderJsonLine,
   renderPlainLine,
@@ -124,11 +123,8 @@ const makeOutputChannel = (io: RendererIO) => ({
 });
 
 const capabilitiesForFallback = (id: "plain" | "json" | "verbose", io: RendererIO): RendererCapabilities => {
-  // Verbose colors a TTY, and a pipe when CLICOLOR_FORCE is on. JSON and plain stay
-  // monochrome. Live regions stay off because both color-only snapshots say so.
   if (id !== "verbose" || io.noColor === true) return RENDERER_CAPABILITIES_NONE;
-  if (io.isTTY === true) return RENDERER_CAPABILITIES_VERBOSE_TTY;
-  if (io.forceColor === true) return RENDERER_CAPABILITIES_COLOR;
+  if (io.isTTY === true || io.forceColor === true) return RENDERER_CAPABILITIES_COLOR;
   return RENDERER_CAPABILITIES_NONE;
 };
 

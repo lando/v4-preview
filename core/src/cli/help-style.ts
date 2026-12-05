@@ -23,7 +23,9 @@ const envDisablesColor = (env: Readonly<Record<string, string | undefined>>): bo
   (env.NO_COLOR !== undefined && env.NO_COLOR !== "") || env.TERM === "dumb";
 
 const envForcesColor = (env: Readonly<Record<string, string | undefined>>): boolean =>
-  env.CLICOLOR_FORCE !== undefined && env.CLICOLOR_FORCE !== "";
+  [env.FORCE_COLOR, env.CLICOLOR_FORCE].some(
+    (value) => value !== undefined && value !== "" && value !== "0" && value !== "false",
+  );
 
 export const shouldStyleHelp = (input: ShouldStyleHelpInput): boolean => {
   if (envDisablesColor(input.env)) return false;

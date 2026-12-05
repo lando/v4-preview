@@ -47,20 +47,10 @@ export const RENDERER_CAPABILITIES_TTY: RendererCapabilities = Object.freeze({
 });
 
 /**
- * Color-only snapshot for a non-TTY stream when the host forces color
- * (`CLICOLOR_FORCE`). Live regions, raw-mode input, animation, and notifications
- * stay off because this constant says so, not because a caller stripped TTY
- * fields by hand.
+ * Color-only snapshot for verbose terminals and host-forced non-TTY streams.
+ * Live regions, raw-mode input, animation, and notifications stay off.
  */
 export const RENDERER_CAPABILITIES_COLOR: RendererCapabilities = Object.freeze({
-  color: true,
-  interactive: false,
-  animation: false,
-  notifications: false,
-});
-
-/** Verbose-mode TTY snapshot: color only; never interactive/animated/notifying. Not used under the host color opt-out. */
-export const RENDERER_CAPABILITIES_VERBOSE_TTY: RendererCapabilities = Object.freeze({
   color: true,
   interactive: false,
   animation: false,

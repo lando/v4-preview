@@ -35,7 +35,7 @@ const makeMessageContract = (io: RendererNarrationIO, color: boolean) => {
   const output = outputJournalFor(io);
   const emit = (event: LandoEvent): Effect.Effect<void> =>
     Effect.sync(() => {
-      const line = renderLandoLine(event, io.isTTY === true, io.terminalColumns, color);
+      const line = renderLandoLine(event, io.isTTY === true || color, io.terminalColumns, color);
       if (line !== null) output.writeStderr(`${line}\n`);
     });
   return {
@@ -94,6 +94,6 @@ export const makeLineModeConsumer = (
   color: boolean,
 ): Layer.Layer<never, never, EventService> =>
   layerEventConsumer((event) => {
-    const line = renderLandoLine(event, io.isTTY === true, io.terminalColumns, color);
+    const line = renderLandoLine(event, io.isTTY === true || color, io.terminalColumns, color);
     if (line !== null) io.writeStderr(`${line}\n`);
   });
