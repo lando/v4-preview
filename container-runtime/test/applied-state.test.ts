@@ -62,7 +62,6 @@ const currentService = {
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("docker"),
-  primary: true,
   artifact: { kind: "ref" as const, ref: "nginx:1.27-alpine" },
   environment: {},
   mounts: [],
@@ -637,7 +636,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(16);
+    expect(APPLIED_STATE_VERSION).toBe(17);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });

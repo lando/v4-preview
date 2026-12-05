@@ -245,10 +245,10 @@ A launcher runs a command through that toolchain, so you don't hard-code
 launcher marker and put the command after it:
 
 ```yaml
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
   app:
     type: "ruby:3.3"
 tooling:
@@ -295,8 +295,9 @@ covers when `:python-local` syncs dependencies and updates `uv.lock`.
 Lando recognizes a marker in two places only:
 
 - The first item of an argv-list tooling `cmd`. The launcher comes from the
-  service the task runs in: its `service:`, or the primary service when the
-  task names none.
+  service the task runs in: its `service:`, or the
+  [primary service](../landofile/your-landofile.mdx#choose-the-default-service)
+  when the task names none.
 - The first item of an argv-list service `command`. The launcher comes from
   that service.
 
@@ -352,7 +353,7 @@ tooling:
     cmd: echo deploying
 ```
 
-`lando deploy -s worker` runs in `worker`. Plain `lando deploy` falls back to `web`. The service selector consumes `-s worker`; it is not forwarded to `echo`. Leave out `default` and skip the flag, or name a service that isn't in the app, and the run fails before any command starts.
+`lando deploy -s worker` runs in `worker`. Plain `lando deploy` uses the flag's `default: web`, independent of the app's primary service. The service selector consumes `-s worker`; it is not forwarded to `echo`. Leave out `default` and skip the flag, or name a service that isn't in the app, and the run fails before any command starts.
 
 ## Compute a value with a shell command
 
@@ -371,7 +372,7 @@ tooling:
 
 With `"version": "1.4.2"` in `package.json`, `lando pkg-version` prints `version 1.4.2`, and `lando pkg-version --format=json` returns it as `result.stdout`.
 
-The command runs where the task runs: `service: ":host"` runs it on the host through Bun Shell, a service name or `:<flag>` runs it inside that container, and no `service` at all runs it in the primary service. It uses the task-level `user` (containers only) and `dir`, but not the task's `env` or the arguments you passed; `env` values commonly derive from vars, so the command cannot see them. Give the command its own variables with `env` on the var. Lando runs it after it has validated your flags and args and before any `pre-<task>` event step or task step. Output is captured, never streamed: the value is stdout with its trailing newlines removed, up to 64 KiB. Help never runs it.
+The command runs where the task runs: `service: ":host"` runs it on the host through Bun Shell, and a service name or `:<flag>` runs it inside that container. If neither the var nor the task names a service, Lando uses the app's primary service. It uses the task-level `user` (containers only) and `dir`, but not the task's `env` or the arguments you passed; `env` values commonly derive from vars, so the command cannot see them. Give the command its own variables with `env` on the var. Lando runs it after it has validated your flags and args and before any `pre-<task>` event step or task step. Output is captured, never streamed: the value is stdout with its trailing newlines removed, up to 64 KiB. Help never runs it.
 
 Set `service` on an individual var to compute it somewhere else. For example, a task in `web` can read the host's current Git branch:
 
@@ -545,7 +546,7 @@ For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. Fr
   </Scenario>
   <Scenario id="launchers-follow-the-service" render={false} reason="Launcher tasks lower through the launcher their target service declares">
     <Step name="write-project-and-start">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-demo\nservices:\n  web:\n    type: node:lts\n    primary: true\n  app:\n    type: \"ruby:3.3\"\ntooling:\n  vite:\n    service: web\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n  primary-vite:\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n  rspec:\n    service: app\n    cmd: [\":ruby-local\", \"rspec\"]\n    wrapper: true\n  wrong:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n  chained:\n    service: web\n    cmd: [\":node-local\", \":node-local\", \"vite\"]\n  bare:\n    service: web\n    cmd: [\":node-local\"]\n  on-host:\n    service: \":host\"\n    cmd: [\":node-local\", \"vite\"]\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-demo\nprimary: web\nservices:\n  web:\n    type: node:lts\n  app:\n    type: \"ruby:3.3\"\ntooling:\n  vite:\n    service: web\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n  primary-vite:\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n  rspec:\n    service: app\n    cmd: [\":ruby-local\", \"rspec\"]\n    wrapper: true\n  wrong:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n  chained:\n    service: web\n    cmd: [\":node-local\", \":node-local\", \"vite\"]\n  bare:\n    service: web\n    cmd: [\":node-local\"]\n  on-host:\n    service: \":host\"\n    cmd: [\":node-local\", \"vite\"]\n"));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "launcher-demo", private: true })));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
@@ -615,7 +616,7 @@ expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCo
   </Scenario>
   <Scenario id="launcher-in-a-service-command" render={false} reason="A service command lowers its launcher at planning and rejects one its service does not declare">
     <Step name="reject-undeclared-marker">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nservices:\n  web:\n    type: node:lts\n    primary: true\n    command: [\":ruby-local\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nservices:\n  web:\n    type: node:lts\n    primary: true\n    command: [\":ruby-local\", \"start\"]\n");`} />
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":ruby-local\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":ruby-local\", \"start\"]\n");`} />
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
 expect(lastRun.exitCode).toBe(1);
 const path = ["services", "web", "command"];
@@ -623,7 +624,7 @@ expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "LandofileValidat
       <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.web\\.command: Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
     </Step>
     <Step name="accept-declared-marker">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nservices:\n  web:\n    type: node:lts\n    primary: true\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nservices:\n  web:\n    type: node:lts\n    primary: true\n    command: [\":node-install-run\", \"start\"]\n");`} />
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n");`} />
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:config:lint --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout).toMatch(/"valid":true/);`} displayCode={`lando app:config:lint --format=json`} />

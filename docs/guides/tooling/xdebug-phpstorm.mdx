@@ -10,10 +10,10 @@ tags: [docs, php, tooling, debugging, xdebug, phpstorm]
 Set `xdebug: true` (or a mode string) on the PHP service in `.lando.yml`. Lando installs the extension as a checksum-pinned build step, points `client_host` at `debugger.lando.internal`, and connects to an IDE listening on port `9003`. Save the configuration and run `lando start` from the app directory to install it before using the toggle commands below:
 
 ```yaml
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
     xdebug: true
 ```
 
@@ -29,7 +29,10 @@ The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug of
 
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
 
-If more than one PHP service enables Xdebug, `lando xdebug` targets the primary service if it has Xdebug enabled. Otherwise, it targets the first Xdebug-enabled service by name.
+If more than one PHP service enables Xdebug, `lando xdebug` uses the
+[primary service](../landofile/your-landofile.mdx#choose-the-default-service)
+if it enables Xdebug. Otherwise, it uses the Xdebug-enabled service whose
+name sorts first.
 
 ## Listen in PhpStorm
 

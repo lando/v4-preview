@@ -54,10 +54,10 @@ describe("toolbox decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "toolbox",
       services: {
         toolbox: {
           type: "lando",
-          primary: true,
           image: TOOLBOX_IMAGE,
           command: "sleep infinity",
         },

@@ -58,10 +58,10 @@ describe("joomla decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "joomla",
           uploadDirs: ["images"],
           webroot: "{{ recipe.webroot }}",

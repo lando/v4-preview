@@ -13,10 +13,10 @@ You need Lando 4 with a ready runtime. Save this as `.lando.yml` in your app dir
 
 ```yaml
 name: node-typescript-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 3000
 tooling:
   npm:
@@ -43,7 +43,7 @@ lando info
 
 With the default proxy domain, `lando info` lists `app` at `https://app.node-typescript-demo.lndo.site`. The default Node command keeps the container running without starting a server. The URL won't serve your app until something listens on `3000`.
 
-The Node service adds `lando npm` and `lando npx` without a tooling block. This Landofile declares them anyway for one reason: `dir: /app` runs them at the mounted app root even when you invoke them from a subdirectory. `lando node` isn't added for you, so it needs its entry. `service: app` selects the container. `cmd: [npm]` executes npm directly, with caller arguments appended. `primary: true` makes `app` the default service for tasks without `service:`; it doesn't start a server or choose the proxy hostname.
+The Node service adds `lando npm` and `lando npx` without a tooling block. This Landofile declares them anyway for one reason: `dir: /app` runs them at the mounted app root even when you invoke them from a subdirectory. `lando node` isn't added for you, so it needs its entry. `service: app` selects the container. `cmd: [npm]` executes npm directly, with caller arguments appended. `primary: app` makes `app` the default service for tasks without `service:`; it doesn't start a server or choose the proxy hostname.
 
 When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
@@ -144,10 +144,10 @@ lando npx tsx -e 'import { greet } from "./src/greet.ts"; console.log(greet("tsx
 After installing dependencies, replace the `app` service block with this one to load `tsx` directly in Node:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 3000
     command:
       - node
@@ -248,7 +248,7 @@ monorepo.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"primary\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"primary\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npx\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />

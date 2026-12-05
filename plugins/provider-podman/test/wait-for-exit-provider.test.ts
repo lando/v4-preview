@@ -30,7 +30,6 @@ const servicePlan: ServicePlan = {
   name: serviceName,
   type: "compose",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "busybox:1.37" },
   environment: {},
   mounts: [],

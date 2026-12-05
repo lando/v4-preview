@@ -170,7 +170,14 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         sources: provenance?.includeSources ?? [],
         redactionTokens,
       };
-      if (selector === undefined) return { source, ...metadata, landofile };
+      if (selector === undefined) {
+        return {
+          source,
+          ...metadata,
+          landofile,
+          pendingPaths: loadedLandofile.pendingSites.map(({ path }) => path),
+        };
+      }
       const encoded = yield* Schema.encodeEffect(LandofileShape)(landofile, {
         onExcessProperty: "error",
       }).pipe(

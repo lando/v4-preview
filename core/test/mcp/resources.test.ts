@@ -50,7 +50,7 @@ const withResourceSession = async <A, E>(
   if (withApp)
     await Bun.write(
       join(root, ".lando.yml"),
-      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nservices:\n  web:\n    image: node:lts\n    primary: true\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
+      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
     );
   try {
     const runtimeLayer = makeLandoRuntime({

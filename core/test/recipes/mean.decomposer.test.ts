@@ -50,11 +50,11 @@ describe("mean decomposition", () => {
     expect(result.provenance).toEqual(provenance);
     expect(result.fragment).toEqual({
       runtime: 4,
+      primary: "api",
       recipe: provenance,
       services: {
         api: {
           type: "node:{{ recipe.node }}",
-          primary: true,
           port: 3000,
           command: [":node-install-run", "start"],
           environment: {

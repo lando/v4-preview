@@ -84,11 +84,11 @@ describe("drupal-contrib decomposition", () => {
     };
     expect(config).toEqual({
       runtime: 4,
+      primary: "appserver",
       events: { "post-start": [{ task: "drupal-contrib-sync" }] },
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "drupal",
           webroot: "/app/web",
           composer: "{{ recipe.composer }}",

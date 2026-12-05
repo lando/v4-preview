@@ -103,7 +103,6 @@ describe("ServiceDotenvPlan", () => {
       name: "web",
       type: "test",
       provider: "lando",
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],

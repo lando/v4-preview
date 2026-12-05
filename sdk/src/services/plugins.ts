@@ -93,7 +93,6 @@ export interface ServiceTypeInput {
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string;
   readonly provider?: ProviderId;
-  readonly primary?: boolean;
   readonly metadata: typeof PlanMetadata.Encoded;
   readonly host?: ServiceTypeHostFacts | undefined;
   readonly capabilities?: ProviderCapabilities;

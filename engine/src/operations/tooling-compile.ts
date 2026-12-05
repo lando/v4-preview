@@ -36,7 +36,6 @@ import {
 import { Effect, Option, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
-import { primaryServiceName } from "../planner/primary-service.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { runtimeProviderService } from "../runtime/bootstrap-layer-support.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
@@ -161,7 +160,7 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
                 compileToolingLauncher(
                   step.argv,
                   {
-                    name: service ?? primaryServiceName(plan.services),
+                    name: service ?? plan.primaryService,
                     services: launcherServicesForPlan(plan),
                   },
                   { name: input.lookupKey, source: input.source },
@@ -282,9 +281,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     stderr: "",
   };
   const started: string[] = [];
-  const primaryServiceName = Object.entries(input.plan.services).find(
-    ([, service]) => service.primary === true,
-  )?.[0];
+  const primary = input.plan.primaryService;
   const compared = new Set<string>();
   for (const typedInvocation of input.invocations) {
     let invocation = {
@@ -295,7 +292,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     };
     let prepared: ContainerStepPreparation | undefined;
     if (typedInvocation.service !== ":host") {
-      const serviceName = typedInvocation.service ?? primaryServiceName;
+      const serviceName = typedInvocation.service ?? primary;
       const findService = (services: AppPlan["services"]) =>
         serviceName === undefined
           ? undefined

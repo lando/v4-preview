@@ -39,7 +39,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "lando",
   provider: ProviderId.make("podman"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   environment: {},
   mounts: [],

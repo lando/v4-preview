@@ -191,9 +191,11 @@ export const composeGlobalRecordedPlan = Effect.fn("GlobalApp.composeRecordedPla
     stores.set(store.name, store);
   }
   const networking = yield* retainedNetworking(desired.networking, prior.networking, retained);
+  const { primaryService, ...planLevel } = desired;
   const plan: AppPlan = {
-    ...desired,
+    ...planLevel,
     services,
+    ...(primaryService !== undefined && Object.hasOwn(services, primaryService) ? { primaryService } : {}),
     routes: accumulator.routes,
     stores: [...stores.values()],
     ...(networking === undefined ? {} : { networking }),

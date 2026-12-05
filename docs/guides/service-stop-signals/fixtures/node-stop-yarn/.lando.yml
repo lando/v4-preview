@@ -1,8 +1,8 @@
 name: node-stop-yarn
+primary: app
 services:
   app:
     type: node:22
-    primary: true
     command: [":node-install-run", "start"]
     environment:
       STOP_NAME: yarn

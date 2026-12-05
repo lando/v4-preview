@@ -1,8 +1,8 @@
 name: secret-stores-build-args
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     build:
       context: .
       args:

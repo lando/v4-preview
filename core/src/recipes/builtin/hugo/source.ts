@@ -11,10 +11,10 @@ export const source = {
   tags: ["hugo", "static"],
   config: {
     runtime: 4,
+    primary: "builder",
     services: {
       builder: {
         type: "node:lts",
-        primary: true,
         build: { artifact: HUGO_BUILD_ARTIFACT },
         command: "hugo server --bind 0.0.0.0 --port {{ service.port }}",
         port: 1313,

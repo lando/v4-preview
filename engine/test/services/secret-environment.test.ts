@@ -51,7 +51,6 @@ const service: ServicePlan = {
   name: serviceName,
   type: "node",
   provider: ProviderId.make("test"),
-  primary: true,
   environment: {
     TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" },
     EMBEDDED: "prefix-${secret:API_TOKEN}",

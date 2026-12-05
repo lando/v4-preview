@@ -16,10 +16,10 @@ gems stay out of your project directory:
 
 ```yaml
 name: ruby-demo
+primary: app
 services:
   app:
     type: "ruby:3.3"
-    primary: true
 ```
 
 <Guide>
@@ -47,10 +47,10 @@ plus `lando bundle` and `lando rails`:
 
 ```yaml
 name: ruby-demo
+primary: app
 services:
   app:
     type: "ruby:3.3"
-    primary: true
     framework: rails
 tooling:
   bundle:
@@ -101,7 +101,7 @@ covers where markers are recognized and how a bad one fails.
 
   <Scenario id="ruby-local-tooling" render={false} reason="A :ruby-local task lowers to the Ruby service launcher and other services do not declare it">
     <Step name="start-with-ruby-local-task">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: ruby-local-demo\nservices:\n  app:\n    type: \"ruby:3.3\"\n    primary: true\n    framework: rails\n  assets:\n    type: node:lts\ntooling:\n  bundle:\n    service: app\n    cmd: [bundle]\n    wrapper: true\n  rails:\n    service: app\n    cmd: [\":ruby-local\", \"rails\"]\n    wrapper: true\n  serve:\n    service: app\n    cmd: [\":ruby-local\", \"ruby\", \"app.rb\", \"-o\", \"0.0.0.0\"]\n  misplaced:\n    service: assets\n    cmd: [\":ruby-local\", \"rails\"]\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: ruby-local-demo\nprimary: app\nservices:\n  app:\n    type: \"ruby:3.3\"\n    framework: rails\n  assets:\n    type: node:lts\ntooling:\n  bundle:\n    service: app\n    cmd: [bundle]\n    wrapper: true\n  rails:\n    service: app\n    cmd: [\":ruby-local\", \"rails\"]\n    wrapper: true\n  serve:\n    service: app\n    cmd: [\":ruby-local\", \"ruby\", \"app.rb\", \"-o\", \"0.0.0.0\"]\n  misplaced:\n    service: assets\n    cmd: [\":ruby-local\", \"rails\"]\n"));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
     </Step>
@@ -166,10 +166,10 @@ Ruby publishes its port endpoint but has no default healthcheck or readiness pro
 Run `lando start` after adding `framework: rails` and your `webroot:` to the service:
 
 ```yaml
+primary: app
 services:
   app:
     type: "ruby:3.3"
-    primary: true
     framework: rails
     webroot: frontend/public
 ```

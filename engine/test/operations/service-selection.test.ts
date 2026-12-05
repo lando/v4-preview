@@ -19,11 +19,10 @@ import { plan, web } from "./start-progress-topology-support.ts";
 
 const service = (
   name: string,
-  extras: Pick<Partial<ServicePlan>, "primary" | "dependsOn" | "provenance" | "mounts" | "extensions"> = {},
+  extras: Pick<Partial<ServicePlan>, "dependsOn" | "provenance" | "mounts" | "extensions"> = {},
 ): ServicePlan => ({
   ...web,
   name: ServiceName.make(name),
-  primary: extras.primary ?? false,
   endpoints: [],
   mounts: extras.mounts ?? [],
   dependsOn: extras.dependsOn ?? [],
@@ -60,7 +59,6 @@ const store = (
 const cache = service("cache", { mounts: [placedAt("app-cache", "/cache")] });
 const db = service("db", { mounts: [placedAt("db-data", "/var/lib/db")] });
 const webService = service("web", {
-  primary: true,
   dependsOn: startedAfter("db"),
   mounts: [placedAt("web-data", "/var/www"), placedAt("app-cache", "/root/.npm")],
 });

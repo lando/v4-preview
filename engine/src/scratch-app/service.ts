@@ -104,7 +104,6 @@ import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from 
 import { applyScratchStartup } from "./startup.ts";
 
 export { isUnsafeScratchId, scratchProjectRoot } from "./identity.ts";
-export { findPrimaryServiceName } from "./mount-isolation.ts";
 
 export interface ScratchInitAppInput {
   readonly cwd: string;
@@ -314,9 +313,9 @@ const applyScratchStartFlags = Effect.fnUntraced(function* (
       return yield* Effect.fail(
         scratchAppError(
           "start",
-          "Unable to mount the current working directory: the scratch app has no primary service.",
+          "Unable to mount the current working directory: the scratch app has no default service.",
           undefined,
-          "Use a recipe or app that declares a primary service before passing --mount-cwd.",
+          "Mark one service as primary in the recipe or Landofile, or omit --mount-cwd.",
         ),
       );
     }

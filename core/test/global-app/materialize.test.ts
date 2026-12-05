@@ -172,7 +172,7 @@ describe("GlobalAppService Landofile materialization", () => {
   test("regenerateDist emits sorted service ids and a schema-valid services block", async () => {
     await withTempRoots(async (dataRoot) => {
       const services: Record<string, ServiceConfig> = {
-        web: { type: "node", image: "node:lts", primary: true },
+        web: { type: "node", image: "node:lts" },
       };
 
       const result = await runWithGlobalApp(materializeDist(services));
@@ -184,7 +184,7 @@ describe("GlobalAppService Landofile materialization", () => {
         name: "global",
         runtime: 4,
         services: {
-          [ServiceName.make("web")]: { type: "node", image: "node:lts", primary: true },
+          [ServiceName.make("web")]: { type: "node", image: "node:lts" },
         },
       });
     });

@@ -2477,7 +2477,6 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "ServicePlan.logSources",
   "ServicePlan.metadata",
   "ServicePlan.name",
-  "ServicePlan.primary",
   "ServicePlan.provider",
   "ServicePlan.routes",
   "ServicePlan.type",

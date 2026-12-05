@@ -42,7 +42,6 @@ const missingOutcomeContext = (serviceConfig: Readonly<Record<string, unknown>> 
         name: serviceName,
         type: "compose",
         provider,
-        primary: true,
         artifact: { kind: "ref", ref: "alpine:3" },
         environment: {},
         mounts: [],

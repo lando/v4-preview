@@ -147,12 +147,12 @@ describe("applied route text", () => {
     slug: "demo",
     root: "/app",
     provider: "lando",
+    primaryService: "web",
     services: {
       web: {
         name: "web",
         type: "nginx",
         provider: "lando",
-        primary: true,
         environment,
         mounts: [],
         endpoints: [],

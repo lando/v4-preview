@@ -15,12 +15,12 @@ const plan = Schema.decodeUnknownSync(AppPlan)({
   slug: "proof",
   root: "/tmp/proof",
   provider: "test",
+  primaryService: "db",
   services: {
     db: {
       name: "db",
       type: "test",
       provider: "test",
-      primary: true,
       environment: { DB_PASSWORD: "wordpress", API_TOKEN: "substring-private" },
       mounts: [],
       endpoints: [],

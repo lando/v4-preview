@@ -215,7 +215,7 @@ test.each([
     ["services", "api", "healthcheck"],
     "Healthcheck command must not be empty; use healthcheck: false to disable the probe.",
   ],
-  ["services:\n  api:\n    primary: maybe", ["services", "api", "primary"], "Expected boolean"],
+  ["services:\n  api:\n    allowOverride: maybe", ["services", "api", "allowOverride"], "Expected boolean"],
   ["services:\n  web: nginx", ["services", "web"], "Expected object"],
   [
     "services:\n  api:\n    mounts:\n      - type: invalid\n        source: data\n        target: /data",

@@ -64,11 +64,10 @@ const stubCapabilities = {
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, primary = false): ServicePlan => ({
+const baseServicePlan = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -215,7 +214,7 @@ const makeHarness = (engine: ToolingEngineUnderTest): ToolingEngineContractHarne
   engine,
   okScenario: {
     invocation: okInvocation,
-    plan: makePlan([baseServicePlan("web", true)]),
+    plan: makePlan([baseServicePlan("web")]),
     makeProvider: () =>
       makeRecordingProvider([
         { exitCode: 0, stdout: "one\n", stderr: "" },
@@ -233,7 +232,7 @@ const makeHarness = (engine: ToolingEngineUnderTest): ToolingEngineContractHarne
       service: "web",
       commands: [["echo", "first"], ["false"], ["echo", "never"]],
     },
-    plan: makePlan([baseServicePlan("web", true)]),
+    plan: makePlan([baseServicePlan("web")]),
     makeProvider: () =>
       makeRecordingProvider([
         { exitCode: 0, stdout: "first\n", stderr: "" },
@@ -245,7 +244,7 @@ const makeHarness = (engine: ToolingEngineUnderTest): ToolingEngineContractHarne
   },
   execErrorScenario: {
     invocation: { tool: "empty", commands: [] },
-    plan: makePlan([baseServicePlan("web", true)]),
+    plan: makePlan([baseServicePlan("web")]),
     provider: makeRecordingProvider([]).provider,
   },
 });
@@ -268,7 +267,7 @@ describe("ToolingEngine contract", () => {
         behaviorTags: ["serviceExec"],
         interruptionProbe: {
           invocation: { tool: "sleep", service: "web", commands: [["sleep"]] },
-          plan: makePlan([baseServicePlan("web", true)]),
+          plan: makePlan([baseServicePlan("web")]),
           provider: {
             ...makeRecordingProvider([]).provider,
             exec: () => Effect.never,
@@ -279,7 +278,7 @@ describe("ToolingEngine contract", () => {
         },
         redactionProbe: {
           invocation: { tool: "build", service: "web", commands: [["echo", "ok"]] },
-          plan: makePlan([baseServicePlan("web", true)]),
+          plan: makePlan([baseServicePlan("web")]),
           // The provider never echoes the secret back into stdout/stderr.
           makeProvider: () => makeRecordingProvider([{ exitCode: 0, stdout: "ok\n", stderr: "" }]),
           secretValue: secret,

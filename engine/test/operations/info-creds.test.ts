@@ -38,7 +38,6 @@ const makeService = (
   name: ServiceName.make("postgres"),
   type: "postgres",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
   environment,
@@ -64,6 +63,7 @@ const makePlan = (
     root: AbsolutePath.make("/tmp/info-creds-app"),
     provider: providerId,
     services: { [service.name]: service },
+    primaryService: service.name,
     routes: [],
     stores: [],
     fileSync: [],
@@ -323,7 +323,6 @@ describe("infoForPlan creds from connection facts", () => {
       name: ServiceName.make("redis"),
       type: "redis",
       provider: providerId,
-      primary: true,
       artifact: { kind: "ref", ref: "redis:7" },
       command: ["redis-server"],
       environment: {},
@@ -336,7 +335,7 @@ describe("infoForPlan creds from connection facts", () => {
       metadata,
       extensions: {},
     };
-    const plan = { ...makePlan({}), services: { redis: service } };
+    const plan = { ...makePlan({}), services: { redis: service }, primaryService: service.name };
     const result = await Effect.runPromise(infoForPlan(plan).pipe(Effect.provide(provide(plan))));
 
     expect(result.services[0]?.creds).toEqual({
@@ -356,7 +355,7 @@ describe("infoForPlan creds from connection facts", () => {
       type: "php:8.3",
       sqlite: { path: "data/site.sqlite" },
     };
-    const plan = { ...makePlan({}), services: { appserver: service } };
+    const plan = { ...makePlan({}), services: { appserver: service }, primaryService: service.name };
     const result = await Effect.runPromise(infoForPlan(plan).pipe(Effect.provide(provide(plan))));
 
     expect(result.services[0]?.creds).toEqual({ engine: "sqlite", path: "data/site.sqlite" });

@@ -56,8 +56,8 @@ for (const existing of [false, true]) {
     },
     {
       label: "invalid retained fragment",
-      content: `${fragment}    primary: wrong\n`,
-      overlay: "services:\n  web:\n    primary: true\n",
+      content: `${fragment}    init: wrong\n`,
+      overlay: "services:\n  web:\n    init: true\n",
       valid: false,
       resolved: true,
     },

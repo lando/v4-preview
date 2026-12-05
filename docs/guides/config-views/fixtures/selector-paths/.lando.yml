@@ -1,8 +1,8 @@
 name: selector-paths
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       APP_ENV: dev
       x.dotted: dotted-value

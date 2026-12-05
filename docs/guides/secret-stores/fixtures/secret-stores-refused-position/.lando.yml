@@ -1,8 +1,8 @@
 name: secret-refused-position
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 tooling:
   whoami:
     service: ":host"

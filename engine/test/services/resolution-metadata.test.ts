@@ -45,7 +45,13 @@ test("direct composition projects resolution facts into declarations, applicatio
   // When
   const prepared = prepareServiceComposition(input);
   const plan = await Effect.runPromise(composeService(input));
-  const draft = toAppFeatureDraft("web", plan, resolution, []);
+  const draft = toAppFeatureDraft({
+    name: "web",
+    servicePlan: plan,
+    serviceResolution: resolution,
+    featureIds: [],
+    primary: input.base.primary,
+  });
   await Effect.runPromise(
     composeAppFeatures({
       appRoot: input.appRoot,

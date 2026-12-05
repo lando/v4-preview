@@ -17,7 +17,6 @@ test("retains the CA bundle mount for an app-phase reserved step after another a
     name: ServiceName.make("web"),
     type: "node",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "debian:12" },
     environment: {},
     mounts: [bundleMount],

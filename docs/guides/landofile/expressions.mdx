@@ -29,7 +29,7 @@ The `recipe:` block itself is provenance. Lando does not rewrite expressions ins
 
 ### Whole-value expressions keep their type
 
-A value that is one `{{ ... }}` and nothing else resolves to whatever the expression returns. `{{-` and `-}}` inside the braces are still that one expression. Spaces or any other text around it are not: `"  {{ recipe.flag }}  "` stays a string and fails at a boolean, number, list, or object field. Recipe option `primary: false` makes `primary: "{{ recipe.primary }}"` a real boolean `false`, not the string `"false"`. Numbers, lists, and objects work the same way at fields of those types. Validation then runs on the resolved value, so a wrong type is still a schema violation at that path.
+A value that is one `{{ ... }}` and nothing else resolves to whatever the expression returns. `{{-` and `-}}` inside the braces are still that one expression. Spaces or any other text around it are not: `"  {{ recipe.flag }}  "` stays a string and fails at a boolean, number, list, or object field. Recipe option `packageCache: false` makes `packageCache: "{{ recipe.packageCache }}"` a real boolean `false`, not the string `"false"`. Numbers, lists, and objects work the same way at fields of those types. Validation then runs on the resolved value, so a wrong type is still a schema violation at that path.
 
 To inspect whole-value types, save this example as `.lando.yml` in a separate app directory, then run `lando app:config --format=json` there:
 
@@ -45,31 +45,31 @@ recipe:
     manifestVersion: 0.1.0
     contentDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
   options:
-    primary: false
+    packageCache: false
     port: 8088
     mode: development
 services:
   app:
     type: "node:22"
-    primary: "{{ recipe.primary }}"
+    packageCache: "{{ recipe.packageCache }}"
     environment: "{{ { NODE_ENV: recipe.mode } }}"
   worker:
     type: "node:22"
-    primary: "{{ boolean(default(env.LANDO_EXPRESSIONS_UNSET_XDEBUG, 'on')) }}"
+    packageCache: "{{ boolean(default(env.LANDO_EXPRESSIONS_UNSET_XDEBUG, 'on')) }}"
 router:
   httpPort: "{{ recipe.port }}"
   httpsPort: "{{ number(default(env.LANDO_EXPRESSIONS_UNSET_PORT, '8443')) }}"
 ```
 
-`app.primary` is `false`, `httpPort` is the number `8088`, and `environment` is the object `{ NODE_ENV: development }`. Mix text with an expression and you get text: `"flag={{ recipe.primary }}"` is `"flag=false"`.
+`app.packageCache` is `false`, `httpPort` is the number `8088`, and `environment` is the object `{ NODE_ENV: development }`. Mix text with an expression and you get text: `"flag={{ recipe.packageCache }}"` is `"flag=false"`.
 
 A whole-value result replaces its expression site. If a local layer sets `environment:` to an expression returning an object, that object does not merge back into the inherited environment. Lando does not discover new app fragments or evaluate expression-looking text inside that result a second time.
 
 ### Convert env text with `number()` and `boolean()`
 
-Env values are always text, so `{{ env.PORT }}` at a number field is a schema violation even when `PORT=8080`. Wrap it: `number(value)` turns `8080`, `-1.5`, or `2e3` into a number, and `boolean(value)` turns `1`/`0` or `true|false|yes|no|on|off` (any case) into a boolean. Both also work as pipes, `{{ env.PORT | number }}`. In the Landofile above, `worker.primary` is `true` and `httpsPort` is the number `8443`.
+Env values are always text, so `{{ env.PORT }}` at a number field is a schema violation even when `PORT=8080`. Wrap it: `number(value)` turns `8080`, `-1.5`, or `2e3` into a number, and `boolean(value)` turns `1`/`0` or `true|false|yes|no|on|off` (any case) into a boolean. Both also work as pipes, `{{ env.PORT | number }}`. In the Landofile above, `worker.packageCache` is `true` and `httpsPort` is the number `8443`.
 
-Anything they can't read (`number('eight')`, `boolean('maybe')`) comes back as `null`, so the field's own validation reports it: `boolean(default(env.XDEBUG, 'maybe'))` at `primary` lints as `Expected boolean` at `["services", "app", "primary"]`. You won't get a silent `false`.
+Anything they can't read (`number('eight')`, `boolean('maybe')`) comes back as `null`, so the field's own validation reports it: `boolean(default(env.XDEBUG, 'maybe'))` at `packageCache` lints as `Expected boolean` at `["services", "app", "packageCache"]`. You won't get a silent `false`.
 
 ### A load-time result that contains `{{` stays text
 
@@ -93,10 +93,10 @@ Route hostnames, `environment:` values, service config such as `creds.database`,
 
 ```yaml
 name: Expressions Demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       CACHE_PREFIX: "{{ app.name }}:"
       APP_LABEL: "{{ default(env.LANDO_EXPRESSIONS_UNSET, 'dflt') }}-{{ app.name }}"
@@ -140,10 +140,10 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ```yaml
 name: Creds Demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
   database:
@@ -277,10 +277,10 @@ A tooling task or an event step reads the URL when it runs, so a command can tak
 
 ```yaml
 name: url-tooling
+primary: web
 services:
   web:
     type: nginx
-    primary: true
     routes:
       - hostname: url-tooling.lndo.site
         scheme: both
@@ -394,10 +394,10 @@ For other literal openers, double the opener. `$${HOME}` reaches the container a
 
 ```yaml
 name: escaped-literals
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     command: 'sh -c "echo $${HOME}"'
     environment:
       GREETING: "pre-$${HOME}-post"
@@ -580,13 +580,13 @@ That returns `valid: false` and a violation whose `path` walks to the bad site, 
     </Step>
     <Step name="read-typed-values">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"primary\":\\s*false" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"packageCache\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"NODE_ENV\":\\s*\"development\"\\s*\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpPort\":\\s*8088" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsPort\":\\s*8443" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"primary\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"packageCache\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "(number|boolean)\\(default\\(env\\." } } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "recipe\\.(primary|port|mode) \\}\\}\"" } } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "recipe\\.(packageCache|port|mode) \\}\\}\"" } } }} />
     </Step>
     <Step name="cleanup-typed-values">
       <Cleanup />
@@ -604,7 +604,7 @@ expect(run.exitCode).toBe(1);
 const { valid, violations } = JSON.parse(run.stdout).result;
 expect(valid).toBe(false);
 expect(violations).toContainEqual(expect.objectContaining({
-  path: ["services", "app", "primary"],
+  path: ["services", "app", "packageCache"],
   suggestion: expect.stringContaining("Use a literal or a recipe/env expression here."),
 }));
 }`} />

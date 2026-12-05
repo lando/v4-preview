@@ -147,10 +147,10 @@ const forkLandofile = [
   "name: forkme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "    depends_on:",
   "      - database",
@@ -167,10 +167,10 @@ const routedForkLandofile = [
   "name: forkme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "    routes:",
   "      - hostname: forkme.lndo.site",
@@ -183,10 +183,10 @@ const unroutedForkLandofile = [
   "provider: lando",
   "router:",
   "  enabled: false",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "    routes:",
   "      - hostname: forkme.lndo.site",
@@ -732,8 +732,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         await Bun.write(
           join(dir, ".lando.ts"),
           `export default {
-        name: "shared", router: { enabled: false }, services: {
-          appserver: { type: "compose", image: "alpine", home: false, primary: true }
+        name: "shared", router: { enabled: false }, primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false }
         }
       };`,
         );
@@ -841,10 +841,10 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       "name: forkme",
       "runtime: 4",
       "provider: lando",
+      "primary: appserver",
       "services:",
       "  appserver:",
       "    image: node:20-alpine",
-      "    primary: true",
       "    home: false",
       "    environment:",
       "      SOURCE_TOKEN: from-source",
@@ -878,7 +878,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(first.app.root).toBe(left.root);
       expect(second.app.root).toBe(right.root);
       for (const plan of [left, right]) {
-        const primary = Object.values(plan.services).find((service) => service.primary === true);
+        const name = plan.primaryService;
+        const primary = name === undefined ? undefined : plan.services[name];
         if (primary === undefined) throw new Error("expected a primary service");
         expect(serviceAppMount(primary)?.source).toBe(sub);
         expect(primary.mounts.find((mount) => mount.target === "/etc/project")).toMatchObject({
@@ -899,10 +900,10 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         "provider: lando",
         "router:",
         "  enabled: false",
+        "primary: appserver",
         "services:",
         "  appserver:",
         "    image: node:20-alpine",
-        "    primary: true",
         "    home: false",
         "    mounts:",
         "      - ./config:/etc/project",
@@ -933,9 +934,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
               ),
             ).pipe(Effect.provide(makeScratchForkLayer(cwd, appliedPlans))),
           );
-          const primary = Object.values(appliedPlans.at(0)?.services ?? {}).find(
-            (service) => service.primary === true,
-          );
+          const applied = appliedPlans.at(0);
+          const name = applied?.primaryService;
+          const primary = name === undefined ? undefined : applied?.services[name];
           const root = isolate === "cwd" ? cwd : await realpath(String(appliedPlans.at(0)?.root));
           expect(serviceAppMount(primary ?? { mounts: [] })?.source).toBe(root);
           expect(primary?.mounts.find((mount) => mount.target === "/etc/project")).toMatchObject({
@@ -1406,8 +1407,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           runtime: 4,
           router: { enabled: false },
           includes: ["./local.yml", { source: "github:acme/shared", path: "fragment.yml" }],
+          primary: "appserver",
           services: { appserver: {
-            type: "compose", image: "alpine", primary: true, home: false,
+            type: "compose", image: "alpine", home: false,
             environment: { COMPILED_AT: ctx.cwd, MODULE: marker }
           } }
         });`;
@@ -1484,7 +1486,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         name: ctx.cwd === ${JSON.stringify(dir)} ? "source-name" : "copied-name",
         router: { enabled: false },
         services: ctx.cwd === ${JSON.stringify(dir)} ? false : {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false,
+          appserver: { type: "compose", image: "alpine", home: false,
             environment: { COPY_ONLY: "yes" } }
         }
       });`,
@@ -1517,7 +1519,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           export default () => Effect.succeed(defineLandofile({
             name: "symlinked",
             router: { enabled: false },
-            services: { appserver: { type: "compose", image: "alpine", primary: true,
+            primary: "appserver",
+            services: { appserver: { type: "compose", image: "alpine",
               home: false, environment: { MODULE: basename(marker) } } }
           }));
         `,
@@ -1550,8 +1553,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         join(dir, ".lando.ts"),
         `
         import { label } from "./helper.tsx";
-        export default { router: { enabled: false }, services: {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false,
+        export default { router: { enabled: false }, primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false,
             environment: { MODULE: label } }
         } };
       `,
@@ -1670,8 +1673,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
           join(dir, ".lando.ts"),
           `
         import marker from ${JSON.stringify(alias)};
-        export default { name: "aliased", router: { enabled: false }, services: {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false,
+        export default { name: "aliased", router: { enabled: false }, primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false,
             environment: { MODULE: marker } }
         } };
       `,
@@ -1862,8 +1865,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const evaluatedSource = Symbol.for(evaluationKey);
       const source = `export default (ctx) => {
         if (ctx.cwd === ${JSON.stringify(dir)}) globalThis[Symbol.for(${JSON.stringify(evaluationKey)})] = true;
-        return { name: "global", services: {
-          appserver: { type: "compose", image: "alpine", primary: true, home: false }
+        return { name: "global", primary: "appserver", services: {
+          appserver: { type: "compose", image: "alpine", home: false }
         } };
       };`;
       await writeFile(join(dir, ".lando.ts"), source);
@@ -1979,9 +1982,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       );
       expect(String(appliedPlans.at(0)?.root)).not.toBe(dir);
       expect(String(appliedPlans.at(0)?.root)).toContain(join("scratch", result.handle.id, "root"));
-      const primaryService = Object.values(appliedPlans.at(0)?.services ?? {}).find(
-        (service) => service.primary,
-      );
+      const applied = appliedPlans.at(0);
+      const name = applied?.primaryService;
+      const primaryService = name === undefined ? undefined : applied?.services[name];
       expect(String(primaryService === undefined ? undefined : serviceAppMount(primaryService)?.source)).toBe(
         dir,
       );

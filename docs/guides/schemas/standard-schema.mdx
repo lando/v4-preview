@@ -64,7 +64,7 @@ expression belongs there:
 | --- | --- |
 | text field (`name`, `type`, `environment` values) | plain text, or text with any `{{ ... }}` mixed in |
 | boolean, number, list, or object field | the literal type, or one `{{ ... }}` with no text around it |
-| any field | nothing else: `primary: maybe` and `httpPort: abc` fail |
+| any field | nothing else: `packageCache: maybe` and `httpPort: abc` fail |
 
 At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
@@ -137,15 +137,15 @@ expect(firstPath).toEqual(["services", "web", "imgae"]);
 const authored = yield* Effect.promise(async () =>
   LandofileStandardSchema["~standard"].validate({
     name: "standard-demo",
-    services: { web: { type: "node:22", primary: "{{ boolean(env.STANDARD_DEMO_PRIMARY) }}" } },
+    services: { web: { type: "node:22", packageCache: "{{ boolean(env.STANDARD_DEMO_PACKAGE_CACHE) }}" } },
   }),
 );
 expect("issues" in authored && authored.issues).toBeFalsy();
-expect(JSON.stringify("value" in authored ? authored.value : null)).toMatch(/"primary":\{"_tag":"AuthoringExpression"/);
+expect(JSON.stringify("value" in authored ? authored.value : null)).toMatch(/"packageCache":\{"_tag":"AuthoringExpression"/);
 const planner = yield* Effect.promise(async () =>
   LandofileStandardSchema["~standard"].validate({
     name: "standard-demo",
-    services: { web: { type: "node:22", primary: "{{ app.name }}" } },
+    services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
   }),
 );
 const plannerIssue = ("issues" in planner && planner.issues ? planner.issues : [])[0];
@@ -166,13 +166,13 @@ const invalid = await LandofileStandardSchema["~standard"].validate({
 
 const authored = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
-  services: { web: { type: "node:22", primary: "{{ boolean(env.STANDARD_DEMO_PRIMARY) }}" } },
+  services: { web: { type: "node:22", packageCache: "{{ boolean(env.STANDARD_DEMO_PACKAGE_CACHE) }}" } },
 });
-// authored.value.services.web.primary is a parsed AuthoringExpression, not a boolean
+// authored.value.services.web.packageCache is a parsed AuthoringExpression, not a boolean
 
 const planner = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
-  services: { web: { type: "node:22", primary: "{{ app.name }}" } },
+  services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
 });
 // planner.issues[0].message: "boolean authoring site: Planner scopes require a string site."`}
       />

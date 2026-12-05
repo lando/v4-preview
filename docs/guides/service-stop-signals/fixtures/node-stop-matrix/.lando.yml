@@ -1,8 +1,8 @@
 name: node-stop-matrix
+primary: compound
 services:
   compound:
     type: node:22
-    primary: true
     command: "cd /app && node server.mjs"
     environment:
       STOP_NAME: compound

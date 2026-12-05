@@ -22,7 +22,6 @@ const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePl
   name: ServiceName.make(name),
   type: "compose",
   provider: ProviderId.make("test"),
-  primary: name === "web",
   environment: {},
   mounts: [],
   endpoints: [],

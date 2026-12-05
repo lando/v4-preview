@@ -240,7 +240,7 @@ describe("schema issue traversal", () => {
     ["refined user", { services: { api: { user: "" } } }],
     ["command", { tooling: { bar: { cmd: 5 } } }],
     ["arguments", { tooling: { bar: { arguments: true } } }],
-    ["boolean", { services: { api: { primary: "maybe" } } }],
+    ["boolean", { services: { api: { allowOverride: "maybe" } } }],
     ["service", { services: { web: "nginx" } }],
     ["enum", { services: { api: { mounts: [{ type: "invalid", source: "data", target: "/data" }] } } }],
     ["task", { tooling: { foo: true } }],
@@ -366,14 +366,18 @@ describe("schema issue traversal", () => {
     ["{{ unknown.flag }}", "Expression references an unknown scope."],
     ["{{ frobnicate(env.FLAG) }}", "Expression calls an unknown helper."],
     ["{{ length(env.FLAG) }}", "Expression has static type number."],
-  ])("keeps a legitimate expression diagnostic for %s", (primary, detail) => {
+  ])("keeps a legitimate expression diagnostic for %s", (allowOverride, detail) => {
     // Given
-    const issue = issuesFor(LandofileAuthoringFragmentNative, { services: { api: { primary } } });
+    const issue = issuesFor(LandofileAuthoringFragmentNative, { services: { api: { allowOverride } } });
     // When
     const messages = validationIssuesFromSchemaIssue(issue);
     // Then
     expect(messages).toEqual([
-      { path: ["services", "api", "primary"], message: `boolean authoring site: ${detail}`, kind: "value" },
+      {
+        path: ["services", "api", "allowOverride"],
+        message: `boolean authoring site: ${detail}`,
+        kind: "value",
+      },
     ]);
   });
 });

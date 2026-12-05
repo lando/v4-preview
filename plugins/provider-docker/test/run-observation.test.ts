@@ -21,7 +21,6 @@ const service = {
   name,
   type: "lando",
   provider: providerId,
-  primary: true,
   environment: {},
   mounts: [],
   routes: [],

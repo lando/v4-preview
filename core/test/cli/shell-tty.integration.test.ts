@@ -50,7 +50,7 @@ describe("lando shell — interactive TTY (tmux)", () => {
       try {
         await writeFile(
           join(app, ".lando.yml"),
-          "name: shell-tty\nservices:\n  web:\n    type: node:22\n    primary: true\n",
+          "name: shell-tty\nprimary: web\nservices:\n  web:\n    type: node:22\n",
         );
         tmux(["kill-session", "-t", sessionName]);
         tmux(["new-session", "-d", "-s", sessionName, "-x", "200", "-y", "50"]);

@@ -10,10 +10,7 @@ const sources: SourceTransports = {
   git: {
     fetch: async ({ dest }) => {
       await mkdir(dest, { recursive: true });
-      await writeFile(
-        join(dest, "fragment.yml"),
-        "services:\n  web:\n    image: alpine\n    primary: true\n",
-      );
+      await writeFile(join(dest, "fragment.yml"), "primary: web\nservices:\n  web:\n    image: alpine\n");
       return { commit: "a".repeat(40) };
     },
   },

@@ -1,8 +1,8 @@
 # lando-lint: expect-invalid deliberate out-of-range scanner.retries for router-and-scanner guide
 name: router-and-scanner-invalid
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     scanner:
       retries: -1

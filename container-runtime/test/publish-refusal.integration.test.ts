@@ -64,7 +64,6 @@ const observeRefusal = (input: {
         provider: ProviderId.make(provider),
         artifact: { kind: "ref", ref: image },
         command: ["sleep", "30"],
-        primary: true,
         environment: {},
         mounts: [],
         routes: [],

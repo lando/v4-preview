@@ -14,7 +14,7 @@
     },
     {
       "fixture": "docs/guides/adminer/fixtures/adminer-sqlite",
-      "digest": "f1529c301a11b57f0de2c6e8ff3de2f64f7db6f363f5fcc8a4c7574d151e6e9d"
+      "digest": "51c4525d373e4d7d1569823aa0c8b96e27923bc8f7474fc5125b916dd9b111d8"
     },
     {
       "fixture": "docs/guides/apache/fixtures/apache-demo",
@@ -26,11 +26,11 @@
     },
     {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-demo",
-      "digest": "454dc13afc986c631bf6031d98efd3586a524c5a3fd5a92f7b191ad29017ebd6"
+      "digest": "08e9dfe0763459370ecdde3bf606a7f5f935e4801c222658b88b8237ec55100a"
     },
     {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-keep-containers",
-      "digest": "12c5af155d59e7b36c0f3155c1f967060bd3fdbe686724d4281220bec9b46abc"
+      "digest": "4fddfac916a2660021a86010caab961a9ee0e7f6061f5882d3f1243d442af4ff"
     },
     {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-stop-order",
@@ -46,7 +46,7 @@
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-demo",
-      "digest": "9f68dd4acc1bd1750e7e42cbba320bf964bcc527bae777cdb498d63354c1fc80"
+      "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",
@@ -113,7 +113,7 @@
     },
     {
       "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-demo",
-      "digest": "19ca47822cd36b2ff703ef380c3c2c6beaaa677667103e38390774781099904d"
+      "digest": "6341edaf34549d9e054033fdb9b1ffb3d73c36c181268c0807a69a6dba4bf63a"
     },
     {
       "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-invalid-task",
@@ -133,7 +133,7 @@
     },
     {
       "fixture": "docs/guides/ci-github-actions/fixtures/ci-github-actions-demo",
-      "digest": "7cfd04435d03ae54cfa73ba9187764f510ac48751a78a13f62e9173f2101d530"
+      "digest": "03e4fba35ce2917f464fef9ea8936d62f5c96f889ea6fcbcb9f27336375c552d"
     },
     {
       "fixture": "docs/guides/compose-passthrough/fixtures/compose-passthrough-demo",
@@ -386,11 +386,11 @@
     },
     {
       "fixture": "docs/guides/config-translate/fixtures/layered-app",
-      "digest": "08cc44f1413d48211e3301cf5bf8076cdd9b06fe5f3574a614597d92efd99e64"
+      "digest": "9e2bdb3ac6056e0749423f07ee220e5cd8b652ef64e1a03239cd40fd28505023"
     },
     {
       "fixture": "docs/guides/config-translate/fixtures/v4-app",
-      "digest": "1127a50af76baa9f02f9199b7e6b164b5a39d2a9171e997d6fd510e6686fcd78"
+      "digest": "562d6ffedf9859ade556c2af66b344ced3f97ab79717b2bfb3962c87522b84c0"
     },
     {
       "fixture": "docs/guides/config-views/fixtures/invalid",
@@ -401,11 +401,11 @@
     },
     {
       "fixture": "docs/guides/config-views/fixtures/layered",
-      "digest": "96db7063b2419a64caeef3043bf951d647d23d7a42f01da0fe3148bb365796f9"
+      "digest": "9f55f2c26570df31df819cf50c45f871e3a8ce37ef5742544afdb73458a01621"
     },
     {
       "fixture": "docs/guides/config-views/fixtures/selector-paths",
-      "digest": "08b4707c406b345c06a13663de68e226a495aa1da38312daea47f97f667eed58"
+      "digest": "2a62bd31d6ac56ae2bca8d37062f3cfefa5cc6e3aab985c4053cb49e9de3de78"
     },
     {
       "fixture": "docs/guides/convert-from-lando-3/fixtures/lando3-blocked",
@@ -448,7 +448,7 @@
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
-      "digest": "3e8128eab07e4ea4e2ab362a7e20ec84d7a3e85905b27cc56c740b77cc6a7f8b"
+      "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
     },
     {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
@@ -484,11 +484,11 @@
     },
     {
       "fixture": "docs/guides/defaults-and-aliases/fixtures/command-aliases",
-      "digest": "7e4b7455d8085da03471a44baf5df66379d7010b27abc1880295ac8f51cd15d0"
+      "digest": "027f670b84c05a161f3e8082885c33225635e6a46b0004d6173088b13d63d17c"
     },
     {
       "fixture": "docs/guides/defaults-and-aliases/fixtures/tooling-defaults",
-      "digest": "1f56920584d949d4ccbc2d7b392e327d44bb72581ed56fac16f98be05d40c64b"
+      "digest": "5bc3828b4df185fbc450cb1f808d7daae3221be39d17df29f5fdddab993c55be"
     },
     {
       "fixture": "docs/guides/doctor-walkthrough/fixtures/unstarted-app",
@@ -496,27 +496,27 @@
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-broken-fence",
-      "digest": "3a00116070bfd4b1da1808e412c72c530d7dc26f0286ee7a948b563d7e97077a"
+      "digest": "ccfb887257ecfb6918d1de9440006f8d6f6cb31b1dd5c9c1bb1fb2b44d47c91d"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-disagree",
-      "digest": "4c24d514e66d1e05b69517e3a14a8ad0a5739ca88d69e40e36f179737dbce768"
+      "digest": "877169204bc998095bd54899ac01b5884f32cac2ba7475709bc7524235f2bf6f"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-edited-block",
-      "digest": "a7f398d13b8125a4af38a004b28f7f3c5210d12f78c45b8a90b5eb3c59bec857"
+      "digest": "a6eaa724402a5cee76a052401d813ec5528b51ebbc9efb98aa16af024cb2c4b3"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-existing",
-      "digest": "d6ba4910f66c792022bd4ba29778065c913e384243cbfe1cfc9c69de1eb5ac2a"
+      "digest": "13775d9f470683b84f22045485be3f4acda329c76fda668e27d3c4cf916b9fe2"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-quoting",
-      "digest": "417858be830469ab10fbcb6447a06072919a1c7d03f253fe95468e11cdae5ab1"
+      "digest": "6063fe84d5758d9255a9ab72b9b737a336519e54961dfdcf51b03dbbf32f13fd"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-secret-peer",
-      "digest": "985cbda6af5ff4f3dbe39593c1b519ccbad89ede7073a44f3d8d0af5e7ef8463"
+      "digest": "7e4126906a8e4601ad61782a93cda5cb8d1462013c12a604b4bab20e9373c42a"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-secret-value",
@@ -527,11 +527,11 @@
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-seed",
-      "digest": "305eed303b84d18fe69d0441a6a4050db86448a6ac2cd11de0ede7e8b269ad77"
+      "digest": "51b253cb5eb832bf5e0cb527c0a467793c66790ec20a030b670ee0c151b1e84e"
     },
     {
       "fixture": "docs/guides/dotenv-files/fixtures/dotenv-stub",
-      "digest": "c3313872f7279c26eee245b263fa722111e38d399c707444f46f21d10ba12c86"
+      "digest": "548400890200fd09e7854a2241d9780e2ceef7f58f1ac5de97071866ca36bb19"
     },
     {
       "fixture": "docs/guides/dotnet/fixtures/dotnet-demo",
@@ -563,7 +563,7 @@
     },
     {
       "fixture": "docs/guides/drupal-testing/fixtures/drupal-demo",
-      "digest": "bd1ceefdc4777e9b0047c2232b253e6020017717c48e854cfe0bb9b696e9de79"
+      "digest": "217f11f3a3721059455483a67a4b42ee9622d6782012d9089a645159ab7ae30a"
     },
     {
       "fixture": "docs/guides/e2e-smoke-scenarios/fixtures/router-page",
@@ -590,23 +590,23 @@
     },
     {
       "fixture": "docs/guides/events/fixtures/events-demo",
-      "digest": "d3621a7a9bcfe691a5b4ccef869c9c6d1aca38882d33a33fc705c36cd5db6e33"
+      "digest": "f0049e28195bfe88781ce531c40ed08c23b7e2ff0d623e2120948eb34fea7948"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-failure",
-      "digest": "d968e715ac7ddda28b941702cc01ecbe7894bf2f1b875aaf096db2cf8bbda952"
+      "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-host-shell",
-      "digest": "3dd7a90c847e9329e9e58037d4fd2ad1afdc3d4890b468059fec2af558387b08"
+      "digest": "463575fafc436d835d47cf49ddd68532d0d761598f9df741a61297e839176505"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",
-      "digest": "a7bf0e1d29ba95e31e4cc4b16402bc44eceb83a55c7e3af12cb35d09d384ee70"
+      "digest": "4d4a6072168455d04799ecb027de410d565489e59cbb512b70335c57b021e4b9"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-bound-password-helper",
-      "digest": "bca7e336a239f70aacbf01dbd4c781d39f1b9dcf9e21e8385019ac8cd8b066da"
+      "digest": "00b87b024aaf9e185c4ea5f1bcfc66c09a813c4b73731ee576a3cf3d9707aacd"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-escaped-literals",
@@ -621,11 +621,11 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-missing-creds",
-      "digest": "35d13d408375ea22d127f106d09db098d80f3d76e1697063f3a86c02d6bf3f35"
+      "digest": "3f87f8dee3d4ef8425cb5472ec1ba2bbb9a40c70c036e9d6ef8242099da7fcaf"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-missing-value",
-      "digest": "2df2c11ea20f8e6b241c35d70ab3979caedf1bf063c5a10f9c57d6588f2734ef"
+      "digest": "1fac23f5c4954485dede6c6d759e7ed5aafca89d7599ce42cbf1d1b746058b9d"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-own-port-read",
@@ -640,15 +640,15 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-plan-time",
-      "digest": "cab2941976da6c68771118712f7662c58624a28ac81e014f390bac62aa7cec1d"
+      "digest": "1d8e40a025aaae6f7ef318a21cf85298976c6be1d15223f3ca4a50a62d8d395a"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url-live",
-      "digest": "038b9711259098288580417cd9af8d04746c8048742ce890ec2ee4ad2a959488"
+      "digest": "1b88bef65b4fd2c0c91e5b10756e3a477f0267d64164cd8f2faabe1a474ef807"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url",
-      "digest": "3d0e7d143bd9d44876d559102d67e639598d63761211b800c725582451570fa2"
+      "digest": "186f218664c4b95705419e8ec0e300868ceee0b523e9329d0089e9ac0b9fd828"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-creds",
@@ -685,15 +685,15 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-event-phase",
-      "digest": "f03cba8f28d8ff5b6e7f9dfa7ea4d50be48a9dcbf57ca66a016087739312afdf"
+      "digest": "129e210f98a14c9e4a07ad0148ecbb1fec938201a3a27941cb9416b2c7afc122"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-no-route",
-      "digest": "ae39c675777924609f85fe9470b92a30a96fe661533f254c7e164c02b72c21fd"
+      "digest": "98b7e196dd7b6702a7319569c612c99c08cbd5927f795b2e712698c3b40893b5"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling-live",
-      "digest": "d2c64636578323cf151f5c8c63ae97b33f2d1efbc18077e5b59c7a159b20f117"
+      "digest": "5d69e16e0c659c65d7a0e2cce9987cda2a374a079c9d325cf9f82e9bc131516e"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling-refused",
@@ -704,7 +704,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-url-tooling",
-      "digest": "43ae1c3f91bb31aa261293fac3a0dd81a43ec598133b0bf95ddcfd3b3cf065f0"
+      "digest": "819a9ac75f075092a3bb1a75d315dc6f5ec202a543b7d220183d4b0cbc172f03"
     },
     {
       "fixture": "docs/guides/external-access/fixtures/external-access-demo",
@@ -712,7 +712,7 @@
     },
     {
       "fixture": "docs/guides/extra-args/fixtures/extra-args-unsupported",
-      "digest": "b98215e1990e2d7e81cee56c6b21e6b8c2fca30d260bf2e0ac690a6328f4b404"
+      "digest": "7928739196b1330347f55ac654e3542001c6f49b05de61e9ac265bb5bdec724c"
     },
     {
       "fixture": "docs/guides/extra-args/fixtures/extra-args-with-command",
@@ -736,43 +736,43 @@
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/default-app-mount",
-      "digest": "f9d78acb18053e618650280576b10280c54ffe0291b1ce08c41d5c7952be80e7"
+      "digest": "7338e1a1e4fd41531024ad7733a341b9d26af1702ac60afb9716fc3c1b9089c8"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/excludes-demo",
-      "digest": "5414e37800d36ca82a65f9e6907ca692a32b9c0d49ed0b5cd2db44fbfe99d9f6"
+      "digest": "c0303dd0321e6fa593c41e482c20f012f11135ca0b0cc92e47586bf7665cda84"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/nested-mounts",
-      "digest": "14c6cf99fe19e403d24a4e7935b7ba956717cada48e547a9cb854a61a4a7b097"
+      "digest": "9431bbf07d038df080a918448078b177ef5fd3830891880445e520e992fa0129"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/no-presets",
-      "digest": "73e8bacf27a74957e57ac6f3e402b583a1d904917fed0b32db03a599478679a4"
+      "digest": "680e3947537fb4d713b57ca9caffb66e8cb0859916385d676d05d0cf32d96e7f"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/vendor-on-host",
-      "digest": "4294e9eb6bedf2bce49e9a9ffcc8149a8df9fccceea9845b5f017b94e79f153a"
+      "digest": "95b23bf2b6563d36118249afa479a2dbc38f1ae9aa7ac978333d9b4d45d8d25c"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/vendor-shadow-build",
-      "digest": "b4b1b5fba0ed974f81f32608c5ca2a0e8cc8636514a4bd0a34d93904309d7e64"
+      "digest": "7209c9d055ecc93a41fa82a0ebb7bc4eb921c161ecd821622251d593156ea6c5"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/vendor-shadow",
-      "digest": "474db5560a9c92933077bdae5b6e4d78173275194b40bc1ab943dfdabe907eb6"
+      "digest": "193a0382f042b5fdeff633b7ed6c588c5c74be33b83503be2a751ee940e306da"
     },
     {
       "fixture": "docs/guides/file-sync-mutagen/fixtures/accelerated-excludes",
-      "digest": "72446e8f58e661512c33405ee91996d3d5e998e4791c8c46b58f85dfae548b04"
+      "digest": "98696a057761e660e7efb8694121817cbd296bc452e5bdee6bfcab477047460e"
     },
     {
       "fixture": "docs/guides/file-sync-mutagen/fixtures/ordinary-app-mount",
-      "digest": "3f5748de71e83a8bbb040e0f6f802dba4e0b2bb626df3ac521489b218e1289c9"
+      "digest": "690bcdd3f2b55e8a6c09434b1bd5a8d3332df896882250f5d830c674d84cb264"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/flags-demo",
-      "digest": "b3a974bf52f825c0a4dd86d96cc9ac4d0aa29a8315d70d1b9ad54a9738801e90"
+      "digest": "7190f70ada9c26897275d166f93635791c8a857c8ab274d59722654719a87649"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/help-forwarding",
@@ -800,7 +800,7 @@
     },
     {
       "fixture": "docs/guides/fork-existing-app/fixtures/fork-project-layers",
-      "digest": "168e991053ceb23324b7b6efd8faa22649c4dcd430ad8bd8b55e1150261a3734"
+      "digest": "9a63309864e55add070a22c15691899591aa86ea0a5109ec433f24db9869894a"
     },
     {
       "fixture": "docs/guides/fork-existing-app/fixtures/fork-source-workspace/site",
@@ -812,11 +812,11 @@
     },
     {
       "fixture": "docs/guides/git-worktrees/fixtures/shop-feature",
-      "digest": "8af3a9210e786e4c66360725a43ca244fa5a8e1837abb4247764f878029ef7d0"
+      "digest": "f790a3452fd1d0aa50917b6931e93cb23e5d1b85b14506c5ee116b65be321623"
     },
     {
       "fixture": "docs/guides/global-config/fixtures/file-sync-policy",
-      "digest": "9204e5cf5b9116168bfc7475d87f1807a26085a5f19176852cd426fbe1c865a4"
+      "digest": "11407c5c2b1ba38f75d6ae36d5d18af92eda37e0990dd08ecd208e27a326fa35"
     },
     {
       "fixture": "docs/guides/go/fixtures/go-demo",
@@ -824,7 +824,7 @@
     },
     {
       "fixture": "docs/guides/gpg-agent/fixtures/forward",
-      "digest": "002d3d9ecd5beed8468a20029de810f5f524343d9ab9e9f9826625c18a4dee89"
+      "digest": "f5190fb869dc2488ae8ae28a3a58dcc85ca9739710587055112a3ef53873a132"
     },
     {
       "fixture": "docs/guides/healthcheck-runner/fixtures/healthcheck-shorthand",
@@ -848,11 +848,11 @@
     },
     {
       "fixture": "docs/guides/home-and-host/fixtures/home-and-host-demo",
-      "digest": "8877b309bfae036b7b516a76f8b2cd63033a40632e0d171fd3df5ffa88373372"
+      "digest": "442994e90379aa91c885ae7bbfedb07fee1b174eaeeeb6b91ded340bc84b9801"
     },
     {
       "fixture": "docs/guides/home-and-host/fixtures/home-and-host-explicit-path",
-      "digest": "a007e971e60fa3c78d2e445125571aae2f63fa433a8d17d16b8599589adf1dc5"
+      "digest": "d349dadd544d4ec7d3fa23968de263d0ca1d8858ccddf6dee7ab49ee1794371f"
     },
     {
       "fixture": "docs/guides/home-and-host/fixtures/home-and-host-helper-overlap",
@@ -864,7 +864,7 @@
     },
     {
       "fixture": "docs/guides/home-and-host/fixtures/home-and-host-unknown-home",
-      "digest": "2fcfc6c5a00ae68feaaae6aea33fc3e6b0cf8770f8f5d54869a8e78530846aaf"
+      "digest": "ae5d39db03bc6d20e60685de7fd85edc203ebd53b02aeca8e231f5321e3bf4a4"
     },
     {
       "fixture": "docs/guides/host-services/fixtures/host-reach-demo",
@@ -872,11 +872,11 @@
     },
     {
       "fixture": "docs/guides/import-a-database/fixtures/import-a-database-demo",
-      "digest": "f05651b95f9836b21facfac69fc82f9940798b6021dce4bd1dd817fe91ac86a9"
+      "digest": "37a2af851cb63350170e7d0876955ebc065bb5dc0e62ce46325fbdd1136d2c17"
     },
     {
       "fixture": "docs/guides/in-container-context/fixtures/in-container-context-demo",
-      "digest": "eecdc6a40547a6b5a56ecce4f679bf88bdfb0851730e3ecb3304d25e3c420de8"
+      "digest": "b290eae120ba1963171288e5b7a3c2e3c38da9139c2b6564dfeeb7df8cb1e298"
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/conditional-fragment",
@@ -884,7 +884,7 @@
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/includes-lockfile-demo",
-      "digest": "dac15e79383511055bbdca9031249a4e86808972c1ed2226d86bbb5c7f24ce89"
+      "digest": "46a924d4e9e9c10d2f241162e66793961eefd302f2b7afcfd7e8600b8a4e570b"
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/user-profile-demo",
@@ -931,19 +931,19 @@
     },
     {
       "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "d025d79514b52c3d444c088e3ae91444c869365ef52b253d00db232570e85374"
+      "digest": "dfa0c20b3b6ca26a1c3f0ec58b3d035dc0f7a3f5ffd0eac62bea229486287889"
     },
     {
       "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "f79767d8142b69339792c5ae0c1df8a2149e654b0e282b2d0a9ce0abf3df7b2a"
+      "digest": "7818ce058906185e544f330f6ae872829646b81d4279eb047db78c7ceb813377"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
-      "digest": "5b2d996de6c201e244ca311a177bf7ad8db90fb62bba4036ae665ba37d62d192"
+      "digest": "de533fec6e8520993e62ebea0491b0053da22bcdd10326a2b4b88c05ce55a4f1"
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "347b8b8fb65b38d64deab04251cfb7b46ccb5f7de362e2ebaf5cb2fc37ec378a"
+      "digest": "fdb6fa32ccd2b5c907fd239f6210f82c72013842be30448a54e45470aec005cf"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -951,7 +951,7 @@
     },
     {
       "fixture": "docs/guides/locale/fixtures/locale-demo",
-      "digest": "020f24b8d43a8efd4f99e762ec00d472fb5bb78c11a54bf154ec202b8588ce07"
+      "digest": "1b006b2543e9c42dcd3a00ba4f71be8e9498234965cb74323e3a8ff59d62b67e"
     },
     {
       "fixture": "docs/guides/localstack/fixtures/localstack-demo",
@@ -1055,7 +1055,7 @@
     },
     {
       "fixture": "docs/guides/meilisearch/fixtures/meilisearch-demo",
-      "digest": "8d53de362d1d5a37948315af12d944a5b4f4a7956ffdfc36a1220f3a5d937924"
+      "digest": "b452754ba28ed545a89d929e9c99e004ac7a63551ae316389b415f4e2a8881a5"
     },
     {
       "fixture": "docs/guides/memcached/fixtures/memcached-demo",
@@ -1190,7 +1190,7 @@
     },
     {
       "fixture": "docs/guides/node-nuxt/fixtures/nuxt-demo",
-      "digest": "a6f0df4d3a9ec6729225ff9196fa91403f0a2d460a663a711e7dcb8b27d9eb2e"
+      "digest": "d5bab8cdfb1f1db4fc2e8604c95a77f12261b4ba3923fed79b6f21d23a91fff2"
     },
     {
       "fixture": "docs/guides/node-playwright/fixtures/playwright-demo",
@@ -1202,71 +1202,71 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "4b1598ddb2a3dd10abe54c087341af868ae5609bc3a0559bb1adf223d8457bfa"
+      "digest": "5e42e2ecd4ebefeeb17dc586330347c3983d9b6e14f610448e6b87a253e229b9"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
-      "digest": "aaa394deb61e140ce3b663c0dfed95f78a68d6f50db3aedb523c097dda4beb62"
+      "digest": "aacda36b301dfff298553c229df6418a250969c090b319f85ac59d8821e31b69"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-drupal",
-      "digest": "495c01efff9afd56bba631ea5ca029c55975dd2e1bd819d33fa31f4fef538937"
+      "digest": "f192ae37b3d37b9a5393bcd231392a143b0cfdf5f4c72495bf8dd5375e53d645"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-infer",
-      "digest": "5b2a9f3c0bbec5b9fcc7b800c11d17f9e592909e9c3a27516f55ae623b058553"
+      "digest": "2d8a59d17439dac6a0d98aafa71afe2f78fd5141300381526cceb4f1d822d4c0"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-package-root-pinned",
-      "digest": "21730d3c8a6526171a29351f736118f7d35505e5e8c19dfe03a3b72aa9ef265c"
+      "digest": "92b66e62878402beae4f4c700eb3b40e36d1171ce8a80f6e65564aacd53aa747"
     },
     {
       "fixture": "docs/guides/node-typescript/fixtures/node-typescript-demo",
-      "digest": "59a1e519e86676129c7fd05c6ae078bdbfbed10e09cef07f782b50197d2ee599"
+      "digest": "c827a5ba16d88187b7caaf2dbabbb15d62fef2b875eab6a36dce7c6993bdf473"
     },
     {
       "fixture": "docs/guides/node-typescript/fixtures/node-typescript-server",
-      "digest": "2136f0844c69bfe70731e8e17465706eba8d327ca21409e3b3a49bd80b88046b"
+      "digest": "f85ac305fb59232b4063c71e0df61c1d59ee4149e4524957ff70de1ba9adcb48"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-cache-first",
-      "digest": "2521f5ff3c8bfa5e89b2e0d0aefa213f856340128bd86aa924007a7438372011"
+      "digest": "f92baaee7515e99b88650435166e93627d093ee9c19aafd60e908b494e141180"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-cache-second",
-      "digest": "892ea89c381bcd5c8f1feff3fb1226c0b2729819fe4963b680a1804e53203354"
+      "digest": "e53f0a5f7209aeab2374cb071c77b5c5ebf8fb2910003b61a0ec4ae02dcc8702"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-demo",
-      "digest": "7e1d4e88e109f8fd0aa8cd8cd07882668fa0c517465190ec803983911bcd8fbf"
+      "digest": "d828657c70c63394a73c2b0322c6a31e0cb001a2140ad51bc3c6d396a35f1ba7"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-dev-package-manager",
-      "digest": "325804d288243d069ddc953df3512cb7648365d611765789acd4789446d30345"
+      "digest": "afff76c243caca9c7ee0a4a3d868e196e7457ae97a98bf28a283ad922130753d"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-globals-invalid",
-      "digest": "39d385ee49b32daf59bd73d3484e7a9a2920018ee991c4185a46851835282a34"
+      "digest": "1ffd168277536419ae0c4f18dbc5ee937a6401e9d89d9d4d02409d0e0b2e3e09"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-globals",
-      "digest": "12a08f60c471a3cd56be49728007482a73816f7f95db8be85c5e214e1dc51d09"
+      "digest": "9cc4775f8f1111bc4d5ea4e7e5149d6c626ada5c6c10a5dd287fe9d20de9915b"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-inference",
-      "digest": "8058b8279ce6c19da800eeff5c85c7f9ca180a58c23ab2e11ed8b175aaf9d531"
+      "digest": "8f4c111cc8f7d46fcdaa05815020bf179914beec39c4677ad68290956da21715"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-lts",
-      "digest": "702a4a3b26097c32ba1d3f21edc2889102afd3abd50daf5c18676031f8bcbdcd"
+      "digest": "d18b6c10ecb8053b9891380883dadbd146042157994b2eaeb8424b01ec67816c"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-package-manager-range",
-      "digest": "97d15843c406363e80ff9d8061c9e38cad4dee1086d145b5d65d28a07ba2c204"
+      "digest": "eb6b8eeacd53821937754731c6b13f6daba458f6910bf1c7121e62109405cdf3"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-package-manager",
-      "digest": "33eeded3de030827297bb9a70348a72b032959ff39b82240724fa84f0f3254df"
+      "digest": "ae10013a34e61b9a26866dc9f3ab8a7e63d9181ab62e1be9bc7813062217a691"
     },
     {
       "fixture": "docs/guides/node/fixtures/node-port",
@@ -1274,11 +1274,11 @@
     },
     {
       "fixture": "docs/guides/node/fixtures/node-vite",
-      "digest": "f4cd4dcff15d76d43b7e7f5fb252961976f36f5814f2b01fe2eac7bb67c29b72"
+      "digest": "f5095489b0b4cf66855e228d76258e8372f64583dff7145a598331fac47f8896"
     },
     {
       "fixture": "docs/guides/offline-dev/fixtures/offline-dev-demo",
-      "digest": "d4ca26563b33f554f10a29552e6b81f010f86a5d92365d7bfa70fd275734709a"
+      "digest": "80fb603ea0794a1a67206956bd0cd3c569248b5d567cba1149b8e74070ef03a0"
     },
     {
       "fixture": "docs/guides/ollama/fixtures/ollama-demo",
@@ -1306,123 +1306,123 @@
     },
     {
       "fixture": "docs/guides/php-build-failures/fixtures/failing-app-step",
-      "digest": "a6a3963a8f581b1cbf72b55ff08d926fc1779fae82e1bdd445c78046206547e1"
+      "digest": "c54fde380023ae70fe8ecdac2e9bfbcc71cab8bdcbb7fbaa5f0ed6a22328a919"
     },
     {
       "fixture": "docs/guides/php-build-failures/fixtures/failing-build",
-      "digest": "f9e620e671090153b8f279c317ebc51881ef95402e2c2d09e94dcc69937764be"
+      "digest": "e2afa7d8892b0b13c05496a6e10d850de2c8de335711b93c00eb255ec94faa37"
     },
     {
       "fixture": "docs/guides/php-build-failures/fixtures/failing-image-build",
-      "digest": "d749fc5a9d8bc0807083ee2c280e291c5f1e7c0937c1078198f30d098d4da521"
+      "digest": "6082ce3338977ffc9f16238a541dfc6e62fc44b34607d46ecebd0c849a15959b"
     },
     {
       "fixture": "docs/guides/php-build-failures/fixtures/happy-build",
-      "digest": "14bc73abe9be6c62ddf02d7ec4cadfebdf5362d78c52cd038d892bb100662643"
+      "digest": "e465b746aa44baa09b72712aa915a19b525e15dcc0b9af10dd007746ddc4d665"
     },
     {
       "fixture": "docs/guides/php-command-resolution/fixtures/php-command-resolution-demo",
-      "digest": "d0c9d5909fd5f4d5424e3fc0c13065c252272d3a0c8772b11e0c10262c4ebecc"
+      "digest": "c801751e50cb35d913cd98d3d3b6cfb38c03a53535119a5a1fca0106fcc260de"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-exact",
-      "digest": "864d1b338105330603105ae36ce667cea1a271d7bec9dd2e3d38298647d914ce"
+      "digest": "a10949f4eb5449bbfeaeb415f0d42905f1790d40d013532c548aa2b410653dc6"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-incompatible",
-      "digest": "31e21f7f076e5f31dbbfd76b0a0d9ea74e8c76856c5aea3b677d101453782335"
+      "digest": "72eeb227fcc80c4e7a3d1620842a8370eb387a8368a4cbdd266778b5d8cdf635"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-invalid",
-      "digest": "420a88208cb01e8d787a62b7a2725a2bfc6a799e59a15bb7f4223694570bb1c4"
+      "digest": "bbc6e6fbd815eb52e3b9ded006e64aaaf7fc7bc0adf5ba9aea5cc67db8ea59cb"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-packages-invalid",
-      "digest": "89dae7e718df139badf529b1ae0f05259329ea6ab56a1ab623ed9903ee2e5230"
+      "digest": "0a4738c81b8158161a5ecda71bad1e370dbf2ac6024f116baf726f10fc55c1e8"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-packages",
-      "digest": "8df4c6b154a62ee10d174fbe0d41339ead7e50fafe005e64304d0d774edc7222"
+      "digest": "87adc463ec59fde1daeb3f383b0090aefc4a70f2391620d1f5c9aff57d8e12dd"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-skip",
-      "digest": "2d2718e8b73a5e33321d9629e8e2cfa40165215c58b7704a8f969ff6c1417520"
+      "digest": "9de36ed22d1877cdbb8afdc87c555eaa9054b1cf8ef7632eac320e530f2cddf5"
     },
     {
       "fixture": "docs/guides/php-composer-workflows/fixtures/php-composer-workflows-demo",
-      "digest": "2ed49e6f139843f32c5154a8ed046a2949fbc35c4f04d82fffe8f41e2b6de82e"
+      "digest": "1275f6902342add5abf35ff47469de38507db77b95d1fa00160edbbcdc3f04a8"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/db-client-auto",
-      "digest": "0055b31e5d5fd243b2360c04117c44cf22fcf4ae6029561e59898c884dcb89b8"
+      "digest": "ebc6a27c2cf464446d9c46d896320acfad996335f3b49cd971c3b8b3e2e51d1f"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/db-client-disabled",
-      "digest": "3ce156f4a3bc99c900edde3add21b9f226715bce7ff4c3bdfd30274d6b6b06ee"
+      "digest": "4123cc260bf9b69c8b0b8691e03e4bf5b7d58f8c29d3213d136222e60863dbda"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/db-client-explicit",
-      "digest": "f5b201776ea78ecfac2498d97a1e7ff5050caf28d13bcfee267bba03dd834859"
+      "digest": "862eef96731bbe9cc3b7648b9567ff6466b52342cd0a83b3e6edf779b11bb049"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/db-client-invalid",
-      "digest": "8058705ea5f86c8bdc82e0ca257ee0cd5a447f94c7e8c4f77f429ba21297b376"
+      "digest": "6239ba5e7b4ca46eaabc94ac84498c4d66ca9a223cbfd244453ace7fa08162ec"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension-pie",
-      "digest": "b9fbcc5708017f35ee208ab2be1bb81ec8c7d6e45babe691d4e3a65d53999cab"
+      "digest": "5529f40e996f6f065ffa2d5f9fe444fe98c619c699612ff0c4fb26bdd1d84ae7"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension",
-      "digest": "839b2ed6496fa0a61362b0afae33023f61d03b79589b234d02997a1d9268f16a"
+      "digest": "86e0668fceebbf5a3a0ee38acbfa76d4be6ce3ae2c751e0b1c512318bb12eb53"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/php-customization-demo",
-      "digest": "4d92e9c8c362499873f468eb8c42d4502c0fe936e7d1c85eeab3d43541659e61"
+      "digest": "12a0a70f4dbfec4354f1cb13f05155452842b6bb63cba49214441a11552a12b8"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/php-ini-configs",
-      "digest": "a68c379502df95d53ba66520de684d6c2b5ecdc2456fc45d7f475739498c9739"
+      "digest": "83246047c1507edd46a63fd1e87128a5f0e9ab1eab8ae1a6093811f007fea6ef"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/php-ini-mount",
-      "digest": "6dd24aea8de78226c343072aad09dcb9c5b1e2e4a99dc6ac693720831dec8553"
+      "digest": "c605104272705ebb2ddeb745fd7fa6da56515eebb8e240fe65ea3ec5105bcc7f"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/replacement-context",
-      "digest": "17a41f4e0275bd952c91b884adc108734ab2da08868d164e1e825c975fd3319f"
+      "digest": "c9a9b73623c732e967807f2b5c64939ab6f92ae8ddd3b208924808504ec68849"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
-      "digest": "43a0da45c65ed6015ebef28a09db0e7ef2bd6fcf11d952bd22bfc79050d823a3"
+      "digest": "27fd3145b19886abc463f9f6ab2c842262a0e679bae6f5eefabe703e973a07a8"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-81",
-      "digest": "3b6fffcafc0bb668041f8a77101c654b7ad66878f9cdb136484771db02dc70a5"
+      "digest": "2e4033b02a8ec949b10a90bb8df60decb8c021911d1bf1e5a8fe80ec6a03e9f9"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-82",
-      "digest": "9748c5b8a68eb7e60307f42d074e0859c9dc23c2aa2cb2f2c33db1c599fea0ff"
+      "digest": "1da0f718e12c1bcb58a80c64731a3ee97f354920ac53983b91b15140c04b4703"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-83",
-      "digest": "bd7c635a66f516909469b01f4569548f42f58aaadf710498d60c756333378867"
+      "digest": "9446f911365c03766c753aaa4811359d8f090b15c4cf9ea50e37a003a6ad39a8"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-84",
-      "digest": "60e0289fc92f9adff54b4e3b91810ebfecdc97c60fd919fd82ec34d7d279a71e"
+      "digest": "75b06926cbdcbb9693b1f7ab480f42c8a4b2eba9ced67bb367ca38299d58229d"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-85",
-      "digest": "09387fb4b966c4a1dc9265a01f032a1bfe844f5ee682958845e0ad3b5db57c1f"
+      "digest": "7c01b68a385b29e6520b2ae652b5c145bd0cce6df998386c97f13ac6a96adc5f"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-86",
-      "digest": "028cd0a1ee8da4c39d7acfb53ac6878939506adb1b29d190df019aae51048bc2"
+      "digest": "eb4d8a51cf605ac5290991e57e439b9bfd128a24c71fdae41dbb5b5de4cb0459"
     },
     {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-unsupported-8-0",
-      "digest": "7f6fd21d0c1d3e9249c5c9a4348e0f76050eac7a71d33d13ec2ab4e7ac3b4213"
+      "digest": "e96a800e5158a29580af52bd2919011f2df5fd98e305899e633194c42db446b6"
     },
     {
       "fixture": "docs/guides/php/fixtures/native-tls-off",
@@ -1430,11 +1430,11 @@
     },
     {
       "fixture": "docs/guides/php/fixtures/php-demo",
-      "digest": "536eff5da204c3ce0f04b075242584963a956dd342be87293eefa172ece45bba"
+      "digest": "3201312704c8c99990fbbe4cba76fa6ed0b76f64404785342e6f4ca8dfad2b6c"
     },
     {
       "fixture": "docs/guides/php/fixtures/php-fpm-nginx",
-      "digest": "f1d973b3bfa3802f2900de503422f333037b90d8b013199d4fca1970af132e77"
+      "digest": "6f345746165b5aae266161878c8af4846f40bd5c0a1bf77f15e3dfce28b8bac9"
     },
     {
       "fixture": "docs/guides/php/fixtures/php-upload-dirs-fpm",
@@ -1454,7 +1454,7 @@
     },
     {
       "fixture": "docs/guides/planetscale/fixtures/planetscale-demo",
-      "digest": "67f1d33b089dbc8540cc76df45d398c27cc104b990350d8aa4190bd042888847"
+      "digest": "3c91316f48f8626578d9d87ba2d118cf15316266ebd4f23e48e9ffdd47d1e6e7"
     },
     {
       "fixture": "docs/guides/postgres-pgvector/fixtures/pgvector-demo",
@@ -1466,11 +1466,11 @@
     },
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-port-url",
-      "digest": "e7289b99f4f952f5c55f8c81608796203cff17a4fb6ad57957080d36f8279f08"
+      "digest": "925d87396384ab39ac4b3ef1c6aa064f7931a6dc34ebf64d4e305920c6cb701f"
     },
     {
       "fixture": "docs/guides/poweroff/fixtures/poweroff-demo",
-      "digest": "80e40bcb9df13af80098f3885ab401a93c3c37ce637f585e20a52209d1ff93f9"
+      "digest": "49211b18af970f06b228684fb7eda873866f8d9865a2582fd204c114db989963"
     },
     {
       "fixture": "docs/guides/project-skills/fixtures/project-skills-app",
@@ -1478,7 +1478,7 @@
     },
     {
       "fixture": "docs/guides/proxy-traefik/fixtures/proxy-host-ports",
-      "digest": "200b07b41524bdf33f3235d490f2870acb6ddec1e937669441e511151d59d00a"
+      "digest": "6d5dc0ca22d760af5676205bc81663672627dfcf19e4ca1b3f9b4f2697ff1113"
     },
     {
       "fixture": "docs/guides/proxy-traefik/fixtures/proxy-port-helper-landofile",
@@ -1489,7 +1489,7 @@
     },
     {
       "fixture": "docs/guides/proxy-traefik/fixtures/proxy-preferred-only",
-      "digest": "ad065f85992297bd6e1568a73f9acdfa7a369a6c840acf8af21b6c4c03b473a1"
+      "digest": "807a9e57ea78accbf3b055ace84643471c975164e9d770fc4c6d41c787135701"
     },
     {
       "fixture": "docs/guides/python/fixtures/project-environment-invalid-requirements",
@@ -1501,11 +1501,11 @@
     },
     {
       "fixture": "docs/guides/python/fixtures/python-demo",
-      "digest": "d32812d3c08c5cab627d5b4c7416ee74a2abc3a74c44ec5e8aa615399d6b2851"
+      "digest": "429798fdf5e5ea8192ce281904909caa9de7967e020a0eec76b8ff7aa93b56d8"
     },
     {
       "fixture": "docs/guides/python/fixtures/python-fastapi",
-      "digest": "0bb20c828ce0fc902c44b933af2a0ccabe8ca1349953badbaa09488a14459c92"
+      "digest": "afda3bc4fa8c194a654244dbf4eaafdddf777bcdc4dbe566c0267429de898d8a"
     },
     {
       "fixture": "docs/guides/python/fixtures/python-unsupported-webroot",
@@ -1537,11 +1537,11 @@
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-numeric-last-label",
-      "digest": "8a9ac26e2c5e1daa1e489a960510c1558ac478011206b2ad24dc28831da9b24d"
+      "digest": "69316bfaa9bddcc5b691567435b556b8a87ba5cf53d67ac9b8f67762cfa0c597"
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-object-invalid",
-      "digest": "6070da4773316c8f391522e8d9218642cabdcc363a5780b66e077592bd43e542"
+      "digest": "f555332af40de6c49e57399ba40541cd6525d32ac5dfe18af274713acbb7f886"
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-demo",
@@ -1549,11 +1549,11 @@
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-invalid",
-      "digest": "75c6b0888f2b55069d05df887fa90ba2dfc49b47ea1865739311fd890fed0c9b"
+      "digest": "3e178231af1d3358acc9aae1dc05856e9f1219ee351b3bd1380a819f29466514"
     },
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-layered",
-      "digest": "851762db56b4e2562b7b4cf54f492885a85ed43fe392790552f389ef404447dc"
+      "digest": "1f30ad6e0f6b17e4062d9ce062a5b188ff73d3340c4b084d3c4f0baf055916a1"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/check-script",
@@ -1569,7 +1569,7 @@
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-disabled",
-      "digest": "41c59781220d70b0bd5059b7174676ca7ac971cd9288dfe261db13852c20e735"
+      "digest": "113bfac9b72be418f53f291c546aab36d363ac1a238846859ac8dfb37640c707"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-invalid",
@@ -1580,7 +1580,7 @@
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-tuned",
-      "digest": "f9dc492815367c2b5a0370c86bb67e24ad35b6163c48caa8d75b41c6190680cd"
+      "digest": "c851be38c6c7c72a343fbe38345b1df866e3cad28f63f76f0090a22c17a049c7"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/unreachable-upstream",
@@ -1588,7 +1588,7 @@
     },
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-demo",
-      "digest": "77dba28dbe895de7dcb67bd7f01a3488a0602d9ae48592af386b9bddcfb94279"
+      "digest": "aee8bd3b50e90e6f2ce39d63ab1eb0bd60dde3986173af0d04265bf6e90cd42b"
     },
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-local-offline",
@@ -1600,7 +1600,7 @@
     },
     {
       "fixture": "docs/guides/schedule/fixtures/schedule-demo",
-      "digest": "d4d00fa9a391316cfe5b0d7fdf08fd7aaa29d8fd702dbd90d0638452a2867f3a"
+      "digest": "5d0db7f814bc733ac21ae9408e8582e07a77acc38933a0a80a49e38442e91e98"
     },
     {
       "fixture": "docs/guides/schedule/fixtures/schedule-rejected-every",
@@ -1622,7 +1622,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-bound-creds",
-      "digest": "aa89d95cadfd6034a8dc266dbc00ce4494744acaca9cd2931186dd2b0e5020f6"
+      "digest": "7dc762585589e1cc9477b07cbd6e595a0e518ff12df555ff73659d95adcbdbfe"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-build-args",
@@ -1633,7 +1633,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-commands",
-      "digest": "c9273ee4bc5f75c4b17c5297ec9294d46652e0085854700626e975c73c1ed55e"
+      "digest": "fdcbb2c31af9d73c7b9f5a98b5dd8f48de01d0beb5bfe8f20cb3fea0af887657"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
@@ -1641,7 +1641,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-direct-commands",
-      "digest": "7d68ce159f45865adeb8798e243f3f50f8cda881ac8c5c98826d139be42c8011"
+      "digest": "4d1e600e52a5916dd4e0c994cc18dc509253639c23f2b5bd3ea4470bd50e3c78"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-refused-position",
@@ -1652,11 +1652,11 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-whole-token",
-      "digest": "f2840557e6956e03b38a2e159a026ba7fc1434ee9b437e90a445d9fd6c670b91"
+      "digest": "45a305baa664ae22800dc137a03847002d7f280446269933b63655273aa66616"
     },
     {
       "fixture": "docs/guides/service-dns/fixtures/service-dns-demo",
-      "digest": "081fbb9552606b8167a9deb82a037ca4cd634a507a6a13b6f57a27b27f5fed95"
+      "digest": "7574562ea800781a5296f60028c9969dd1019e87084feec9eb6df3eab52e534f"
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
@@ -1675,35 +1675,35 @@
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-init-off",
-      "digest": "795cfc700131d5e05f3132b1b440405a6bd8f5bfbc7e6ad3158743a1588fe224"
+      "digest": "9ac9c03f75eb86dbb91f8b1a8376509e851b8cfb289fe9c4ede281cd4c111a90"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-cleanly",
-      "digest": "6ea875a0995c6032c56cfcfadceba76682f2de5945bbec9afe5ba70b27f022a5"
+      "digest": "3c89944bcebbc76296deee163b366c0559692d24c38dbf1290874a4081542775"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-handler",
-      "digest": "ac8c65922e2a8166e7d2f9aba3130e40f1227e1fafbedefef8f322435cf8b886"
+      "digest": "b8d266cc1c6ee042563b5a8396e9527285757d23f0f2d55fef769e7f93f6c19e"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-install",
-      "digest": "53f39d5d7bf80c4d3391a9e9a264c65751a1d6703042671a722d259aeb9ac73c"
+      "digest": "249817ff9b8736db5c38b88511a60b48a3ba01bd48225b23a733e6e1b0961be4"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-matrix",
-      "digest": "27693d76c22a4400efbe504ab518cc72a1ca424f7f81af0f00d053ac77059e6d"
+      "digest": "19511de7141a2b9d3cafe6cda42e9bcb9480e337682320bba10fd0e606405f3b"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-pnpm",
-      "digest": "1b881a2ba9d52b62cb69a1727ba83e523a70168409c5e3f5267378b36491849d"
+      "digest": "3949bc3f334db8b3ac165050d56da5cc590c2455055b414d66434c814c80402b"
     },
     {
       "fixture": "docs/guides/service-stop-signals/fixtures/node-stop-yarn",
-      "digest": "4e13e5b495dd5a1d9037e1c0bfb176508f30afa35755ae57c29d62bf7811573e"
+      "digest": "6ee09962ea948addd34a909d4ae0cffa646b0226200fefbf57fe7a09601a4e30"
     },
     {
       "fixture": "docs/guides/share-target/fixtures/share-target-demo",
-      "digest": "75b80e5a92fca57b7e42ea5d9921433e11a0486e97b66a59b1a80649f2ca74dc"
+      "digest": "c3f48fdf017e5505d26405a591c8e82cb7921a476bd540965ccea52fa772c57c"
     },
     {
       "fixture": "docs/guides/solr/fixtures/solr-bad-core",
@@ -1731,23 +1731,23 @@
     },
     {
       "fixture": "docs/guides/sqlite-database/fixtures/sqlite-database-demo",
-      "digest": "2683d707e077c08e6b988ec1848259e68e5c623d3fbbbb8d88ec9b6d31cacac3"
+      "digest": "56cba16d324a0a6339b91e502241cd7793be245dc8fee72279ee07ab5bab6d96"
     },
     {
       "fixture": "docs/guides/sqlite-database/fixtures/sqlite-on-mysql",
-      "digest": "ab6d5bfc1fb0a0667501de4741556eaa1e0cd26118102a930c9ad4b774e1edb6"
+      "digest": "7e19191020a8c1e82283434d9c4f3358703ed7a63023da983884d40ca53b624e"
     },
     {
       "fixture": "docs/guides/ssh-host-agent/fixtures/host-agent-1password",
-      "digest": "5a9190f732b23967b7db07b8b8764a0b4d4b1b03ebf10c9cc17dbf25080a016b"
+      "digest": "790c0297c418cbcfd8adf5ea9b29d84726fe0b53df87e401a2943b2c4943bcef"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
-      "digest": "7ebd87c42308f62bb70cf51309e319747b5482a21fdb59b347015b09c969c117"
+      "digest": "7f06f7c6e390de4dcbbbfd774778ee6d8a4b33aec69b7a857ffa01d929fe9089"
     },
     {
       "fixture": "docs/guides/ssh/fixtures/login-path",
-      "digest": "646761518153b9d07636d9f4785748dd5276f13c3bf63da3de91dfe66ce2125d"
+      "digest": "d1a7b609c8d7d79ebafd63e2a257573a87ae74a011e381a3a4dc9629d9fdb090"
     },
     {
       "fixture": "docs/guides/static/fixtures/static-caddy-demo",
@@ -1762,7 +1762,7 @@
     },
     {
       "fixture": "docs/guides/storage/fixtures/storage-reset",
-      "digest": "8a01fe16c38118595cd494dfcba6a5291c8ce6457655596df6994ced42dea67c"
+      "digest": "74c13ef8258404dd47522f419b2de225c7408c3856e85b6e9cbaae5575f58013"
     },
     {
       "fixture": "docs/guides/switching-databases/fixtures/after-postgres",
@@ -1774,27 +1774,27 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "583b20e7a61f5a1070ec36876068028494d8e437e277fe6f63da496106c63840"
+      "digest": "e9428440bb6271110c980eb54f29938148919d6e1cf0c1922d27a3d54b9b2661"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracketed-build",
-      "digest": "6b376bae7b430d2124401e4ff54fb8a3628b3cbb4bc4bedd68532d18a0f6c1ac"
+      "digest": "8e7de357c7c8233f06dcb6729348839a0b812cfc1db1b76c53e70ca0afccd178"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/build-body-fails",
-      "digest": "34618e83e3ed13f6e543a8a20c95263c3b01ddf84dbcf1a30739310d7434aa59"
+      "digest": "68d0d388aac4224777dcbaa0bb8877537944562b0206e87d03f2499a221569e0"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/post-build-fails",
-      "digest": "4adf454be6f21768333f4d4415c6c904b7b40bd4a1510ba3b1549a6baf89b118"
+      "digest": "444a86077ff3ab5a4b5169e1f9113e11267ee69e52924ea383566f4e19e463fd"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/service-task-events",
-      "digest": "6e1ce641991f3aa6a60bd92d094d44d915e8f96952b8e053da55015298d8fe06"
+      "digest": "f5ef690a30b5892d17325a6b3da512f7da257d84f798e48af88b5d86da34a583"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/unknown-event",
-      "digest": "93e9ad142110fcf488b4c1d01a22945a858375972ab8f7bbaade9239d1ea69e0"
+      "digest": "8dd96a06bff95824e44abcd9c59d92cc58d747be4d01f07d92c0682767bc20d7"
     },
     {
       "fixture": "docs/guides/terminal-ui-polish/fixtures/task-tree-labels",
@@ -1802,7 +1802,7 @@
     },
     {
       "fixture": "docs/guides/timezone/fixtures/timezone-demo",
-      "digest": "2d197f30db67a4d5f016750a5ebe9c902f9c1355037177d23842c0377c77b639"
+      "digest": "97ed526a78ed6b6462ded15eab662ba598902b8b6dc422b8cf1f4ce6ac700074"
     },
     {
       "fixture": "docs/guides/timezone/fixtures/timezone-rejected-interpolation",
@@ -1825,7 +1825,7 @@
     },
     {
       "fixture": "docs/guides/tooling-includes/fixtures/tooling-includes-demo",
-      "digest": "240168b11409f3c43c0474745f4a7814ef92c3171cb404fb88d16800bdb1f347"
+      "digest": "de49ea829765d44ba9606d50960774fff24cdf0b83cf85bdca9f00104f3af381"
     },
     {
       "fixture": "docs/guides/typesense/fixtures/typesense-demo",
@@ -1853,19 +1853,19 @@
     },
     {
       "fixture": "docs/guides/vscode/fixtures/vscode-demo",
-      "digest": "73ea7bef30c9322a030af6ebcd01c068220211e5ea260ca90602c67802dbaf3b"
+      "digest": "e15d891c1699750eda94a57c9f5297346d2c441f9a02d82bfa5c867ec535145d"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/command-form",
-      "digest": "a3d83783b422a4bd14b1fd5665520abb67bc739021e6eb3b052a06aa25822335"
+      "digest": "ca7c997582afe3aaa2167d678a0180a92416b321273167c8e0ad62b5380f3da4"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/disabled",
-      "digest": "562677468aaa2a590945c40b964d407eda5d0ff4de8c17d2f5761ffabde28cc1"
+      "digest": "9ae5e82ef2eca0a36f246bb7d9faebf87520bc73773877a7e9854fefe48b1993"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/execution-metadata",
-      "digest": "5844d2978bfa3f1a505f2e7126097ef4b0c34458826e3332b0abfd74e9a7de3c"
+      "digest": "93bd3c690c181a62e08b75f2491ebc8f99e86ed6b21c84306bed55993f9f613f"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/failed-oneshot",
@@ -1913,7 +1913,7 @@
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/object-form",
-      "digest": "9856d6c4108ce53b022b2b7b3fa7ab1c81c9113c757ce3755f9037ed8b5d70d9"
+      "digest": "ab62b9f480ab3fd73128f399c3d421666e60a01ba47d846b648d35dd48bcb5f9"
     },
     {
       "fixture": "docs/guides/wait-for-your-app/fixtures/terminal-dependency",
@@ -1921,31 +1921,31 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "9c574a86dcc5f0f4d75881552526ae696d5ca7a2be2c44ab9dd04b45e9e91f07"
+      "digest": "9b28bcec504c195c9e8c25bb79846a817e0c5b8ae5b459fd441bc01976757626"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
-      "digest": "4ff19c6e50bb123cf52e292c5866ba6b2f7f8d0709a1dc183ed0751bdaa6a8d4"
+      "digest": "db626b75031ee246c39295f5ccb9e79841bfd0f81a206a9f25cc0d2eccf9d2a8"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-custom-image",
-      "digest": "73cec1681f3ba86cc4551f886f3a5dacff7a759e87882c3b77157ea3c5fe2027"
+      "digest": "fd5c8432bc15de7a6640bd5e91c7424e1fbb40df5cbefc43e5e04bb72e78ad9d"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-demo",
-      "digest": "49ca1d149841fa3580959de29d57c29834bde43cd0cedff3fbb51482051a2f48"
+      "digest": "8c3a42301ba239fc44969779806158b1bdbb823db955ce3cbdac09b4588e22e3"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-invalid",
-      "digest": "497659277c73b4fceb9d7eb115d3f6e744e62ed10368cdddd4b468e169f436cd"
+      "digest": "378d022c6b529cffdfec1a275c9e4e5fdf7507ce486aee9f744353ab16708d6f"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-php86",
-      "digest": "020dbd6eb1e5586c87e7705c5fc149f0e76115964ef99507d1bc47028552fcca"
+      "digest": "0e9bac8bbadee5295688c5f942923e54f6a3de3d9f64e1cad5e1bace0b7e6501"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-primary",
-      "digest": "1f22fd1015406e0e727ec31054dd19664ef6b5e966319d047433510cc20e9633"
+      "digest": "1a2e775fb476f3d3888a1bced3989334921c6811eab9d10a88ec7ae392dfda73"
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
@@ -1953,7 +1953,7 @@
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/config-set-dry-run",
-      "digest": "712074e6aeccb78777421a3b61be947954c794f9da06d779115d1419585ea4a7"
+      "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/dual-form-conflict",
@@ -1987,7 +1987,7 @@
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/selector-quoted-key",
-      "digest": "1887a31a9d151f844d7f465feed81ade5fd89c46449c74301f158331036719d9"
+      "digest": "5682194162d20965fa999f3e6107ed9a68bb496682dcf1755e96c9da8a71713d"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/typescript-local-layer",
@@ -1995,11 +1995,11 @@
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/typescript-package-exports",
-      "digest": "6dbc4db7c96e146e431aa7ff2e2a5c2af24a671c0d68d1f28e23f835a5d4211c"
+      "digest": "d51799b8fa2b907752c40cc1e612e215ea1186b33cfe01f6cbd4488b9d50d1a9"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/your-landofile-demo",
-      "digest": "f1b3be8f4f993aa3e9c5d2b22e87a6e48210303d5395e6ecc9a4ce722637b91c"
+      "digest": "10c173bb33eba71c8aac2b95c73272263d8e3fc8af27b1230c109a2b3908e61a"
     },
     {
       "fixture": "docs/guides/zero-services/fixtures/zero-services-demo",
@@ -2111,36 +2111,36 @@
         "digest": "5b7e08fc5571540bd86652b554c130a67ffe5ac422348c0fa367dac0cdd84220"
       },
       "after": {
-        "digest": "73a76f1d968a938c8c84d4ee561567d39885c1e3be3e212009ac746e07e9829b"
+        "digest": "3672351e195c220d1b8a61b1efe52de6307e574a2c19406a8ec4bec55643f53c"
       },
-      "reason": "Documented dollar and brace escapes decode exactly once at authored source sites. The encoded load-scoped document now carries the resulting literal text without retaining artificial delimiter escapes or granting later expression authority."
+      "reason": "Documented dollar and brace escapes decode exactly once at authored source sites. The encoded load-scoped document now carries the resulting literal text without retaining artificial delimiter escapes or granting later expression authority. The authored primary now names the service at the top level."
     },
     "docs/guides/expressions/fixtures/expressions-service-creds": {
       "before": {
         "digest": "096e0c0033fd8b2ddc3fa52d5f415c469c9e733b3adb89712a3c192d37c9b8c9"
       },
       "after": {
-        "digest": "cd782ede6ce2a22f5af8be79c7d90b157dab49eece777299bf9eb62d70ccde4b"
+        "digest": "36274fadb387db95f6d9d2863d3e2b5b27f4cca5e60bca49f6157310ab962f27"
       },
-      "reason": "The authored guide fixture now sets database port 5433, derives the URL port from services.database.port, and explicitly component-encodes its password. This records the deliberate input update, not a refresh of unchanged inputs."
+      "reason": "The authored guide fixture now sets database port 5433, derives the URL port from services.database.port, and explicitly component-encodes its password. This records the deliberate input update, not a refresh of unchanged inputs. The authored primary now names the service at the top level."
     },
     "docs/guides/expressions/fixtures/expressions-typed-values": {
       "before": {
         "digest": "3715d09e705d1dbc5025e94f2f777cd4d7c115372077ee3399b25b312e79a470"
       },
       "after": {
-        "digest": "be20878221770ab99554bc13061abbc3ed910d85a7dbdba5f3a1832c9a6e0327"
+        "digest": "fc84b2a5df8fdccecb17abd939dd8351749a90c681b5a2fefc8a68ee470f9f57"
       },
-      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change."
+      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level."
     },
     "docs/guides/external-access/fixtures/external-access-demo": {
       "before": {
         "digest": "167f5aa0981074f86f93925c54bfc7c9c9d96654132433fd01353049d08111e0"
       },
       "after": {
-        "digest": "773e39c0201b13f3f457cf47c58b209ed1a62668af02b2787c76ad9a73406872"
+        "digest": "37718f59d04b6a4d9f06932bd76089c79273a27601aa455935698da1efe0fdc3"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
     },
     "docs/guides/frankenphp/fixtures/frankenphp-demo": {
       "before": {
@@ -2156,27 +2156,27 @@
         "digest": "bb717d18eb01d22992330342a66440aee195a7c6616a6af971dc4856cf2fc236"
       },
       "after": {
-        "digest": "8e847d5d93a75949225f673715954e533cfeee2e8b25925e74e97442eca36134"
+        "digest": "3aac5bf357ac1a69ce1670a573d98d4a467fed62e546d3f62792ad5491405d12"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
     },
     "docs/guides/lando3-transition-options/fixtures/scoped-services": {
       "before": {
         "digest": "3df20fd7811e1e9ea9b8a5c766b11eb66788e7ff2453c7ab6b45609052643a74"
       },
       "after": {
-        "digest": "1c12bd56469c71e644744a4ac7a5eaa1974a381031927ff1553f61fe22854e1a"
+        "digest": "1377a1cef0c66a2191c0294f6c3d77230d8cfaa80cef759146356f13a49e8188"
       },
-      "reason": "The service-selection fixture now explicitly disables routing, so the encoded document includes that authored setting. Service identities, primary selection and dependency edges are unchanged. The canonical authored spelling changes the encoded document in this track."
+      "reason": "The service-selection fixture now explicitly disables routing, so the encoded document includes that authored setting. Service identities, primary selection and dependency edges are unchanged. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
     },
     "docs/guides/magento/fixtures/mageos": {
       "before": {
         "digest": "60703b62deb60584757dd423b60c7ca8d39da5f0350e6a3fc1621c1ae19f0705"
       },
       "after": {
-        "digest": "7430ffa717b04e79daca1d812352667cb62f94012857a19028ccd2c8648ce00c"
+        "digest": "f6891378083ccbdc6f5c5ff383bc0d80343ce63a6ab04cb138c2bca1db424a5a"
       },
-      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542)."
+      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level."
     },
     "docs/guides/migrating-recipes/fixtures/bare-recipe": {
       "before": {
@@ -2234,27 +2234,27 @@
         "digest": "7a07cec9f964825aca7f28fddfa28707839dfd570afa2e80c3f4dc807c453c60"
       },
       "after": {
-        "digest": "eba1b3645d85ac68b7b274590e6ca8bb7cf2dd48c5bfd4be3185d2672acd2933"
+        "digest": "3d0e396b3afd394c60673c7627c39b93787f5695336a259c28103f2d7844844e"
       },
-      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key."
+      "reason": "Explicit empty endpoint declarations suppress generated listeners instead of inheriting the service defaults. The guide fixture also dropped its dodge-only home: false, which planning no longer needs for a Landofile-supplied image, so the encoded document no longer carries that key. The authored primary now names the service at the top level."
     },
     "docs/guides/ollama/fixtures/ollama-demo": {
       "before": {
         "digest": "9191a0b49df33e43ab8e9de2cc600a19888178d59c1598f147fbdd2a5444ff56"
       },
       "after": {
-        "digest": "e2e0c8ae02ba7b30720f9c5cc2e21d8af3bf986309cf317e97303f29cc7bf294"
+        "digest": "1e714e8c8c890cdb12076f1c8cd02849aeb4d4af7c494514d303d1667e4d7048"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The canonical authored spelling changes the encoded document in this track."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
     },
     "docs/guides/output-streaming/fixtures/stream-container": {
       "before": {
         "digest": "9185bfe3f0ad6878eed4924a4157fe63bca16fa652f941560b83d8bf328931e9"
       },
       "after": {
-        "digest": "b26bdb6af50b3c57a6044c3a144a10a494174a05eb262669ea772bc8dab1892d"
+        "digest": "642c32129fa52f19408a4e01bf96763e16400a28439e334180089ab9a3210627"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
     },
     "docs/guides/phpmyadmin/fixtures/phpmyadmin-demo": {
       "before": {
@@ -2270,27 +2270,27 @@
         "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
       },
       "after": {
-        "digest": "fec5a1b854b5cda4da5a8c11f152565edb41e5c7b1a0ff458dfdf9de38680f5f"
+        "digest": "0055ea234f2f82a005d4fba3fffc5ca025f447ed86884b7b5a7162b251139a16"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false, so the encoded document no longer carries that key; nothing else changed. The authored primary now names the service at the top level."
     },
     "docs/guides/route-shorthand/fixtures/route-shorthand-demo": {
       "before": {
         "digest": "a05a7da1df7e4e0880b520fa518a450cfd2ce591ebc275113f5e2c9d70c22e83"
       },
       "after": {
-        "digest": "6ecf1f44534b9372f8e240d53515ba77df696940ee4b85e25a8acce3764a0614"
+        "digest": "64553b23665bc3f5fa84ee17a138134df76a12b10f2ac6315832f647723a074f"
       },
-      "reason": "The route shorthand guide now explicitly declares its Compose listener as HTTP. This records the authored protocol change while retaining the previous fixture digest; publishing a TCP port alone no longer implies an HTTP listener. Its two deep-wildcard routes now use the object form with scheme: http, because an HTTPS route with a wildcard below the leftmost label cannot get a certificate."
+      "reason": "The route shorthand guide now explicitly declares its Compose listener as HTTP. This records the authored protocol change while retaining the previous fixture digest; publishing a TCP port alone no longer implies an HTTP listener. Its two deep-wildcard routes now use the object form with scheme: http, because an HTTPS route with a wildcard below the leftmost label cannot get a certificate. The authored primary now names the service at the top level."
     },
     "docs/guides/secret-stores/fixtures/secret-stores-demo": {
       "before": {
         "digest": "129bb83ef1bf4571ca18662ff8789457241433a6931b4d0158f075eda41ccc25"
       },
       "after": {
-        "digest": "0bb28603bc928f7101b0620ed650b047bc9eac670af78170e7d7b7b3d47fd085"
+        "digest": "a65825abc62264747a407eb9d6e0049b8f5a0ee6f8d481a9222df7f6afb690aa"
       },
-      "reason": "Authored secret references now encode as SecretRef descriptors without store access. The guide also adds the API_URL mixed-reference example, encoded as BoundText with raw reference parts rather than decrypted bytes."
+      "reason": "Authored secret references now encode as SecretRef descriptors without store access. The guide also adds the API_URL mixed-reference example, encoded as BoundText with raw reference parts rather than decrypted bytes. The authored primary now names the service at the top level."
     },
     "docs/guides/solr10/fixtures/solr10-demo": {
       "before": {
@@ -2336,9 +2336,9 @@
         "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
       },
       "after": {
-        "digest": "7aea7855322382b5a277c9a0b0852dc309a0283dd8ae36c45eba04327dd9f356"
+        "digest": "e5ad2e4df2be23ef9f03874331161a242e35d61ccc77c949868df0edca04e9e7"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false and adds read-only nginx and PHP ini mounts for the large-profile troubleshooting configuration. The canonical authored spelling changes the encoded document in this track."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false and adds read-only nginx and PHP ini mounts for the large-profile troubleshooting configuration. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
     }
   }
 }

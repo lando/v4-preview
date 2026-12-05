@@ -62,11 +62,10 @@ const WEB = ServiceName.make("web");
 const makeService = (
   providerId: ProviderId,
   name: ServiceName,
-  overrides: Partial<Pick<ServicePlan, "dependsOn" | "primary" | "mounts">> = {},
+  overrides: Partial<Pick<ServicePlan, "dependsOn" | "mounts">> = {},
 ): ServicePlan => ({
   ...makeTestServicePlan(providerId),
   name,
-  primary: name === WEB,
   command: ["sh", "-c", "sleep infinity"],
   ...overrides,
 });
@@ -76,7 +75,7 @@ const makeRetentionPlan = (providerId: ProviderId): AppPlan => {
   const root = AbsolutePath.make(`/tmp/${id}`);
   const dataStore = `${id}-data`;
   const base = makeTestAppPlan(providerId);
-  const db = makeService(providerId, DB, { primary: false });
+  const db = makeService(providerId, DB);
   const web = makeService(providerId, WEB, {
     dependsOn: [{ service: DB, condition: "service_started", required: true }],
     mounts: [
@@ -96,6 +95,7 @@ const makeRetentionPlan = (providerId: ProviderId): AppPlan => {
     root,
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     services: { [DB]: db, [WEB]: web },
+    primaryService: WEB,
     stores: [{ name: dataStore, scope: "app", kind: "data" }],
     metadata: planMetadata,
   };

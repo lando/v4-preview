@@ -106,12 +106,12 @@ const forkLandofile = [
   "name: mountme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    type: compose",
   "    image: alpine",
   "    command: [sleep, infinity]",
-  "    primary: true",
   "",
 ].join("\n");
 
@@ -240,9 +240,8 @@ const makeLayer = (
 };
 
 const primaryService = (plan: AppPlan): ServicePlan => {
-  const entries = Object.values(plan.services);
-  const primary = entries.find((service) => service.primary === true) ?? entries[0];
-  if (primary === undefined) throw new Error("plan has no services");
+  const primary = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  if (primary === undefined) throw new Error("plan has no primary service");
   return primary;
 };
 
@@ -412,8 +411,8 @@ describe("ScratchAppServiceLayer.layer --share-global-storage transform", () => 
   test("preserves authored memberships and default aliases when sharing global storage", async () => {
     const yaml = `${forkLandofile}\nnetworks:\n  peer:\n    external: true\n`;
     const withNetworks = yaml.replace(
-      "    primary: true",
-      "    primary: true\n    networks:\n      peer:\n        aliases: [api]\n      default:\n        aliases: [www]",
+      "    command: [sleep, infinity]",
+      "    command: [sleep, infinity]\n    networks:\n      peer:\n        aliases: [api]\n      default:\n        aliases: [www]",
     );
     await withScratchEnv(withNetworks, async (_dir, dataRoot) => {
       const appliedPlans: AppPlan[] = [];

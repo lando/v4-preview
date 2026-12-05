@@ -25,10 +25,11 @@ const worker = ServiceName.make("worker");
 const dependency = { service: cache, condition: "service_started", required: true } as const;
 const appPlan: AppPlan = {
   ...plan,
+  primaryService: appserver,
   services: {
     [appserver]: { ...web, name: appserver, dependsOn: [dependency] },
-    [cache]: { ...web, name: cache, primary: false },
-    [worker]: { ...web, name: worker, primary: false, dependsOn: [dependency] },
+    [cache]: { ...web, name: cache },
+    [worker]: { ...web, name: worker, dependsOn: [dependency] },
   },
 };
 const app = { kind: "user", id: appPlan.id, root: appPlan.root } as const;

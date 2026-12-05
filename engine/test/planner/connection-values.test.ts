@@ -59,12 +59,13 @@ const compose = () =>
 test("carries typed connection through service and app feature views and finalization", async () => {
   // Given
   const service = await Effect.runPromise(compose());
-  const draft = toAppFeatureDraft(
-    "db",
-    service,
-    { base: "lando", normalizedConfig: {}, features: [], connection },
-    [],
-  );
+  const draft = toAppFeatureDraft({
+    name: "db",
+    servicePlan: service,
+    serviceResolution: { base: "lando", normalizedConfig: {}, features: [], connection },
+    featureIds: [],
+    primary: true,
+  });
   // When
   await Effect.runPromise(
     composeAppFeatures({

@@ -1,8 +1,8 @@
 name: proxy-preferred-only
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 router:
   httpPort: 80
   httpsPort: 443

@@ -10,7 +10,7 @@ tags: [docs, cli, exec]
 
 `lando exec` runs a one-off command inside a running service. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
 
-Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the primary service. Everything after `--` belongs to the command inside the service, including its flags. Replace `appserver`, `db`, the user, and the working directory with values from your app.
+Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the [primary service](../landofile/your-landofile.mdx#choose-the-default-service). If your app has no primary service, name one. Everything after `--` belongs to the command inside the service, including its flags. Replace `appserver`, `db`, the user, and the working directory with values from your app.
 
 ```sh
 lando exec -- echo hello world
@@ -120,7 +120,7 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
   </Scenario>
 </Guide>
 
-The fixture's `app` service is `node:22` and marked `primary: true`, so it is the default target when no service name is given.
+The fixture's `app` service is `node:22`, and the Landofile sets `primary: app`, so it is the default target when no service name is given.
 
 ## Exit codes
 

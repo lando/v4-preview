@@ -1,8 +1,8 @@
 name: no-presets-demo
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
   worker:
     type: compose
     image: "php:8.4-cli"

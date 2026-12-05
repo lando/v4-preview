@@ -34,7 +34,9 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
     from: Flags.string({
       description: "Recipe reference for the disposable scratch app (default: the bundled toolbox).",
     }),
-    service: Flags.string({ description: "Service to run the command in (default: the primary service)." }),
+    service: Flags.string({
+      description: "Service to run the command in (default: the app's primary service).",
+    }),
     "no-mount": Flags.boolean({
       description: "Do not mount the current working directory into the scratch app.",
       default: false,

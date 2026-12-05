@@ -11,10 +11,10 @@ Add `type: python:3.12` to your primary service in `.lando.yml`. Python has no b
 
 ```yaml
 name: python-demo
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true
 ```
 
 Add `framework:` when you want FastAPI, Django, or Flask defaults for port and env. Keep-alive still runs until you set `command:` or serve with `lando exec`.
@@ -22,10 +22,10 @@ Add `framework:` when you want FastAPI, Django, or Flask defaults for port and e
 Python publishes its port endpoint but has no default healthcheck or readiness probe, including for authored worker commands. Add `readiness:` when you want start to wait for application readiness; use `healthcheck:` separately for native ongoing monitoring. Without an effective readiness command, Lando checks that the process stays running. The slim image has no `curl`, so probe with Python itself in argv form. This example serves the app directory with Python's built-in HTTP server:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true
     port: 8000
     command: [python, -m, http.server, "{{ service.port }}"]
     readiness: [python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:{{ service.port }}/')"]
@@ -35,11 +35,11 @@ For an existing FastAPI project, save this complete service and tooling configur
 
 ```yaml
 name: python-fastapi
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
 tooling:
   pip:
@@ -172,11 +172,11 @@ If only the named service uses the environment, `lando storage:reset -s app` res
 Declare `fastapi` and `uvicorn` as project dependencies in `pyproject.toml`, and put `main.py` with an ASGI object named `app` in your app root. Set `command` in the Landofile so Lando starts Uvicorn through the project environment:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
     command: [":python-local", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "{{ service.port }}"]
 ```
@@ -190,7 +190,7 @@ Open the URL `lando info` prints. A tiny `main.py` that returns JSON is enough t
 
 <Scenario id="python-local" render={false} reason="Check Python launcher lowering without fetching dependencies">
   <Step name="start-with-a-launcher-command">
-    <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: python-launcher\nservices:\n  app:\n    type: python:3.12\n    framework: fastapi\n    primary: true\n    port: 8000\n    command: [\":python-local\", \"uvicorn\", \"main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"{{ service.port }}\"]\ntooling:\n  pytest:\n    service: app\n    cmd: [\":python-local\", \"pytest\"]\n    wrapper: true\n"));
+    <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: python-launcher\nprimary: app\nservices:\n  app:\n    type: python:3.12\n    framework: fastapi\n    port: 8000\n    command: [\":python-local\", \"uvicorn\", \"main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"{{ service.port }}\"]\ntooling:\n  pytest:\n    service: app\n    cmd: [\":python-local\", \"pytest\"]\n    wrapper: true\n"));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
   </Step>
@@ -206,20 +206,20 @@ expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"python -I -S -c 
 Same service type. Swap the framework and start the server you run through the project environment:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: django
-    primary: true
     command: [":python-local", "python", "manage.py", "runserver", "0.0.0.0:{{ service.port }}"]
 ```
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: flask
-    primary: true
     command: [":python-local", "flask", "run"]
 ```
 

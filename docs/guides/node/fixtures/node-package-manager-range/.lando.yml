@@ -1,5 +1,5 @@
 name: node-package-manager-range
+primary: app
 services:
   app:
     type: node:lts
-    primary: true

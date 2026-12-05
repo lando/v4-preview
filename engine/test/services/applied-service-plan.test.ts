@@ -24,7 +24,6 @@ const service = (name: string, projectUser?: ServicePlan["projectUser"]): Servic
     name: ServiceName.make(name),
     type: "php:8.3",
     provider: ProviderId.make("lando"),
-    primary: name === "web",
     environment: {},
     ...(projectUser === undefined ? {} : { projectUser }),
     mounts: [],

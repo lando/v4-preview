@@ -35,7 +35,6 @@ const service = (
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   ...(artifact === undefined ? {} : { artifact }),
   environment: {},
   mounts: [],

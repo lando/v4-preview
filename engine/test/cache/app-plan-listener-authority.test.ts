@@ -32,7 +32,6 @@ test("preserves service listener authority through the persisted plan cache code
         name,
         type: "mongodb",
         provider,
-        primary: true,
         environment: {},
         mounts: [],
         endpoints: [],

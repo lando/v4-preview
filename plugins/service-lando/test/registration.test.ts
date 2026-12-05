@@ -324,7 +324,6 @@ describe("@lando/service-lando registration", () => {
               appName: "tooling-app",
               appRoot: "/srv/apps/tooling-app",
               provider: ProviderId.make("lando"),
-              primary: true,
               metadata: {
                 resolvedAt: "2026-05-18T08:00:00Z",
                 source: "@lando/service-lando/test/registration",

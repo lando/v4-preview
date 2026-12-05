@@ -18,7 +18,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   mounts: [
     {

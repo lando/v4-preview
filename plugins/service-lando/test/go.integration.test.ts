@@ -99,7 +99,6 @@ const goServicePlan = (appRoot: AbsolutePath): ServicePlan => ({
   name: ServiceName.make("web"),
   type: "go:1.22",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "golang:1.22" },
   command: ["go", "run", "/app/main.go"],
   environment: { GOFLAGS: "-mod=mod" },

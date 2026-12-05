@@ -19,12 +19,12 @@ Save this as `.lando.yml` in your app directory:
 
 ```yaml
 name: meilisearch-demo
+primary: app
 services:
   search:
     type: meilisearch
   app:
     type: "node:22"
-    primary: true
     endpoints: []
 tooling:
   meili:

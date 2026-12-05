@@ -56,7 +56,6 @@ const plan: AppPlan = {
       name: ServiceName.make("db"),
       type: "mysql",
       provider: ProviderId.make("test"),
-      primary: true,
       artifact: { kind: "ref", ref: "mysql:8" },
       environment: {},
       mounts: [

@@ -73,15 +73,10 @@ const stubCapabilities = {
   providerExtensions: [],
 };
 
-const baseServicePlan = (
-  name: string,
-  primary = false,
-  environment: Readonly<Record<string, string>> = {},
-): ServicePlan => ({
+const baseServicePlan = (name: string, environment: Readonly<Record<string, string>> = {}): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary,
   environment,
   mounts: [],
   endpoints: [],
@@ -92,7 +87,7 @@ const baseServicePlan = (
   extensions: {},
 });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
+const makePlan = (services: ReadonlyArray<ServicePlan>, primary = services[0]?.name): AppPlan => {
   const map: Record<string, ServicePlan> = {};
   for (const service of services) map[service.name] = service;
   return {
@@ -101,7 +96,8 @@ const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
     slug: "tooling-engine-test",
     root: AbsolutePath.make("/tmp/tooling-engine-test"),
     provider: providerId,
-    services: map as AppPlan["services"],
+    ...(primary === undefined ? {} : { primaryService: primary }),
+    services: map,
     routes: [],
     fileSync: [],
     stores: [],
@@ -215,7 +211,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("delegates to RuntimeProvider.exec with the declared service target", async () => {
-    const plan = makePlan([baseServicePlan("web", true), baseServicePlan("worker")]);
+    const plan = makePlan([baseServicePlan("web"), baseServicePlan("worker")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -239,7 +235,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   test("defaults provider exec cwd to the service app mount target", async () => {
     // Given: a Drupal-like service serves from a webroot below its mounted app root.
     const service = {
-      ...baseServicePlan("appserver", true),
+      ...baseServicePlan("appserver"),
       workingDirectory: PortablePath.make("/app/web"),
       mounts: [
         {
@@ -273,7 +269,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     "maps the invocation host cwd with override %s to its container path",
     async (cwd) => {
       const service = {
-        ...baseServicePlan("appserver", true),
+        ...baseServicePlan("appserver"),
         workingDirectory: PortablePath.make("/app/web"),
         mounts: [
           {
@@ -319,7 +315,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("keeps an explicit container dir that is not under a host mount", async () => {
     const service = {
-      ...baseServicePlan("appserver", true),
+      ...baseServicePlan("appserver"),
       mounts: [
         {
           type: "bind",
@@ -351,7 +347,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     // Given: appserver is mounted at /workspace/drupal → /app, and process.cwd()
     // is outside every bind mount (app targeting from outside the app root).
     const service = {
-      ...baseServicePlan("appserver", true),
+      ...baseServicePlan("appserver"),
       workingDirectory: PortablePath.make("/app/web"),
       mounts: [
         {
@@ -383,7 +379,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("unmappable host cwd without an app mount falls back to the working directory", async () => {
     const service = {
-      ...baseServicePlan("appserver", true),
+      ...baseServicePlan("appserver"),
       workingDirectory: PortablePath.make("/srv/worker"),
     };
     const plan = makePlan([service]);
@@ -402,7 +398,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   test("defaults provider exec cwd to the service working directory without an app mount", async () => {
     // Given: a service has no app mount and declares its only meaningful working directory.
     const service = {
-      ...baseServicePlan("worker", true),
+      ...baseServicePlan("worker"),
       workingDirectory: PortablePath.make("/srv/worker"),
     };
     const plan = makePlan([service]);
@@ -420,8 +416,8 @@ describe("ProviderExecToolingEngine.layer", () => {
     expect(provider.calls[0]?.command.cwd).toBe("/srv/worker");
   });
 
-  test("falls back to the primary service when service is not declared", async () => {
-    const plan = makePlan([baseServicePlan("web", true), baseServicePlan("db")]);
+  test("runs on the elected service instead of web when no service is declared", async () => {
+    const plan = makePlan([baseServicePlan("web"), baseServicePlan("worker")], ServiceName.make("worker"));
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "primary", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "phpunit",
@@ -430,12 +426,12 @@ describe("ProviderExecToolingEngine.layer", () => {
 
     const result = await Effect.runPromise(runEngine(invocation, plan, provider));
 
-    expect(provider.calls[0]?.target.service).toBe(ServiceName.make("web"));
-    expect(result.service).toBe(ServiceName.make("web"));
+    expect(provider.calls[0]?.target.service).toBe(ServiceName.make("worker"));
+    expect(result.service).toBe(ServiceName.make("worker"));
   });
 
   test("returns a tagged ToolingExecError when no service is declared and no primary exists", async () => {
-    const plan = makePlan([baseServicePlan("db"), baseServicePlan("cache")]);
+    const plan = { ...makePlan([]), services: { web: baseServicePlan("web") } };
     const provider = makeFakeProvider([]);
     const invocation: ToolingInvocation = {
       tool: "phpunit",
@@ -457,7 +453,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("returns a tagged ToolingExecError when the declared service does not exist", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -472,7 +468,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("returns a tagged ToolingExecError when the declared service is an empty string", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -495,7 +491,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("runs commands sequentially, accumulates stdout/stderr, and stops at first non-zero exit", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([
       { exitCode: 0, stdout: "first\n", stderr: "" },
       { exitCode: 2, stdout: "second\n", stderr: "boom\n" },
@@ -521,7 +517,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("passes user/cwd/env overrides through to RuntimeProvider.exec", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -539,7 +535,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("returns a tagged ToolingExecError when the invocation has no commands", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([]);
     const invocation: ToolingInvocation = {
       tool: "nothing",
@@ -553,7 +549,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("propagates ProviderError from RuntimeProvider.exec", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider: RuntimeProviderShape = {
       ...makeFakeProvider([]),
       exec: () =>
@@ -590,7 +586,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   test("emits execStream chunks to StreamFrameSink before the command exits", async () => {
     // Given: a provider that only streams, plus a sink that records emit order.
     const order: string[] = [];
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const encoder = new TextEncoder();
     const provider: RuntimeProviderShape = {
       ...makeFakeProvider([]),
@@ -633,7 +629,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     const prior = process.env.OPENCODE_CLIENT;
     // Agent markers identify the client; they are not secrets (CI forwards values like `true`).
     process.env.OPENCODE_CLIENT = "true";
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const base = makeFakeProvider([{ exitCode: 0, stdout: '{"ok":true}', stderr: "" }]);
     const provider: RuntimeProviderShape = {
       ...base,
@@ -687,7 +683,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("does not allocate a TTY on the exec spec without a stream sink", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = { tool: "composer", commands: [["composer", "install"]] };
 
@@ -698,7 +694,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("does not request an exec TTY resize when a stream sink is present without PTY intent", async () => {
     // Given: live streaming is enabled without a PTY.
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = { tool: "composer", commands: [["composer", "install"]] };
     const sink = { emit: () => Effect.void };
@@ -713,7 +709,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("a stream sink alone never allocates a PTY or strips CI", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -735,7 +731,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("explicit PTY intent with attached facts allocates a PTY and strips CI", async () => {
     // Given
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -759,7 +755,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("forced PTY without attachment preserves CI and invents no terminal identity", async () => {
     // Given
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -780,7 +776,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("agent forwarding opt-out does not disable attached terminal forwarding", async () => {
     // Given
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "composer",
@@ -806,7 +802,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("an attached PTY is sized from the host terminal", async () => {
     // Given
-    const plan = makePlan([baseServicePlan("database", true)]);
+    const plan = makePlan([baseServicePlan("database")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "psql",
@@ -824,7 +820,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("a tooling PTY defaults PAGER to cat when its stdin is not forwarded", async () => {
     // Given
-    const plan = makePlan([baseServicePlan("database", true)]);
+    const plan = makePlan([baseServicePlan("database")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "psql",
@@ -849,7 +845,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     "uses forwarded input for every container command with tty=%s",
     async (tty) => {
       // Given
-      const plan = makePlan([baseServicePlan("database", true)]);
+      const plan = makePlan([baseServicePlan("database")]);
       const stdinStream: AsyncIterable<Uint8Array> = {
         async *[Symbol.asyncIterator]() {
           yield new TextEncoder().encode("select 42;\r");
@@ -894,7 +890,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("forwards cancellation and resize independently of keyboard attachment", async () => {
     // Given
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan([baseServicePlan("web")]);
     const provider = makeFakeProvider([]);
     const signal = new AbortController().signal;
     const terminalResize = Stream.make({ columns: 120, rows: 35 });
@@ -921,7 +917,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     "settles provider tooling with aborted=$aborted observed=$observed pending=$pending",
     async ({ aborted, observed, pending, expected }) => {
       // Given
-      const plan = makePlan([baseServicePlan("web", true)]);
+      const plan = makePlan([baseServicePlan("web")]);
       const controller = new AbortController();
       let calls = 0;
       const provider: RuntimeProviderShape = {
@@ -967,7 +963,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   );
 
   test("non-PTY tooling gets no PAGER default", async () => {
-    const plan = makePlan([baseServicePlan("database", true)]);
+    const plan = makePlan([baseServicePlan("database")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = { tool: "psql", commands: [["psql", "-c", "select 1"]] };
 
@@ -977,7 +973,7 @@ describe("ProviderExecToolingEngine.layer", () => {
   });
 
   test("tooling task env PAGER overrides the PTY default", async () => {
-    const plan = makePlan([baseServicePlan("database", true)]);
+    const plan = makePlan([baseServicePlan("database")]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "psql",
@@ -994,7 +990,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   test("service environment PAGER suppresses the PTY default", async () => {
     // Given: the service image already declares its own pager.
-    const plan = makePlan([baseServicePlan("database", true, { PAGER: "more" })]);
+    const plan = makePlan([baseServicePlan("database", { PAGER: "more" })]);
     const provider = makeFakeProvider([{ exitCode: 0, stdout: "ok", stderr: "" }]);
     const invocation: ToolingInvocation = {
       tool: "psql",
@@ -1012,7 +1008,7 @@ describe("ProviderExecToolingEngine.layer", () => {
 
   describe("host agent-context env forwarding", () => {
     test("forwards present host agent markers into the provider exec spec", async () => {
-      const plan = makePlan([baseServicePlan("web", true)]);
+      const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = { tool: "composer", commands: [["composer", "install"]] };
 
@@ -1024,7 +1020,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     });
 
     test("declared task env wins over a forwarded agent value (precedence)", async () => {
-      const plan = makePlan([baseServicePlan("web", true)]);
+      const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = {
         tool: "composer",
@@ -1040,7 +1036,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     });
 
     test("declared service env wins over a forwarded agent value (precedence)", async () => {
-      const plan = makePlan([baseServicePlan("web", true, { CI: "service" })]);
+      const plan = makePlan([baseServicePlan("web", { CI: "service" })]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = { tool: "composer", commands: [["composer"]] };
 
@@ -1052,7 +1048,7 @@ describe("ProviderExecToolingEngine.layer", () => {
     });
 
     test("omits the exec env when no host agent markers are present", async () => {
-      const plan = makePlan([baseServicePlan("web", true)]);
+      const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = { tool: "composer", commands: [["composer"]] };
 

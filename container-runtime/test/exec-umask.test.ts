@@ -54,7 +54,6 @@ const makeService = (name: ServiceName): ServicePlan => ({
   name,
   type: "node",
   provider: providerId,
-  primary: name === serviceName,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment: {},
   mounts: [],
