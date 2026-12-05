@@ -5082,5 +5082,16 @@
       }
     ],
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:0aad61cd946c8ff6e0673b715c83a982829e1b9d3ed4077e062f76170b65b185",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:RunProps",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The <Run command> branch gains an optional env map for hidden guide steps. The shell and library branches and every existing field are unchanged, so guides that validated before still validate."
   }
 ]

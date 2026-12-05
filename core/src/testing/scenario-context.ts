@@ -114,7 +114,10 @@ export interface ScenarioRunOptions {
   readonly answers?: Readonly<Record<string, string>>;
   /** Hard timeout for a compiled CLI child. */
   readonly timeoutMs?: number;
-  /** Environment overrides for this run only. */
+  /**
+   * Environment overrides for this run only. A value starting with `./` or `../` resolves
+   * against the scenario's `testDir`, where `<UseFixture>` copies fixtures.
+   */
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -721,6 +724,19 @@ const runInterruptibleCli = (run: (signal: AbortSignal) => Promise<ScenarioRunRe
       }),
   );
 
+// Windows matches environment names without case, so an override replaces every spelling it inherits.
+const withRunEnv = (
+  base: Readonly<Record<string, string | undefined>>,
+  overrides: Readonly<Record<string, string | undefined>> | undefined,
+): Readonly<Record<string, string | undefined>> => {
+  if (overrides === undefined) return base;
+  const replaced = new Set(Object.keys(overrides).map((key) => key.toUpperCase()));
+  return {
+    ...Object.fromEntries(Object.entries(base).filter(([key]) => !replaced.has(key.toUpperCase()))),
+    ...overrides,
+  };
+};
+
 const createScenarioRunCli = (
   events: LandoEvent[],
   getWorkingDirectory: () => string,
@@ -739,7 +755,7 @@ const createScenarioRunCli = (
         provider,
         getWorkingDirectory,
         setWorkingDirectory,
-        options?.env === undefined ? env : { ...env, ...options.env },
+        withRunEnv(env, options?.env),
         signal,
       );
     });
@@ -762,8 +778,8 @@ const createE2eRunCli =
   (command, options) =>
     runInterruptibleCli(async (signal) => {
       const args = appendInitAnswers(command, options?.answers);
-      const runEnv = options?.env === undefined ? env : { ...env, ...options.env };
-      const { binary, exists } = await compiledLauncher(runEnv);
+      const runEnv = withRunEnv(env, options?.env);
+      const { binary, exists } = await compiledLauncher(env);
       if (!exists) {
         return {
           command: args,
@@ -843,6 +859,22 @@ const createRunCli = (
     return result;
   });
 };
+
+const resolveWorkspaceEnv = (
+  testDir: string,
+  options: ScenarioRunOptions | undefined,
+): ScenarioRunOptions | undefined =>
+  options?.env === undefined
+    ? options
+    : {
+        ...options,
+        env: Object.fromEntries(
+          Object.entries(options.env).map(([key, value]) => [
+            key,
+            value?.startsWith("./") || value?.startsWith("../") ? resolve(testDir, value) : value,
+          ]),
+        ),
+      };
 
 type E2eScenarioContext = ScenarioContext & {
   readonly fetch: (
@@ -933,6 +965,15 @@ const makeScenarioContext = (
           LANDO_USER_CONF_ROOT: join(testDir, "host", "config"),
           LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "host", "system-plugins"),
         };
+  const runCli = createRunCli(
+    events,
+    appendFrame,
+    getWorkingDirectory,
+    setWorkingDirectory,
+    runnerKind,
+    env,
+    options,
+  );
   const context = ScenarioContext.of({
     guideId: options.guideId,
     scenarioId: options.scenarioId,
@@ -943,15 +984,7 @@ const makeScenarioContext = (
     runtime,
     vars: new Map(options.vars ?? []),
     capture: makeScenarioCapture(),
-    runCli: createRunCli(
-      events,
-      appendFrame,
-      getWorkingDirectory,
-      setWorkingDirectory,
-      runnerKind,
-      env,
-      options,
-    ),
+    runCli: (command, runOptions) => runCli(command, resolveWorkspaceEnv(testDir, runOptions)),
     startCli: Effect.fn("ScenarioContext.startCli")(function* (command, startOptions) {
       const args = yield* parseCommand(command);
       let launcher: readonly string[];

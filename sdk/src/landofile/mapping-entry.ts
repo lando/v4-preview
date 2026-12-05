@@ -1,39 +1,31 @@
+import { decodeYamlQuotedScalar } from "../yaml/scalar-codec.ts";
 import { type KeyPosition, RepeatedMappingKey } from "./parse-diagnostic.ts";
 import { type YamlReferenceState, registerYamlMerge } from "./yaml-references.ts";
 
-// A double-quoted key carries the JSON escape subset the emitter writes, so any
-// string key round-trips even when YAML cannot hold it plain.
-const QUOTED_KEY = String.raw`"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*"`;
+const QUOTED_KEY = String.raw`(?:"(?:[^"\\\u0000-\u001F]|\\.)*"|'(?:[^'\u0000-\u001F]|'')*')`;
 const MAPPING_ENTRY_PATTERN = new RegExp(
-  `^(${QUOTED_KEY}|<<|[A-Za-z0-9_.@/-]+(?::[A-Za-z0-9_.@/-]+)*):((?:\\s+.*)?)$`,
+  `^(${QUOTED_KEY}|<<|[A-Za-z0-9_.@/-]+(?::[A-Za-z0-9_.@/-]+)*):((?:\\s+.*|#.*)?)$`,
 );
 const MAPPING_ENTRY_FALLBACK_PATTERN = new RegExp(`^(${QUOTED_KEY}|<<|[A-Za-z0-9_.@/-]+):(.*)$`);
 
-export interface MappingEntry {
-  readonly key: string;
+export interface RawMappingEntry {
   // Columns and comment reconstruction use the spelling, not the decoded key.
   readonly rawKey: string;
   readonly rawValue: string;
   readonly isMergeKey: boolean;
 }
 
-export const unescapeDoubleQuotedScalar = (value: string): string =>
-  value.replace(/\\(u[0-9a-fA-F]{4}|[\\"/nrtbf])/g, (_, escaped: string) => {
-    if (escaped.startsWith("u") && escaped.length === 5) {
-      return String.fromCharCode(Number.parseInt(escaped.slice(1), 16));
-    }
-    if (escaped === "n") return "\n";
-    if (escaped === "r") return "\r";
-    if (escaped === "t") return "\t";
-    if (escaped === "b") return "\b";
-    if (escaped === "f") return "\f";
-    return escaped;
-  });
+export interface MappingEntry extends RawMappingEntry {
+  readonly key: string;
+}
 
-export const splitMappingEntry = (
+export const decodeMappingKey = (rawKey: string): string =>
+  rawKey.startsWith('"') || rawKey.startsWith("'") ? decodeYamlQuotedScalar(rawKey) : rawKey;
+
+export const recognizeMappingEntry = (
   text: string,
   options: { readonly compactValue?: boolean } = {},
-): MappingEntry | undefined => {
+): RawMappingEntry | undefined => {
   const match =
     text.match(MAPPING_ENTRY_PATTERN) ??
     (options.compactValue === true ? text.match(MAPPING_ENTRY_FALLBACK_PATTERN) : null);
@@ -41,13 +33,19 @@ export const splitMappingEntry = (
   const rawKey = match[1];
   const rawValue = match[2];
   if (rawKey === undefined || rawValue === undefined) return undefined;
-  const quoted = rawKey.startsWith('"');
   return {
-    key: quoted ? unescapeDoubleQuotedScalar(rawKey.slice(1, -1)) : rawKey,
     rawKey,
     rawValue,
-    isMergeKey: !quoted && rawKey === "<<",
+    isMergeKey: rawKey === "<<",
   };
+};
+
+export const splitMappingEntry = (
+  text: string,
+  options: { readonly compactValue?: boolean } = {},
+): MappingEntry | undefined => {
+  const entry = recognizeMappingEntry(text, options);
+  return entry === undefined ? undefined : { ...entry, key: decodeMappingKey(entry.rawKey) };
 };
 
 export const claimMappingKey = (

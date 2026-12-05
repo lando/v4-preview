@@ -1990,6 +1990,10 @@
       "digest": "77a782119d0778d6ea2135f6e6d299fe5fb9bd7cda7055a016cfc92d34726d9f"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/scalar-values",
+      "digest": "e47785cb147f4d2c9ec83117c65b10ec65787d905b7e0ac6a7d647270ea0be28"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/schema-merge-rules",
       "digest": "4c084b4b9d168141c77cf669e80c2ee93bf0990725783b5d481bf6c12adfc937"
     },

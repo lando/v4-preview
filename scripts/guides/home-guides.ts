@@ -504,6 +504,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
   },
   {
+    feature: "landofile-scalar-rules",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/yaml/scalar-codec.ts"],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
@@ -527,5 +532,13 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-mcp",
     guide: "docs/guides/agent-native/mcp.mdx",
     sources: ["core/src/cli/command-specs/meta/mcp.ts"],
+  },
+  {
+    feature: "docker-endpoint-selection",
+    guide: "docs/guides/setup/provider-selection.mdx",
+    sources: [
+      "plugins/provider-docker/src/docker-endpoint.ts",
+      "plugins/provider-docker/src/docker-endpoint-check.ts",
+    ],
   },
 ];

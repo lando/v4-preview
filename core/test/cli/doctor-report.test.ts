@@ -611,7 +611,7 @@ describe("meta:doctor combined report", () => {
   test("doctor --app reports an unsatisfied lando version constraint", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-")));
-    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: >=99\n");
+    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: '>=99'\n");
     try {
       const report = await withCwd(dir, () =>
         Effect.runPromise(doctorReport({ app: true, env: {} }).pipe(Effect.provide(buildLayers(provider)))),
@@ -787,7 +787,7 @@ describe("meta:doctor combined report", () => {
   test("doctor --app reports the invocation-scoped version-constraint skip", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-skip-")));
-    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: >=99\n");
+    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: '>=99'\n");
     try {
       const report = await withEnvVar("LANDO_SKIP_VERSION_CONSTRAINT", "1", () =>
         withCwd(dir, () =>
@@ -813,7 +813,7 @@ describe("meta:doctor combined report", () => {
     const secret = ">=99.0.0";
     await writeFile(
       join(dir, ".lando.yml"),
-      ["template: lando", "name: doctor-app", "lando: {{ env.LANDO_SECRET_VERSION_RANGE }}", ""].join("\n"),
+      ["template: lando", "name: doctor-app", 'lando: "{{ env.LANDO_SECRET_VERSION_RANGE }}"', ""].join("\n"),
     );
     try {
       const report = await withEnvVar("LANDO_SECRET_VERSION_RANGE", secret, () =>

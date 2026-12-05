@@ -168,13 +168,13 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed("a:\n  b: 3\n"));
     });
-    test("rejects exponent serialization even on canonical input", async () => {
+    test("writes large numbers as decimal on canonical input", async () => {
       // Given
       const source = "a: 1\n";
       // When
       const result = await prepare(source, "a", "set", 1e21);
       // Then
-      expect(Result.isFailure(result)).toBe(true);
+      expect(result).toEqual(Result.succeed("a: 1000000000000000000000\n"));
     });
   });
 }
