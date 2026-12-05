@@ -151,4 +151,19 @@ describe("selected stores", () => {
     const selectedPlan = Effect.runSync(selectInfoPlan(appPlan, [ServiceName.make("web")]));
     expect(storeNames(selectedPlan)).toEqual(["app-cache", "web-data"]);
   });
+
+  test("an unknown service names the services the app defines", () => {
+    const twoServices = { ...appPlan, services: { [cache.name]: cache, [db.name]: db } };
+    const error = Effect.runSync(Effect.flip(selectInfoPlan(twoServices, [ServiceName.make("nope")])));
+    expect(error.remediation).toMatch(/\bcache\b/u);
+    expect(error.remediation).toMatch(/\bdb\b/u);
+  });
+
+  test("an unknown service in an app without services asks for one instead of listing none", () => {
+    const error = Effect.runSync(
+      Effect.flip(selectInfoPlan({ ...appPlan, services: {} }, [ServiceName.make("web")])),
+    );
+    expect(error.remediation).toMatch(/\badd a service\b/iu);
+    expect(error.remediation).not.toMatch(/\bchoose one of\b/iu);
+  });
 });

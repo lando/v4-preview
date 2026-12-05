@@ -411,7 +411,7 @@ Provider-specific intent MAY appear only under `providers.<id>`. Such intent is 
 | `ArtifactBuildError` | Artifact build failed. `BuildOrchestrator` adds the optional `service`, `transcriptPath`, and `outputTail` (§6.13.8). |
 | `ServiceStartError` | Service lifecycle start failed. When the engine's create or start response identifies a refused pinned host publication, `publishRefusal` carries `reason` (`permission-denied` or `occupied`), a nonempty `hostPorts` list limited to the service's pinned ports, and `unprivilegedPortStart` if reported. Unknown refusals omit the field. If a terminal dependency exit matches its data-version contract, `dataVersion` carries the direction, available versions, and guard or server evidence (§6.7). |
 | `ServiceExecError` | Service command execution failed. |
-| `ServiceNotFoundError` | Selected service does not exist. |
+| `ServiceNotFoundError` | Selected service does not exist. The remediation names the app's services, or, when the app defines none, asks for a service to be added to the Landofile instead of offering an empty list. |
 | `ProviderConfigError` | Provider extension configuration is invalid. |
 | `ProviderInternalError` | Provider failed outside a more specific category. |
 | `VolumeOperationError` | Volume locate, observe, adopt, coordinate, list, holder inventory, remove, export, import, snapshot, restore, or snapshot removal failed. `removeVolume` MUST set `inUseBy` only for a definitive in-use refusal. An empty array means the refusal is known but holder names are unavailable. Omit the field when the deletion outcome is unknown. |
