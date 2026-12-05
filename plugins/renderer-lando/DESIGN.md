@@ -48,7 +48,9 @@ Rules:
 
 - Never introduce a color outside this table.
 - Never communicate state by color alone. Glyph or compact word first.
-- A non-empty host `NO_COLOR` (including `0`) or `TERM=dumb` suppresses chromatic SGR without changing glyphs, text, or layout. `NO_COLOR` wins over `CLICOLOR_FORCE`. A non-empty `CLICOLOR_FORCE` turns chromatic SGR on for a non-TTY stream without live regions or raw-mode input. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under the opt-out, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- A non-empty host `NO_COLOR` (including `0`) or `TERM=dumb` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under the opt-out, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- `FORCE_COLOR`, or its older alias `CLICOLOR_FORCE`, set to any non-empty value other than `0` or `false`, forces styling onto a non-TTY stream: chromatic SGR, boxed information and warning notices on stderr, decorated result summaries on stdout, and dimmed failure details. Narration stays one line per event. The force never enables a live region, raw-mode input, prompts, OSC 99 notifications, OSC 8 hyperlinks, or QR codes. `0`, `false`, and the empty string do nothing. The opt-out above wins over the force.
+- The stdio IO resolves both facts once as `RendererNarrationIO.noColor` and `forceColor`. Renderer code never reads the environment.
 - Title text is bold default, not pink. Footer copy is dim default, not pink.
 - Pink is rail chrome, the active moving spinner glyph, and the opt-in brand icon. It is not a status
   color and must not paint labels, static `·`, wrap continuations, durations,
@@ -132,7 +134,7 @@ keep their original bytes.
 
 - **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space. A warning's notice text is its body plus its remediation, joined by a space, or by a line break when the body spans lines.
 - **Layout**: each marker occupies one cell. Emoji presentation of `ℹ` and `⚠` can overlap the following space in Windows terminal fonts, so TTY messages use text `i` and the task warning marker `!`.
-- **Modes**: plain and non-TTY messages retain the shared undecorated formatter.
+- **Modes**: plain messages retain the shared undecorated formatter. So do non-TTY messages, unless the host forces color.
 
 ### Tooling live status
 
@@ -145,7 +147,9 @@ keep their original bytes.
 ### Machine modes
 
 plain, JSON, verbose, non-TTY, and CI stay undecorated. They do not use this
-rail, these glyphs, or these colors.
+rail, these glyphs, or these colors. A host color force is the exception: the
+`lando` renderer then styles non-TTY notices and result summaries, and `verbose`
+publishes the `color` capability. plain and JSON stay uncolored either way.
 
 Every renderer message, live tree, prompt, alternate-screen tail, and OSC 99
 notification uses stderr. stdout carries only command results and payloads.
