@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { AmbiguousConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -121,15 +121,12 @@ const translateRemediation =
   "`lando config translate` is app-scoped. Use `lando app config translate` inside an app.";
 
 const configReadError = (path: string, cause: unknown): ConfigError => {
-  if (cause instanceof DuplicateYamlKeyError) return new ConfigError(new AmbiguousConfigFile(path, cause));
+  if (cause instanceof Error) return new ConfigError(new InvalidConfigFile(path, cause));
   return new ConfigError({
-    message: `${cause instanceof MinimalYamlError ? "Invalid YAML in config file" : "Failed to read global config"} ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    message: `Failed to read global config ${path}: ${String(cause)}`,
     path,
     cause,
-    remediation:
-      cause instanceof MinimalYamlError
-        ? "Fix the YAML syntax with `lando config edit` or edit config.yml directly."
-        : `Fix permissions on ${path} or restore it, then retry the config command.`,
+    remediation: `Fix permissions on ${path} or restore it, then retry the config command.`,
   });
 };
 
@@ -309,12 +306,12 @@ const metaConfigEdit = Effect.fnUntraced(function* (
         try: () => parseMinimalYaml(content),
         catch: (cause) =>
           cause instanceof DuplicateYamlKeyError
-            ? new ConfigError(new AmbiguousConfigFile(path, cause))
+            ? new ConfigError(new InvalidConfigFile(path, cause))
             : new LandofileWriteValidationError({
                 message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
                 file: path,
                 issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
-                remediation: "Fix the YAML syntax so it parses, then retry. The file was left unchanged.",
+                remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
               }),
       }),
   });

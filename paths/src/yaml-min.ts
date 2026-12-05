@@ -1,34 +1,29 @@
-/**
- * Minimal, dependency-free YAML subset parser shared by `ConfigService`
- * (`core/src/services/config.ts`) and the cold-start root resolver
- * (`core/src/config/roots.ts`).
- *
- * This is the **single source of truth** for how `<userConfRoot>/config.yml` is
- * interpreted. `resolveUserDataRoot` runs on the `lando shellenv` fast path
- * (bootstrap `none`, no Effect runtime), so it
- * cannot import `ConfigService` (that module pulls in Effect). Previously
- * `roots.ts` hand-rolled its own line scanner, which diverged from
- * `parseConfigYaml` on duplicate keys, block-then-scalar, indented keys, and
- * YAML `null` — recreating the very `setup` vs `shellenv` PATH mismatch the
- * config.yml layer was added to fix. Both paths now parse with this module so
- * they cannot disagree.
- *
- * This module deliberately imports nothing from `@lando/sdk` (its error barrel
- * pulls Effect) — it throws a plain {@link MinimalYamlError} that callers map to
- * their own error type.
- */
+/** One cold-safe config.yml reader keeps runtime config and root selection in agreement. */
 
+import {
+  YamlScalarSyntaxError,
+  decodeYamlQuotedScalar,
+  plainYamlScalarProblem,
+  resolveYamlPlainScalar,
+} from "@lando/sdk/yaml";
 import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
 
 export { DuplicateYamlKeyError, MinimalYamlError } from "./yaml-keys.ts";
 
+const locatedError = (
+  category: string,
+  at: YamlLocation,
+  offset = 0,
+  remediation?: string,
+): MinimalYamlError =>
+  new MinimalYamlError(
+    `${category.replace(/\.$/, "")} at line ${at.line}, column ${at.column + offset}`,
+    remediation,
+  );
+
 export const parseScalar = (value: string, location?: YamlLocation): unknown => {
   const trimmed = value.trim();
   if (trimmed === "") return "";
-  if (trimmed === "null") return null;
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
   if (trimmed === "[]") return [];
   if (trimmed === "{}") return {};
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
@@ -43,22 +38,21 @@ export const parseScalar = (value: string, location?: YamlLocation): unknown => 
       );
     }
   }
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return unescapeDoubleQuoted(trimmed.slice(1, -1));
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'");
-  }
-  return trimmed;
-};
-
-const unescapeDoubleQuoted = (value: string): string => {
+  const at = location ?? { line: 1, column: 1 };
+  const fail = (message: string, offset: number, remediation?: string): never => {
+    throw locatedError(message, at, offset, remediation);
+  };
+  if (/^[|>]/.test(trimmed))
+    fail("Block scalars are not supported in config.yml", 0, "Write the value as one quoted string.");
+  const quoted = trimmed.startsWith('"') || trimmed.startsWith("'");
   try {
-    return JSON.parse(`"${value}"`) as string;
+    if (quoted) return decodeYamlQuotedScalar(trimmed);
+    const problem = plainYamlScalarProblem(trimmed, "block");
+    if (problem !== undefined) fail(problem.message, problem.offset, problem.remediation);
+    return resolveYamlPlainScalar(trimmed);
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    // Preserve unknown escapes in existing path values while decoding quotes and backslashes.
-    return value.replace(/\\(["\\])/g, "$1");
+    if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    return fail(error.message, error.offset, error.remediation);
   }
 };
 
@@ -70,12 +64,19 @@ interface ParsedLine extends YamlLocation {
 const yamlError = (category: string, line: ParsedLine): MinimalYamlError =>
   new MinimalYamlError(`${category} at line ${line.line}, column ${line.indent + 1}`);
 
-const MAPPING_KEY = String.raw`(?:[A-Za-z0-9_./-]+|"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")`;
+const MAPPING_KEY = String.raw`(?:[A-Za-z0-9_./-]+|"(?:[^"\\\u0000-\u001F]|\\.)*"|'(?:[^'\u0000-\u001F]|'')*')`;
 const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
 const MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(.*)$`);
 const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?=\\s|$)(.*)$`);
-const decodeKey = (key: string): string =>
-  key.startsWith('"') ? unescapeDoubleQuoted(key.slice(1, -1)) : key;
+const decodeKey = (key: string, at: YamlLocation): string => {
+  if (!key.startsWith("'") && !key.startsWith('"')) return key;
+  try {
+    return decodeYamlQuotedScalar(key);
+  } catch (error) {
+    if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    throw locatedError(error.message, at, error.offset, error.remediation);
+  }
+};
 
 /** Track quotes in quoted scalars and JSON flow values, not apostrophes in plain text. */
 const stripInlineComment = (line: string): string => {
@@ -84,7 +85,7 @@ const stripInlineComment = (line: string): string => {
   const quoted = /^["'[{]/.test(value);
   if (!quoted) {
     for (let index = valueStart; index < line.length; index += 1) {
-      if (line[index] === "#" && (index === 0 || /\s/.test(line[index - 1] ?? ""))) {
+      if (line[index] === "#" && (index === valueStart || /\s/.test(line[index - 1] ?? ""))) {
         return line.slice(0, index);
       }
     }
@@ -133,11 +134,20 @@ const toLines = (text: string): ReadonlyArray<ParsedLine> => {
   return lines;
 };
 
-const scalarAfterKey = (at: YamlLocation, rawKey: string, rawValue: string) =>
-  parseScalar(rawValue, {
+const scalarAfterKey = (at: YamlLocation, rawKey: string, rawValue: string) => {
+  if (rawValue !== "" && !/^\s/.test(rawValue)) {
+    throw locatedError(
+      "Add a space after ':' in a YAML mapping",
+      at,
+      rawKey.length + 1,
+      "Separate the mapping key from its value with a space.",
+    );
+  }
+  return parseScalar(rawValue, {
     line: at.line,
     column: at.column + rawKey.length + 1 + rawValue.length - rawValue.trimStart().length,
   });
+};
 
 const parseList = (
   lines: ReadonlyArray<ParsedLine>,
@@ -158,7 +168,7 @@ const parseList = (
     if (value === "") throw yamlError("Malformed YAML", line);
     const [, firstKey, firstRawValue] = LIST_MAP_ENTRY.exec(value) ?? [];
     if (firstKey !== undefined && firstRawValue !== undefined) {
-      const key = decodeKey(firstKey);
+      const key = decodeKey(firstKey, at);
       const seen = new Map([[key, at]]);
       const item: Record<string, unknown> = {
         [key]: scalarAfterKey(at, firstKey, firstRawValue),
@@ -174,7 +184,7 @@ const parseList = (
         }
         const [, childKey, childRawValue] = MAP_ENTRY.exec(child.text) ?? [];
         if (childKey === undefined || childRawValue === undefined) throw yamlError("Malformed YAML", child);
-        const key = decodeKey(childKey);
+        const key = decodeKey(childKey, child);
         recordKey(seen, key, { line: child.line, column: child.column });
         Object.defineProperty(item, key, {
           configurable: true,
@@ -210,15 +220,10 @@ const parseMap = (
       break;
     }
 
-    // A `key: value` line indented deeper than this map's own level (e.g. a
-    // stray extra indent after a sibling scalar) has nowhere valid to nest —
-    // the preceding key already consumed a scalar value, so it cannot hold a
-    // child map. Record it on this map instead of hard-failing the whole
-    // file; `parseMinimalYaml` favors recovering a usable root object over
-    // rejecting a config.yml for a single misindented line.
+    if (line.indent > indent) throw yamlError("Malformed YAML indentation", line);
     const [, rawKey, rawValue] = MAP_ENTRY.exec(line.text) ?? [];
     if (rawKey === undefined || rawValue === undefined) throw yamlError("Malformed YAML", line);
-    const key = decodeKey(rawKey);
+    const key = decodeKey(rawKey, line);
     recordKey(seen, key, { line: line.line, column: line.column });
     const assign = (value: unknown) =>
       Object.defineProperty(root, key, { configurable: true, enumerable: true, writable: true, value });

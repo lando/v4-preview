@@ -1,9 +1,4 @@
-import {
-  AmbiguousConfigFile,
-  type ConfigLayer,
-  configRecord,
-  mergeGlobalConfigSources,
-} from "@lando/paths/config-sources";
+import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { AgentEnvPatternError, ConfigError } from "@lando/sdk/errors";
 import {
   GlobalConfig,
@@ -58,14 +53,7 @@ export const decodeGlobalConfigSources = (
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
     if ("error" in layer && layer.error !== undefined) {
-      if (layer.error instanceof AmbiguousConfigFile) return Result.fail(new ConfigError(layer.error));
-      return Result.fail(
-        new ConfigError({
-          path: layer.file,
-          message: `Invalid YAML in config file ${layer.file}: ${layer.error}`,
-          remediation: `Fix the YAML syntax with \`lando config edit\` or edit ${layer.file} directly.`,
-        }),
-      );
+      return Result.fail(new ConfigError(layer.error));
     }
   }
   const merged = mergeGlobalConfigSources(stack);

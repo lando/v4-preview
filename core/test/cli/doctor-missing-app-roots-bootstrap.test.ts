@@ -46,7 +46,7 @@ test.each([false, true])(
         ConfigService,
         ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
       ),
-      PluginRegistryLayer.layer,
+      PluginRegistryLayer.layerWith({ user: false }),
       Layer.succeed(PathsService, paths),
       Layer.effect(
         FileSystem,

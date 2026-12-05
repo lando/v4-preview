@@ -93,33 +93,41 @@ describe.skipIf(!["linux", "win32"].includes(process.platform) || process.arch !
 );
 
 describe("shellenv executable detection", () => {
-  test("cold and dispatched shellenv emit no shell code for an ambiguous data root", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-shellenv-duplicate-"));
-    try {
-      const file = join(root, "config.yml");
-      await writeFile(file, "userDataRoot: private-first\nuserDataRoot: private-last\n");
-      const env = {
-        LANDO_USER_CONF_ROOT: root,
-        LANDO_USER_DATA_ROOT: "",
-        LANDO_USER_CACHE_ROOT: join(root, "cache"),
-      };
-      for (const flags of [[], ["--shell=posix"]]) {
-        const result = await runCommand(
-          [process.execPath, resolve(coreRoot, "bin/lando.ts"), "meta:shellenv", ...flags],
-          root,
-          env,
-        );
-        expect(result.exitCode).toBe(1);
-        expect(result.stdout).toBe("");
-        expect(result.stderr).toContain(file);
-        expect(result.stderr).toMatch(/line 2, column 1.*line 1, column 1/);
-        expect(result.stderr).toContain("Edit");
-        expect(result.stderr).not.toContain("private-");
+  test.each([
+    ["userDataRoot: private-first\nuserDataRoot: private-last\n", /line 2, column 1.*line 1, column 1/],
+    ["notes: |\n  userDataRoot: private-body\n", /line 1, column 8/],
+    ["notes: >\n  userDataRoot: private-body\n", /line 1, column 8/],
+  ] as const)(
+    "cold and dispatched shellenv emit no shell code for rejected configuration: %s",
+    async (yaml, location) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-shellenv-duplicate-"));
+      try {
+        const file = join(root, "config.yml");
+        await writeFile(file, yaml);
+        const env = {
+          LANDO_USER_CONF_ROOT: root,
+          LANDO_USER_DATA_ROOT: "",
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        };
+        for (const flags of [[], ["--shell=posix"]]) {
+          const result = await runCommand(
+            [process.execPath, resolve(coreRoot, "bin/lando.ts"), "meta:shellenv", ...flags],
+            root,
+            env,
+          );
+          expect(result.exitCode).toBe(1);
+          expect(result.stdout).toBe("");
+          expect(result.stderr).toContain(file);
+          expect(result.stderr).toMatch(location);
+          expect(result.stderr).toContain("Edit");
+          expect(result.stderr).toContain("code: ConfigError");
+          expect(result.stderr).not.toContain("private-");
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test("uses only compiled executable paths, including Windows virtual entries", () => {
     const windowsExe = String.raw`C:\Users\Lando\Programs\Lando\lando.exe`;

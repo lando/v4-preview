@@ -1338,7 +1338,7 @@ describe("PluginRegistryLayer.layer", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(PluginLoadError);
-        expect(failure.value.pluginName).toBe("not-bundled");
+        expect(failure.value).toMatchObject({ pluginName: "not-bundled" });
       }
     }
   });

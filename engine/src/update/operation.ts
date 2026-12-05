@@ -10,6 +10,7 @@ import { Downloader, ProcessRunner, Telemetry } from "@lando/sdk/services";
 import { recordUpdateOutcomeTelemetry, updateOutcomeFromError } from "@lando/telemetry/events";
 import { scrubTelemetryValue } from "@lando/telemetry/redaction";
 import { Effect, Option } from "effect";
+import { withConfigRootResolution } from "../config/roots";
 import { refreshInstallRecord, resolveOwnedExecutable } from "../install/owned-executable.ts";
 import { CORE_VERSION } from "../version";
 import { binarySwapFileSystem, swapBinary } from "./binary-swap.ts";
@@ -643,13 +644,15 @@ export const update = Effect.fn("Update.update")(function* (
   const telemetry = yield* Telemetry;
   const downloader = yield* Effect.serviceOption(Downloader);
   const requestContext = yield* Effect.context<never>();
-  const required = resolvedOptions({
-    ...options,
-    fetchManifestBytes:
-      options.fetchManifestBytes ??
-      ((url, signal) =>
-        defaultFetchManifestBytes(url, Option.getOrUndefined(downloader), requestContext, signal)),
-  });
+  const required = yield* withConfigRootResolution(() =>
+    resolvedOptions({
+      ...options,
+      fetchManifestBytes:
+        options.fetchManifestBytes ??
+        ((url, signal) =>
+          defaultFetchManifestBytes(url, Option.getOrUndefined(downloader), requestContext, signal)),
+    }),
+  );
   if (!required.dryRun && options.handoff?.token !== undefined) {
     const receipt = yield* options.handoff.consume(options.handoff.token);
     if (receipt !== undefined) {

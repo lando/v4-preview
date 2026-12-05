@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ConfigSourceInputs,
+  InvalidConfigFile,
   mergeGlobalConfigSources,
   readGlobalConfigSources,
 } from "../src/config-sources.ts";
@@ -89,14 +90,16 @@ test("keeps roots and effective config aligned without relocating discovery", ()
   for (const [key, value] of Object.entries(paths.roots)) expect(merged[key]).toBe(value);
 });
 
-test("only higher-precedence roots can select state past a file rejected for duplicate keys", () => {
+test.each([
+  "logLevel: none\nlogLevel: debug\nuserDataRoot: /hidden\n",
+  "notes: |\n  userDataRoot: /hidden\n",
+  "notes: >\n  userDataRoot: /hidden\n",
+  'notes: "unterminated',
+])("only higher-precedence roots can select state past a rejected file: %s", (bad) => {
   const input = fixture();
   const conf = input.rootOverrides?.userConfRoot ?? "";
   writeFileSync(join(conf, "config.yml"), "userDataRoot: /earlier\n");
-  writeFileSync(
-    join(conf, "config.d", "10-bad.yml"),
-    "logLevel: none\nlogLevel: debug\nuserDataRoot: /hidden\n",
-  );
+  writeFileSync(join(conf, "config.d", "10-bad.yml"), bad);
   const roots = (key: "userDataRoot" | "userCacheRoot") =>
     resolveLandoRootsFromSources(readGlobalConfigSources(input), [key]);
   expect(() => roots("userDataRoot")).toThrow("10-bad.yml");
@@ -234,3 +237,26 @@ test.each(["host", "runtime option", "generic overlay"])(
     expect(mergeGlobalConfigSources(stack).tree.userConfRoot).toBe(root);
   },
 );
+
+test("refuses an unresolved data root when an existing config file cannot be read", () => {
+  const input = fixture();
+  const file = join(input.rootOverrides?.userConfRoot ?? "", "config.yml");
+  mkdirSync(file);
+  expect(() => resolveLandoRootsFromSources(readGlobalConfigSources(input), ["userDataRoot"])).toThrow(file);
+  const overridden = readGlobalConfigSources({ ...input, env: { LANDO_USER_DATA_ROOT: "/explicit" } });
+  expect(resolveLandoRootsFromSources(overridden, ["userDataRoot"]).userDataRoot).toBe("/explicit");
+});
+
+test.each([
+  [String.raw`notes: "bad\q"`, "Invalid YAML escape or Unicode code point at line 1, column 12"],
+  ["notes: |", "Block scalars are not supported in config.yml at line 1, column 8"],
+])("reports the rejected config file and located category for %s", (yaml, category) => {
+  const input = fixture();
+  const file = join(input.rootOverrides?.userConfRoot ?? "", "config.yml");
+  writeFileSync(file, yaml);
+  const resolve = () => resolveLandoRootsFromSources(readGlobalConfigSources(input), ["userDataRoot"]);
+  expect(resolve).toThrow(InvalidConfigFile);
+  expect(resolve).toThrow(
+    expect.objectContaining({ message: `Invalid YAML in config file ${file}: ${category}` }),
+  );
+});

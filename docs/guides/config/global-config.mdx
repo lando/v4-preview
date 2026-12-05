@@ -90,7 +90,9 @@ Each command resolves config once, at startup, and keeps that snapshot. Long-liv
 
 Lando warns once per command about an unknown key, with the closest match when it has one: `Unknown config.yml key "routerr". Did you mean "router"?`. Text mode prints it as a `⚠` line before the result, including from `lando config get`, `lando config`, and `lando doctor`. `--format=json` lists it under `warnings` with code `LANDO_CONFIG_UNKNOWN_KEY`. The entry's `message` names the key, `remediation` holds the closest match when there is one, and `context` carries the key as `path` and the file that set it as `file`. A drop-in is named by its own path, not as `config.yml`.
 
-Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
+`config.yml` and its drop-ins type and quote values by the same rules as a Landofile: only `true`, `false`, `null`, and decimal numbers are typed, and an unquoted value YAML would read as structure is an error. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). One thing differs here: a `|` or `>` block scalar is not accepted, so write the value as one quoted string.
+
+Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. A backslash that starts no escape, as in `"C:\Users\me"`, is a parse error. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
 
   <Scenario id="config-load-warnings" render={false} reason="Check warning codes and provenance in the public config result">
     <Step name="view-with-warnings">
@@ -555,11 +557,66 @@ await Effect.runPromise(config({ subcommand: "unset", key: "router.httpPort" }).
     </Step>
   </Scenario>
 
-Broken YAML syntax is the one case `set` and `unset` cannot repair, since there is no tree to write into. Both `--source raw` and the resolved views fail with the same `Invalid YAML in config file <path>: ...` message, and the error carries no `issues`. The detail is a location, never the rejected text: `Unsupported YAML value at line 2, column 13`, `Malformed YAML at line 1, column 1`, or `Malformed YAML indentation at line N, column M`. Fix the syntax with `lando config edit` or your own editor.
+Broken YAML syntax is the one case `set` and `unset` cannot repair, since there is no tree to write into. Both `--source raw` and the resolved views fail with the same `Invalid YAML in config file <path>: ...` message, and the error carries no `issues`. The detail is a location, never the rejected text: `Unsupported YAML value at line 2, column 13`, `Malformed YAML at line 1, column 1`, `Block scalars are not supported in config.yml at line 1, column 11`, or `Malformed YAML indentation at line N, column M`. A line indented to a depth no parent key opened is that last error, never a setting. The `remediation` names the file and the fix for that error. Fix the syntax with `lando config edit` or your own editor.
 
 A duplicate key is also a parse error. Lando names the file and both declarations, without printing either value. In JSON, `error.cause.key` names the key and `error.cause.first` and `.repeated` each carry a one-based `line` and `column`. Use `lando config edit` for `config.yml`, or open the named drop-in directly. Keep the settings you need under one key, then run `lando config validate`. Until you fix a duplicate in `config.yml`, `set` and `unset` leave the file untouched.
 
-`lando shellenv` won't print shell code if skipping a file with a duplicate could select the wrong data root. A valid root from a later drop-in or `LANDO_USER_DATA_ROOT` still wins for `shellenv`. That override doesn't make the file valid for commands that need the full config. Likewise, `lando uninstall` needs an unambiguous data root and cache root before it can act.
+`lando shellenv` reads its data root from these files before anything else loads. It won't print shell code when `config.yml`, `config.d`, or a drop-in can't be read or parsed, because skipping that file could select the wrong data root. It fails with the same `ConfigError` instead of falling back to the default root. A valid root from a later drop-in or `LANDO_USER_DATA_ROOT` still wins for `shellenv`. That override doesn't make the file valid for commands that need the full config. Likewise, `lando uninstall` needs an unambiguous data root and cache root before it can act.
+
+  <Scenario id="config-yaml-syntax-stops-root-selection" render={false} reason="Regression for #3030: a config file Lando cannot parse stops root selection instead of falling back to default roots">
+    <Step name="reject-unparseable-config">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const conf = join(context.testDir, "syntax-config");
+const file = join(conf, "config.yml");
+const dropIn = join(conf, "config.d", "10-root.yml");
+const data = join(context.testDir, "syntax-data");
+const noRoots = { LANDO_USER_CONF_ROOT: conf, LANDO_USER_DATA_ROOT: "", LANDO_USER_CACHE_ROOT: "" };
+const bs = String.fromCharCode(92);
+yield* Effect.promise(() => fs.mkdir(join(conf, "config.d"), { recursive: true }));
+const cases = [
+  { text: "logLevel: |\n  debug-canary\n", detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
+  { text: "logLevel: >\n  debug-canary\n", detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
+  { text: "router:\n  httpPort: 8080\n   httpsPort: 8443\n", detail: "Malformed YAML indentation at line 3, column 4", fix: /lando config edit/ },
+  { text: 'userDataRoot: "C:' + bs + "Users" + bs + 'canary"\n', detail: "at line 1, column 18", fix: /single quotes/ },
+  { text: "logLevel: debug: canary\n", detail: "at line 1, column 16", fix: /Quote the whole value/ },
+];
+for (const { text, detail, fix } of cases) {
+  yield* Effect.promise(() => fs.writeFile(file, text));
+  for (const command of ["lando config validate --format=json", "lando shellenv --format=json", "lando uninstall --dry-run --format=json"]) {
+    const run = yield* context.runCli(command, { env: noRoots });
+    expect(run.exitCode, command + run.stdout).toBe(1);
+    const error = JSON.parse(run.stdout).error;
+    expect(error, command).toMatchObject({ _tag: "ConfigError", path: file });
+    expect(error.message, command).toContain("Invalid YAML in config file " + file);
+    expect(error.message, command).toContain(detail);
+    expect(error.remediation, command).toMatch(fix);
+    expect(run.stdout + run.stderr).not.toContain("canary");
+  }
+}
+yield* Effect.promise(() => fs.writeFile(dropIn, "userDataRoot: '" + data + "'\n"));
+const later = yield* context.runCli("lando shellenv", { env: noRoots });
+expect(later.exitCode, later.stderr).toBe(0);
+expect(later.stdout).toContain(data);
+yield* Effect.promise(() => fs.writeFile(dropIn, "userDataRoot: [\n"));
+yield* Effect.promise(() => fs.writeFile(file, "logLevel: debug\n"));
+const badDropIn = yield* context.runCli("lando shellenv --format=json", { env: noRoots });
+expect(badDropIn.exitCode, badDropIn.stdout).toBe(1);
+expect(JSON.parse(badDropIn.stdout).error).toMatchObject({ _tag: "ConfigError", path: dropIn });
+yield* Effect.promise(() => fs.rm(dropIn));
+yield* Effect.promise(() => fs.writeFile(file, "router:\n  httpPort: 1e3\n"));
+const typed = yield* context.runCli("lando config validate --format=json", { env: noRoots });
+expect(typed.exitCode, typed.stdout).toBe(1);
+expect(JSON.parse(typed.stdout).error.issues).toEqual([
+  expect.objectContaining({ path: ["router", "httpPort"], message: "Expected number" }),
+]);
+yield* Effect.promise(() => fs.writeFile(file, 'logLevel: "' + bs + 'x64ebug"\nrouter:\n  httpPort: 8080\n'));
+const decoded = yield* context.runCli("lando config --source raw --format=json", { env: noRoots });
+expect(decoded.exitCode, decoded.stdout).toBe(0);
+expect(JSON.parse(decoded.stdout).result.raw).toMatchObject({ logLevel: "debug", router: { httpPort: 8080 } });
+`} displayCode="lando config validate --format=json" />
+    </Step>
+  </Scenario>
 
   <Scenario id="reject-duplicate-config-key" render={false} reason="A repeated section is neither a layer override nor a safe target for a rewrite">
     <Step name="protect-both-sections">
