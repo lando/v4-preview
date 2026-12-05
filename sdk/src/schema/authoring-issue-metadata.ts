@@ -62,3 +62,28 @@ export const directiveValue = (ast: SchemaAST.Union): SchemaAST.AST | undefined 
   directiveValues.get(ast.types);
 
 export const PLAIN_TEXT_SLOT_REJECTION = "lando/authoring/plain-text-slot-rejection";
+
+const plainTextAlternatives = new WeakSet<SchemaAST.Filter<string>["run"]>();
+
+/** Marks the plain-text check of a string leaf that shares its union with an expression slot. */
+export const recordPlainTextAlternative = (filter: SchemaAST.Filter<string>): void => {
+  plainTextAlternatives.add(filter.run);
+};
+
+/**
+ * An expression union alternative rejecting input its sibling owns: the slot
+ * refusing plain text, or the plain-text leaf refusing a template. Neither
+ * describes the authored value, so diagnostics skip both.
+ */
+export const isAuthoringAlternativeRejection = (issue: SchemaIssue.Issue): boolean => {
+  switch (issue._tag) {
+    case "InvalidValue":
+      return issue.annotations?.[PLAIN_TEXT_SLOT_REJECTION] === true;
+    case "Composite":
+      return issue.issues.some(
+        (child) => child._tag === "Filter" && plainTextAlternatives.has(child.filter.run),
+      );
+    default:
+      return false;
+  }
+};

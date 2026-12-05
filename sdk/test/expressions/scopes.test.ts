@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  expressionCallees,
   expressionInterpolationsTouchOnlyScopes,
   expressionTouchesOnlyScopes,
   parseExpressionEither,
@@ -98,5 +99,15 @@ describe("expressionInterpolationsTouchOnlyScopes", () => {
     // When / Then
     expect(expressionInterpolationsTouchOnlyScopes(template, allowed)).toBe(true);
     expect(expressionInterpolationsTouchOnlyScopes(template, ["recipe"])).toBe(false);
+  });
+});
+
+describe("expressionCallees", () => {
+  test("names map and filter targets beside the helpers called directly", () => {
+    // Given
+    const template = parse('${SHELL} {{ map(env.LIST | split(","), "nope") | join(" ") }}');
+
+    // When / Then
+    expect([...expressionCallees(template)].sort()).toEqual(["join", "map", "nope", "split"]);
   });
 });

@@ -361,21 +361,73 @@ describe("schema issue traversal", () => {
     expect(messages).toEqual([{ path: ["enabled"], message: "Expected boolean", kind: "type" }]);
   });
 
-  test.each([
-    ["{{ env.FLAG", "Invalid expression syntax."],
-    ["{{ unknown.flag }}", "Expression references an unknown scope."],
-    ["{{ frobnicate(env.FLAG) }}", "Expression calls an unknown helper."],
-    ["{{ length(env.FLAG) }}", "Expression has static type number."],
-  ])("keeps a legitimate expression diagnostic for %s", (allowOverride, detail) => {
+  // Issue #3170: a site with several value kinds must not repeat one expression defect per kind.
+  const expressionSites = {
+    "an environment value": {
+      path: ["environment", "NOTE"],
+      at: (value: string) => ({ environment: { NOTE: value } }),
+    },
+    "a boolean field": { path: ["allowOverride"], at: (value: string) => ({ allowOverride: value }) },
+  } as const;
+  test.each(
+    (
+      [
+        ["{{ env.FLAG +}}", 'Unexpected token "+" in expression.'],
+        ["x {{ unknown.flag }}", 'Expression references unknown scope "unknown".'],
+        ["{{ frobnicate(app.name) }}", 'Expression calls unknown helper "frobnicate".'],
+      ] as const
+    ).flatMap(([source, message]) =>
+      (["an environment value", "a boolean field"] as const).flatMap((site) =>
+        [true, false].map((withInput) => [source, site, withInput, message] as const),
+      ),
+    ),
+  )("reports %s once at %s (input given: %p)", (source, site, withInput, message) => {
     // Given
-    const issue = issuesFor(LandofileAuthoringFragmentNative, { services: { api: { allowOverride } } });
+    const input = { services: { api: expressionSites[site].at(source) } };
+    const issue = issuesFor(LandofileAuthoringFragmentNative, input);
+    // When
+    const messages = validationIssuesFromSchemaIssue(issue, withInput ? { input } : undefined);
+    // Then
+    expect(messages.map(({ path, message }) => ({ path, message }))).toEqual([
+      { path: ["services", "api", ...expressionSites[site].path], message },
+    ]);
+  });
+
+  test.each([
+    ["x {{ env.FLAG }}", "this template makes a string. Use one {{ }} with nothing around it."],
+    ["{{ app.name }}", 'plan-time scope "app" can only fill text.'],
+    ["{{ lower(env.FLAG) }}", "the expression returns a string."],
+  ])("names each kind a non-string site accepts for %s", (value, reason) => {
+    // Given
+    const source = Schema.Struct({ value: Schema.Union([Schema.Number, Schema.Boolean]) });
+    const schema = Schema.make<Schema.Codec<unknown>>(
+      deriveAuthoringAst(source.ast, {
+        partial: true,
+        rootExpression: false,
+        slotFor: (kind) => authoringExpressionSlot(kind).ast,
+      }),
+    );
+    // When
+    const messages = validationIssuesFromSchemaIssue(issuesFor(schema, { value }));
+    // Then
+    expect(messages.map(({ message }) => message)).toEqual([
+      `Expected number, but ${reason}`,
+      `Expected boolean, but ${reason}`,
+    ]);
+  });
+
+  test("names the one kind a boolean field accepts for a composite template", () => {
+    // Given
+    const issue = issuesFor(LandofileAuthoringFragmentNative, {
+      services: { api: { allowOverride: "x {{ env.FLAG }}" } },
+    });
     // When
     const messages = validationIssuesFromSchemaIssue(issue);
     // Then
     expect(messages).toEqual([
       {
         path: ["services", "api", "allowOverride"],
-        message: `boolean authoring site: ${detail}`,
+        message: "Expected boolean, but this template makes a string. Use one {{ }} with nothing around it.",
         kind: "value",
       },
     ]);

@@ -69,8 +69,9 @@ expression belongs there:
 At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `{{-` / `-}}` inside the braces is still whole. Plan-time scopes (`app`,
-`proxy`, `services`) fail there with `Planner scopes require a string site.`
-because they only ever fill text. Helpers with a known return type must
+`proxy`, `services`) fail there because they only ever fill text:
+`packageCache: "{{ app.name }}"` reports `Expected boolean, but plan-time
+scope "app" can only fill text.` Helpers with a known return type must
 match the site, so `name: "{{ number(env.PORT) }}"` fails too. Unknown keys
 and reserved map keys fail the same as before.
 
@@ -149,7 +150,7 @@ const planner = yield* Effect.promise(async () =>
   }),
 );
 const plannerIssue = ("issues" in planner && planner.issues ? planner.issues : [])[0];
-expect(plannerIssue?.message).toMatch(/Planner scopes require a string site/);`}
+expect(plannerIssue?.message).toBe('Expected boolean, but plan-time scope "app" can only fill text.');`}
         displayCode={`import { LandofileStandardSchema } from "@lando/sdk/schema/standard";
 
 const valid = await LandofileStandardSchema["~standard"].validate({
@@ -174,7 +175,7 @@ const planner = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
   services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
 });
-// planner.issues[0].message: "boolean authoring site: Planner scopes require a string site."`}
+// planner.issues[0].message: 'Expected boolean, but plan-time scope "app" can only fill text.'`}
       />
     </Step>
   </Scenario>

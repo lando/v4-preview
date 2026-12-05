@@ -360,7 +360,8 @@ class ExpressionParser {
   parse(): ExpressionNode {
     const expression = this.parseTernary();
     if (this.current.kind !== "eof") {
-      this.fail(`Unexpected token "${this.current.value}" after expression.`);
+      const token = this.current.kind === "string" ? "string literal" : `token "${this.current.value}"`;
+      this.fail(`Unexpected ${token} after expression.`);
     }
     return expression;
   }
@@ -909,7 +910,7 @@ const parseShellSegment = (
     return { kind: "SecretRefSegment", name };
   }
 
-  const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(content);
+  const match = /^[A-Za-z_][A-Za-z0-9_]*(?![\w\s])/.exec(content);
   if (match === null) {
     throw parseError(context, "Shell parameter names must be identifiers.", position, content);
   }
@@ -925,7 +926,8 @@ const parseShellSegment = (
     return { kind: "ShellParamSegment", name, operator: "error", word: rest.slice(2) };
   if (rest.startsWith(":+")) return { kind: "ShellParamSegment", name, operator: "alt", word: rest.slice(2) };
 
-  throw parseError(context, `Unsupported shell parameter operator "${rest}".`, position, content);
+  const operator = rest.slice(0, /^[^\w\s]{2}/.test(rest) ? 2 : 1);
+  throw parseError(context, `Unsupported shell parameter operator "${operator}".`, position, content);
 };
 
 /** Parse one tag body with the same grammar and source positions as Landofile interpolation. */

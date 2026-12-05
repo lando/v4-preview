@@ -1,10 +1,11 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
-import { type ExpressionNode, ExpressionTemplate, type PathSegment } from "../expressions/ast.ts";
+import { ExpressionTemplate } from "../expressions/ast.ts";
 import { EXPRESSION_HELPER_NAMES } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { PLAIN_TEXT_SLOT_REJECTION } from "./authoring-issue-metadata.ts";
 import { JSON_SCHEMA_FIELD_PROVENANCE_KEY } from "./json-schema-field-provenance.ts";
+import { type AuthoringTemplateAnalysis, analyzeAuthoringTemplate } from "./landofile-authoring-analysis.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 export const AuthoringExpressionExpectedType = Schema.Literals([
@@ -116,96 +117,39 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
-// ==== Static helper return kinds deliberately leave runtime-dependent values unknown.
-const helperTypes: ReadonlyMap<string, AuthoringExpressionExpectedType> = new Map([
-  ..."boolean eq ne lt gt le ge not contains startsWith endsWith semver.satisfies"
-    .split(" ")
-    .map((name) => [name, "boolean"] as const),
-  ..."lower upper trim join replace url.build shellQuote shellJoin json b64encode b64decode"
-    .split(" ")
-    .map((name) => [name, "string"] as const),
-  ...["split", "keys", "values", "entries", "map", "filter", "range"].map((name) => [name, "array"] as const),
-  ...["number", "length", "semver.compare"].map((name) => [name, "number"] as const),
-]);
+// ==== Site checks: kind-independent failures first, so every branch of a multi-kind site reports them alike.
+const PLAN_TIME_SCOPES: ReadonlySet<string> = new Set(["app", "proxy", "service", "services"]);
 
-const agree = (
-  left: AuthoringExpressionExpectedType | undefined,
-  right: AuthoringExpressionExpectedType | undefined,
-): AuthoringExpressionExpectedType => (left === right ? (left ?? "unknown") : "unknown");
+const named = (noun: string, names: readonly string[]): string =>
+  `${noun}${names.length === 1 ? "" : "s"} ${names.map((name) => `"${name}"`).join(", ")}`;
 
-const analyzeTemplate = (template: ExpressionTemplate) => {
-  const scopes = new Set<string>();
-  const callees = new Set<string>();
-  const visitSegments = (segments: ReadonlyArray<PathSegment>): void => {
-    for (const segment of segments) {
-      switch (segment.type) {
-        case "dynamic":
-          visit(segment.expr);
-          break;
-        case "prop":
-        case "index":
-        case "key":
-          break;
-        default:
-          segment satisfies never;
-      }
-    }
-  };
-  const visit = (node: ExpressionNode): AuthoringExpressionExpectedType => {
-    switch (node.kind) {
-      case "Literal": {
-        if (node.value === null) return "unknown";
-        const kind = typeof node.value;
-        return kind === "string" || kind === "number" || kind === "boolean" ? kind : "object";
-      }
-      case "ArrayLiteral":
-        for (const element of node.elements) visit(element);
-        return "array";
-      case "ObjectLiteral":
-        for (const entry of node.entries) visit(entry.value);
-        return "object";
-      case "Path":
-        scopes.add(node.head);
-        visitSegments(node.segments);
-        return "unknown";
-      case "Access":
-        visit(node.target);
-        visitSegments(node.segments);
-        return "unknown";
-      case "Call": {
-        callees.add(node.callee);
-        const args = node.args.map(visit);
-        if (node.callee === "default" || node.callee === "and" || node.callee === "or")
-          return agree(args[0], args[1]);
-        return node.callee.startsWith("path.") ? "string" : (helperTypes.get(node.callee) ?? "unknown");
-      }
-      case "Conditional":
-        visit(node.test);
-        return agree(visit(node.consequent), visit(node.alternate));
-      default:
-        return node satisfies never;
-    }
-  };
-  let inferredType: AuthoringExpressionExpectedType = "unknown";
-  for (const segment of template.segments) {
-    switch (segment.kind) {
-      case "InterpolationSegment":
-        inferredType = visit(segment.expression);
-        break;
-      case "ShellParamSegment":
-        scopes.add("env");
-        break;
-      case "SecretRefSegment":
-        scopes.add("secrets");
-        break;
-      case "LiteralSegment":
-      case "CommentSegment":
-        break;
-      default:
-        segment satisfies never;
-    }
-  }
-  return { scopes: [...scopes].sort(), callees, inferredType };
+const unknownNames = (analysis: AuthoringTemplateAnalysis): string | undefined => {
+  const scopes = analysis.scopes.filter((head) => !allowedScopes.has(head));
+  if (scopes.length > 0) return `Expression references unknown ${named("scope", scopes)}.`;
+  const helpers = [...analysis.callees].filter((callee) => !EXPRESSION_HELPER_NAMES.has(callee));
+  return helpers.length > 0 ? `Expression calls unknown ${named("helper", helpers)}.` : undefined;
+};
+
+const withArticle = (kind: AuthoringExpressionExpectedType): string =>
+  `${kind === "array" || kind === "object" ? "an" : "a"} ${kind}`;
+
+// Each failing branch names the kind it expected; together they list what the site accepts.
+const kindMismatch = (
+  template: ExpressionTemplate,
+  analysis: AuthoringTemplateAnalysis,
+  expectedType: AuthoringExpressionExpectedType,
+): string | undefined => {
+  const expected = `Expected ${expectedType === "unknown" ? "a whole value" : expectedType}, but`;
+  if (!template.whole && expectedType !== "string")
+    return `${expected} this template makes a string. Use one {{ }} with nothing around it.`;
+  if (expectedType === "unknown") return undefined;
+  const planTime = analysis.scopes.filter((head) => PLAN_TIME_SCOPES.has(head));
+  if (planTime.length > 0 && expectedType !== "string")
+    return `${expected} plan-time ${named("scope", planTime)} can only fill text.`;
+  const inferred = analysis.inferredType;
+  return template.whole && inferred !== "unknown" && inferred !== expectedType
+    ? `${expected} the expression returns ${withArticle(inferred)}.`
+    : undefined;
 };
 
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
@@ -238,43 +182,21 @@ export const authoringExpressionSlot = (
             const fail = (message: string, plainText = false) =>
               Effect.fail(
                 new SchemaIssue.InvalidValue(
-                  {
-                    message: `${expectedType} authoring site: ${message}`,
-                    [PLAIN_TEXT_SLOT_REJECTION]: plainText,
-                  },
+                  { message, [PLAIN_TEXT_SLOT_REJECTION]: plainText },
                   source,
                   options,
                 ),
               );
             const parsed = parseExpressionEither(source, { filePath: "<authoring>" });
-            if (Result.isFailure(parsed)) return fail("Invalid expression syntax.");
+            if (Result.isFailure(parsed)) return fail(parsed.failure.message);
             const template = parsed.success;
             if (!hasExpression(template)) return fail("Expected an expression, not plain text.", true);
-            const form = template.whole ? "whole" : "composite";
-            if (!template.whole && expectedType !== "string")
-              return fail("Composite expressions require a string site.");
-            const analysis = analyzeTemplate(template);
-            if (
-              expectedType !== "string" &&
-              expectedType !== "unknown" &&
-              analysis.scopes.some((head) => ["app", "proxy", "services", "service"].includes(head))
-            )
-              return fail("Planner scopes require a string site.");
-            if (analysis.scopes.some((head) => !allowedScopes.has(head)))
-              return fail("Expression references an unknown scope.");
-            if ([...analysis.callees].some((callee) => !EXPRESSION_HELPER_NAMES.has(callee)))
-              return fail("Expression calls an unknown helper.");
-            if (
-              template.whole &&
-              expectedType !== "unknown" &&
-              analysis.inferredType !== "unknown" &&
-              analysis.inferredType !== expectedType
-            ) {
-              return fail(`Expression has static type ${analysis.inferredType}.`);
-            }
+            const analysis = analyzeAuthoringTemplate(template);
+            const rejection = unknownNames(analysis) ?? kindMismatch(template, analysis, expectedType);
+            if (rejection !== undefined) return fail(rejection);
             return Effect.succeed({
               _tag: "AuthoringExpression" as const,
-              form,
+              form: template.whole ? "whole" : "composite",
               expectedType,
               source,
               template,
