@@ -2,16 +2,30 @@ import { Schema } from "effect";
 
 const isObject = Schema.is(Schema.JsonObject);
 
-// This walker covers every assertion keyword emitted by the MCP projection.
+// This walker covers the assertion keywords used by the MCP schema tests.
 // Fail on an unfamiliar keyword so adding constraints cannot silently skip QA.
 export const conforms = (schema: Schema.Json, value: Schema.Json): boolean => {
   if (typeof schema === "boolean") return schema;
   if (!isObject(schema)) return false;
   for (const key of Object.keys(schema)) {
-    if (!["type", "properties", "required", "enum", "const", "anyOf", "items", "description"].includes(key)) {
-      throw new TypeError(`Unsupported compact schema keyword: ${key}`);
+    if (
+      ![
+        "type",
+        "properties",
+        "required",
+        "enum",
+        "const",
+        "anyOf",
+        "items",
+        "description",
+        "additionalProperties",
+      ].includes(key)
+    ) {
+      throw new TypeError(`Unsupported MCP schema keyword: ${key}`);
     }
   }
+  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false)
+    throw new TypeError("Only closed objects are supported for additionalProperties");
   if (Array.isArray(schema.anyOf) && !schema.anyOf.some((branch) => conforms(branch, value))) return false;
   if (
     Array.isArray(schema.enum) &&
@@ -46,16 +60,15 @@ export const conforms = (schema: Schema.Json, value: Schema.Json): boolean => {
       return false;
   }
   if (isObject(value)) {
+    const properties = isObject(schema.properties) ? schema.properties : {};
     if (
       Array.isArray(schema.required) &&
       !schema.required.every((key) => typeof key === "string" && Object.hasOwn(value, key))
     )
       return false;
-    if (isObject(schema.properties)) {
-      for (const [key, child] of Object.entries(schema.properties)) {
-        const field = value[key];
-        if (field !== undefined && !conforms(child, field)) return false;
-      }
+    for (const [key, field] of Object.entries(value)) {
+      const child = Object.hasOwn(properties, key) ? properties[key] : undefined;
+      if (child === undefined ? schema.additionalProperties === false : !conforms(child, field)) return false;
     }
   }
   if (
