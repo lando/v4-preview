@@ -87,7 +87,7 @@ test("preserves convergence eligibility for all catalog database versions and im
   withRoot(async (root) => {
     const services = (
       [
-        ["postgres", "15 16 17 18", "postgres:%"],
+        ["postgres", "15 16 17 18 19", "postgres:%"],
         ["mysql", "8.0 8.4 9.7", "mysql:%"],
         ["mariadb", "11.4", "mariadb:%"],
         ["mongodb", "7", "mongo:%"],

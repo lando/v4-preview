@@ -29,12 +29,13 @@ import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from 
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
-const VERSIONS = ["15", "16", "17", "18"] as const;
+const VERSIONS = ["15", "16", "17", "18", "19"] as const;
 const ARTIFACTS = {
   "15": "postgres:15",
   "16": "postgres:16",
   "17": "postgres:17",
   "18": "postgres:18",
+  "19": "postgres:19",
 } as const;
 const DEFAULT_IMAGE = ARTIFACTS["16"];
 export const POSTGRES_LISTENER = {

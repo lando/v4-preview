@@ -208,3 +208,33 @@ test("classifies actual database startup diagnostics and reads MySQL upgrade his
   expect(refusal?.hint).toContain("setFeatureCompatibilityVersion");
   expect(classifyDataVersionRefusal(mongo, { exitCode: 1, lines })).toBeUndefined();
 });
+
+test("classifies a PostgreSQL 18 data directory as an unsupported upgrade to 19", async () => {
+  const { services } = await plan({ postgres: { type: "postgres:19" } });
+  const service = services[ServiceName.make("postgres")];
+  const postgres = service?.dataVersion;
+  if (postgres === undefined) throw new Error("Expected a planned PostgreSQL 19 data-version contract");
+  expect(service?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
+  expect(postgres.series).toMatchObject({ image: "19", upgrade: "unsupported", depth: 1 });
+  expect(parseDataVersionRecords(new Map([["/var/lib/postgresql/data/PG_VERSION", "18\n"]]), postgres)).toBe(
+    "18",
+  );
+  expect(
+    classifyDataVersionRefusal(postgres, {
+      exitCode: 1,
+      lines: [
+        "FATAL:  database files are incompatible with server",
+        "DETAIL:  The data directory was initialized by PostgreSQL version 18, which is not compatible with this version 19.0 (Debian 19.0-1.pgdg13+1).",
+      ],
+    })?.finding,
+  ).toEqual({ direction: "upgrade", evidence: "server", dataVersion: "18", imageVersion: "19" });
+  expect(
+    classifyDataVersionRefusal(postgres, {
+      exitCode: 1,
+      lines: [
+        "FATAL:  database files are incompatible with server",
+        "DETAIL:  The data directory was initialized by PostgreSQL version 17, which is not compatible with this version 18.1 (Debian 18.1-1.pgdg13+1).",
+      ],
+    })?.finding,
+  ).toEqual({ direction: "upgrade", evidence: "server", dataVersion: "17", imageVersion: "18" });
+});

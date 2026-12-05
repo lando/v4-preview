@@ -1461,6 +1461,10 @@
       "digest": "0ebf4df0f481601fa8e74c0f68e66c0a352e0e6d39f9e6cf9caf8af89416e25e"
     },
     {
+      "fixture": "docs/guides/postgres/fixtures/postgres-19",
+      "digest": "925d46c7b574ea9d3ac0669596775ebb065f5690d92a5a205c00b277c8c44659"
+    },
+    {
       "fixture": "docs/guides/postgres/fixtures/postgres-demo",
       "digest": "a9c5d23d76c646f8f1c68d0663c3b8f9cb9a649b1d40fdbd2349946f0fde9e4c"
     },

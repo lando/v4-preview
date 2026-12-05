@@ -110,15 +110,29 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps Postgres 18 image data on the Lando volume", async () => {
-    const plan = await planPostgres({ type: "postgres", image: "postgres:18" });
-
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:18" });
-    expect(plan.environment.PGDATA).toBe("/var/lib/postgresql/data");
-    expect(
-      plan.mounts.filter((mount) => mount.type === "volume").map((mount) => String(mount.target)),
-    ).toEqual(["/var/lib/postgresql/data"]);
+  test("publishes catalog versions 15 through 19 with default 16", () => {
+    expect(postgresServiceType.versions).toEqual(["15", "16", "17", "18", "19"]);
+    expect(postgresServiceType.artifacts).toEqual({
+      "15": "postgres:15",
+      "16": "postgres:16",
+      "17": "postgres:17",
+      "18": "postgres:18",
+      "19": "postgres:19",
+    });
   });
+
+  test.each(["postgres:18", "postgres:19"] as const)(
+    "keeps %s image data on the Lando volume",
+    async (image) => {
+      const plan = await planPostgres({ type: "postgres", image });
+
+      expect(plan.artifact).toEqual({ kind: "ref", ref: image });
+      expect(plan.environment.PGDATA).toBe("/var/lib/postgresql/data");
+      expect(
+        plan.mounts.filter((mount) => mount.type === "volume").map((mount) => String(mount.target)),
+      ).toEqual(["/var/lib/postgresql/data"]);
+    },
+  );
 
   test("lets authored PGDATA win", async () => {
     const plan = await planPostgres({

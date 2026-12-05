@@ -193,17 +193,40 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Pin a version
 
-Put the major in `type:` when `16` isn't the one you want. Lando ships Postgres 15, 16, 17, and 18:
+Put the major in `type:` when `16` isn't the one you want. Lando ships these catalog versions:
 
-```yaml
+| `type:` | Image |
+| --- | --- |
+| `postgres` | `postgres:16` (default) |
+| `postgres:15` | `postgres:15` |
+| `postgres:16` | `postgres:16` |
+| `postgres:17` | `postgres:17` |
+| `postgres:18` | `postgres:18` |
+| `postgres:19` | `postgres:19` |
+
+```yaml fixture="postgres-19/.lando.yml"
+name: postgres-19
 services:
   db:
-    type: postgres:18
+    type: postgres:19
 ```
 
-Any other version fails when Lando plans the app, before anything starts. Every major, 18 included, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
+Any other version fails when Lando plans the app, before anything starts. Every major, including 18 and 19, keeps its data in the service's own `lando-<data-name>--<service>--postgresql-data` volume. That name follows the folder's data name across renames.
 
 For vector search on Postgres 18, [use a pgvector image](./postgres-pgvector.mdx).
+
+  <Scenario id="postgres-19" render={false} reason="Catalog postgres:19 plans as a selectable version">
+    <Step name="scaffold">
+      <UseFixture name="postgres-19" />
+    </Step>
+    <Step name="plan">
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:19\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 ## Change versions
 
