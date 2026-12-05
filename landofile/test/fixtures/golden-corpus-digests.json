@@ -1637,7 +1637,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
-      "digest": "d4745899c75a611c28d5bc056c0fe23930f7028fd57396044925737067928e9a"
+      "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",

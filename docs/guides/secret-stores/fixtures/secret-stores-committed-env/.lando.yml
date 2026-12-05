@@ -1,7 +1,7 @@
 name: committed-env
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       STRIPE_SECRET_KEY: sk_test_example_not_a_real_key
