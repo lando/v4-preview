@@ -13,7 +13,11 @@ const INDICATORS = new Set(["-", ":", "?", "---", "..."]);
 const SAFE_PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_./-]*$/u;
 const AMBIGUOUS_PLAIN_WORD = /^(?:true|false|null|yes|no|on|off|y|n)$/iu;
 
-export const quoteYamlScalar = (value: string): string => JSON.stringify(value);
+export const quoteYamlScalar = (value: string): string =>
+  JSON.stringify(value).replace(
+    /[\u007f-\u009f\u2028\u2029\ufffe\uffff]/gu,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
 export const isYamlPlainSafe = (value: string): boolean =>
   SAFE_PLAIN_SCALAR.test(value) &&

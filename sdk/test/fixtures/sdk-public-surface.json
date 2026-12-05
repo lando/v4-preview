@@ -2571,9 +2571,16 @@
     ],
     "./yaml": [
       "YamlEmitError",
+      "YamlScalarSyntaxError",
+      "decimalNumberText",
+      "decodeYamlDoubleQuoted",
+      "decodeYamlQuotedScalar",
+      "decodeYamlSingleQuoted",
       "emitYamlDocument",
       "isYamlPlainSafe",
+      "plainYamlScalarProblem",
       "quoteYamlScalar",
+      "resolveYamlPlainScalar",
       "stripYamlLineComment",
       "yamlMappingKeyText",
       "yamlScalarText"

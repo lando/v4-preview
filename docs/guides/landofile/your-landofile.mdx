@@ -67,6 +67,61 @@ to fall back to `web`.
 every leftover `services.<name>.primary` with the line to write instead:
 `primary: <name>` at the top level for `true`. For `false`, delete the key.
 
+## Type and quote values
+
+Lando types an unquoted value only when it is spelled exactly `true`, `false`, `null`, or a decimal number such as `8080`, `-1`, or `1.5`. Every other unquoted value is text. Quotes always make text.
+
+```yaml fixture="scalar-values/.lando.yml"
+name: scalar-values
+primary: app
+services:
+  app:
+    type: "node:22"
+x-typed:
+  enabled: true
+  nothing: null
+  port: 8080
+  ratio: 1.5
+x-text:
+  capital: True
+  word: yes
+  tilde: ~
+  exponent: 1e3
+  hex: 0x1F
+  ports: 8080:80
+  path: C:\Users\me
+x-quoted:
+  version: "8.3"
+  escaped: "\x41\tB"
+  literal: 'C:\temp\new'
+  apostrophe: 'it''s'
+```
+
+Save that as `.lando.yml` in an empty directory and read it back from there:
+
+```sh
+lando app:config --source merged --format=json
+```
+
+The four `x-typed` values come back as a boolean, `null`, and two numbers. Everything under `x-text` comes back as a string, spelled as you wrote it. Other YAML tools read some of those spellings as booleans, null, or numbers; Lando does not, and `+1`, `.5`, and `.inf` are text too. That matters where a field wants a type: `packageCache: True` fails validation with `Expected boolean` at `services.app.packageCache`. A leading zero does not make a number text. `007` is the number 7, so quote a value like `"007"` when the digits are an identifier. Quote a version such as `"8.3"` for the same reason.
+
+The two quote styles differ in one way. Double quotes decode YAML escapes: `"\x41\tB"` is `A`, a tab, then `B`, and `\n`, `\"`, `\\`, `\uXXXX`, and the rest of the YAML 1.2 set work the same way. A backslash that starts no YAML escape is an error, not text. `"C:\Users\me"` fails with `LandofileParseError` at the `\U`. Write `\\` for each backslash, or use single quotes. Single quotes take no escapes, so `'C:\temp\new'` keeps its backslashes, and `''` is how you write one apostrophe.
+
+Lando also refuses unquoted values that YAML reads as structure. It doesn't guess. Each one fails with `LandofileParseError`, the line and column, and the fix:
+
+| You wrote | Problem | Write |
+| --- | --- | --- |
+| `cmd: echo a: b` or `x-note: ends with:` | A `: ` inside the value, or a `:` at its end, starts a nested map in YAML | `cmd: "echo a: b"` |
+| `x-user: @admin` | The value starts with `@`, `` ` ``, `%`, `,`, `]`, `}`, or with `- `, `? `, or `: ` | `x-user: "@admin"` |
+| `name:demo` | No space after the key's colon | `name: demo` |
+| `- - 80` | A list nested on one line | `- [80]` |
+| `[a, b{c]` | `,`, `[`, `]`, `{`, or `}` inside an unquoted item of a `[...]` list | `[a, "b{c"]` |
+| `script: \|2` | An indentation digit on a block scalar header | `script: \|` |
+
+A colon with no space after it is fine inside a value, so `8080:80`, `http://localhost:8080`, `:host`, and `C:\Users\me` need no quotes. `lando app:config:lint --format=json` reports each of these errors as a `landofile.load` violation with the same line and column.
+
+The values you pass to `lando app:config set --type yaml` are the exception to all of this: that flag reads its argument as full YAML 1.2. See [Set a list or a mapping](#set-a-list-or-a-mapping).
+
 ## Fix a repeated key
 
 Run `lando app:config:lint` from your app directory to find repeated YAML keys. If you pasted two `services:` blocks into the same file, move the services under one `services:` key. Lando reports where both keys start instead of dropping the first block.
@@ -565,6 +620,85 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
     </Step>
     <Step name="cleanup-exports-only-package">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="scalar-values" render>
+    <Step name="scaffold-scalar-values">
+      <UseFixture name="scalar-values" />
+    </Step>
+    <Step name="read-scalar-values">
+      <Run command="lando app:config --source merged --format=json" />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"x-typed\":\\s*\\{\\s*\"enabled\":\\s*true,\\s*\"nothing\":\\s*null,\\s*\"port\":\\s*8080,\\s*\"ratio\":\\s*1\\.5\\s*\\}" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"capital\":\\s*\"True\",\\s*\"word\":\\s*\"yes\",\\s*\"tilde\":\\s*\"~\",\\s*\"exponent\":\\s*\"1e3\",\\s*\"hex\":\\s*\"0x1F\",\\s*\"ports\":\\s*\"8080:80\"" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"version\":\\s*\"8\\.3\",\\s*\"escaped\":\\s*\"A\\\\tB\"" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"apostrophe\":\\s*\"it's\"" } }} />
+    </Step>
+    <Step name="cleanup-scalar-values">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="scalar-rules-rejections" render={false} reason="Regressions for #3024, #3025 and #3026: untyped spellings, unknown escapes, and ambiguous plain values fail with a location and a fix.">
+    <Step name="inspect-scalar-rules">
+      <Run runtime="library" displayCode="lando app:config --source merged --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(file, ["name: scalar-rules", ...lines, ""].join("\n")));
+const read = "lando app:config --source merged --format=json";
+const bs = String.fromCharCode(92);
+
+yield* write(["services:", "  app:", '    type: "node:22"', "    packageCache: True"]);
+const validate = yield* context.runCli("lando app:config validate --format=json");
+expect(validate.exitCode, validate.stdout).toBe(1);
+expect(JSON.parse(validate.stdout).error.issues).toEqual([
+  expect.objectContaining({ path: ["services", "app", "packageCache"], message: "Expected boolean" }),
+]);
+
+yield* write([
+  "x-text: [+1, .5, .inf, -1, 007]",
+  'x-double: "' + bs + "x41" + bs + "u00e9" + bs + "U0001F600" + bs + "e" + bs + '"' + bs + bs + '"',
+  "x-single: 'C:" + bs + "Users" + bs + "me'",
+  "x-plain: C:" + bs + "Users" + bs + "me",
+  "x-colon: [8080:80, http://localhost:8080, :host]",
+  "x-nested:",
+  "  - [80]",
+]);
+const accepted = yield* context.runCli(read);
+expect(accepted.exitCode, accepted.stdout).toBe(0);
+const landofile = JSON.parse(accepted.stdout).result.landofile;
+expect(landofile["x-text"]).toEqual(["+1", ".5", ".inf", -1, 7]);
+expect(landofile["x-double"]).toBe("A" + String.fromCharCode(0xe9) + String.fromCodePoint(0x1f600) + String.fromCharCode(0x1b) + '"' + bs);
+expect(landofile["x-single"]).toBe("C:" + bs + "Users" + bs + "me");
+expect(landofile["x-plain"]).toBe("C:" + bs + "Users" + bs + "me");
+expect(landofile["x-colon"]).toEqual(["8080:80", "http://localhost:8080", ":host"]);
+expect(landofile["x-nested"]).toEqual([[80]]);
+
+const quoteIt = /quote the whole value/i;
+const cases = [
+  { lines: ['x-note: "' + bs + 'q"'], line: 2, column: 10, remediation: /single quotes/ },
+  { lines: ['x-path: "C:' + bs + "Users" + bs + 'me"'], line: 2, column: 12, remediation: /single quotes/ },
+  { lines: ["x-note: b: c"], line: 2, column: 10, remediation: quoteIt },
+  { lines: ["x-note: ends with:"], line: 2, column: 18, remediation: quoteIt },
+  { lines: ["tooling:", "  say:", "    cmd: echo a: b"], line: 4, column: 16, remediation: quoteIt },
+  { lines: ["x-user: @admin"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-note: - b"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
+  { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },
+  { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
+  { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
+];
+for (const { lines, line, column, remediation } of cases) {
+  yield* write(lines);
+  const config = yield* context.runCli(read);
+  expect(config.exitCode, lines.join(" / ") + config.stdout).toBe(1);
+  const error = JSON.parse(config.stdout).error;
+  expect(error, lines.join(" / ")).toMatchObject({ _tag: "LandofileParseError", line, column });
+  expect(error.remediation, lines.join(" / ")).toMatch(remediation);
+  const lint = yield* context.runCli("lando app:config:lint --format=json");
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  expect(JSON.parse(lint.stdout).result.violations[0]).toMatchObject({
+    rule: "landofile.load", reason: "LandofileParseError", line, column,
+  });
+}
+}`} />
     </Step>
   </Scenario>
   <Scenario id="flow-mapping-rejected" render>

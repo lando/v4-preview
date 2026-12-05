@@ -504,6 +504,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
   },
   {
+    feature: "landofile-scalar-rules",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/yaml/scalar-codec.ts"],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
