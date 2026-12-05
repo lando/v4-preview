@@ -6,7 +6,7 @@
  * `cert8.db` (DBM) databases, which current browsers no longer read.
  */
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, posix, sep } from "node:path";
 
 import type { HostEnv } from "./homebrew-trust.ts";
 
@@ -80,16 +80,17 @@ export const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
 /** `~/.config` unless `XDG_CONFIG_HOME` is an absolute directory; a relative value is ignored. */
 const xdgConfigHome = (home: string, env: HostEnv): string => {
   const configured = env.XDG_CONFIG_HOME;
-  return configured !== undefined && isAbsolute(configured) ? configured : join(home, ".config");
+  return configured !== undefined && isAbsolute(configured) ? configured : posix.join(home, ".config");
 };
 
 /**
  * Linux Firefox profile directories: `~/.mozilla/firefox`, then the XDG config tree Firefox 147+
- * uses when `~/.mozilla` is absent.
+ * uses when `~/.mozilla` is absent. Paths use posix separators, matching uninstall's other Linux
+ * NSS candidates.
  */
 export const linuxFirefoxProfileRoots = (home: string, env: HostEnv): readonly [string, string] => {
   const xdgConfig = xdgConfigHome(home, env);
-  return [join(home, ".mozilla", "firefox"), join(xdgConfig, "mozilla", "firefox")];
+  return [posix.join(home, ".mozilla", "firefox"), posix.join(xdgConfig, "mozilla", "firefox")];
 };
 
 type FirefoxRootKind = "mozilla" | "xdg";
@@ -105,13 +106,13 @@ const isFirefoxFound = (row: NssDatabase | FirefoxFound): row is FirefoxFound =>
 const firefoxDatabasesFromRoot = async (
   root: string,
 ): Promise<ReadonlyArray<{ name: string; dir: string }>> => {
-  const ini = await readFile(join(root, "profiles.ini"), "utf8").catch(() => undefined);
+  const ini = await readFile(posix.join(root, "profiles.ini"), "utf8").catch(() => undefined);
   if (ini === undefined) return [];
   const found: Array<{ name: string; dir: string }> = [];
   for (const { name, path, isRelative } of parseProfilesIni(ini)) {
     if (path === undefined || path.length === 0) continue;
-    const dir = isRelative ? join(root, path) : path;
-    if (!isAbsolute(dir) || !(await isFile(join(dir, "cert9.db")))) continue;
+    const dir = isRelative ? posix.join(root, path) : path;
+    if (!isAbsolute(dir) || !(await isFile(posix.join(dir, "cert9.db")))) continue;
     found.push({ name: name ?? basename(dir), dir });
   }
   return found;
@@ -119,7 +120,7 @@ const firefoxDatabasesFromRoot = async (
 
 const firefoxDatabases = async (home: string, env: HostEnv): Promise<ReadonlyArray<FirefoxFound>> => {
   const xdgConfig = xdgConfigHome(home, env);
-  const xdgLabel = xdgConfig === join(home, ".config") ? "~/.config" : xdgConfig;
+  const xdgLabel = xdgConfig === posix.join(home, ".config") ? "~/.config" : xdgConfig;
   const [mozilla, xdg] = linuxFirefoxProfileRoots(home, env);
   const databases: FirefoxFound[] = [];
   for (const { kind, root } of [

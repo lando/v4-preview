@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
-import { discoverNssDatabases } from "../src/nss-databases.ts";
+import { discoverNssDatabases, linuxFirefoxProfileRoots } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
 
@@ -152,6 +152,17 @@ describe("NSS database discovery", () => {
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+
+  test("Linux Firefox profile roots use posix separators", () => {
+    expect(linuxFirefoxProfileRoots("/home/u", {})).toEqual([
+      "/home/u/.mozilla/firefox",
+      "/home/u/.config/mozilla/firefox",
+    ]);
+    expect(linuxFirefoxProfileRoots("/home/u", { XDG_CONFIG_HOME: "/xdg" })).toEqual([
+      "/home/u/.mozilla/firefox",
+      "/xdg/mozilla/firefox",
+    ]);
   });
 
   test("Firefox finds profiles under the XDG config folder", async () => {
