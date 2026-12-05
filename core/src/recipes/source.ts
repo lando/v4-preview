@@ -96,7 +96,7 @@ const idMismatchError = (
       `Recipe id "${declaredId}" must match the directory basename "${dirBasename}" ` +
       `(recipe at ${manifestPath}).`,
     source: manifestPath,
-    issues: [validationIssue([], `id: "${declaredId}" must equal directory basename "${dirBasename}"`)],
+    issues: [validationIssue(["id"], `"${declaredId}" must equal directory basename "${dirBasename}"`)],
   });
 
 const resolveLocalTs = Effect.fnUntraced(function* (

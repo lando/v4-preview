@@ -18,6 +18,7 @@ import { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeConfigLayer, RecipeSource } from "./recipe-source.ts";
 import {
   type RecipeSourceCompileError,
+  recipeOptionSuggestion,
   recipeSchemaFailure,
   recipeSourceFailure,
 } from "./recipe-source-error.ts";
@@ -75,8 +76,12 @@ export const compileSourceCondition = (
   when: string,
   path: readonly (string | number)[],
 ): Result.Result<ExpressionNode, RecipeSourceCompileError> => {
-  const fail = (message: string) =>
-    Result.fail(recipeSourceFailure(source.id, "condition-invalid", path, message));
+  const fail = (message: string, suggestion?: string) =>
+    Result.fail(
+      recipeSourceFailure(source.id, "condition-invalid", path, message, [
+        { path, message, ...(suggestion === undefined ? {} : { suggestion }) },
+      ]),
+    );
   const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
     filePath: `recipe:${source.id}`,
   });
@@ -94,7 +99,7 @@ export const compileSourceCondition = (
   for (const name of members.members) {
     const option = source.options?.[name];
     if (!Object.hasOwn(source.options ?? {}, name) || option?.type === undefined)
-      return fail(`Condition reads undeclared option '${name}'.`);
+      return fail(`Condition reads undeclared option '${name}'.`, recipeOptionSuggestion(source, name));
     if (option.type.kind === "secret") return fail(`Condition reads secret option '${name}'.`);
   }
   const reason = collectSnapshotTemplateViolations(segment.expression)[0]?.reason;

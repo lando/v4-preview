@@ -141,6 +141,53 @@ test("preserves declaring assets and scripts when the resolved carrier is cloned
   });
 });
 
+test.each([
+  ["parent", "files", "dest: inherited.bin", ["files", 0, "when"]],
+  ["child", "files", "dest: replaced.bin", ["files", 0, "when"]],
+  ["parent", "postInit", "script: setup.bun.sh", ["postInit", 0, "when"]],
+  ["child", "postInit", "text: finished", ["postInit", 0, "when"]],
+] as const)(
+  "reports the authored %s %s condition instead of its composed position",
+  async (id, _collection, line, path) => {
+    await withSources(async (root) => {
+      const manifest = join(root, id, "recipe.yml");
+      await Bun.write(
+        manifest,
+        (await Bun.file(manifest).text()).replace(line, `${line}\n    when: options.missing`),
+      );
+      const result = await Effect.runPromise(Effect.result(compileResolvedRecipe(await resolveChild(root))));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          issues: [
+            {
+              path,
+              message: `${id === "parent" ? "Parent recipe 'parent': " : ""}Condition reads undeclared option 'missing'.`,
+            },
+          ],
+        },
+      });
+    });
+  },
+);
+
+test("reports the authored file source path after a composed replacement", async () => {
+  await withSources(async (root) => {
+    const manifest = join(root, "child", "recipe.yml");
+    await Bun.write(
+      manifest,
+      (await Bun.file(manifest).text()).replace("src: asset.bin", "src: missing.bin"),
+    );
+    const result = await Effect.runPromise(
+      Effect.result(resolveRecipeRef("./child", { cwd: root }).pipe(Effect.flatMap(resolveRecipeSource))),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { issues: [{ path: ["files", 0, "src"] }] },
+    });
+  });
+});
+
 test("keeps parent base and variants before child layers when composing overrides and drops", async () => {
   await withSources(async (root) => {
     const composed = await resolveChild(root);

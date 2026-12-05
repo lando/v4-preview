@@ -62,3 +62,30 @@ test.each([
     failure: { issues: [{ path, message: "Condition cannot read scope 'env'; only options are allowed." }] },
   });
 });
+
+test.each([
+  [
+    { variants: [{ when: "options.flavr", config: {} }] },
+    ["variants", 0, "when"],
+    "Condition reads undeclared option 'flavr'.",
+  ],
+  [
+    { config: { "x-value": "{{ recipe.flavr }}" } },
+    ["config", "x-value"],
+    "Expression reads undeclared recipe option 'flavr'.",
+  ],
+])("suggests a close declared option at its authored reference %#", (extra, path, message) => {
+  expect(
+    compileRecipeSource(
+      {
+        ...base,
+        options: { flavor: { type: { kind: "string" } }, faraway: { type: { kind: "boolean" } } },
+        ...extra,
+      },
+      context,
+    ),
+  ).toMatchObject({
+    _tag: "Failure",
+    failure: { issues: [{ path, message, suggestion: 'Did you mean "flavor"?' }] },
+  });
+});

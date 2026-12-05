@@ -24,11 +24,16 @@ export interface ResolvedRecipeDeclaration<Value> extends RecipeDeclaration<Valu
 
 export type ResolvedAuthoredSource = ResolvedRecipeDeclaration<RecipeSource>;
 
+export interface ResolvedRecipeEntry<Value> extends ResolvedRecipeDeclaration<Value> {
+  readonly declaration: ResolvedAuthoredSource;
+  readonly prefix: readonly ["files" | "postInit", number];
+}
+
 export interface ResolvedRecipeSource {
   readonly sources: readonly ResolvedAuthoredSource[];
   readonly source: RecipeSource;
-  readonly files: readonly ResolvedRecipeDeclaration<RecipeFile>[];
-  readonly postInit: readonly ResolvedRecipeDeclaration<RecipePostInitAction>[];
+  readonly files: readonly ResolvedRecipeEntry<RecipeFile>[];
+  readonly postInit: readonly ResolvedRecipeEntry<RecipePostInitAction>[];
   readonly configLayers: readonly {
     readonly value: RecipeConfigLayer;
     readonly declaration: ResolvedAuthoredSource;

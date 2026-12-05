@@ -1,6 +1,7 @@
 import type { SchemaIssue } from "effect";
 import { Schema } from "effect";
-import { validationIssuesFromSchemaIssue } from "./validation-issue.ts";
+import type { RecipeSource } from "./recipe-source.ts";
+import { suggestionForUnknownKey, validationIssuesFromSchemaIssue } from "./validation-issue.ts";
 import { ValidationIssue } from "./validation-issue-schema.ts";
 
 // ==== Pure compilation diagnostics contain coordinates, never input values
@@ -58,4 +59,12 @@ export const recipeSchemaFailure = (
       ...entry,
       path: authoredPath(entry.path),
     })),
+  );
+
+export const recipeOptionSuggestion = (source: RecipeSource, name: string) =>
+  suggestionForUnknownKey(
+    name,
+    Object.entries(source.options ?? {}).flatMap(([key, option]) =>
+      option.type !== undefined && option.type.kind !== "secret" ? [key] : [],
+    ),
   );

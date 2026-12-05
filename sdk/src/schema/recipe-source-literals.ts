@@ -14,7 +14,11 @@ import {
 } from "../landofile/execution-sites.ts";
 import type { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeSource } from "./recipe-source.ts";
-import { type RecipeSourceCompileError, recipeSourceFailure } from "./recipe-source-error.ts";
+import {
+  type RecipeSourceCompileError,
+  recipeOptionSuggestion,
+  recipeSourceFailure,
+} from "./recipe-source-error.ts";
 
 /**
  * Whether an authored recipe config string at `path` reads only scopes the resulting Landofile admits
@@ -63,8 +67,12 @@ export const validateSourceConfig = (
   authoredPath: (path: readonly (string | number)[]) => readonly (string | number)[],
   path: readonly (string | number)[] = [],
 ): Result.Result<void, RecipeSourceCompileError> => {
-  const fail = (message: string) =>
-    Result.fail(recipeSourceFailure(source.id, "config-invalid", authoredPath(path), message));
+  const fail = (message: string, suggestion?: string) =>
+    Result.fail(
+      recipeSourceFailure(source.id, "config-invalid", authoredPath(path), message, [
+        { path: authoredPath(path), message, ...(suggestion === undefined ? {} : { suggestion }) },
+      ]),
+    );
   if (typeof value === "string") {
     const parsed = parseExpressionEither(value, {
       filePath: `recipe:${source.id}`,
@@ -79,7 +87,10 @@ export const validateSourceConfig = (
       if (name === "name") continue;
       const option = source.options?.[name];
       if (!Object.hasOwn(source.options ?? {}, name) || option?.type === undefined)
-        return fail(`Expression reads undeclared recipe option '${name}'.`);
+        return fail(
+          `Expression reads undeclared recipe option '${name}'.`,
+          recipeOptionSuggestion(source, name),
+        );
       if (option.type.kind === "secret") return fail(`Expression reads secret recipe option '${name}'.`);
     }
   } else if (value !== null && typeof value === "object") {

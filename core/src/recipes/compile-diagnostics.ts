@@ -13,22 +13,27 @@ export const compileDiagnostic = (
     remediation: error.remediation,
     issues: error.issues.map((issue) => {
       const [collection, index, ...rest] = issue.path;
-      if (collection === "configLayers" && typeof index === "number") {
-        const layer = resolution.configLayers[index];
-        if (layer !== undefined)
+      if (typeof index === "number") {
+        const entry =
+          collection === "configLayers"
+            ? resolution.configLayers[index]
+            : collection === "files"
+              ? resolution.files[index]
+              : collection === "postInit"
+                ? resolution.postInit[index]
+                : undefined;
+        if (entry !== undefined)
           return {
             ...issue,
-            path: [...layer.prefix, ...rest],
+            path: [...entry.prefix, ...rest],
             message:
-              layer.declaration === requested
+              entry.declaration === requested
                 ? issue.message
-                : `Parent recipe '${layer.declaration.value.id}': ${issue.message}`,
+                : `Parent recipe '${entry.declaration.value.id}': ${issue.message}`,
           };
       }
-      if (collection === "configLayers")
-        return { ...issue, path: ["variants"], message: `Composed recipe variants: ${issue.message}` };
-      if (collection === "files" || collection === "postInit")
-        return { ...issue, message: `Composed ${collection}: ${issue.message}` };
+      if (error.reason === "variant-budget" && collection === "configLayers" && index === undefined)
+        return { ...issue, path: ["variants"], message: `Across all recipe variants, ${issue.message}` };
       return issue;
     }),
   });

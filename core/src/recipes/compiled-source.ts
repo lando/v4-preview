@@ -6,10 +6,10 @@ import { Effect } from "effect";
 import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { type ObservedRecipeContent, makeRecipeContentObserver } from "./compiled-source-assets.ts";
 import { composeRecipeSources } from "./manifest/merge.ts";
-import type { ResolvedRecipeDeclaration, ResolvedRecipeSource } from "./resolved-source-types.ts";
+import type { ResolvedRecipeEntry, ResolvedRecipeSource } from "./resolved-source-types.ts";
 
-export type CompiledRecipeFile = ResolvedRecipeDeclaration<RecipeFile> & ObservedRecipeContent;
-export type CompiledRecipeAction = ResolvedRecipeDeclaration<RecipePostInitAction> &
+export type CompiledRecipeFile = Omit<ResolvedRecipeEntry<RecipeFile>, "declaration"> & ObservedRecipeContent;
+export type CompiledRecipeAction = Omit<ResolvedRecipeEntry<RecipePostInitAction>, "declaration"> &
   Partial<ObservedRecipeContent>;
 
 export interface CompiledRecipe {
@@ -38,8 +38,8 @@ export const compileResolvedRecipe = Effect.fn("RecipeSource.compileResolved")(f
   const parents: RecipeProducer[] = [];
   const compile = Effect.fnUntraced(function* (current: ResolvedRecipeSource) {
     const files: CompiledRecipeFile[] = [];
-    for (const entry of current.files) {
-      const observed = yield* observe(entry.origin, entry.value);
+    for (const { declaration: _declaration, ...entry } of current.files) {
+      const observed = yield* observe(entry.origin, entry.value, [...entry.prefix, "src"]);
       files.push(
         Object.freeze({
           ...freezeRecipeData(structuredClone(entry)),
@@ -51,10 +51,13 @@ export const compileResolvedRecipe = Effect.fn("RecipeSource.compileResolved")(f
       );
     }
     const postInit: CompiledRecipeAction[] = [];
-    for (const entry of current.postInit) {
+    for (const { declaration: _declaration, ...entry } of current.postInit) {
       const action = entry.value;
       if (action.type === "bun" && action.verb === "script") {
-        const observed = yield* observe(entry.origin, { src: action.script, dest: action.script });
+        const observed = yield* observe(entry.origin, { src: action.script, dest: action.script }, [
+          ...entry.prefix,
+          "script",
+        ]);
         postInit.push(
           Object.freeze({
             ...freezeRecipeData(structuredClone(entry)),
