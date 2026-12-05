@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Result, Schema } from "effect";
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
@@ -15,6 +16,51 @@ import { type RecipeSourceCompileError, recipeSourceFailure } from "./recipe-sou
 import { lowerSourceConfig, validateSourceConfig } from "./recipe-source-literals.ts";
 
 export const RECIPE_SOURCE_VARIANT_BUDGET = 256;
+
+const factorConditional = (
+  test: ExpressionNode,
+  consequent: ExpressionNode,
+  alternate: ExpressionNode,
+): ExpressionNode => {
+  // Count serialized values as the snapshot input budget does. Memoize subtrees
+  // so comparing a parent does not traverse its already measured children again.
+  const counts = new WeakMap<object, number>();
+  const size = (value: unknown): number => {
+    if (value === null || typeof value !== "object") return 1;
+    const cached = counts.get(value);
+    if (cached !== undefined) return cached;
+    const count = Object.values(value).reduce<number>((sum, child) => sum + size(child), 1);
+    counts.set(value, count);
+    return count;
+  };
+  const factor = (a: ExpressionNode, b: ExpressionNode): ExpressionNode => {
+    if (isDeepStrictEqual(a, b)) return a;
+    const originalSize = 2 + size(test) + size(a) + size(b);
+    if (a.kind === "ObjectLiteral" && b.kind === "ObjectLiteral" && a.entries.length === b.entries.length) {
+      const entries = [];
+      for (const [index, entry] of a.entries.entries()) {
+        const other = b.entries[index];
+        if (other?.key !== entry.key) break;
+        entries.push({ key: entry.key, value: factor(entry.value, other.value) });
+      }
+      const candidate = { kind: "ObjectLiteral", entries } as const;
+      if (entries.length === a.entries.length && size(candidate) < originalSize) return candidate;
+    }
+    if (a.kind === "ArrayLiteral" && b.kind === "ArrayLiteral" && a.elements.length === b.elements.length) {
+      const elements = [];
+      for (const [index, element] of a.elements.entries()) {
+        const other = b.elements[index];
+        if (other === undefined) break;
+        elements.push(factor(element, other));
+      }
+      const candidate = { kind: "ArrayLiteral", elements } as const;
+      if (elements.length === a.elements.length && size(candidate) < originalSize) return candidate;
+    }
+    // Each emitted test must have distinct node identities for snapshot rendering.
+    return { kind: "Conditional", test: structuredClone(test), consequent: a, alternate: b };
+  };
+  return factor(consequent, alternate);
+};
 
 export const compileSourceCondition = (
   source: RecipeSource,
@@ -105,12 +151,7 @@ export const compileSourceLayers = (
     if (Result.isFailure(consequent)) return consequent;
     const alternate = visit(index + 1, merged);
     if (Result.isFailure(alternate)) return alternate;
-    return Result.succeed({
-      kind: "Conditional",
-      test: structuredClone(layer.condition),
-      consequent: consequent.success,
-      alternate: alternate.success,
-    });
+    return Result.succeed(factorConditional(layer.condition, consequent.success, alternate.success));
   };
   return visit(
     0,
