@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as LandoEventService from "@lando/engine/services/event-service";
-import { hostDisablesColor } from "@lando/renderer";
+import { hostDisablesColor, hostForcesColor } from "@lando/renderer";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { NotifyDesktopEvent } from "@lando/sdk/events";
 import {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
   RENDERER_CAPABILITIES_TTY,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
 } from "@lando/sdk/renderer";
 import { EventService, Renderer } from "@lando/sdk/services";
 import { Effect, Layer, ManagedRuntime } from "effect";
@@ -30,23 +30,38 @@ const runService = async <A>(layer: Layer.Layer<Renderer>, effect: Effect.Effect
 
 describe("RendererCapabilities matrix", () => {
   test("resolves host color policy independently of the other TTY capabilities", async () => {
-    for (const [env, color] of [
-      [{}, true],
-      [{ NO_COLOR: "" }, true],
-      [{ NO_COLOR: "1" }, false],
-      [{ NO_COLOR: "0" }, false],
-      [{ TERM: "dumb" }, false],
+    for (const [env, color, forced] of [
+      [{}, true, false],
+      [{ NO_COLOR: "" }, true, false],
+      [{ NO_COLOR: "1" }, false, false],
+      [{ NO_COLOR: "0" }, false, false],
+      [{ TERM: "dumb" }, false, false],
+      [{ CLICOLOR_FORCE: "1" }, true, true],
+      [{ CLICOLOR_FORCE: "" }, true, false],
+      [{ FORCE_COLOR: "1" }, true, true],
+      [{ FORCE_COLOR: "0" }, true, false],
+      [{ CLICOLOR_FORCE: "1", NO_COLOR: "1" }, false, false],
+      [{ FORCE_COLOR: "1", TERM: "dumb" }, false, false],
     ] as const) {
       for (const isTTY of [true, false]) {
         // Given
-        const io = createBufferedRendererIO({ isTTY, noColor: hostDisablesColor(env) });
+        const io = createBufferedRendererIO({
+          isTTY,
+          noColor: hostDisablesColor(env),
+          forceColor: hostForcesColor(env),
+        });
         // When
         const caps = await runService(
           makeLandoService(io),
           Effect.map(Renderer, (r) => r.capabilities),
         );
         // Then
-        expect(caps).toEqual(isTTY ? { ...RENDERER_CAPABILITIES_TTY, color } : RENDERER_CAPABILITIES_NONE);
+        const expected = isTTY
+          ? { ...RENDERER_CAPABILITIES_TTY, color }
+          : forced
+            ? RENDERER_CAPABILITIES_COLOR
+            : RENDERER_CAPABILITIES_NONE;
+        expect(caps).toEqual(expected);
         expect(Object.isFrozen(caps)).toBe(true);
       }
     }
@@ -195,8 +210,8 @@ describe("notify.desktop sanitizer", () => {
 });
 
 describe("snapshot constants", () => {
-  test("verbose TTY is color-only", () => {
-    expect(RENDERER_CAPABILITIES_VERBOSE_TTY).toEqual({
+  test("shared color snapshot is color-only", () => {
+    expect(RENDERER_CAPABILITIES_COLOR).toEqual({
       color: true,
       interactive: false,
       animation: false,

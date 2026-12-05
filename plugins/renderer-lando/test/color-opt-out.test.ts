@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
+import * as LandoEventService from "@lando/engine/services/event-service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import { DateTime } from "effect";
+import { LockWaitEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { EventService, Renderer } from "@lando/sdk/services";
+import { DateTime, Effect, Layer } from "effect";
 import { renderLandoLine } from "../src/format.ts";
 import { capabilitiesForIO } from "../src/renderer-capabilities.ts";
+import { makeLandoEventConsumer, makeLandoService } from "../src/renderer-runtime.ts";
 import { makeTaskTreeSubstrateHandler } from "../src/task-tree-substrate-handler.ts";
 import { TREE_FIXTURES } from "./frame-fixtures.ts";
 
@@ -66,4 +69,40 @@ test("warning notices preserve wrapped text when color is disabled", () => {
   expect(colored).toMatch(chromaticSGR);
   expect(monochrome).not.toMatch(chromaticSGR);
   expect(stripAnsi(monochrome ?? "")).toBe(stripAnsi(colored ?? ""));
+});
+
+test.each([
+  { forceColor: true, noColor: false, decorated: true },
+  { forceColor: false, noColor: false, decorated: false },
+  { forceColor: true, noColor: true, decorated: false },
+])("renders pipe notices with host color facts %j", async ({ forceColor, noColor, decorated }) => {
+  const io = createBufferedRendererIO({ isTTY: false, forceColor, noColor });
+  const timestamp = DateTime.makeUnsafe("2026-06-18T12:00:00.000Z");
+  const layer = Layer.merge(makeLandoService(io), makeLandoEventConsumer(io)).pipe(
+    Layer.provideMerge(LandoEventService.layer),
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const renderer = yield* Renderer;
+      const events = yield* EventService;
+      yield* renderer.message.warn("direct warning");
+      yield* events.publish(MessageInfoEvent.make({ body: "event info", timestamp }));
+      yield* events.publish(MessageWarnEvent.make({ body: "event warning", timestamp }));
+      yield* events.publish(
+        LockWaitEvent.make({
+          resource: "app alpha",
+          subject: "app",
+          reminder: false,
+          remainingMs: 30_000,
+          timestamp,
+        }),
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+  const output = io.stderr();
+  const plain = stripAnsi(output);
+  expect(output.match(chromaticSGR) !== null).toBe(decorated);
+  expect(plain.split("╭─ ").length - 1).toBe(decorated ? 4 : 0);
+  for (const text of ["direct warning", "event info", "event warning", "app alpha"])
+    expect(plain).toContain(text);
 });

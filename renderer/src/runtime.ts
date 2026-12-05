@@ -1,7 +1,7 @@
 import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
 import {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
   type RendererCapabilities,
   renderJsonLine,
   renderPlainLine,
@@ -123,7 +123,8 @@ const makeOutputChannel = (io: RendererIO) => ({
 });
 
 const capabilitiesForFallback = (id: "plain" | "json" | "verbose", io: RendererIO): RendererCapabilities => {
-  if (id === "verbose" && io.isTTY === true && io.noColor !== true) return RENDERER_CAPABILITIES_VERBOSE_TTY;
+  if (id !== "verbose" || io.noColor === true) return RENDERER_CAPABILITIES_NONE;
+  if (io.isTTY === true || io.forceColor === true) return RENDERER_CAPABILITIES_COLOR;
   return RENDERER_CAPABILITIES_NONE;
 };
 

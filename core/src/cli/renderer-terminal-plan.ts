@@ -149,7 +149,9 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
         ...humanResult(retained?.rendered, text),
         ...diagnostics,
         diagnosticLine(
-          deps.rendererMode === "lando" && deps.io.isTTY === true ? dimBugReportDetails(message) : message,
+          deps.rendererMode === "lando" && (deps.io.isTTY === true || deps.renderContext.forceColor === true)
+            ? dimBugReportDetails(message)
+            : message,
         ),
         ...notices,
       ],

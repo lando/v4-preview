@@ -60,14 +60,7 @@ describe("shouldStyleHelp", () => {
     expect(styled).toBe(true);
   });
 
-  test("ignores FORCE_COLOR when deciding style", () => {
-    expect(
-      shouldStyleHelp({
-        ...styledOn,
-        isTTY: false,
-        env: { FORCE_COLOR: "1" },
-      }),
-    ).toBe(false);
+  test("keeps TTY color with FORCE_COLOR=0", () => {
     expect(
       shouldStyleHelp({
         ...styledOn,
@@ -76,8 +69,32 @@ describe("shouldStyleHelp", () => {
     ).toBe(true);
   });
 
+  test.each([
+    [{ FORCE_COLOR: "1" }, true],
+    [{ FORCE_COLOR: "0" }, false],
+    [{ FORCE_COLOR: "false" }, false],
+    [{ FORCE_COLOR: "" }, false],
+    [{ FORCE_COLOR: "1", NO_COLOR: "0" }, false],
+    [{ FORCE_COLOR: "0", CLICOLOR_FORCE: "1" }, true],
+    [{ CLICOLOR_FORCE: "1" }, true],
+    [{ CLICOLOR_FORCE: "1", NO_COLOR: "1" }, false],
+    [{ CLICOLOR_FORCE: "false" }, false],
+    [{ CLICOLOR_FORCE: "" }, false],
+  ] as const)("styles a pipe according to %j", (env, expected) => {
+    expect(shouldStyleHelp({ ...styledOn, isTTY: false, env })).toBe(expected);
+  });
+
   test("treats empty NO_COLOR as unset", () => {
     expect(shouldStyleHelp({ ...styledOn, env: { NO_COLOR: "" } })).toBe(true);
+  });
+
+  test("keeps TERM=dumb off even with CLICOLOR_FORCE", () => {
+    expect(
+      shouldStyleHelp({
+        ...styledOn,
+        env: { CLICOLOR_FORCE: "1", TERM: "dumb" },
+      }),
+    ).toBe(false);
   });
 });
 

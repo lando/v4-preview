@@ -4,7 +4,7 @@ import {
   type RendererNarrationIO,
   narrationIO,
 } from "@lando/sdk/renderer";
-import { hostDisablesColor, isDumbTerminal } from "./color.ts";
+import { hostDisablesColor, hostForcesColor, isDumbTerminal } from "./color.ts";
 import { guardedWrite, isOutputBlocked, isOutputBroken } from "./native-stdio.ts";
 import { outputDrainWaiters, outputStreams } from "./output-streams.ts";
 
@@ -144,7 +144,12 @@ export const createStdioRendererIO = (
   const platform = options.platform ?? process.platform;
   // Snapshot the color inputs so reconstruction keeps the facts resolved at construction.
   const sourceEnv = options.env ?? process.env;
-  const env = Object.freeze({ NO_COLOR: sourceEnv.NO_COLOR, TERM: sourceEnv.TERM });
+  const env = Object.freeze({
+    NO_COLOR: sourceEnv.NO_COLOR,
+    TERM: sourceEnv.TERM,
+    CLICOLOR_FORCE: sourceEnv.CLICOLOR_FORCE,
+    FORCE_COLOR: sourceEnv.FORCE_COLOR,
+  });
   const terminalNewlines = options.terminalNewlines !== false && platform === "win32";
   const stdoutNewlines = terminalNewlineNormalizer(terminalNewlines && stdout.isTTY === true);
   const stderrNewlines = terminalNewlineNormalizer(terminalNewlines && stderr.isTTY === true);
@@ -184,6 +189,7 @@ export const createStdioRendererIO = (
     writePrompt: (chunk) => writePromptToStream(stderr, stderrNewlines(chunk)).then(() => true as const),
     ...(stdoutFeedsProcess(stdout) || isDumbTerminal(env) ? {} : { externalOutputStream: narrationTerminal }),
     noColor: hostDisablesColor(env),
+    forceColor: hostForcesColor(env),
     isTTY: stderr.isTTY === true,
     stdoutIsTTY: stdout.isTTY === true,
     get stdoutColumns() {

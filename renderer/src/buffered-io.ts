@@ -15,6 +15,7 @@ export interface BufferedRendererIOOptions {
   readonly stdin?: string | Uint8Array;
   readonly stdinIsTTY?: boolean;
   readonly noColor?: boolean;
+  readonly forceColor?: boolean;
   readonly stdoutIsTTY?: boolean;
   readonly stdoutColumns?: number | undefined;
   readonly isTTY?: boolean;
@@ -77,6 +78,7 @@ export const createBufferedRendererIO = (options: BufferedRendererIOOptions = {}
     stderrLines: () => splitLines(new TextDecoder().decode(concatBytes(stderrChunks))),
     ...(options.isTTY === undefined ? {} : { isTTY: options.isTTY }),
     ...(options.noColor === undefined ? {} : { noColor: options.noColor }),
+    ...(options.forceColor === undefined ? {} : { forceColor: options.forceColor }),
     ...(options.stdoutIsTTY === undefined ? {} : { stdoutIsTTY: options.stdoutIsTTY }),
     stdoutColumns: options.stdoutColumns,
     terminalColumns: options.terminalColumns,

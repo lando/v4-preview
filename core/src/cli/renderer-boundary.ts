@@ -321,6 +321,7 @@ const runInvocation = async <A, E, R, RE>(
     columns: io.stdoutColumns,
     isTTY: io.stdoutIsTTY === true,
     noColor: io.noColor === true,
+    forceColor: io.forceColor === true && io.noColor !== true,
   };
   const { planTerminal } = makeTerminalPlanners<A>({
     redaction,
@@ -415,6 +416,7 @@ const runInvocation = async <A, E, R, RE>(
         isTTY: renderContext.isTTY,
         columns: renderContext.columns,
         noColor: renderContext.noColor,
+        forceColor: renderContext.forceColor === true,
       }),
       // Runtime construction and teardown can publish outside the command body.
       Effect.provideService(CommandWarnings, commandWarnings),

@@ -10,21 +10,21 @@ export interface RenderContext {
   readonly isTTY: boolean;
   readonly proxyDefaultDomain?: string;
   readonly noColor: boolean;
+  /** Effective host color force, after opt-out. */
+  readonly forceColor?: boolean;
   /** Exact-value redactor for summary fields; apply before paint, never after. */
   readonly redact?: (text: string) => string;
 }
 
-/** Decorated grouped summaries apply only in the default `lando` renderer on a TTY. */
 export const isDecoratedContext = (ctx?: RenderContext): boolean =>
-  ctx?.mode === "lando" && ctx.isTTY === true;
+  ctx?.mode === "lando" && (ctx.isTTY || ctx.forceColor === true);
 
 /**
- * OSC 8 wraps existing labels only where decorated output already goes: the
- * default `lando` renderer on a TTY, with TERM not dumb and NO_COLOR unset.
+ * OSC 8 wraps existing labels only in the default `lando` renderer on a TTY, with TERM not dumb and NO_COLOR unset.
  * `--renderer=plain` advertises `color: false`, so it stays escape-free.
  */
 export const contextAllowsHyperlinks = (ctx?: RenderContext): boolean =>
-  ctx !== undefined && isDecoratedContext(ctx) && !ctx.noColor;
+  ctx?.mode === "lando" && ctx.isTTY && !ctx.noColor;
 
 /** Columns + before-paint redactor for {@link formatSummary}. */
 export const summaryPaintOptions = (ctx?: RenderContext): FormatSummaryOptions => ({

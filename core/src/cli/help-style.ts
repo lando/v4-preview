@@ -19,12 +19,16 @@ export type ShouldStyleHelpInput = {
 };
 
 // Keep this predicate local: cold-path help must not import the renderer runtime.
-export const shouldStyleHelp = (input: ShouldStyleHelpInput): boolean => {
-  const noColor = input.env.NO_COLOR;
-  return (
-    input.isTTY &&
-    input.env.TERM !== "dumb" &&
-    (noColor === undefined || noColor === "") &&
-    (input.rendererMode === undefined || input.rendererMode === "lando")
+const envDisablesColor = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  (env.NO_COLOR !== undefined && env.NO_COLOR !== "") || env.TERM === "dumb";
+
+const envForcesColor = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  [env.FORCE_COLOR, env.CLICOLOR_FORCE].some(
+    (value) => value !== undefined && value !== "" && value !== "0" && value !== "false",
   );
+
+export const shouldStyleHelp = (input: ShouldStyleHelpInput): boolean => {
+  if (envDisablesColor(input.env)) return false;
+  if (!input.isTTY && !envForcesColor(input.env)) return false;
+  return input.rendererMode === undefined || input.rendererMode === "lando";
 };
