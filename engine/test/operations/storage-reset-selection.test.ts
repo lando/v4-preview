@@ -27,14 +27,10 @@ import { plan, web } from "./start-progress-topology-support.ts";
 
 const service = (
   name: string,
-  extras: Pick<
-    Partial<ServicePlan>,
-    "primary" | "dependsOn" | "provenance" | "mounts" | "extensions" | "home"
-  > = {},
+  extras: Pick<Partial<ServicePlan>, "dependsOn" | "provenance" | "mounts" | "extensions" | "home"> = {},
 ): ServicePlan => ({
   ...web,
   name: ServiceName.make(name),
-  primary: extras.primary ?? false,
   endpoints: [],
   mounts: extras.mounts ?? [],
   dependsOn: extras.dependsOn ?? [],
@@ -105,7 +101,7 @@ const appPlan = (services: ReadonlyArray<ServicePlan>, stores: ReadonlyArray<Dat
 // db owns a catalog data volume with a scheduled companion; the cache service owns an unrelated
 // store; web owns a data volume, a persisted home, an exclude shadow, and a subpath mount, and
 // shares an app store, a cache, and a dependency environment with worker.
-const db = withConnection(service("db", { primary: true, mounts: [placedAt("db-data", "/var/lib/mysql")] }), {
+const db = withConnection(service("db", { mounts: [placedAt("db-data", "/var/lib/mysql")] }), {
   family: "mysql",
   port: PortNumber.make(3306),
   creds: { user: "lando", database: "app", password: "lando" },
@@ -123,7 +119,6 @@ const pythonEnv = service("python-env", {
   mounts: [placedAt("venv-store", "/app/.venv")],
 });
 const webService = service("web", {
-  primary: true,
   dependsOn: preparedBy("python-env"),
   mounts: [
     placedAt("web-data", "/var/www"),

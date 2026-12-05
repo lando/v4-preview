@@ -109,7 +109,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
       await withApp(
         {
           ".lando.yml": "name: typed\n",
-          ".lando.base.yml": 'services:\n  web:\n    primary: "{{ recipe.flag }}"\n',
+          ".lando.base.yml": 'services:\n  web:\n    init: "{{ recipe.flag }}"\n',
           [brokenFile]: "mounts:\n  - {a: 1}\n",
         },
         async (root) => {
@@ -126,7 +126,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
   );
 
   test.each([
-    { options: "    flag: false", field: 'primary: "{{ recipe.flag }}"', expected: { primary: false } },
+    { options: "    flag: false", field: 'init: "{{ recipe.flag }}"', expected: { init: false } },
     {
       options: "    args:\n      - node\n      - server.js",
       field: 'entrypoint: "{{ recipe.args }}"',
@@ -183,14 +183,14 @@ describe("recipe option expressions in a loaded Landofile", () => {
       // Given
       await withApp(
         {
-          ".lando.yml": `name: typed\n${provenance("    flag: true")}\nservices:\n  web:\n    primary: "{{ default(recipe.flag, false) }}"\n`,
+          ".lando.yml": `name: typed\n${provenance("    flag: true")}\nservices:\n  web:\n    init: "{{ default(recipe.flag, false) }}"\n`,
           ".lando.local.yml": provenance(`    flag: ${directive}`),
         },
         async (root) => {
           // When
           const result = await Effect.runPromise(load(root));
           // Then
-          expect(result.services?.[ServiceName.make("web")]?.primary).toBe(false);
+          expect(result.services?.[ServiceName.make("web")]?.init).toBe(false);
         },
       );
     },
@@ -200,21 +200,21 @@ describe("recipe option expressions in a loaded Landofile", () => {
     // Given
     await withApp(
       {
-        ".lando.yml": `name: typed\n${provenance("    flag: false")}\nservices:\n  web:\n    primary: !override "{{ recipe.flag }}"\n`,
+        ".lando.yml": `name: typed\n${provenance("    flag: false")}\nservices:\n  web:\n    init: !override "{{ recipe.flag }}"\n`,
       },
       async (root) => {
         // When
         const result = await Effect.runPromise(load(root));
         // Then
-        expect(result.services?.[ServiceName.make("web")]?.primary).toBe(false);
+        expect(result.services?.[ServiceName.make("web")]?.init).toBe(false);
       },
     );
   });
 
   test.each([
-    ['primary: "{{ recipe.value }}"', "    value: wrong", undefined],
-    ['primary: "{{ app.name }}"', "    value: false", "plan-time scopes"],
-    ['primary: !override "{{ env.LANDO_TYPED_MISSING }}"', "    value: false", undefined],
+    ['init: "{{ recipe.value }}"', "    value: wrong", undefined],
+    ['init: "{{ app.name }}"', "    value: false", "plan-time scopes"],
+    ['init: !override "{{ env.LANDO_TYPED_MISSING }}"', "    value: false", undefined],
   ])("attributes invalid or unresolved %s to the authoring layer", async (field, options, suggestion) => {
     // Given
     await withApp(
@@ -233,7 +233,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
             failure: {
               _tag: "ConfigExpressionError",
               filePath: join(root, ".lando.base.yml"),
-              path: ["services", "web", "primary"],
+              path: ["services", "web", "init"],
               expression: "{{ env.LANDO_TYPED_MISSING }}",
             },
           });
@@ -243,7 +243,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
           throw new Error("Expected validation failure");
         expect(result.failure.file).toBe(join(root, ".lando.base.yml"));
         expect(result.failure.issues).toContainEqual(
-          expect.objectContaining({ path: ["services", "web", "primary"] }),
+          expect.objectContaining({ path: ["services", "web", "init"] }),
         );
         if (suggestion !== undefined) expect(result.failure.issues[0]?.suggestion).toContain(suggestion);
       },

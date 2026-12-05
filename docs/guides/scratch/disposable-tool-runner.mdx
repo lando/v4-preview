@@ -41,7 +41,12 @@ lando run --from lamp --service appserver -- composer --version
 
 `--from` is a recipe reference, the same kind `scratch:start --from` takes. See [Start a scratch app from a recipe](./scratch-from-recipe.mdx).
 
-`--service` selects the service. The default is the recipe's primary (or only) service. An unknown name fails with `ScratchRunTargetError`.
+`--service` selects the service. Without it, Lando uses the
+[primary service](../landofile/your-landofile.mdx#choose-the-default-service).
+A recipe with several services and no primary has no default, so the run fails
+with `ScratchRunTargetError`, which
+lists the services you can pass to `--service`. An unknown name fails the same
+way.
 
 `--answer key=value` (repeatable) fills recipe prompts so the one-shot path does not block.
 

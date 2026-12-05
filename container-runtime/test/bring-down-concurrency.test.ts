@@ -26,7 +26,6 @@ const service = (name: string, dependsOn: readonly DependencyPlan[] = []): Servi
   name: ServiceName.make(name),
   type: "test",
   provider,
-  primary: name === "web",
   environment: {},
   mounts: [],
   endpoints: [],

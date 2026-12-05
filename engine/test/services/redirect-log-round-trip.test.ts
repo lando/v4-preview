@@ -38,7 +38,6 @@ describe("redirect log source round-trip", () => {
           name: "web",
           type: "node",
           provider: "test",
-          primary: true,
           environment: {},
           mounts: [],
           endpoints: [],

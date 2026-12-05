@@ -28,6 +28,7 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
       appserver: {
         ...phpAppserver("symfony"),

@@ -142,6 +142,7 @@ function* assemblePlan(
     topLevelEnvFiles,
     routes: resolvedRoutes,
     endpointProjection,
+    primaryElection: { primary },
   } = yield* resolveKnownEventSet(
     {
       pluginRegistry,
@@ -345,18 +346,12 @@ function* assemblePlan(
   const skipHostEvents = process.env[LANDO_HOST_EVENT_ENV] === "1";
   if (hostEvents !== undefined && !skipHostEvents)
     yield* checkHostEventsShell(hostEvents, pathsService?.configFile ?? "config.yml");
-  const hostEventCompileBase = {
-    landofile,
-    ...(hostEvents === undefined ? {} : { hostEvents }),
-    skipHostEvents,
-  };
   const executableSites = yield* compilePlanInvocationSites({
     sites: invocationSites,
-    hostEvents: hostEventCompileBase.skipHostEvents ? undefined : hostEvents,
+    hostEvents: skipHostEvents ? undefined : hostEvents,
     env: authoredLandofile.context.env,
   });
-  const effectiveEventsFor = (services: Readonly<Record<string, unknown>>) =>
-    compileEffectiveEvents({ ...hostEventCompileBase, services, invocationSites: executableSites });
+  const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
   const host = resolveHostFacts();
   const cacheKey = deriveAppPlanCacheKey({
@@ -432,7 +427,7 @@ function* assemblePlan(
         attachCompiledInvocationPlan(
           attachResolutionTooling(proven, toolingResolution),
           executableSites,
-          effectiveEventsFor(cached.services),
+          compileEffectiveEvents({ ...eventContext, services: cached.services }),
         ),
         resolvedServices,
       );
@@ -497,6 +492,10 @@ function* assemblePlan(
     }),
     fileSystem,
   });
+  if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
+    return yield* Effect.die(
+      new Error(`Elected primary service ${primary} is missing from the assembled plan.`),
+    );
   yield* router.requireRoutable(finalized.routes.length, provider, hostProvider);
   yield* assertRouteNetworkingSupported(
     provider,
@@ -537,6 +536,7 @@ function* assemblePlan(
         provider,
         router: router.field(finalized.routes.length),
         services: finalized.services,
+        ...(primary === undefined ? {} : { primaryService: primary }),
         routes: finalized.routes,
         ...(networking !== undefined ? { networking } : {}),
         stores: finalized.stores,
@@ -563,7 +563,7 @@ function* assemblePlan(
       toolingResolution,
     ),
     executableSites,
-    effectiveEventsFor(finalized.services),
+    compileEffectiveEvents({ ...eventContext, services: finalized.services }),
   );
   yield* assertComposeKnobsSupported(capabilityContext, plan.services);
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);

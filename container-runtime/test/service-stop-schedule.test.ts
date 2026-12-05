@@ -33,7 +33,6 @@ const service = (name: string, dependsOn: readonly DependencyPlan[] = []): reado
       name: serviceName,
       type: "test",
       provider,
-      primary: name === "web",
       environment: {},
       mounts: [],
       endpoints: [],

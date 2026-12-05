@@ -260,7 +260,7 @@ const app = join(context.testDir, "loaded");
 const policy = join(app, ".lando", "fork-ignore");
 yield* Effect.promise(async () => {
   await Bun.write(join(app, "payload.txt"), "payload");
-  await Bun.write(join(app, ".lando.yml"), "name: loaded\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n    environment:\n      PAYLOAD: \"{{ load('./payload.txt') }}\"\n");
+  await Bun.write(join(app, ".lando.yml"), "name: loaded\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    environment:\n      PAYLOAD: \"{{ load('./payload.txt') }}\"\n");
 });
 const refuse = (flags: readonly string[], origin: string) => Effect.gen(function* () {
   const refused = yield* context.runCli(["lando", "scratch", "--fork", "--source", "loaded", "--name", "missing-load", "--detach", "--format=json", ...flags]);
@@ -393,8 +393,8 @@ yield* Effect.promise(async () => {
       } : {}),
     };
     await Bun.write(join(app, ".lando.yml"),
-      "name: fork-plugin-" + label + "\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: " +
-      type + "\n    image: alpine:3.22\n    primary: true\n    home: false\n");
+      "name: fork-plugin-" + label + "\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: " +
+      type + "\n    image: alpine:3.22\n    home: false\n");
     await Bun.write(join(path, "package.json"), JSON.stringify({ landoPlugin: manifest }));
     await Bun.write(join(path, "index.ts"),
       'import { appendFileSync, realpathSync } from "node:fs";\nimport { Effect, Schema } from "effect";\n' +
@@ -514,7 +514,7 @@ yield* Effect.promise(async () => {
   await mkdir(join(app, "deps"), { recursive: true });
   await mkdir(join(app, "vendor"), { recursive: true });
   await Bun.write(join(app, "deps", "kept.txt"), "kept");
-  await Bun.write(join(app, ".lando.yml"), "name: link-copy\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n");
+  await Bun.write(join(app, ".lando.yml"), "name: link-copy\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n");
   await symlink(join(app, "deps"), join(app, "node_modules"), "junction");
   await symlink(join(app, "vendor"), join(app, "vendor-alias"), "junction");
 });
@@ -563,7 +563,7 @@ yield* Effect.promise(async () => {
     await Bun.write(join(app, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", exports: "./index.js" }));
     await Bun.write(join(app, "node_modules", name, "index.js"), "export default " + JSON.stringify(endpoint) + ";");
   }
-  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, services: { appserver: { type: \"compose\", image: \"alpine\", primary: true, home: false, endpoints: [endpoint] } } };\n");
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"package-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", home: false, endpoints: [endpoint] } } };\n");
 });
 const before = yield* snapshot();
 const started = yield* context.runCli(["lando", "scratch", "--fork", "--source", "app", "--name", "carried", "--detach", "--format=json"]);
@@ -689,7 +689,7 @@ const { join } = yield* Effect.promise(() => import("node:path"));
 const app = join(context.testDir, "typescript");
 const lexists = (path: string) => lstat(path).then(() => true, () => false);
 yield* Effect.promise(async () => {
-  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, services: { web: { type: "compose", image: "alpine", primary: true, home: false } } };\n');
+  await Bun.write(join(app, ".lando.ts"), 'export default { name: "typescript-only", router: { enabled: false }, primary: "web", services: { web: { type: "compose", image: "alpine", home: false } } };\n');
   await Bun.write(join(app, ".lando", "fork-ignore"), "generated/\n");
   await Bun.write(join(app, "generated", "big.txt"), "big");
   await Bun.write(join(app, "src", "kept.txt"), "kept");
@@ -715,7 +715,7 @@ for (const flags of [[], ["--name", "typed"]] as const) {
       <Run runtime="library" displayCode={'lando scratch --fork --source control --detach --keep-on-failure --format=json'} code={`
 const { mkdir, readdir, symlink } = yield* Effect.promise(() => import("node:fs/promises"));
 const { join } = yield* Effect.promise(() => import("node:path"));
-const landofile = "runtime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n";
+const landofile = "runtime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n";
 const lines = (count: number, line: (index: number) => string) =>
   Array.from({ length: count }, (_, index) => line(index) + "\n").join("");
 const written = (content: string | Uint8Array) => (app: string) => Bun.write(join(app, ".lando", "fork-ignore"), content);
@@ -811,7 +811,7 @@ yield* Effect.promise(async () => {
     await Bun.write(join(variant(name), "package.json"), JSON.stringify({ name: packageName, type: "module", exports: "./index.js" }));
     await Bun.write(join(variant(name), "index.js"), "export default " + JSON.stringify(endpoint) + ";");
   }
-  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, services: { appserver: { type: \"compose\", image: \"alpine\", primary: true, home: false, endpoints: [endpoint] } } };\n");
+  await Bun.write(join(app, ".lando.ts"), "import endpoint from " + JSON.stringify(packageName) + ";\nexport default { name: \"linked-source\", router: { enabled: false }, primary: \"appserver\", services: { appserver: { type: \"compose\", image: \"alpine\", home: false, endpoints: [endpoint] } } };\n");
   await mkdir(join(app, "node_modules"), { recursive: true });
   await symlink(variant("a"), link, "junction");
 });
@@ -875,7 +875,7 @@ const lexists = (path: string) => lstat(path).then(() => true, () => false);
 yield* Effect.promise(async () => {
   await mkdir(join(app, "assets"), { recursive: true });
   await Bun.write(join(app, "assets", "atom.txt"), "preserved-bytes");
-  await Bun.write(join(app, ".lando.yml"), "name: metadata-copy\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n");
+  await Bun.write(join(app, ".lando.yml"), "name: metadata-copy\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n");
   if (process.platform !== "win32")
     expect(Bun.spawnSync(["mkfifo", join(app, "assets", "pipe")]).exitCode).toBe(0);
   await chmod(join(app, "assets", "atom.txt"), 0o640);

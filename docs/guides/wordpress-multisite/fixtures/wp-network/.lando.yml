@@ -1,8 +1,8 @@
 name: wp-network
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: wordpress
     port: 80
     allowOverride: true

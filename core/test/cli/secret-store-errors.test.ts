@@ -93,12 +93,12 @@ const renderStartFailure = async (reference: string) => {
       slug: "cli-secrets",
       root: process.cwd(),
       provider: provider.id,
+      primaryService: "web",
       services: {
         web: {
           name: "web",
           type: "test",
           provider: provider.id,
-          primary: true,
           environment: { DISPLAY_VALUE: { _tag: "SecretRef", reference } },
           mounts: [],
           endpoints: [],

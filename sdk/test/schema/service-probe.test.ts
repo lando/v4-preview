@@ -14,7 +14,6 @@ const service: ServicePlan = {
   name: ServiceName.make("db"),
   type: "mongodb",
   provider: ProviderId.make("test"),
-  primary: false,
   environment: {},
   mounts: [],
   routes: [],

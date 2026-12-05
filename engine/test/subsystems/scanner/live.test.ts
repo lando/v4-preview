@@ -26,7 +26,6 @@ const planWithScanner = (scanner: ScanPlan): AppPlan => ({
       name: web,
       type: "web",
       provider: ProviderId.make("test"),
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],

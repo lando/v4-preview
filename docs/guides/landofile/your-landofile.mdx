@@ -11,10 +11,10 @@ A Landofile describes your app’s services, tooling, and routes. After completi
 
 ```yaml
 name: your-landofile-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   db:
     type: postgres
 tooling:
@@ -47,6 +47,26 @@ Use the object form when you need `service:`, flags, args, or other task setting
 
 MySQL and Postgres already wait on their own probe. To wait on your app, set `readiness:` on the service; `healthcheck:` configures ongoing native health independently. See [Make start wait for your app](../services/wait-for-your-app.mdx) for defaults, fallback, and disabling either policy.
 
+## Choose the default service
+
+The primary service is the default for `lando exec`, `lando ssh`, and tooling
+and event steps that don't name a service, and [`lando share`](../cli/share-target.mdx)
+prefers its routes. Set `primary: app` at the top level to choose a service
+named `app`, as in the example above. The order of the services doesn't matter.
+
+Without `primary:`, Lando uses the only service. In a multi-service app it
+uses `web` if present, otherwise there is no default. Name a service when
+running a command or configuring a step that would otherwise use the default.
+
+Set `primary:` in `.lando.local.yml` to override a lower layer. Remove that
+line and the lower layer's value applies again. Run `lando app:config:lint` to
+catch a name that doesn't match a service; a typo is an error, not a reason
+to fall back to `web`.
+
+`primary` used to be a `true` or `false` key on each service. Lint reports
+every leftover `services.<name>.primary` with the line to write instead:
+`primary: <name>` at the top level for `true`. For `false`, delete the key.
+
 ## Fix a repeated key
 
 Run `lando app:config:lint` from your app directory to find repeated YAML keys. If you pasted two `services:` blocks into the same file, move the services under one `services:` key. Lando reports where both keys start instead of dropping the first block.
@@ -63,7 +83,6 @@ Choose a [DNS name for each service key](../subsystems/service-dns.mdx), even if
 services:
   app:
     type: "node:22"
-    primary: true
     routes:
       - hostname: app.your-landofile-demo.lndo.site
         scheme: both
@@ -100,7 +119,6 @@ Indent every map, and put a value that contains `#` in YAML quotes:
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       DEMO: "echo # hi"
 ```
@@ -260,10 +278,10 @@ import { defineLandofile } from "@lando/sdk";
 
 export default defineLandofile((ctx) => ({
   name: "typescript-env-demo",
+  primary: "web",
   services: {
     web: {
       type: "node:22",
-      primary: true,
       environment: {
         NODE_ENV: ctx.env.NODE_ENV ?? "development",
       },
@@ -344,7 +362,7 @@ Add `--dry-run` to any of the three to run the same validation and report the ou
 lando app:config set services.web.port 4000 --dry-run --format=json
 ```
 
-In an app whose `.lando.yml` includes `./fragments/web.yml`, the result shows `4000` as the value Lando would write, and both files are byte for byte what they were. A rejected candidate, say `services.web.primary maybe`, fails with `LandofileWriteValidationError` and leaves them alone the same way.
+In an app whose `.lando.yml` includes `./fragments/web.yml`, the result shows `4000` as the value Lando would write, and both files are byte for byte what they were. A rejected candidate, such as a boolean at `primary:`, fails with `LandofileWriteValidationError` and leaves them alone the same way.
 
 A preview reports on the files as they are now. Run the command again without `--dry-run` to write; that run validates again rather than replaying the preview, so a layer that changed in between is checked, not assumed. A preview is also a normal command run as far as plugins are concerned: if `app:config` is listed under `notify.commands` in your [user config](../config/global-config.mdx), a dry run can notify when it finishes, the same as a write. The notification means the command finished, not that anything was saved.
 
@@ -383,6 +401,105 @@ lando info
 `app:config` prints the resolved Landofile. `info` prints URLs and connection details.
 
 <Guide>
+  <Scenario id="explicit-primary-in-either-order" render={false} reason="Regression for #2957: only the explicit primary appears as primary in info regardless of declaration order.">
+    <Step name="inspect-elected-primary">
+      <Run runtime="library" displayCode="lando info --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const web = "  web:\n    type: compose\n    image: alpine";
+const app = "  app:\n    type: compose\n    image: alpine";
+for (const services of [[web, app], [app, web]]) {
+  yield* Effect.promise(() => Bun.write(file, ["name: primary-demo", "primary: app", "services:", ...services, ""].join("\n")));
+  const info = yield* context.runCli("lando info --format=json");
+  expect(info.exitCode, info.stdout).toBe(0);
+  const { services: rows } = JSON.parse(info.stdout).result;
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(expect.objectContaining({ service: "web", primary: false }));
+  expect(rows).toContainEqual(expect.objectContaining({ service: "app", primary: true }));
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="primary-layer-override" render={false} reason="A local primary overrides the canonical selection.">
+    <Step name="inspect-the-local-primary">
+      <Run runtime="library" displayCode="lando info --format=json" code={`{
+const base = join(context.testDir, ".lando.yml");
+const local = join(context.testDir, ".lando.local.yml");
+yield* Effect.promise(() => Bun.write(base, "name: primary-demo\nprimary: web\nservices:\n  web:\n    image: alpine\n  app:\n    image: alpine\n"));
+yield* Effect.promise(() => Bun.write(local, "primary: app\n"));
+const info = yield* context.runCli("lando info --format=json");
+expect(info.exitCode, info.stdout).toBe(0);
+expect(JSON.parse(info.stdout).result.services).toContainEqual(expect.objectContaining({ service: "app", primary: true }));
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="primary-defaults" render={false} reason="A sole service or web is elected when primary is omitted.">
+    <Step name="inspect-default-services">
+      <Run runtime="library" displayCode="lando info --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+for (const { names, primary } of [{ names: ["worker"], primary: "worker" }, { names: ["worker", "web"], primary: "web" }]) {
+  const services = names.map((name) => "  " + name + ":\n    image: alpine");
+  yield* Effect.promise(() => Bun.write(file, ["name: primary-demo", "services:", ...services, ""].join("\n")));
+  const info = yield* context.runCli("lando info --format=json");
+  expect(info.exitCode, info.stdout).toBe(0);
+  const rows: ReadonlyArray<{ readonly service: string; readonly primary: boolean }> = JSON.parse(info.stdout).result.services;
+  expect(rows.filter((row) => row.primary).map((row) => row.service)).toEqual([primary]);
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="unknown-primary-lint" render={false} reason="Lint identifies the authored typo and suggests the closest service name.">
+    <Step name="lint-unknown-primary">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: primary-demo\nprimary: cahce\nservices:\n  cache:\n    image: alpine\n  web:\n    image: alpine\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
+  rule: "landofile.service",
+  reason: "unknown-primary-service",
+  path: ["primary"],
+  source: { file, layer: "canonical", path: ["primary"] },
+  suggestion: 'Did you mean "cache"? Set primary to one of: cache, web.',
+}]);
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="legacy-service-primary-lint" render={false} reason="Each removed service-level key is diagnosed at its authored location.">
+    <Step name="lint-legacy-primary-keys">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: primary-demo\nservices:\n  app:\n    image: alpine\n    primary: true\n  web:\n    image: alpine\n    primary: false\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+const issues = JSON.parse(lint.stdout).result.violations;
+expect(issues).toHaveLength(2);
+for (const { name, line, advice } of [{ name: "app", line: 5, advice: /primary: app/ }, { name: "web", line: 8, advice: /falls back to web/ }]) {
+  const path = ["services", name, "primary"];
+  expect(issues).toContainEqual(expect.objectContaining({
+    rule: "landofile.validation", reason: "key.renamed", path, line,
+    source: { file, layer: "canonical", path }, suggestion: expect.stringMatching(advice),
+  }));
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="primary-config-write" render={false} reason="Setting and unsetting primary reveals the inherited value.">
+    <Step name="set-and-unset-primary">
+      <Run runtime="library" displayCode="lando app:config set primary app" code={`{
+const base = join(context.testDir, ".lando.base.yml");
+const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(base, "primary: web\nservices:\n  web:\n    image: alpine\n  app:\n    image: alpine\n"));
+yield* Effect.promise(() => Bun.write(file, "name: primary-demo\n"));
+for (const [command, value] of [["set primary app", "app"], ["unset primary", "web"]]) {
+  const write = yield* context.runCli("lando app:config " + command + " --format=json");
+  expect(write.exitCode, write.stdout).toBe(0);
+  const read = yield* context.runCli("lando app:config get primary --format=json");
+  expect(read.exitCode, read.stdout).toBe(0);
+  expect(JSON.parse(read.stdout).result.value).toBe(value);
+}
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="dual-form-conflict" render>
     <Step name="inspect-conflicting-forms">
       <UseFixture name="dual-form-conflict" />
@@ -703,19 +820,19 @@ for (const { source, includes } of sources) {
       <Run command="lando app:config set services.web.port 4000 --dry-run --format=json" />
       <Verify command="lando app:config set services.web.port 4000 --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
       <Verify command="lando app:config set services.web.port 4000 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*4000" } }} />
-      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nservices:\\n  web:\\n    primary: true\\n$" }} />
+      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
       <Verify file="config-set-dry-run/fragments/web.yml" expect={{ regex: "^services:\\n  web:\\n    type: \"node:22\"\\n    port: 3000\\n$" }} />
     </Step>
     <Step name="set-a-value-the-file-already-holds">
       <Run command="lando app:config set name config-set-dry-run --format=json" />
       <Verify command="lando app:config set name config-set-dry-run --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
       <Verify command="lando app:config set name config-set-dry-run --format=json" expect={{ stdout: { not: { regex: "\"dryRun\":\\s*true" } } }} />
-      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nservices:\\n  web:\\n    primary: true\\n$" }} />
+      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
     </Step>
     <Step name="reject-a-bad-candidate">
-      <Run command="lando app:config set services.web.primary maybe --dry-run --format=json" expectExit={1} />
+      <Run command="lando app:config set primary true --type yaml --dry-run --format=json" expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "primary" }} />
-      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nservices:\\n  web:\\n    primary: true\\n$" }} />
+      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
     </Step>
     <Step name="cleanup-local-include">

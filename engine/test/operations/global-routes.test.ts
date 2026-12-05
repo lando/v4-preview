@@ -64,7 +64,6 @@ const siblingPlan: AppPlan = {
     [sibling]: {
       name: sibling,
       type: "compose",
-      primary: false,
       provider: plan.provider,
       artifact: { kind: "ref", ref: "alpine" },
       environment: {},

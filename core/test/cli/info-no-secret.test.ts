@@ -82,7 +82,6 @@ const postgres: ServicePlan = {
   name: ServiceName.make("postgres"),
   type: "postgres",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
   // The service carries a secret-shaped value in its environment; info must

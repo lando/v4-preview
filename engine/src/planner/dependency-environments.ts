@@ -205,7 +205,6 @@ export const createDependencyEnvironments = (input: {
         name,
         type: representative.type,
         provider: representative.provider,
-        primary: false,
         environment,
         ...(representative.artifact === undefined ? {} : { artifact: representative.artifact }),
         ...(representative.pullPolicy === undefined ? {} : { pullPolicy: representative.pullPolicy }),

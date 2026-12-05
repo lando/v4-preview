@@ -123,7 +123,6 @@ const fixtureAt = async (root: string, modules: string, services: ReadonlyArray<
         name: ServiceName.make("web"),
         type: "lando",
         provider: ProviderId.make("docker"),
-        primary: true,
         artifact: { kind: "ref", ref: "fixture:1" },
         environment: {},
         mounts: [],

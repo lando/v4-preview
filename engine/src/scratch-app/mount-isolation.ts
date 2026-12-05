@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlan, type PortablePath, ServiceName, orderMounts } from "@lando/sdk/schema";
+import { type AppPlan, type PortablePath, orderMounts } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
@@ -14,20 +14,14 @@ const contains = (root: string, source: string): boolean => {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 };
 
-export const findPrimaryServiceName = (plan: AppPlan): ServiceName | undefined => {
-  const names = Object.keys(plan.services).map((name) => ServiceName.make(name));
-  return names.find((name) => plan.services[name]?.primary === true) ?? names[0];
-};
-
 export const addScratchCwdMount = (
   plan: AppPlan,
   containerTarget: PortablePath,
   hostCwd: string,
 ): AppPlan | undefined => {
-  const primaryName = findPrimaryServiceName(plan);
-  const primary = primaryName === undefined ? undefined : plan.services[primaryName];
-  if (primary === undefined) return undefined;
-  const replaced = primary.mounts.find((mount) => mount.target === containerTarget);
+  const service = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  if (service === undefined) return undefined;
+  const replaced = service.mounts.find((mount) => mount.target === containerTarget);
   const mountKey = replaced?.type === "bind" ? replaced.mountKey : undefined;
   return {
     ...plan,
@@ -35,14 +29,14 @@ export const addScratchCwdMount = (
       mountKey === undefined
         ? plan.fileSync
         : plan.fileSync.filter(
-            ({ session }) => !(session.service === primary.name && session.mountKey === mountKey),
+            ({ session }) => !(session.service === service.name && session.mountKey === mountKey),
           ),
     services: {
       ...plan.services,
-      [primary.name]: {
-        ...primary,
+      [service.name]: {
+        ...service,
         mounts: orderMounts([
-          ...primary.mounts.filter((mount) => mount.target !== containerTarget),
+          ...service.mounts.filter((mount) => mount.target !== containerTarget),
           {
             type: "bind",
             origin: "authored",

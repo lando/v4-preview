@@ -34,10 +34,10 @@ const validInput: RecipeDecomposeInput = { producer: laravelProducer, options: d
 const decomposer = laravelDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const expected = {
   runtime: 4,
+  primary: "appserver",
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
-      primary: true,
       framework: "laravel",
       uploadDirs: ["storage"],
       webroot: "{{ recipe.webroot }}",
@@ -60,7 +60,7 @@ const expected = {
     },
     database: { type: "{{ recipe.database }}" },
     cache: { type: "redis" },
-    node: { type: "node:22", primary: false, endpoints: [] },
+    node: { type: "node:22", endpoints: [] },
   },
   tooling: {
     artisan: {

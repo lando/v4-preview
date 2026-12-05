@@ -49,13 +49,11 @@ const textEncoder = new TextEncoder();
 
 const servicePlan = (
   name: ServicePlan["name"],
-  primary: boolean,
   overrides: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {},
 ): ServicePlan => ({
   name,
   type: "generic",
   provider: providerId,
-  primary,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
   environment: {},
   mounts: [],
@@ -75,7 +73,7 @@ const standalonePlan = (): AppPlan => ({
   slug,
   root: AbsolutePath.make("/tmp/bring-up-log-tail-app"),
   provider: providerId,
-  services: { [webName]: servicePlan(webName, true) },
+  services: { [webName]: servicePlan(webName) },
   routes: [],
   stores: [],
   fileSync: [],
@@ -84,7 +82,7 @@ const standalonePlan = (): AppPlan => ({
 });
 
 const dependentPlan = (): AppPlan => {
-  const db = servicePlan(dbName, false, {
+  const db = servicePlan(dbName, {
     healthcheck: {
       kind: "command",
       command: ["pg_isready"],
@@ -93,7 +91,7 @@ const dependentPlan = (): AppPlan => {
       retries: 1,
     },
   });
-  const web = servicePlan(webName, true, {
+  const web = servicePlan(webName, {
     dependsOn: [{ service: dbName, condition: "service_healthy", required: true }],
   });
   return {
@@ -292,10 +290,10 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        [dbName]: servicePlan(dbName, false, {
+        [dbName]: servicePlan(dbName, {
           dataVersion: { label: "MariaDB", target: PortablePath.make("/var/lib/mysql"), refusals: [] },
         }),
-        [webName]: servicePlan(webName, true, {
+        [webName]: servicePlan(webName, {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
@@ -338,8 +336,8 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        [dbName]: servicePlan(dbName, false),
-        [webName]: servicePlan(webName, true, {
+        [dbName]: servicePlan(dbName),
+        [webName]: servicePlan(webName, {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
@@ -401,8 +399,8 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        db: servicePlan(dbName, false, { listenerAuthority: authority("dependency advice") }),
-        web: servicePlan(webName, true, {
+        db: servicePlan(dbName, { listenerAuthority: authority("dependency advice") }),
+        web: servicePlan(webName, {
           listenerAuthority: authority("consumer advice"),
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
@@ -423,7 +421,7 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        web: servicePlan(webName, true, { listenerAuthority: authority("--port 5432") }),
+        web: servicePlan(webName, { listenerAuthority: authority("--port 5432") }),
       },
     };
     const { api } = makeApi({ createStatus: 500 });
@@ -575,7 +573,7 @@ describe("bringUp start-failure log tail", () => {
     const plan: AppPlan = {
       ...base,
       services: {
-        [webName]: servicePlan(webName, true, {
+        [webName]: servicePlan(webName, {
           endpoints: [
             {
               kind: "published",
@@ -845,8 +843,8 @@ describe("bringUp start-failure log tail", () => {
       const plan = {
         ...base,
         services: {
-          [dbName]: servicePlan(dbName, false),
-          [webName]: servicePlan(webName, true, {
+          [dbName]: servicePlan(dbName),
+          [webName]: servicePlan(webName, {
             dependsOn: [
               { service: dbName, condition: "service_completed_successfully" as const, required: true },
             ],

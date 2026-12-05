@@ -85,7 +85,6 @@ const service: ServicePlan = {
   name: ServiceName.make("brew"),
   type: "brew",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   mounts: [],
   routes: [],

@@ -30,7 +30,6 @@ const plan: AppPlan = {
       name: service,
       type: "compose",
       provider,
-      primary: true,
       artifact: { kind: "ref", ref: "alpine:3.20" },
       environment: {},
       mounts: [],

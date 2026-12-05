@@ -18,7 +18,7 @@ lando info
 
 Toolbox declares no recipe options beyond the app name, so `--yes` is enough. The name prompt defaults to `toolbox`, so `lando init --recipe toolbox --yes` with no `--name` gives you an app called `toolbox`. Pass an `--answer` for an option the recipe does not declare and init fails instead of quietly ignoring it.
 
-The scaffold writes only `.lando.yml`. It declares a single `toolbox` service, marked primary, running `sleep infinity` on `debian:12.11-slim`. There is no tooling block and no routes. This recipe is deliberately not web-facing, so `lando info` lists the service and no URL.
+The scaffold writes only `.lando.yml`. It sets `primary: toolbox` and declares a single `toolbox` service running `sleep infinity` on `debian:12.11-slim`. There is no tooling block and no routes. This recipe is deliberately not web-facing, so `lando info` lists the service and no URL.
 
 The image is pinned to an exact Debian point release on purpose, never a floating tag. The Landofile names that point release rather than following a floating release tag. The container ships only what `debian:12.11-slim` ships, so install what you need inside it.
 

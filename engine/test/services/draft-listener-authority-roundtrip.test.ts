@@ -72,7 +72,13 @@ test("servicePlanFromDraft and toAppFeatureDraft round-trip listenerAuthority", 
     metadata: { selected: "mongodb" },
   } satisfies ServiceTypeResolution;
 
-  const appDraft = toAppFeatureDraft(String(name), plan, resolution, []);
+  const appDraft = toAppFeatureDraft({
+    name: String(name),
+    servicePlan: plan,
+    serviceResolution: resolution,
+    featureIds: [],
+    primary: draft.primary,
+  });
   expect(appDraft.listenerAuthority).toEqual(authority);
   expect(appDraft.user).toBe("mongodb");
   expect(appDraft.provenance).toEqual({ selected: "mongodb" });

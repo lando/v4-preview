@@ -1,8 +1,8 @@
 name: expressions-public-url-live
+primary: web
 services:
   web:
     type: nginx
-    primary: true
     routes:
       - hostname: expressions-public-url.lndo.site
         scheme: both

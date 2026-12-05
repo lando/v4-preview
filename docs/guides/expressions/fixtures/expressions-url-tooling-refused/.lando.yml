@@ -1,9 +1,9 @@
 # lando-lint: expect-invalid tooling reads the self shorthands, an unknown service, and a URL in a placement field
 name: url-tooling-refused
+primary: web
 services:
   web:
     type: nginx
-    primary: true
 tooling:
   self:
     service: web

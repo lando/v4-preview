@@ -66,10 +66,10 @@ describe("drupal decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "drupal",
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
@@ -118,11 +118,12 @@ describe("drupal decomposition", () => {
   });
 
   test("adds the nginx edge service when nondefault options select nginx", () => {
-    const authoring = authoringOf(alternatives) as { services: Record<string, unknown> };
-    expect(Object.keys(authoring.services).sort()).toEqual(["appserver", "database", "edge"]);
-    expect(authoring.services.appserver).toEqual({
+    const { primary, services: authoredServices } = authoringOf(alternatives);
+    const services = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(authoredServices);
+    expect(primary).toBe("appserver");
+    expect(Object.keys(services).sort()).toEqual(["appserver", "database", "edge"]);
+    expect(services.appserver).toEqual({
       type: "php:{{ recipe.php }}",
-      primary: true,
       framework: "drupal",
       via: "fpm",
       webroot: "{{ recipe.webroot }}",
@@ -130,7 +131,7 @@ describe("drupal decomposition", () => {
       depends_on: ["database"],
       build: { app: [{ run: 'lando-drupal-scaffold 10 "$LANDO_WEBROOT" --testing=false' }] },
     });
-    expect(authoring.services.edge).toEqual({
+    expect(services.edge).toEqual({
       type: "nginx",
       backend: "appserver",
       webroot: "{{ recipe.webroot }}",

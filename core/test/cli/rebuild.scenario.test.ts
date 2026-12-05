@@ -110,7 +110,6 @@ const servicePlan = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},

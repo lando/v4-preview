@@ -29,6 +29,7 @@ export const source = {
   options: drupalSiteOptions,
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
       appserver: {
         ...phpAppserver("drupal"),

@@ -61,7 +61,6 @@ export const phpTool = {
 
 export const phpAppserver = (framework: string) => ({
   type: "php:{{ recipe.php }}",
-  primary: true,
   framework,
   webroot: "{{ recipe.webroot }}",
   composer: "{{ recipe.composer }}",

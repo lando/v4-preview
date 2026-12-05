@@ -29,7 +29,6 @@ const makeService = (name: string, ref: string, compose?: Record<string, unknown
   name: ServiceName.make(name),
   type: "test",
   provider: providerId,
-  primary: name === "mailpit",
   artifact: { kind: "ref", ref },
   environment: {},
   mounts: [],

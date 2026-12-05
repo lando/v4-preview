@@ -159,7 +159,10 @@ input. These rejections have no command result or output capture.
 A tool outside the effective allowlist is never registered, so calling it gets
 the protocol's unknown-tool error, code `-32602`.
 
-A tool's input is the command's own `flags` and `args`, plus `appPath`. Output
+A tool's input is the command's own `flags` and `args`, plus `appPath`. Each
+of `flags` and `args` is a JSON object that holds only the names the tool's
+`inputSchema` declares; any other shape or name fails with `McpToolInputError`.
+The schema marks a group `required` when one of its members is. Output
 selection is not part of it. Every call returns the JSON envelope, so no
 command or plugin tool has a `format`, `json`, or `jq` input, and a call that
 sends `flags.format` fails with `McpToolInputError` naming `flags.format`. A
@@ -661,6 +664,8 @@ for (const tool of list.tools)
   for (const key of ["format", "json", "jq"]) expect(tool.inputSchema).not.toHaveProperty(["properties", "flags", "properties", key]);
 const bad = yield* request("tools/call", { name: "meta:doctor", arguments: { flags: { format: "json" } } });
 expect(bad).toMatchObject({ isError: true, structuredContent: { error: { _tag: "McpToolInputError", path: "flags.format" } } });
+const shape = yield* request("tools/call", { name: "meta:doctor", arguments: { flags: "json" } });
+expect(shape).toMatchObject({ isError: true, structuredContent: { error: { _tag: "McpToolInputError", path: "flags" } } });
 const call = (flags: Schema.JsonObject) => request("tools/call", { name: "app:shell", arguments: { flags } });
 const host = { kind: "flag", id: "app:shell --host", notice: expect.objectContaining({ since: "4.2.0", severity: "warn" }), timestamp: expect.any(String) };
 for (const deprecated of [true, false, true]) {

@@ -1,9 +1,9 @@
 name: route-shorthand-demo
+primary: app
 services:
   app:
     type: "node:22"
     port: 8080
-    primary: true
     routes:
       - app.lndo.site
       - "*.app.lndo.site"

@@ -46,7 +46,6 @@ export const oldPlan = syncPlan({
     [ServiceName.make("worker")]: {
       ...web,
       name: ServiceName.make("worker"),
-      primary: false,
       user: "1001:1001",
     },
   },

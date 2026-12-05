@@ -22,7 +22,6 @@ const service: ServicePlan = {
   name: serviceName,
   type: "generic",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "example/web:latest" },
   environment: {},
   mounts: [],

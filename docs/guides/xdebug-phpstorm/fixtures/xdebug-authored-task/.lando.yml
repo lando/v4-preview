@@ -1,0 +1,15 @@
+name: xdebug-authored-task
+primary: app
+services:
+  app:
+    type: "php:8.3"
+    xdebug: true
+  worker:
+    type: "php:8.3"
+    via: cli
+    xdebug: develop
+tooling:
+  "xdebug:worker":
+    service: app
+    description: Authored worker debug task.
+    cmd: ["echo", "authored"]

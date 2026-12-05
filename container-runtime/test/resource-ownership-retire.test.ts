@@ -32,7 +32,6 @@ const planFor = (id: string, stores: AppPlan["stores"] = []): AppPlan => ({
       name: ServiceName.make("web"),
       type: "compose",
       provider: providerId,
-      primary: true,
       artifact: { kind: "ref", ref: "alpine:3.20" },
       environment: {},
       mounts: [],

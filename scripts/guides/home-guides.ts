@@ -494,6 +494,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
   },
   {
+    feature: "app-primary-service",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],

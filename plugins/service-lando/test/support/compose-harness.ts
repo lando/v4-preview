@@ -30,7 +30,6 @@ export interface ComposeServicePlanArgs {
   readonly appName?: string;
   readonly dataName?: string;
   readonly provider?: ProviderId;
-  readonly primary?: boolean;
   readonly serviceName?: string;
   readonly metadata: typeof PlanMetadata.Encoded;
   readonly host?: ServiceTypeHostFacts;
@@ -73,7 +72,6 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       ...(args.appName === undefined ? {} : { appName: args.appName }),
       ...(args.dataName === undefined ? {} : { dataName: args.dataName }),
       ...(args.provider === undefined ? {} : { provider: args.provider }),
-      ...(args.primary === undefined ? {} : { primary: args.primary }),
       ...(args.host === undefined ? {} : { host: args.host }),
       ...(args.projectFiles === undefined ? {} : { projectFiles: args.projectFiles }),
     }),
@@ -93,7 +91,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
         type: resolution.normalizedConfig.type ?? args.serviceType.id,
         serviceTypeId: args.serviceType.id,
         provider,
-        primary: resolution.normalizedConfig.primary ?? serviceName === "web",
+        primary: serviceName === "web",
         ...(resolution.connection === undefined ? {} : { connection: resolution.connection }),
         ...(resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: resolution.nonSqlCreds }),
         ...(resolution.normalizedConfig.environment === undefined

@@ -303,4 +303,29 @@ describe("config lint text findings", () => {
     // Then
     expect(finding).toContain("    at /app/.lando.local.yml (local layer; effective)");
   });
+
+  test("related declarations render after the location with their own source", () => {
+    // Given a conflict whose first claim lives in another layer, and one with no known source.
+    const violation = excessKey({
+      path: ["services", "app", "primary"],
+      source: { file: "/app/.lando.yml", layer: "canonical", path: ["services", "app", "primary"] },
+      related: [
+        {
+          path: ["services", "web", "primary"],
+          source: { file: "/app/.lando.local.yml", layer: "local", path: ["services", "web", "primary"] },
+        },
+        { path: ["services", "db", "primary"] },
+      ],
+    });
+
+    // When
+    const [finding] = renderConfigLintViolations([violation]);
+
+    // Then
+    expect(finding?.split("\n").slice(1, 4)).toEqual([
+      "    at /app/.lando.yml:3:5 (canonical layer; fragment)",
+      "    related: services.web.primary at /app/.lando.local.yml (local layer)",
+      "    related: services.db.primary",
+    ]);
+  });
 });

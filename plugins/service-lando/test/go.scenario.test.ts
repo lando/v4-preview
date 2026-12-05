@@ -254,7 +254,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     const appPlan = await planLandofile(landofile);
     const web = appPlan.services[ServiceName.make("web")];
     if (web === undefined) throw new Error("web service missing");
-    expect(web.primary).toBe(true);
+    expect(appPlan.primaryService).toBe(web.name);
   });
 
   test("`lando go version` tooling alias routes through provider.exec to the go service", async () => {

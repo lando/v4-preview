@@ -336,7 +336,6 @@ test("a wider attempt cannot replace an open selected journal", async () => {
         [redis]: {
           ...web,
           name: redis,
-          primary: false,
           command: ["redis-server"],
           endpoints: [],
         },

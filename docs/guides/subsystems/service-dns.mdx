@@ -56,10 +56,10 @@ Recipe and service connection tables use the same host: the service key, not `12
 
 ```yaml
 name: service-dns-demo
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
     dbClient: auto
   database:
     type: mysql

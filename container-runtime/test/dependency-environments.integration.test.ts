@@ -49,7 +49,6 @@ for (const target of [
       const common = {
         provider,
         type: "compose",
-        primary: false,
         init: true,
         environment: {},
         mounts: [],

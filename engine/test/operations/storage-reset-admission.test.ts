@@ -39,7 +39,6 @@ const placedAt = (store: string, target: string): ServicePlan["mounts"][number] 
 const service = (name: ServiceName, mounts: ServicePlan["mounts"]): ServicePlan => ({
   ...web,
   name,
-  primary: name === dbName,
   endpoints: [],
   mounts,
 });

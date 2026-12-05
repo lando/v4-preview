@@ -13,10 +13,10 @@ For shell and client history, including how to leave history off disk for one `s
 
 ```yaml
 name: home-and-host-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     user: node
   cache:
     type: compose

@@ -23,7 +23,6 @@ services:
   node:
     type: "node:22"
     port: 5173
-    primary: false
     environment:
       DEV_SERVER_ORIGIN: "{{ service.origin }}"
       DEV_SERVER_HOST: "{{ service.hostname }}"

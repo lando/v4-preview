@@ -220,6 +220,13 @@ const renderPage = (plugins: ReadonlyArray<ManifestCommand> = []): string => {
     "destructive command that never prompts accepts it and ignores it, so scripts",
     "and agents can pass it to every destructive command.",
     "",
+    "## Default service",
+    "",
+    "`lando exec` and `lando ssh` use the app's [primary service](../guides/landofile/your-landofile.mdx#choose-the-default-service)",
+    "when you omit `--service`. In a scratch app, `lando run` and `--mount-cwd`",
+    "use the same primary. If there is no primary, pass `--service` to `lando run`",
+    "or set top-level `primary:` in the Landofile. `--mount-cwd` requires a primary.",
+    "",
     "## Commands",
     "",
   ].join("\n");

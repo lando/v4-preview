@@ -11,10 +11,10 @@ export const source = {
   options: { node: nodeOption, redis: redisOption },
   config: {
     runtime: 4,
+    primary: "api",
     services: {
       api: {
         type: "node:{{ recipe.node }}",
-        primary: true,
         port: 3000,
         command: [":node-install-run", "start"],
         environment: {

@@ -117,7 +117,6 @@ const globalPlan: AppPlan = {
 const service = (name: string, dependencies: ReadonlyArray<string> = []): ServicePlan => ({
   type: "test",
   provider: globalPlan.provider,
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

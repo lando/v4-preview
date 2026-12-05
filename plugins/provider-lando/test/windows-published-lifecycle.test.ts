@@ -41,7 +41,6 @@ const makePlan = (id: string): AppPlan => {
     name: serviceName,
     type: "proxy",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "nginx:alpine" },
     environment: {},
     mounts: [],
@@ -254,7 +253,7 @@ describe("managed Windows published lifecycle", () => {
         ...stale,
         services: {
           ...stale.services,
-          [extraName]: { ...baseService, name: extraName, primary: false },
+          [extraName]: { ...baseService, name: extraName },
         },
       };
       await Effect.runPromise(persistAppliedPlan(stateStore, stale));

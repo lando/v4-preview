@@ -101,7 +101,6 @@ const makeService = (overrides: Partial<Pick<ServicePlan, "command" | "entrypoin
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: [
     "node",
@@ -1048,7 +1047,6 @@ const makeDbService = (): ServicePlan => ({
   name: dbServiceName,
   type: "postgres",
   provider: providerId,
-  primary: false,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
   environment: { DB_PASSWORD: "hunter2" },

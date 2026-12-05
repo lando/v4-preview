@@ -271,12 +271,13 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       }),
       // App-feature drafts carry original declarations, not synthesized publications.
       draft: {
-        ...toAppFeatureDraft(
+        ...toAppFeatureDraft({
           name,
-          { ...servicePlan, endpoints: composition.endpointContributions },
-          resolution,
-          composition.featureIds,
-        ),
+          servicePlan: { ...servicePlan, endpoints: composition.endpointContributions },
+          serviceResolution: resolution,
+          featureIds: composition.featureIds,
+          primary: prepared.facts.base.primary,
+        }),
         launcherProjectUser: composition.launcherProjectUser,
       },
       logSources,

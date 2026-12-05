@@ -27,16 +27,16 @@ Resolved is the default. It shows the canonical configuration after expression m
   <Scenario id="compare-stages" render>
     <Step name="inspect-layers">
       <UseFixture name="layered" />
-      <Run command="lando app:config --source raw --path services.web.primary --format=json" />
-      <Verify command="lando app:config --source raw --path services.web.primary --format=json" expect={{ stdout: { regex: "\"source\":\\s*\"raw\"" } }} />
+      <Run command="lando app:config --source raw --path primary --format=json" />
+      <Verify command="lando app:config --source raw --path primary --format=json" expect={{ stdout: { regex: "\"source\":\\s*\"raw\"" } }} />
     </Step>
     <Step name="inspect-composition">
-      <Run command="lando app:config --source merged --path services.web.primary --format=json" />
-      <Verify command="lando app:config --source merged --path services.web.primary --format=json" expect={{ stdout: { regex: "eq\\(1, 1\\)" } }} />
+      <Run command="lando app:config --source merged --path primary --format=json" />
+      <Verify command="lando app:config --source merged --path primary --format=json" expect={{ stdout: { regex: "\\{\\{ 'web' \\}\\}" } }} />
     </Step>
     <Step name="inspect-resolved">
-      <Run command="lando app:config --path services.web.primary --format=json" />
-      <Verify command="lando app:config --path services.web.primary --format=json" expect={{ stdout: { regex: "\"value\":\\s*true" } }} />
+      <Run command="lando app:config --path primary --format=json" />
+      <Verify command="lando app:config --path primary --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"web\"" } }} />
     </Step>
   </Scenario>
   <Scenario id="inspect-invalid" render>

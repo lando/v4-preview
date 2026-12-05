@@ -732,11 +732,6 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'Service type id, optionally versioned (for example "php:8.3" or "mariadb:10.6"). Defaults to "lando".',
     }),
-    primary: Schema.optionalKey(Schema.Boolean).annotate({
-      description:
-        "When true, marks this service as the app primary for tooling, exec, open, and share defaults.",
-    }),
-
     image: Schema.optionalKey(Schema.String).annotate({
       description: "Container image reference used by the service.",
     }),
@@ -1268,6 +1263,9 @@ export const CommandAliasesShape = Schema.Struct({
 }).annotate({ identifier: "CommandAliasesShape", title: "Command Aliases" });
 export type CommandAliasesShape = typeof CommandAliasesShape.Type;
 
+const primaryServiceDescription =
+  "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
+
 /**
  * LandofileShape — the authored Landofile shape.
  * Excludes fields not modeled here: keys:, plugins:, pluginDirs:.
@@ -1354,6 +1352,9 @@ const LandofileShapeBase = Schema.Struct({
   }),
   gpgAgent: Schema.optionalKey(GpgAgentConfig).annotate({
     description: "App GPG-agent forwarding policy, overriding global settings per field.",
+  }),
+  primary: Schema.optionalKey(ServiceName.annotate({ description: primaryServiceDescription })).annotateKey({
+    description: primaryServiceDescription,
   }),
   services: Schema.optionalKey(
     propertyNameCheckedRecord(

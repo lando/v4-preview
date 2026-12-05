@@ -4,7 +4,7 @@ import { fileSyncPriorIsCompatibleWithDesired } from "../../src/operations/file-
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
-const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), primary: false, endpoints: [] };
+const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), endpoints: [] };
 const base: AppPlan = { ...plan, services: { [web.name]: web, [worker.name]: worker } };
 const bind = (mountKey: string, source: string, target: string) => ({
   type: "bind" as const,

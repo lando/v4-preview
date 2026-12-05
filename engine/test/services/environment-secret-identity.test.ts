@@ -31,7 +31,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("test"),
-  primary: true,
   environment: { TOKEN: { _tag: "SecretRef", reference: "TEST" } },
   mounts: [],
   endpoints: [],

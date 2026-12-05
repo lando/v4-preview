@@ -19,7 +19,6 @@ const serviceWithCompose = (compose?: Record<string, unknown>): ServicePlan => (
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

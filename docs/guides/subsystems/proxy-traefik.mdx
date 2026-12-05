@@ -197,10 +197,10 @@ HTTP tries `80`, then `8080`, `8000`, `8888`, `8008`, `18080`, `28080`, `38080`.
 
 ```yaml
 name: proxy-host-ports
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 router:
   httpPort: 8080
   httpsPort: 8443

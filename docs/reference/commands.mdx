@@ -54,6 +54,13 @@ Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A
 destructive command that never prompts accepts it and ignores it, so scripts
 and agents can pass it to every destructive command.
 
+## Default service
+
+`lando exec` and `lando ssh` use the app's [primary service](../guides/landofile/your-landofile.mdx#choose-the-default-service)
+when you omit `--service`. In a scratch app, `lando run` and `--mount-cwd`
+use the same primary. If there is no primary, pass `--service` to `lando run`
+or set top-level `primary:` in the Landofile. `--mount-cwd` requires a primary.
+
 ## Commands
 
 ## `lando app:agent:skills:install`
@@ -797,7 +804,7 @@ Flags:
 | `--from` | Recipe reference for the disposable scratch app (default: the bundled toolbox). |
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
-| `--service` | Service to run the command in (default: the primary service). |
+| `--service` | Service to run the command in (default: the app's primary service). |
 
 ## `lando apps:scratch:start`
 
@@ -819,7 +826,7 @@ Flags:
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--isolate` | Scratch isolation mode. Defaults to full for forks and baked for recipes. Use cwd to share app-relative mounts from your working directory; writes can change host files. (one of `full`, `baked`, `cwd`) |
 | `--keep-on-failure` | Keep the scratch root and registry entry when startup fails. |
-| `--mount-cwd=<container-path>` | Add one writable bind of your working directory at a path in the primary service, without changing isolation. |
+| `--mount-cwd=<container-path>` | Add one writable bind of your working directory in the app's primary service, without changing isolation. |
 | `--name` | Base name for the generated scratch id. |
 | `--no-hostname-suffix` | Keep every planned route hostname unchanged. |
 | `--no-interactive` | Never prompt; recipe prompts must be satisfied by defaults or --answer. |

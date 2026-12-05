@@ -1,8 +1,8 @@
 name: wait-object-form
+primary: timed
 services:
   timed:
     type: "node:22"
-    primary: true
     command:
       - node
       - server.mjs

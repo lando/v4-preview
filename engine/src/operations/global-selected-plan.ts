@@ -8,6 +8,7 @@ export const selectGlobalPlan = (plan: AppPlan, ids: ReadonlySet<string>): AppPl
   const selectMembers = <T>(members: Readonly<Record<string, T>>) =>
     Object.fromEntries(Object.entries(members).filter(([id]) => ids.has(id)));
   return {
+    // This slice is also used to compose the applied record; retain the app-wide election.
     ...plan,
     services,
     stores: plan.stores.filter((store) => stores.has(store.name)),

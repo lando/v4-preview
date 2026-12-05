@@ -92,7 +92,6 @@ describe("ruby:3.3 ServiceType", () => {
 
     expect(plan.type).toBe("ruby:3.3");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "ruby:3.3-slim" });
-    expect(plan.primary).toBe(true);
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);

@@ -25,7 +25,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("podman"),
-  primary: true,
   artifact: { kind: "ref", ref: "alpine:3" },
   environment: {},
   mounts: [],

@@ -49,6 +49,7 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
       appserver: {
         ...phpAppserver("laravel"),
@@ -60,7 +61,7 @@ export const source = {
         routes: defaultRoutes,
       },
       cache: { type: "redis" },
-      node: { type: "node:22", primary: false, endpoints: [] },
+      node: { type: "node:22", endpoints: [] },
     },
     tooling: {
       artisan: {
