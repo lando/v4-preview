@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { compileResolvedRecipe } from "../../src/recipes/compiled-source";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
 import { resolveRecipeRef } from "../../src/recipes/source";
 
@@ -95,6 +96,31 @@ postInit:
 const resolveChild = (root: string) =>
   Effect.runPromise(resolveRecipeRef("./child", { cwd: root }).pipe(Effect.flatMap(resolveRecipeSource)));
 
+test.each(["parent", "child"])(
+  "reports the declaring recipe's variant field for an invalid %s layer",
+  async (id) => {
+    await withSources(async (root) => {
+      const path = join(root, id, "recipe.yml");
+      const content = await Bun.file(path).text();
+      await Bun.write(path, content.replace(`image: ${id}:${id === "parent" ? 2 : 3}`, "webroot: false"));
+      const resolved = await resolveChild(root);
+      const result = await Effect.runPromise(Effect.result(compileResolvedRecipe(resolved)));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          issues: [
+            {
+              path: ["variants", 0, "config", "services", "web", "webroot"],
+              kind: "type",
+              message: id === "parent" ? "Parent recipe 'parent': Expected string" : "Expected string",
+            },
+          ],
+        },
+      });
+    });
+  },
+);
+
 test("preserves declaring assets and scripts when the resolved carrier is cloned", async () => {
   await withSources(async (root) => {
     const resolved = await resolveChild(root);
@@ -123,7 +149,7 @@ test("keeps parent base and variants before child layers when composing override
     expect(composed.source.options).toEqual({ enabled: { type: { kind: "boolean" }, default: false } });
     expect(composed.files.map(({ value }) => value.dest)).toEqual(["inherited.bin", "replaced.bin"]);
     expect(composed.postInit.map(({ value }) => value.type)).toEqual(["bun", "message"]);
-    expect(composed.configLayers).toEqual([
+    expect(composed.configLayers.map(({ value }) => value)).toEqual([
       { config: { services: { web: { image: "parent:1" } } } },
       { when: "options.enabled", config: { services: { web: { image: "parent:2" } } } },
       { config: { services: { web: { ports: [8080] } } } },

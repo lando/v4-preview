@@ -29,7 +29,11 @@ export interface ResolvedRecipeSource {
   readonly source: RecipeSource;
   readonly files: readonly ResolvedRecipeDeclaration<RecipeFile>[];
   readonly postInit: readonly ResolvedRecipeDeclaration<RecipePostInitAction>[];
-  readonly configLayers: readonly RecipeConfigLayer[];
+  readonly configLayers: readonly {
+    readonly value: RecipeConfigLayer;
+    readonly declaration: ResolvedAuthoredSource;
+    readonly prefix: readonly (string | number)[];
+  }[];
   /** All sources are declarative; not evidence of published versions or migration edges. */
   readonly historyEligible: boolean;
 }

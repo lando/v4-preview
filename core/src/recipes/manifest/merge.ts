@@ -43,9 +43,13 @@ export const composeRecipeSources = (
     },
     files: [...files.values()],
     postInit,
-    configLayers: ordered.flatMap(({ value }) => [
-      ...(value.config === undefined ? [] : [{ config: value.config }]),
-      ...(value.variants ?? []),
+    configLayers: ordered.flatMap((declaration) => [
+      { value: { config: declaration.value.config }, declaration, prefix: [] },
+      ...(declaration.value.variants ?? []).map((variant, index) => ({
+        value: variant,
+        declaration,
+        prefix: ["variants", index],
+      })),
     ]),
     historyEligible: ordered.every(({ evaluation }) => evaluation === "declarative"),
   };

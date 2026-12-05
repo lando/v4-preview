@@ -1,14 +1,9 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { RecipeManifestValidationError } from "@lando/sdk/errors";
 import { type CompiledRecipeManifest, compileRecipeSource } from "@lando/sdk/recipes";
-import {
-  type RecipeFile,
-  type RecipePostInitAction,
-  type RecipeProducer,
-  type RecipeSnapshot,
-  validationIssue,
-} from "@lando/sdk/schema";
+import type { RecipeFile, RecipePostInitAction, RecipeProducer, RecipeSnapshot } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { type ObservedRecipeContent, makeRecipeContentObserver } from "./compiled-source-assets.ts";
 import { composeRecipeSources } from "./manifest/merge.ts";
 import type { ResolvedRecipeDeclaration, ResolvedRecipeSource } from "./resolved-source-types.ts";
@@ -93,20 +88,10 @@ export const compileResolvedRecipe = Effect.fn("RecipeSource.compileResolved")(f
             entry.digest === undefined ? [] : [[`postInit.${index}`, entry.digest]],
           ),
         ),
-        configLayers: current.configLayers,
+        configLayers: current.configLayers.map(({ value }) => value),
         parents,
       }),
-    ).pipe(
-      mapFailures(
-        (error) =>
-          new RecipeManifestValidationError({
-            source: current.source.id,
-            message: error.message,
-            issues: [validationIssue(error.path, error.message)],
-            remediation: error.remediation,
-          }),
-      ),
-    );
+    ).pipe(mapFailures((error) => compileDiagnostic(current, error, resolution.sources.at(-1))));
     return {
       manifest: freezeRecipeData(manifest),
       snapshot: manifest.snapshot,

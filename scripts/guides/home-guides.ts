@@ -453,6 +453,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/recipes/remote-sources.mdx",
     sources: [
       "core/src/recipes/compiled-decomposer.ts",
+      "core/src/recipes/compile-diagnostics.ts",
+      "core/src/recipes/compiled-source.ts",
+      "core/src/recipes/acquire.ts",
+      "sdk/src/schema/recipe-source-compiler.ts",
+      "sdk/src/schema/recipe-source-layers.ts",
       "landofile/src/expression-source.ts",
       "landofile/src/serializer.ts",
     ],
