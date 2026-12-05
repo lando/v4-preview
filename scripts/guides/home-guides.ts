@@ -528,4 +528,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/agent-native/mcp.mdx",
     sources: ["core/src/cli/command-specs/meta/mcp.ts"],
   },
+  {
+    feature: "docker-endpoint-selection",
+    guide: "docs/guides/setup/provider-selection.mdx",
+    sources: [
+      "plugins/provider-docker/src/docker-endpoint.ts",
+      "plugins/provider-docker/src/docker-endpoint-check.ts",
+    ],
+  },
 ];
