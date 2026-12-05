@@ -12,6 +12,7 @@ import { LandofileService } from "@lando/core/services";
 import * as ConfigLayer from "@lando/engine/services/config";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { ServiceName } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { literalLandofile } from "../_support/value-contracts.ts";
@@ -85,6 +86,7 @@ describe("lando app:config", () => {
       appConfig().pipe(
         Effect.provide(Layer.merge(layer, testStateStoreLayer)),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
 
@@ -138,6 +140,7 @@ describe("lando app:config", () => {
           appConfig({ cwd: dir }).pipe(
             Effect.provide(Layer.merge(layer, testStateStoreLayer)),
             Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
           ),
         );
         if (!("hostEvents" in result)) throw new Error("Expected resolved host-event status");
@@ -192,6 +195,7 @@ describe("lando app:config", () => {
           appConfig().pipe(
             Effect.provide(Layer.merge(layer, testStateStoreLayer)),
             Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
           ),
         );
         if (!("hostEvents" in result)) throw new Error("Expected resolved host-event status");
@@ -238,6 +242,7 @@ describe("lando app:config", () => {
       appConfig({ subcommand: "get", key: "services.web.type" }).pipe(
         Effect.provide(Layer.merge(layer, testStateStoreLayer)),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
 

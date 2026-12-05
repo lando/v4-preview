@@ -3,12 +3,16 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
+import { makeLandoPaths } from "@lando/paths";
 import { ManagedFileTransactionError } from "@lando/sdk/errors";
-import { ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
+import { EventService, ManagedFileTransactionGuard, PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
+import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import * as Events from "../../src/services/event-service.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 
 const previous = globalThis.__landoEngineCompositionInputs;
@@ -74,8 +78,242 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const run = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
-  Effect.runPromise(effect.pipe(Effect.provideService(StateStore, store)));
+type ConfigTestServices = StateStore | PathsService | PrivateFileAccessService;
+const run = <A, E>(effect: Effect.Effect<A, E, ConfigTestServices>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(StateStore, store),
+      Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, "state") })),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
+  );
+
+test("nested config writes reuse the app lock while interactive edit refuses to open", async () => {
+  const outcome = await run(
+    withAppMutationLock(
+      { id: "fixture", root: app, kind: "user" },
+      Effect.gen(function* () {
+        const set = yield* appConfigSet({ cwd: app, key: "x-nested", value: "yes" });
+        expect(set.changed).toBe(true);
+        return yield* Effect.result(
+          appConfigEdit({
+            cwd: app,
+            editorRunner: async () => {
+              throw new Error("The editor cannot open under an existing app lock.");
+            },
+          }),
+        );
+      }),
+    ),
+  );
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileWriteValidationError",
+      message: "Cannot open the editor while holding the app mutation lock.",
+    },
+  });
+  expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(`${original}x-nested: yes\n`);
+});
+
+test.each(["set", "unset"] as const)("edit refuses a buffer made stale by app config %s", async (verb) => {
+  const file = join(app, ".lando.yml");
+  const before = `${original}x-ordinary: before\n`;
+  await writeFile(file, before);
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      editorRunner: async ({ content }) => {
+        expect(content).toBe(before);
+        const change =
+          verb === "set"
+            ? await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }))
+            : await run(appConfigUnset({ cwd: app, key: "x-ordinary" }));
+        expect(change.changed).toBe(true);
+        return { kind: "edited", content: `${content}x-editor: yes\n` };
+      },
+    }).pipe(Effect.result),
+  );
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileWriteValidationError",
+      message: "The app Landofile changed while the editor was open.",
+    },
+  });
+  expect(await Bun.file(file).text()).toBe(verb === "set" ? before.replace("before", "after") : original);
+});
+
+test("edit refuses an external save observed during candidate validation", async () => {
+  const file = join(app, ".lando.yml");
+  const external = `${original}x-external: preserved\n`;
+  let checks = 0;
+  const guard = ManagedFileTransactionGuard.of({
+    assertReadable: () =>
+      Effect.promise(async () => {
+        if (++checks === 2) await writeFile(file, external);
+      }),
+    ensureConsistent: () => Effect.die("Candidate must not recover"),
+    pending: () => Effect.succeed(null),
+  });
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      editorRunner: async ({ content }) => ({ kind: "edited", content: `${content}x-editor: yes\n` }),
+    }).pipe(Effect.provideService(ManagedFileTransactionGuard, guard), Effect.result),
+  );
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileWriteValidationError",
+      message: "The app Landofile changed while the editor was open.",
+    },
+  });
+  expect(await Bun.file(file).text()).toBe(external);
+});
+
+test.each(["set", "unset", "create"] as const)(
+  "app config %s preserves an external save observed during candidate validation",
+  async (verb) => {
+    const file = join(app, ".lando.yml");
+    const before = `${original}x-ordinary: before\n`;
+    const external = `${before}x-external: preserved\n`;
+    if (verb === "create") {
+      await rm(file);
+      await writeFile(join(app, ".lando.dist.yml"), original);
+    } else {
+      await writeFile(file, before);
+    }
+    let checks = 0;
+    const guard = ManagedFileTransactionGuard.of({
+      assertReadable: () =>
+        Effect.promise(async () => {
+          if (++checks === 2) await writeFile(file, external);
+        }),
+      ensureConsistent: () => Effect.die("Candidate must not recover"),
+      pending: () => Effect.succeed(null),
+    });
+    const mutation = Effect.gen(function* () {
+      if (verb === "unset") {
+        return yield* appConfigUnset({ cwd: app, key: "x-ordinary" });
+      }
+      return yield* appConfigSet({ cwd: app, key: "x-ordinary", value: "after", type: "string" });
+    });
+    const outcome = await run(
+      mutation.pipe(Effect.provideService(ManagedFileTransactionGuard, guard), Effect.result),
+    );
+    expect(outcome).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "LandofileWriteValidationError",
+        message: `The app Landofile changed during config ${verb === "create" ? "set" : verb}.`,
+      },
+    });
+    expect(await Bun.file(file).text()).toBe(external);
+    expect((await readdir(app)).some((name) => name.startsWith(".lando.yml.tmp-"))).toBe(false);
+  },
+);
+
+test("parallel config writes under one inherited lock cannot publish the same snapshot", async () => {
+  const readyToRead = Promise.withResolvers<void>();
+  const readyToValidate = Promise.withResolvers<void>();
+  let checks = 0;
+  const guard = ManagedFileTransactionGuard.of({
+    assertReadable: () =>
+      Effect.promise(async () => {
+        const check = ++checks;
+        if (check === 2) readyToRead.resolve();
+        if (check === 4) readyToValidate.resolve();
+        await (check <= 2 ? readyToRead.promise : readyToValidate.promise);
+      }),
+    ensureConsistent: () => Effect.die("Candidate must not recover"),
+    pending: () => Effect.succeed(null),
+  });
+  const results = await run(
+    withAppMutationLock(
+      { id: "fixture", root: app, kind: "user" },
+      Effect.forEach(
+        ["x-first", "x-second"],
+        (key) => Effect.result(appConfigSet({ cwd: app, key, value: "written", type: "string" })),
+        { concurrency: "unbounded" },
+      ),
+    ).pipe(Effect.provideService(ManagedFileTransactionGuard, guard)),
+  );
+  const successes = results.filter((result) => result._tag === "Success");
+  expect(successes).toHaveLength(1);
+  expect(results.find((result) => result._tag === "Failure")).toMatchObject({
+    failure: {
+      _tag: "LandofileWriteValidationError",
+      message: "The app Landofile changed during config set.",
+    },
+  });
+  expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(
+    `${original}${successes[0]?.success.key}: written\n`,
+  );
+  expect(await readdir(app)).toEqual([".lando.yml"]);
+});
+
+test.each(["set", "unset"] as const)(
+  "app config %s reads the source after acquiring the app lock",
+  async (verb) => {
+    const file = join(app, ".lando.yml");
+    const held = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const afterHolder = `${original}x-holder: preserved\nx-ordinary: before\n`;
+    const owner = run(
+      withAppMutationLock(
+        { id: "fixture", root: app, kind: "user" },
+        Effect.promise(async () => {
+          held.resolve();
+          await release.promise;
+          await writeFile(file, afterHolder);
+        }),
+      ),
+    );
+    const writer = Effect.gen(function* () {
+      return verb === "set"
+        ? yield* appConfigSet({ cwd: app, key: "x-ordinary", value: "after" })
+        : yield* appConfigUnset({ cwd: app, key: "x-ordinary" });
+    });
+    let queued: Promise<Effect.Success<typeof writer>> | undefined;
+    try {
+      await Promise.race([held.promise, owner]);
+      queued = run(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          return yield* writer.pipe(
+            Effect.provideService(EventService, {
+              ...events,
+              publish: (event) =>
+                events.publish(event).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      if (event._tag === "lock.wait") waiting.resolve();
+                    }),
+                  ),
+                ),
+            }),
+          );
+        }).pipe(Effect.provide(Events.layerRuntime)),
+      );
+      await Promise.race([
+        waiting.promise,
+        queued.then(() => {
+          throw new Error("The config writer completed before the lock holder released.");
+        }),
+      ]);
+    } finally {
+      release.resolve();
+      await owner;
+      await queued;
+    }
+    expect((await queued)?.changed).toBe(true);
+    expect(await Bun.file(file).text()).toBe(
+      verb === "set" ? afterHolder.replace("before", "after") : `${original}x-holder: preserved\n`,
+    );
+  },
+);
 
 for (const dryRun of [true, false]) {
   test.each(["set", "unset", "edit"] as const)(

@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { StateStore } from "@lando/sdk/services";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, type Layer } from "effect";
 
 import {
   appConfigEdit,
@@ -13,17 +12,19 @@ import {
   renderAppConfigResult,
 } from "../../../src/cli/commands/app-config.ts";
 import type { EditorRunner } from "../../../src/recipes/prompts/editor-command.ts";
-import { testStateStoreLayer } from "../../_support/landofile-layer.ts";
+import { appConfigWriteTestLayer } from "../../_support/landofile-layer.ts";
 
 let dir = "";
 const landofilePath = (): string => join(dir, ".lando.yml");
 
 const seed = (content: string): Promise<void> => writeFile(landofilePath(), content, "utf8");
 const readLandofile = (): Promise<string> => readFile(landofilePath(), "utf8");
-const run = <A, E>(effect: Effect.Effect<A, E, StateStore>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testStateStoreLayer)));
-const runExit = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
-  Effect.runPromiseExit(effect.pipe(Effect.provide(testStateStoreLayer)));
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof appConfigWriteTestLayer>>>,
+): Promise<A> => Effect.runPromise(effect.pipe(Effect.provide(appConfigWriteTestLayer(dir))));
+const runExit = <A, E>(
+  effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof appConfigWriteTestLayer>>>,
+) => Effect.runPromiseExit(effect.pipe(Effect.provide(appConfigWriteTestLayer(dir))));
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "lando-appcfg-"));

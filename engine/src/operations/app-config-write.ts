@@ -4,8 +4,11 @@ import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { Effect, Predicate, Result, Schema } from "effect";
 import {
-  readAppConfigFile,
-  readMutableAppConfigFile,
+  appConfigFileAtRoot,
+  appConfigSnapshotText,
+  assertAppConfigSnapshot,
+  mutableAppConfigText,
+  readAppConfigSnapshot,
   resolveAppConfigFile,
   writeAppConfigFile,
 } from "../config-write/app-config-file.ts";
@@ -17,7 +20,13 @@ import {
   emitConfigYaml,
   writeValidationErrorFromIssues,
 } from "../config-write/write-core.ts";
-import { loadLandofileLayers, validateLandofileReplacement } from "../services/landofile-live.ts";
+import {
+  findDiscoveredLandofilePath,
+  loadLandofileLayers,
+  validateLandofileReplacement,
+} from "../services/landofile-live.ts";
+import { HeldAppLockKeys, appMutationLockKey, withAppMutationLock } from "./app-mutation-lock.ts";
+import { canonicalAppRoot } from "./app-root-identity.ts";
 
 export interface AppConfigWriteOptions {
   readonly key?: string;
@@ -38,24 +47,39 @@ const missingKey = (verb: string) =>
   });
 
 const mutationIo = Effect.fnUntraced(function* (
+  appRoot: string,
   options: AppConfigWriteOptions,
   verb: "set" | "unset" | "edit",
 ) {
-  const { appRoot, inputPath } = yield* resolveAppConfigFile(options.cwd, verb);
+  const { inputPath } = yield* appConfigFileAtRoot(appRoot, verb);
+  if (
+    verb === "edit" &&
+    options.editorRunner !== undefined &&
+    (yield* HeldAppLockKeys).has(appMutationLockKey(appRoot, appRoot, "user"))
+  )
+    return yield* Effect.fail(
+      new LandofileWriteValidationError({
+        file: inputPath,
+        message: "Cannot open the editor while holding the app mutation lock.",
+        issues: [validationIssue([], "The app is already being mutated by this operation.")],
+        remediation: "Finish the current app mutation before running `lando app:config edit`.",
+      }),
+    );
+  const snapshot = yield* assertConfigReadable(appRoot).pipe(
+    Effect.andThen(readAppConfigSnapshot(inputPath)),
+  );
+  const content = appConfigSnapshotText(snapshot);
   const validateText = (content: string) =>
     validateLandofileReplacement({ appRoot, targetFile: inputPath, content }).pipe(
       Effect.map((): Result.Result<undefined, readonly ValidationIssue[]> => Result.succeed(undefined)),
       Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
     );
   return {
-    appRoot,
     file: inputPath,
     dryRun: options.dryRun === true,
-    readText: assertConfigReadable(appRoot).pipe(
-      Effect.andThen(
-        verb === "edit" ? readAppConfigFile(inputPath) : readMutableAppConfigFile(inputPath, verb),
-      ),
-    ),
+    snapshot,
+    content,
+    readText: verb === "edit" ? Effect.succeed(content) : mutableAppConfigText(inputPath, content, verb),
     editCommand: "lando app:config edit",
     schema: "LandofileShape" as const,
     parse: (content: string) =>
@@ -76,15 +100,33 @@ const mutationIo = Effect.fnUntraced(function* (
     decode: (next: unknown) =>
       Effect.fromResult(emitConfigYaml({ file: inputPath, value: next })).pipe(Effect.flatMap(validateText)),
     validateText,
-    writeText: writeAppConfigFile,
+    writeText: (file: string, text: string) => writeAppConfigFile(appRoot, file, text, snapshot, verb),
   };
 });
+
+const mutationRoot = (cwd: string | undefined) =>
+  findDiscoveredLandofilePath(cwd).pipe(Effect.flatMap(({ appRoot }) => canonicalAppRoot(appRoot)));
+
+const withConfigMutation = <A, E, R>(
+  root: string,
+  dryRun: boolean | undefined,
+  body: Effect.Effect<A, E, R>,
+) => (dryRun === true ? body : withAppMutationLock({ id: root, root, kind: "user" }, body));
 
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigWriteOptions) {
   const key = options.key ?? options.path;
   if (key === undefined || options.value === undefined) return yield* Effect.fail(missingKey("set"));
-  const io = yield* mutationIo(options, "set");
-  const outcome = yield* runSetVerb({ ...io, key, raw: options.value, type: options.type });
+  const { value: raw, type } = options;
+  const root = yield* mutationRoot(options.cwd);
+  const { file, outcome } = yield* withConfigMutation(
+    root,
+    options.dryRun,
+    Effect.gen(function* () {
+      const io = yield* mutationIo(root, options, "set");
+      const outcome = yield* runSetVerb({ ...io, key, raw, type });
+      return { file: io.file, outcome };
+    }),
+  );
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
     encodeLandofileSourceValue(outcome.value),
   ).pipe(Effect.orDie);
@@ -92,7 +134,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
     subcommand: "set" as const,
     key,
     value,
-    filePath: io.file,
+    filePath: file,
     changed: outcome.changed,
     dryRun: outcome.dryRun,
   };
@@ -101,15 +143,22 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
 export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: AppConfigWriteOptions) {
   const key = options.key ?? options.path;
   if (key === undefined) return yield* Effect.fail(missingKey("unset"));
-  const io = yield* mutationIo(options, "unset");
-  const outcome = yield* runUnsetVerb({ ...io, key });
-  return {
-    subcommand: "unset" as const,
-    key,
-    filePath: io.file,
-    changed: outcome.changed,
-    dryRun: outcome.dryRun,
-  };
+  const root = yield* mutationRoot(options.cwd);
+  return yield* withConfigMutation(
+    root,
+    options.dryRun,
+    Effect.gen(function* () {
+      const io = yield* mutationIo(root, options, "unset");
+      const outcome = yield* runUnsetVerb({ ...io, key });
+      return {
+        subcommand: "unset" as const,
+        key,
+        filePath: io.file,
+        changed: outcome.changed,
+        dryRun: outcome.dryRun,
+      };
+    }),
+  );
 });
 
 export const appConfigValidate = Effect.fn("AppConfig.validate")(function* (options: AppConfigWriteOptions) {
@@ -123,14 +172,26 @@ export const appConfigValidate = Effect.fn("AppConfig.validate")(function* (opti
 });
 
 export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: AppConfigWriteOptions) {
-  const io = yield* mutationIo(options, "edit");
+  const root = yield* mutationRoot(options.cwd);
+  const io = yield* mutationIo(root, options, "edit");
+  const { file, content, snapshot } = io;
   const runner = options.editorRunner;
-  const outcome = yield* runEditVerb({
+  // Holding the app lock while the editor waits would block other writers and lifecycle commands.
+  const edited =
+    runner === undefined
+      ? undefined
+      : yield* Effect.promise(() => runner({ name: "lando-config", content, cwd: root }));
+  const assertCurrent = appConfigFileAtRoot(root, "edit").pipe(
+    Effect.andThen(assertAppConfigSnapshot(file, snapshot, "edit")),
+  );
+  const edit = runEditVerb({
     ...io,
-    openEditor:
-      runner === undefined
-        ? undefined
-        : (content) => Effect.promise(() => runner({ name: "lando-config", content, cwd: io.appRoot })),
+    openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
   });
-  return { subcommand: "edit" as const, filePath: io.file, ...outcome };
+  const save =
+    edited?.kind === "edited"
+      ? withConfigMutation(root, options.dryRun, assertCurrent.pipe(Effect.andThen(edit)))
+      : edit;
+  const outcome = yield* save;
+  return { subcommand: "edit" as const, filePath: file, ...outcome };
 });
