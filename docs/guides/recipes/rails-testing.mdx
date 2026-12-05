@@ -1,0 +1,183 @@
+---
+id: rails-testing
+provider: test
+timeout: 120000
+tags: [docs, recipes, rails, ruby, postgres, testing]
+---
+
+# Run Rails tests
+
+Add a `rails-test` task so `lando rails-test test` runs your suite against its own `_test` PostgreSQL database, and your development rows stay where they are.
+
+This page starts from a Rails 8 app on the Rails recipe with its default PostgreSQL database, generated with `lando rails new . --database=postgresql --force` as [Run the Rails recipe](./rails-workflow.mdx) shows. The task reads the recipe's `database` service, so keep the `recipe:` block in `.lando.yml`. Run the commands from the app directory on your host.
+
+## Check which database tests get
+
+```sh
+lando rails runner -e test 'puts ActiveRecord::Base.connection_db_config.database'
+```
+
+That prints your app name, which is the development database. The recipe sets `DATABASE_URL` on `web` to that database, and Active Record lets `DATABASE_URL` replace the connection of whatever environment is running, `test` included.
+
+So don't run `lando rails test` here. It runs the suite against the development database and loads your fixtures into its tables, replacing their rows. When the database hasn't been through a test run yet, it first prints an `ActiveRecord::EnvironmentMismatchError` from its schema check, then runs the suite anyway. Don't run the `db:environment:set RAILS_ENV=test` command that error suggests: it relabels the development database as a test database, and the next `lando rails test` drops it and loads `db/schema.rb` into an empty one.
+
+## Add a test task
+
+```sh
+lando app:config:set tooling.rails-test '{"service":"web","cmd":"rails","wrapper":true,"description":"Run the Rails CLI in the test environment, on its own database"}' --type json
+lando app:config:set tooling.rails-test.env.RAILS_ENV test
+lando app:config:set tooling.rails-test.env.DATABASE_URL 'postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}_test'
+lando app:config:lint
+```
+
+`lando rails-test` runs `rails` on `web`, like the recipe's `lando rails`, with two variables set for that command only. `RAILS_ENV=test` picks the test environment. `DATABASE_URL` is the recipe's own connection string with `_test` added to the database name. Lando fills in the user, password, and port from the `database` service each time the task runs, so the password never lands in `.lando.yml`. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials). `wrapper: true` hands every argument to Rails, so `lando rails-test --help` is Rails' help. `app:config:lint` should report no findings.
+
+## Create the test database
+
+```sh
+lando rails-test db:prepare
+lando rails-test runner 'puts ActiveRecord::Base.connection_db_config.database'
+```
+
+`db:prepare` prints `Created database '<app>_test'` and loads your schema into it. The second command prints that name, for example `rails-demo_test`. The `lando` database user can create databases, so nothing else needs granting.
+
+After a new migration, run `lando rails db:migrate` as usual. The next `lando rails-test test` sees the changed `db/schema.rb` and loads it into the test database before it runs.
+
+## Write a test
+
+This page uses a `Post` model. Skip the first two commands if your app already has models and fixtures:
+
+```sh
+lando rails generate model Post title:string
+lando rails db:migrate
+```
+
+The generator writes `test/models/post_test.rb` and `test/fixtures/posts.yml` with two posts. Replace the test file with:
+
+```ruby fixture="rails-testing/files/post_test.rb.txt"
+require "test_helper"
+
+class PostTest < ActiveSupport::TestCase
+  test "runs on the test database" do
+    assert_match(/_test\z/, ActiveRecord::Base.connection_db_config.database)
+  end
+
+  test "starts from the fixtures" do
+    assert_equal 2, Post.count
+  end
+end
+```
+
+The first test fails when the suite lands on a database whose name doesn't end in `_test`, as `lando rails test` does on this recipe. It tells you where the run went, but it can't save the rows: Rails loads fixtures before the first test starts. The second one sees only the two fixture posts, whatever your development database holds.
+
+## Run the suite
+
+```sh
+lando rails-test test
+lando rails-test test test/models/post_test.rb
+```
+
+Minitest's summary should read `2 runs, 3 assertions, 0 failures, 0 errors`. Pass a file to run part of the suite.
+
+## Check your development data
+
+```sh
+lando psql -c 'SELECT title FROM posts'
+```
+
+`lando psql` connects to the development database, and your own rows are still there.
+
+<Guide>
+  <Scenario id="task-config" reason="The rails-test task is valid config on the Rails recipe and wraps rails on web">
+    <Step name="config">
+      <Run command="lando init --recipe rails --name=rails-testing-config --yes" />
+      <Run command={`lando app:config:set tooling.rails-test '{"service":"web","cmd":"rails","wrapper":true,"description":"Run the Rails CLI in the test environment, on its own database"}' --type json`} />
+      <Run command="lando app:config:set tooling.rails-test.env.RAILS_ENV test" />
+      <Run command={`lando app:config:set tooling.rails-test.env.DATABASE_URL 'postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}_test'`} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command="lando help rails-test --format=json" expect={{ stdout: { regex: "\"program\":\\s*\"rails\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"rails-test\":\\s*\\{[\\s\\S]*\"RAILS_ENV\":\\s*\"test\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rails-tests" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove the rails-test task creates and uses the _test database while development rows survive, and that the stock lando rails test still lands on the development database">
+    <Step name="app">
+      <UseFixture name="rails-testing" />
+      <Run command="lando init . --recipe rails --name=rails-testing --yes" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Generate Rails with PostgreSQL the way the Rails recipe guide does">
+      <Step name="rails-new">
+        <Run command="lando rails new . --database=postgresql --force" />
+        <Run command="lando rails db:prepare" />
+      </Step>
+    </Hidden>
+    <Step name="check-database">
+      <Verify command={`lando rails runner -e test 'puts ActiveRecord::Base.connection_db_config.database'`} expect={{ stdout: { regex: "(?:^|\\n)rails-testing\\r?\\n" } }} />
+    </Step>
+    <Step name="task">
+      <Run command={`lando app:config:set tooling.rails-test '{"service":"web","cmd":"rails","wrapper":true,"description":"Run the Rails CLI in the test environment, on its own database"}' --type json`} />
+      <Run command="lando app:config:set tooling.rails-test.env.RAILS_ENV test" />
+      <Run command={`lando app:config:set tooling.rails-test.env.DATABASE_URL 'postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}_test'`} />
+      <Verify command="lando app:config:lint" />
+    </Step>
+    <Step name="model">
+      <Run command="lando rails generate model Post title:string" />
+      <Run command="lando rails db:migrate" />
+    </Step>
+    <Step name="test-database">
+      <Verify command="lando rails-test db:prepare" expect={{ stdout: { regex: "Created database 'rails-testing_test'" } }} />
+      <Verify command={`lando rails-test runner 'puts ActiveRecord::Base.connection_db_config.database'`} expect={{ stdout: { regex: "(?:^|\\n)rails-testing_test\\r?\\n" } }} />
+    </Step>
+    <Hidden reason="Stand in for development data and save the page's test file from the fixture">
+      <Step name="dev-data">
+        <Run command={`lando rails runner 'Post.create!(title: "dev-only row")'`} />
+        <Run command="lando exec web -- cp files/post_test.rb.txt test/models/post_test.rb" />
+      </Step>
+    </Hidden>
+    <Step name="run-suite">
+      <Verify command="lando rails-test test" expect={{ stdout: { regex: "2 runs, 3 assertions, 0 failures, 0 errors" } }} />
+      <Verify command="lando rails-test test test/models/post_test.rb" expect={{ stdout: { regex: "2 runs, 3 assertions, 0 failures, 0 errors" } }} />
+    </Step>
+    <Step name="dev-data-kept">
+      <Verify command={`lando psql -c 'SELECT title FROM posts'`} expect={{ stdout: { regex: "dev-only row" } }} />
+    </Step>
+    <Hidden reason="A new migration reaches the test database through the changed schema without another db:prepare">
+      <Step name="migration">
+        <Run command="lando rails generate migration AddBodyToPosts body:text" />
+        <Run command="lando rails db:migrate" />
+        <Verify command="lando rails-test test" expect={{ stdout: { regex: "2 runs, 3 assertions, 0 failures, 0 errors" } }} />
+        <Verify command={`lando rails-test runner 'puts Post.column_names.include?("body")'`} expect={{ stdout: { regex: "(?:^|\\n)true\\r?\\n" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #2906: stock lando rails test still loads fixtures into the development database despite the EnvironmentMismatchError">
+      <Step name="stock-test-hits-dev">
+        <Verify command="lando rails test" expectExit={1} expect={{ stderr: { regex: "EnvironmentMismatchError" }, stdout: { regex: "to match \\W?rails-testing\\W" } }} />
+        <Verify command={`lando psql -c 'SELECT title FROM posts'`} expect={{ stdout: { not: { regex: "dev-only row" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #2906: after db:environment:set RAILS_ENV=test the next stock lando rails test purges the development database">
+      <Step name="environment-set-purges-dev">
+        <Run command={`lando psql -c 'CREATE TABLE scratch_notes (id int)'`} />
+        <Run command="lando rails db:environment:set RAILS_ENV=test" />
+        <Verify command="lando rails test" expectExit={1} expect={{ stderr: { not: { regex: "EnvironmentMismatchError" } } }} />
+        <Verify command={`lando psql -c "SELECT to_regclass('scratch_notes') IS NULL AS purged"`} expect={{ stdout: { regex: "\\n\\s*t\\s*\\n" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run the Rails recipe](./rails-workflow.mdx)
+- [Add Ruby](../services/ruby.mdx)
+- [Add PostgreSQL](../services/postgres.mdx)
+- [Read service credentials in expressions](../landofile/expressions.mdx#plan-time-service-credentials)

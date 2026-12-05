@@ -136,7 +136,7 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ## Plan-time service credentials
 
-`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
+`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
 
 ```yaml
 name: Creds Demo
