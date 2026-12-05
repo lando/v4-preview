@@ -60,7 +60,9 @@ Static files are copied byte for byte, so {{ app.name }} stays literal here.
 
 `config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a static file is copied byte for byte, and a `template: true` file is decoded as strict UTF-8 with only `{{ app.name }}` replaced. Lando computes each file's digest at init time, so edit `README.tmpl` freely.
 
-The recipe parser is restricted to block YAML: use block mappings and block sequences, never inline `{ ... }` or `[ ... ]`. Leave `options:` out when the recipe has none.
+The recipe parser is restricted to block YAML: write mappings as block mappings, never inline `{ ... }`. Leave `options:` out when the recipe has none.
+
+`recipe.yml` types and quotes values by the same rules as a Landofile, so `yes`, `True`, and `~` are text and `"\q"` is an error. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). One thing differs: a `|` or `>` block scalar is not accepted, so write the value as one quoted string. A value Lando can't read fails with `RecipeManifestParseError`, the line and column, and the fix. Lando writes every number in `config` to the app's `.lando.yml` as plain decimal digits, including a number inside an expression, so the generated file reads back with the values you wrote.
 
 ## Validate before you push
 
@@ -109,6 +111,64 @@ Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal 
     </Step>
     <Step name="cleanup-generated-app">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-scalar-rules" render={false} reason="Regression for #3024 to #3027: recipe.yml shares the Landofile scalar rules and generated numbers reload as numbers.">
+    <Step name="compile-scalar-recipe">
+      <Run runtime="library" displayCode="lando meta recipes validate ./scalar-recipe --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const dir = join(context.testDir, "scalar-recipe");
+const bs = String.fromCharCode(92);
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(join(dir, "recipe.yml"), [
+  "id: scalar-recipe", "title: Scalar Recipe", "description: Recipe values follow the Landofile scalar rules.",
+  "version: 1.0.0", "config:", "  runtime: 4", "  services:", "    tools:", "      type: lando",
+  "      image: busybox:1.37", "      command: sleep infinity",
+  ...lines.map((line) => "  " + line), "",
+].join("\n")));
+yield* Effect.promise(() => fs.mkdir(dir, { recursive: true }));
+
+const cases = [
+  { line: 'x-note: "' + bs + 'q"', column: 12, fix: /single quotes/ },
+  { line: "x-note: b: c", column: 12, fix: /Quote the whole value/ },
+  { line: "x-note: @home", column: 11, fix: /Quote the whole value/ },
+  { line: "x-note: |", column: 11, fix: /Quote the whole value/ },
+];
+for (const { line, column, fix } of cases) {
+  yield* write([line]);
+  const refused = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
+  expect(refused.exitCode, line + refused.stdout).toBe(1);
+  const error = JSON.parse(refused.stdout).error;
+  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 12, column });
+  expect(error.remediation, line).toMatch(fix);
+}
+
+yield* write([
+  "x-text:", "  - yes", "  - True", "  - ~", "  - 1e3", "  - 8080:80",
+  'x-escaped: "' + bs + 'x41"',
+  "x-single: 'C:" + bs + "Users" + bs + "me'",
+  "x-small: 0.0000001",
+  'x-expression: "{{ app.name ? 0.0000001 : 2 }}"',
+]);
+const valid = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
+expect(valid.exitCode, valid.stdout).toBe(0);
+const init = yield* context.runCli("lando init --recipe=./scalar-recipe --name=scalar-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const written = yield* Effect.promise(() => fs.readFile(join(context.testDir, "scalar-app", ".lando.yml"), "utf8"));
+expect(written).toContain("x-small: 0.0000001" + String.fromCharCode(10));
+expect(written).toContain("{{ app.name ? 0.0000001 : 2 }}");
+expect(written).not.toContain("1e-7");
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
+  name: "scalar-app",
+  "x-text": ["yes", "True", "~", "1e3", "8080:80"],
+  "x-escaped": "A",
+  "x-single": "C:" + bs + "Users" + bs + "me",
+  "x-small": 0.0000001,
+  "x-expression": "{{ app.name ? 0.0000001 : 2 }}",
+});
+}`} />
     </Step>
   </Scenario>
 

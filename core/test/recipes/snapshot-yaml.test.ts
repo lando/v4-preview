@@ -21,6 +21,7 @@ describe("recipe snapshot transport", () => {
   );
   test.each([
     { nested: [{ children: [{ empty: {}, values: ["8.3", "2", "{{ recipe.php }}"] }], next: true }] },
+    { strings: ['embedded "quote', "embedded #comment", "embedded\ttab", "embedded\nline"] },
     { emptyArray: [], emptyObject: {}, after: "preserved" },
     { numbers: [0, -0, 42, -1.25, 1e-7, 1e21, Number.MIN_VALUE, Number.MAX_VALUE] },
     { scalars: [true, false, null, "true", "null", "~", "[]", "{}", "a,b", "#hash", "back\\slash"] },
@@ -41,11 +42,8 @@ describe("recipe snapshot transport", () => {
   test.each([
     [{ "bad.key": true }, /Invalid.*key/],
     [{ ["__proto__"]: true }, /Invalid.*key/],
-    ['embedded "quote', /double quotes/],
-    ["embedded #comment", /whitespace followed by #/],
-    ["embedded\ttab", /tabs/],
-    ["embedded\nline", /line breaks/],
     [Number.POSITIVE_INFINITY, /finite/],
+    ["\ud800", /well-formed UTF-16/],
     [[{}], /empty maps/],
     [[[1]], /array directly inside a sequence/],
     [[{ "123": true }], /first key/],

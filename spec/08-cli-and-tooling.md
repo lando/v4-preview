@@ -787,7 +787,7 @@ An external recipe directory contains exactly one `recipe.yml` or `recipe.ts` an
 
 #### 8.8.3 The recipe source schema
 
-`RecipeSource` is the only accepted author format, published from `@lando/sdk/schema` and as JSON Schema. `recipe.yml` decodes to it directly; `recipe.ts` exports it (§8.8.14). Decoding is strict: unknown or retired keys (`prompts`, `snapshot`, `postInit`, `runs`, `fetchAllowlist`, digests, asset inventories) fail with `RecipeManifestValidationError` and are never adapted. Load-bearing keys are:
+`RecipeSource` is the only accepted author format, published from `@lando/sdk/schema` and as JSON Schema. `recipe.yml` decodes to it directly; `recipe.ts` exports it (§8.8.14). Decoding is strict: unknown or retired keys (`prompts`, `snapshot`, `postInit`, `runs`, `fetchAllowlist`, digests, asset inventories) fail with `RecipeManifestValidationError` and are never adapted. `recipe.yml` reads scalars in the authored scalar dialect of §7.8.1, so `~`, `yes`, and `True` are strings; the shared mapping-entry spacing and same-line nested block sequence rules also apply. Block scalars are not supported. Within one mapping, including a sequence-item mapping, a repeated key MUST fail; that failure and every scalar failure is a `RecipeManifestParseError` with one-based `line`, `column`, and remediation, and the repeated-key message gives the line and column of both the first and the repeated key. Load-bearing keys are:
 
 | Key | Contract |
 |---|---|
