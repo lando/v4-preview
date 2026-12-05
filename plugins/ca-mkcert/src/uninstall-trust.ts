@@ -29,7 +29,7 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import { discoverNssDatabases } from "./nss-databases.ts";
+import { discoverNssDatabases, linuxFirefoxProfileRoots } from "./nss-databases.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -96,7 +96,7 @@ const nssDatabases = ({ platform, access }: Host): ReadonlyArray<string> => {
           posix.join(home, ".pki", "nssdb"),
           posix.join(home, "snap", "chromium", "current", ".pki", "nssdb"),
           "/etc/pki/nssdb",
-          ...profiles(posix.join(home, ".mozilla", "firefox")),
+          ...linuxFirefoxProfileRoots(home, access.env).flatMap(profiles),
           ...profiles(posix.join(home, "snap", "firefox", "common", ".mozilla", "firefox")),
         ];
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
