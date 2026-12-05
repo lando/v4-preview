@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
+import { parseLandofile } from "@lando/sdk/landofile";
 import { compileRecipeSource } from "@lando/sdk/recipes";
 import { BuildBlock, RecipeManifest, getJsonSchema } from "@lando/sdk/schema";
 import { LandofileStandardSchema, RecipeManifestStandardSchema } from "@lando/sdk/schema/standard";
@@ -337,16 +338,21 @@ async function loadCorpus() {
   const fixtures = await Promise.all(
     paths.map(async (id) => {
       const content = await Bun.file(new URL(id, root)).text();
+      // A document the Landofile parser refuses never reaches a schema stage.
+      const parsed = Effect.runSync(Effect.result(parseLandofile({ file: id, cwd: "/", content })));
+      if (Result.isFailure(parsed)) return [];
       const authoring = expectInvalidReason(content) === undefined;
-      return {
-        id,
-        input: Bun.YAML.parse(content),
-        authoring,
-        runtime: structuralFixtureOverrides.get(id) ?? authoring,
-      };
+      return [
+        {
+          id,
+          input: Bun.YAML.parse(content),
+          authoring,
+          runtime: structuralFixtureOverrides.get(id) ?? authoring,
+        },
+      ];
     }),
   );
-  return { paths, fixtures };
+  return { paths, fixtures: fixtures.flat() };
 }
 
 function expectAuthoringStages(

@@ -9,14 +9,12 @@ x-typed:
   port: 8080
   ratio: 1.5
 x-text:
-  capital: True
   word: yes
-  tilde: ~
-  exponent: 1e3
-  hex: 0x1F
   ports: 8080:80
   path: C:\Users\me
 x-quoted:
+  capital: "True"
+  hex: "0x1F"
   version: "8.3"
   escaped: "\x41\tB"
   literal: 'C:\temp\new'

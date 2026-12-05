@@ -1,7 +1,7 @@
 import { RecipeManifestParseError } from "@lando/sdk/errors";
 import { stripYamlLineComment } from "@lando/sdk/yaml";
 import { Effect } from "effect";
-import { type ScalarLocation, parseError, parseScalar } from "./scalar.ts";
+import { type ScalarLocation, checkPlainKey, parseError, parseScalar } from "./scalar.ts";
 
 export interface RecipeYamlParseOptions {
   readonly source: string;
@@ -26,6 +26,7 @@ const guardKey = (source: string, key: string, line: number): void => {
 };
 
 const recordKey = (seen: Map<string, ScalarLocation>, key: string, at: ScalarLocation): void => {
+  checkPlainKey(key, at);
   guardKey(at.source, key, at.line);
   const first = seen.get(key);
   if (first !== undefined)

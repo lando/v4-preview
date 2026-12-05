@@ -296,8 +296,6 @@ describe("GlobalAppService Landofile materialization", () => {
       const content = await readFile(join(dataRoot, "global", ".lando.dist.yml"), "utf8");
       const parsed = await parseAndValidate(content);
 
-      expect(content).toContain(`      DOUBLE_WRAPPED: '"hello"'`);
-      expect(content).toContain("      SINGLE_WRAPPED: \"'hello'\"");
       expect(parsed.services?.[ServiceName.make("web")]?.environment).toEqual({
         DOUBLE_WRAPPED: '"hello"',
         SINGLE_WRAPPED: "'hello'",
@@ -407,10 +405,6 @@ describe("GlobalAppService Landofile materialization", () => {
       const content = await readFile(join(dataRoot, "global", ".lando.dist.yml"), "utf8");
       const parsed = await parseAndValidate(content);
 
-      expect(content).toContain("      - 'type: node'");
-      expect(content).toContain("      - 'source: target'");
-      expect(content).toContain("      - 'app:'");
-      expect(content).toContain("      - 'cache:'");
       expect(parsed.services?.[ServiceName.make("web")]?.cores).toEqual(["type: node", "app:"]);
       expect(parsed.services?.[ServiceName.make("web")]?.hostnames).toEqual(["source: target", "cache:"]);
     });

@@ -63,3 +63,49 @@ test("encodes global dist endpoints and filters as kind and reloads them through
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("quotes global dist strings and keys that YAML would type or reject, so they reload as written", async () => {
+  // Given text values and keys that YAML 1.2 reads as booleans, null, numbers, tags, or aliases.
+  const services = {
+    tools: Schema.decodeUnknownSync(ServiceConfig)({
+      type: "compose",
+      image: "busybox:1.37",
+      environment: {
+        BOOL: "True",
+        NONE: "~",
+        SIZE: "1e3",
+        HEX: "0x1F",
+        RATIO: "1.5",
+        TAG: "!important",
+        CRON: "*/5 * * * *",
+        ANCHOR: "&x",
+      },
+      labels: { "007": "agent", "1.0": "release" },
+    }),
+  };
+
+  // When the managed dist is rendered and parsed as a Landofile.
+  const body = renderGlobalDist(services).split(/\r?\n/).slice(3).join("\n");
+  const parsed = await Effect.runPromise(
+    parseLandofile({ file: ".lando.dist.yml", cwd: "/", content: body }),
+  );
+
+  // Then every value and key reloads as the text it was.
+  expect(parsed).toMatchObject({
+    services: {
+      tools: {
+        environment: {
+          BOOL: "True",
+          NONE: "~",
+          SIZE: "1e3",
+          HEX: "0x1F",
+          RATIO: "1.5",
+          TAG: "!important",
+          CRON: "*/5 * * * *",
+          ANCHOR: "&x",
+        },
+        labels: { "007": "agent", "1.0": "release" },
+      },
+    },
+  });
+});

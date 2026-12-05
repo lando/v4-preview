@@ -1,4 +1,4 @@
-import { decodeYamlQuotedScalar } from "../yaml/scalar-codec.ts";
+import { decodeYamlQuotedScalar, resolveYamlPlainKey } from "../yaml/scalar-codec.ts";
 import { type KeyPosition, RepeatedMappingKey } from "./parse-diagnostic.ts";
 import { type YamlReferenceState, registerYamlMerge } from "./yaml-references.ts";
 
@@ -20,7 +20,9 @@ export interface MappingEntry extends RawMappingEntry {
 }
 
 export const decodeMappingKey = (rawKey: string): string =>
-  rawKey.startsWith('"') || rawKey.startsWith("'") ? decodeYamlQuotedScalar(rawKey) : rawKey;
+  rawKey.startsWith('"') || rawKey.startsWith("'")
+    ? decodeYamlQuotedScalar(rawKey)
+    : resolveYamlPlainKey(rawKey);
 
 export const recognizeMappingEntry = (
   text: string,

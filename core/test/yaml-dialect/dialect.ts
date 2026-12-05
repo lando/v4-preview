@@ -9,12 +9,6 @@ export const YAML_DIFFERENCES = {
   emptyValue: "An empty value reads as {} after a key and '' in a flow item; YAML 1.2 reads null.",
   emptyDocument: "A document with no content reads as an empty mapping in Lando; YAML 1.2 reads null.",
   colonComment: "`key:#comment` is an empty Lando value; YAML 1.2 reads `key:#comment` as one plain scalar.",
-  nullSpelling: "Plain ~, Null, and NULL are text in Lando; YAML 1.2 reads null.",
-  boolSpelling: "Plain True, TRUE, False, and FALSE are text in Lando; YAML 1.2 reads booleans.",
-  numberSpelling:
-    "Only -?digits(.digits)? is a Lando number; YAML 1.2 also reads +1, .5, 1., 1e3, 0x1F, 0o17, .inf, and .nan.",
-  verbatimKey:
-    "Lando keeps a plain key's spelling; YAML resolves it first, so `007:` is the key 7 and `~:` is null.",
   unicodeSpace:
     "Lando trims and separates on Unicode spaces such as NBSP; YAML 1.2 separates only on space and tab.",
   scopedKey: "The Landofile reads an unquoted `@scope/name` key; YAML 1.2 reserves a leading @.",
@@ -35,14 +29,6 @@ export const CONTEXTS = {
 
 export type ScalarContext = keyof typeof CONTEXTS;
 
-// YAML 1.2.2 section 10.3.2: core schema tag resolution for plain scalars.
-const CORE_NULL = /^(?:~|null|Null|NULL)$/;
-const CORE_BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
-const CORE_NUMBER =
-  /^(?:[-+]?\d+|0o[0-7]+|0x[\dA-Fa-f]+|[-+]?(?:\.\d+|\d+(?:\.\d*)?)(?:[eE][-+]?\d+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
-// The documented Lando dialect types exactly these plain spellings.
-const LANDO_TYPED = /^(?:null|true|false|-?\d+(?:\.\d+)?)$/;
-
 const yamlTrim = (text: string): string => text.replace(/^[ \t]+|[ \t]+$/g, "");
 
 // Over-approximates the plain nodes in a spelling: a recorded difference may excuse a
@@ -62,15 +48,6 @@ export const DIFFERENCE_APPLIES: Readonly<
   emptyValue: (context, spelling) => context !== "mapping key" && someNode(spelling, (node) => node === ""),
   emptyDocument: (context, spelling) => context === "mapping key" && /^[ \t]*(?:#|$)/.test(spelling),
   colonComment: (_context, spelling) => spelling.includes(":#"),
-  nullSpelling: (_context, spelling) =>
-    someNode(spelling, (node) => CORE_NULL.test(node) && !LANDO_TYPED.test(node)),
-  boolSpelling: (_context, spelling) =>
-    someNode(spelling, (node) => CORE_BOOL.test(node) && !LANDO_TYPED.test(node)),
-  numberSpelling: (_context, spelling) =>
-    someNode(spelling, (node) => CORE_NUMBER.test(node) && !LANDO_TYPED.test(node)),
-  verbatimKey: (context, spelling) =>
-    context === "mapping key" &&
-    [CORE_NULL, CORE_BOOL, CORE_NUMBER].some((pattern) => pattern.test(yamlTrim(spelling))),
   unicodeSpace: (_context, spelling) => /[^\S \t\r\n]/.test(spelling),
   scopedKey: (context, spelling) => context === "mapping key" && spelling.startsWith("@"),
   jsonSurrogate: (_context, spelling) => /\\u[dD][89a-fA-F]/.test(spelling),

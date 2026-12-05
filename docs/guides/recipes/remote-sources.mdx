@@ -62,7 +62,7 @@ Static files are copied byte for byte, so {{ app.name }} stays literal here.
 
 The recipe parser is restricted to block YAML: write mappings as block mappings, never inline `{ ... }`. Leave `options:` out when the recipe has none.
 
-`recipe.yml` types and quotes values by the same rules as a Landofile, so `yes`, `True`, and `~` are text and `"\q"` is an error. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). Two things differ: a `|` or `>` block scalar is not accepted, so write the value as one quoted string, and there are no YAML anchors, aliases, or tags, so quote a value that starts with `&`, `*`, or `!`. A value Lando can't read fails with `RecipeManifestParseError`, the line and column, and the fix. Lando writes every number in `config` to the app's `.lando.yml` as plain decimal digits, including a number inside an expression, so the generated file reads back with the values you wrote.
+`recipe.yml` types and quotes values by the same rules as a Landofile, so `yes` is text, while `True`, `~`, `1e3`, and `"\q"` are errors. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). Two things differ: a `|` or `>` block scalar is not accepted, so write the value as one quoted string, and there are no YAML anchors, aliases, or tags, so quote a value that starts with `&`, `*`, or `!`. A value Lando can't read fails with `RecipeManifestParseError`, the line and column, and the fix. Lando writes every number in `config` to the app's `.lando.yml` as plain decimal digits, including a number inside an expression, so the generated file reads back with the values you wrote.
 
 ## Validate before you push
 
@@ -133,6 +133,9 @@ const cases = [
   { line: "x-note: b: c", column: 12, fix: /Quote the whole value/ },
   { line: "x-note: @home", column: 11, fix: /Quote the whole value/ },
   { line: "x-note: |", column: 11, fix: /Quote the whole value/ },
+  { line: "x-note: True", column: 11, fix: /true or false for a boolean, or quote the value/ },
+  { line: "x-note: 1e3", column: 11, fix: /plain decimal, or quote the value/ },
+  { line: "007: a", column: 3, fix: /Quote the key/ },
 ];
 for (const { line, column, fix } of cases) {
   yield* write([line]);
@@ -144,7 +147,7 @@ for (const { line, column, fix } of cases) {
 }
 
 yield* write([
-  "x-text:", "  - yes", "  - True", "  - ~", "  - 1e3", "  - 8080:80",
+  "x-text:", "  - yes", "  - 'True'", '  - "~"', "  - '1e3'", "  - 8080:80",
   'x-escaped: "' + bs + 'x41"',
   "x-single: 'C:" + bs + "Users" + bs + "me'",
   "x-small: 0.0000001",

@@ -42,6 +42,8 @@ describe("recipe snapshot transport", () => {
   test.each([
     [{ "bad.key": true }, /Invalid.*key/],
     [{ ["__proto__"]: true }, /Invalid.*key/],
+    [{ "007": true }, /Invalid.*key/],
+    [{ True: true }, /Invalid.*key/],
     [Number.POSITIVE_INFINITY, /finite/],
     ["\ud800", /well-formed UTF-16/],
     [[{}], /empty maps/],

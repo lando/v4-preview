@@ -4,6 +4,7 @@ import {
   YamlScalarSyntaxError,
   decodeYamlQuotedScalar,
   plainYamlScalarProblem,
+  resolveYamlPlainKey,
   resolveYamlPlainScalar,
 } from "@lando/sdk/yaml";
 import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
@@ -69,9 +70,10 @@ const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
 const MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(.*)$`);
 const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?=\\s|$)(.*)$`);
 const decodeKey = (key: string, at: YamlLocation): string => {
-  if (!key.startsWith("'") && !key.startsWith('"')) return key;
   try {
-    return decodeYamlQuotedScalar(key);
+    return key.startsWith("'") || key.startsWith('"')
+      ? decodeYamlQuotedScalar(key)
+      : resolveYamlPlainKey(key);
   } catch (error) {
     if (!(error instanceof YamlScalarSyntaxError)) throw error;
     throw locatedError(error.message, at, error.offset, error.remediation);

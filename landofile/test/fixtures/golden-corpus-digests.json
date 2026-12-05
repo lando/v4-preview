@@ -1991,7 +1991,7 @@
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/scalar-values",
-      "digest": "e47785cb147f4d2c9ec83117c65b10ec65787d905b7e0ac6a7d647270ea0be28"
+      "digest": "684030dad260b4bce7be686a4aecc84c4c759e76f0b27d94a27b27d08d69ff5a"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/schema-merge-rules",
@@ -2004,6 +2004,13 @@
     {
       "fixture": "docs/guides/your-landofile/fixtures/selector-quoted-key",
       "digest": "5682194162d20965fa999f3e6107ed9a68bb496682dcf1755e96c9da8a71713d"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/typed-spelling",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileParseError"
+      }
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/typescript-local-layer",

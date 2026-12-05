@@ -73,18 +73,30 @@ const CASES: ReadonlyArray<DialectCase> = [
     input: "a: 8080\nb: -1\nc: 1.5\nd: 007\ne: -0",
     expect: ok({ a: 8080, b: -1, c: 1.5, d: 7, e: -0 }),
   },
-  { name: "capitalized True", input: "x: True", expect: ok({ x: "True" }), differsFromYaml: "boolSpelling" },
-  { name: "tilde", input: "x: ~", expect: ok({ x: "~" }), differsFromYaml: "nullSpelling" },
-  { name: "exponent", input: "x: 1e3", expect: ok({ x: "1e3" }), differsFromYaml: "numberSpelling" },
-  { name: "hex", input: "x: 0x1F", expect: ok({ x: "0x1F" }), differsFromYaml: "numberSpelling" },
+  ...(
+    [
+      ["capitalized True", "True"],
+      ["uppercase FALSE", "FALSE"],
+      ["capitalized Null", "Null"],
+      ["tilde", "~"],
+      ["an exponent", "1e3"],
+      ["hex", "0x1F"],
+      ["octal", "0o17"],
+      ["a plus sign", "+1"],
+      ["a bare fraction", ".5"],
+      ["a trailing point", "1."],
+      ["negative infinity", "-.inf"],
+      ["not a number", ".NaN"],
+    ] as const
+  ).flatMap(
+    ([name, spelling]): ReadonlyArray<DialectCase> => [
+      { name: `${name} as a value`, input: `x: ${spelling}`, expect: errAfter("x: ") },
+      { name: `${name} as a sequence item`, input: `x:\n  - ${spelling}`, expect: errAfter("- ") },
+    ],
+  ),
+  { name: "a YAML-typed flow item", input: "x: [a, True]", expect: err("True"), ...configJsonError },
+  { name: "mixed-case tRuE", input: "x: tRuE", expect: ok({ x: "tRuE" }) },
   { name: "yes", input: "x: yes", expect: ok({ x: "yes" }) },
-  { name: ".inf", input: "x: .inf", expect: ok({ x: ".inf" }), differsFromYaml: "numberSpelling" },
-  {
-    name: "a plus sign, a bare fraction, and a trailing point",
-    input: "a: +1\nb: .5\nc: 1.",
-    expect: ok({ a: "+1", b: ".5", c: "1." }),
-    differsFromYaml: "numberSpelling",
-  },
   { name: "signed hex", input: "x: -0x1F", expect: ok({ x: "-0x1F" }), differsFromYaml: "bunSignedRadix" },
   { name: "a decimal past the finite range", input: `x: ${"9".repeat(400)}`, expect: errAfter("x: ") },
   { name: "an empty value", input: "x:", expect: ok({ x: {} }), differsFromYaml: "emptyValue" },
@@ -241,8 +253,7 @@ const CASES: ReadonlyArray<DialectCase> = [
   {
     name: "typed-looking flow items",
     input: "x: [1e3, 0x1F]",
-    expect: ok({ x: ["1e3", "0x1F"] }),
-    differsFromYaml: "numberSpelling",
+    expect: err("1e3"),
     ...configJsonError,
   },
   {
@@ -359,16 +370,28 @@ const CASES: ReadonlyArray<DialectCase> = [
       differsFromYaml: "scopedKey",
     },
   },
+  { name: "a key with a leading zero", input: "007: a", expect: err("007") },
+  { name: "a capitalized boolean key", input: "True: a", expect: err("True") },
+  { name: "a hex key", input: "0x1F: a", expect: err("0x1F") },
+  { name: "a tilde key", input: "~: a", expect: err("~") },
+  { name: "a decimal key YAML respells", input: "1.0: a", expect: err("1.0") },
   {
-    name: "a key with a leading zero",
-    input: "007: a",
+    name: "a quoted key with a leading zero",
+    input: '"007": a',
     expect: ok({ "007": "a" }),
-    differsFromYaml: "verbatimKey",
+    recipe: { expect: err('"007"'), reason: RECIPE_BARE_KEYS },
   },
   { name: "a boolean-looking key", input: "true: a", expect: ok({ true: "a" }) },
+  { name: "a decimal key", input: "80: a", expect: ok({ 80: "a" }) },
 
   // Sequence entries.
   { name: "a numeric key in a sequence entry", input: "s:\n  - 1: x", expect: ok({ s: [{ 1: "x" }] }) },
+  { name: "a YAML-typed first key in a sequence entry", input: "s:\n  - Null: x", expect: err("Null") },
+  {
+    name: "a YAML-typed later key in a sequence entry",
+    input: "s:\n  - y: 1\n    1e3: x",
+    expect: err("1e3"),
+  },
   {
     name: "an empty value in a sequence entry",
     input: "s:\n  - e:\n    f: 1",

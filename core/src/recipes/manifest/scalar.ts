@@ -4,6 +4,7 @@ import {
   YamlScalarSyntaxError,
   decodeYamlQuotedScalar,
   plainYamlScalarProblem,
+  resolveYamlPlainKey,
   resolveYamlPlainScalar,
 } from "@lando/sdk/yaml";
 
@@ -32,6 +33,19 @@ export interface ScalarLocation {
   readonly line: number;
   readonly column: number;
 }
+
+const located = <T>(at: ScalarLocation, decode: () => T): T => {
+  try {
+    return decode();
+  } catch (error) {
+    if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    throw parseError(at.source, error.message, at.line, at.column + error.offset, error.remediation);
+  }
+};
+
+export const checkPlainKey = (key: string, at: ScalarLocation): void => {
+  located(at, () => resolveYamlPlainKey(key));
+};
 
 const parseInlineArray = (value: string, at: ScalarLocation): ReadonlyArray<unknown> => {
   const inner = value.slice(1, -1);
@@ -108,14 +122,11 @@ export const parseScalar = (
       suggestion,
     );
   }
-  try {
+  return located({ ...at, column }, () => {
     if (trimmed.startsWith('"') || trimmed.startsWith("'")) return decodeYamlQuotedScalar(trimmed);
     const problem = plainYamlScalarProblem(trimmed, context);
     if (problem !== undefined)
       throw parseError(source, problem.message, line, column + problem.offset, problem.remediation);
     return resolveYamlPlainScalar(trimmed);
-  } catch (error) {
-    if (!(error instanceof YamlScalarSyntaxError)) throw error;
-    throw parseError(source, error.message, line, column + error.offset, error.remediation);
-  }
+  });
 };

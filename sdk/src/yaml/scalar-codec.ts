@@ -106,19 +106,59 @@ export const decodeYamlQuotedScalar = (token: string): string => {
 };
 
 export type YamlPlainValue = null | boolean | number | string;
+
+// YAML 1.2.2 section 10.3.2: how the core schema resolves a plain scalar.
+const resolveYamlCoreScalar = (text: string): YamlPlainValue => {
+  if (/^(?:null|Null|NULL|~)$/.test(text)) return null;
+  if (/^(?:true|True|TRUE)$/.test(text)) return true;
+  if (/^(?:false|False|FALSE)$/.test(text)) return false;
+  if (/^(?:[-+]?(?:\.\d+|\d+(?:\.\d*)?)(?:[eE][-+]?\d+)?|0o[0-7]+|0x[\dA-Fa-f]+)$/.test(text))
+    return Number(text);
+  if (/^[-+]?\.(?:inf|Inf|INF)$/.test(text))
+    return text.startsWith("-") ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
+  if (/^\.(?:nan|NaN|NAN)$/.test(text)) return Number.NaN;
+  return text;
+};
+
+const CORE_TYPES = {
+  null: { name: "null", fix: "Write null for a null value" },
+  boolean: { name: "a boolean", fix: "Write true or false for a boolean" },
+  number: { name: "a number", fix: "Write the number as a plain decimal" },
+} as const;
+
+const coreType = (value: null | boolean | number) =>
+  CORE_TYPES[value === null ? "null" : typeof value === "boolean" ? "boolean" : "number"];
+
 export const resolveYamlPlainScalar = (text: string): YamlPlainValue => {
-  if (text === "null") return null;
-  if (text === "true") return true;
-  if (text === "false") return false;
-  if (!/^-?\d+(?:\.\d+)?$/.test(text)) return text;
-  const number = Number(text);
-  if (!Number.isFinite(number))
+  const value = resolveYamlCoreScalar(text);
+  if (typeof value === "string") return value;
+  const canonical = typeof value === "number" ? /^-?\d+(?:\.\d+)?$/.test(text) : text === String(value);
+  if (!canonical) {
+    const { name, fix } = coreType(value);
+    throw new YamlScalarSyntaxError(
+      `YAML reads this unquoted value as ${name}.`,
+      0,
+      `${fix}, or quote the value to keep it as text.`,
+    );
+  }
+  if (typeof value === "number" && !Number.isFinite(value))
     throw new YamlScalarSyntaxError(
       "YAML decimal exceeds the finite number range.",
       0,
       "Use a smaller decimal or quote the value as a string.",
     );
-  return number;
+  return value;
+};
+
+/** Mapping keys are always text, so a plain key is refused where YAML would read it as other text. */
+export const resolveYamlPlainKey = (text: string): string => {
+  const value = resolveYamlCoreScalar(text);
+  if (typeof value === "string" || String(value) === text) return text;
+  throw new YamlScalarSyntaxError(
+    `YAML reads this unquoted key as ${coreType(value).name} and changes its spelling.`,
+    0,
+    "Quote the key to keep it as written.",
+  );
 };
 
 export interface YamlPlainScalarProblem {
