@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
+import { parseLandofile } from "@lando/sdk/landofile";
 import { ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
@@ -14,6 +15,7 @@ test("encodes global dist endpoints and filters as kind and reloads them through
       type: "compose",
       image: "axllent/mailpit:latest",
       endpoints: ["http:8025", { kind: "internal", protocol: "tcp", port: 1025, name: "smtp" }],
+      sysctls: { ratio: 1e-7 },
     }),
     edge: Schema.decodeUnknownSync(ServiceConfig)({
       type: "nginx",
@@ -40,8 +42,9 @@ test("encodes global dist endpoints and filters as kind and reloads them through
   try {
     const file = join(root, ".lando.dist.yml");
     const body = yaml.split(/\r?\n/).slice(3).join("\n");
+    const parsed = await Effect.runPromise(parseLandofile({ file, cwd: root, content: body }));
     const loaded = await Effect.runPromise(
-      loadAuthoredDocuments([{ file, value: Bun.YAML.parse(body) }], { appRoot: root, file }),
+      loadAuthoredDocuments([{ file, value: parsed }], { appRoot: root, file }),
     );
 
     // Then decoded endpoints and filters round-trip without a second codec.
@@ -49,6 +52,7 @@ test("encodes global dist endpoints and filters as kind and reloads them through
       { kind: "internal", protocol: "http", port: 8025 },
       { kind: "internal", protocol: "tcp", port: 1025, name: "smtp" },
     ]);
+    expect(loaded.document.services?.[ServiceName.make("mail")]?.sysctls).toEqual({ ratio: 1e-7 });
     expect(loaded.document.services?.[ServiceName.make("edge")]?.routes?.[0]).toMatchObject({
       filters: [
         { kind: "stripPrefix", prefix: "/api" },

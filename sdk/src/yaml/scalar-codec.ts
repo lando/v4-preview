@@ -176,3 +176,7 @@ export const decimalNumberText = (value: number): string => {
   if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
   return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 };
+
+// Runtime text normalizes negative zero; authored YAML preserves it.
+export const numberText = (value: number): string =>
+  Number.isFinite(value) ? decimalNumberText(value === 0 ? 0 : value) : String(value);
