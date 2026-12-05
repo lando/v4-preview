@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
-import { discoverNssDatabases } from "../src/nss-databases.ts";
+import { discoverNssDatabases, linuxFirefoxProfileRoots } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
 
@@ -30,6 +30,30 @@ const onPath = async (...names: ReadonlyArray<string>): Promise<string> => {
 
 const legacyChromium = () => join(home, ".pki", "nssdb");
 const firefoxDir = () => join(home, ".mozilla", "firefox");
+const xdgFirefoxDir = (configHome = join(home, ".config")) => join(configHome, "mozilla", "firefox");
+
+const writeFirefoxRoot = async (
+  root: string,
+  profiles: ReadonlyArray<{ name: string; path: string; dir?: string }>,
+): Promise<void> => {
+  await mkdir(root, { recursive: true });
+  for (const profile of profiles) {
+    const dir = profile.dir ?? join(root, profile.path);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "cert9.db"), "");
+  }
+  await writeFile(
+    join(root, "profiles.ini"),
+    profiles
+      .flatMap((profile, index) => [
+        `[Profile${index}]`,
+        `Name=${profile.name}`,
+        profile.dir === undefined ? "IsRelative=1" : "IsRelative=0",
+        `Path=${profile.dir ?? profile.path}`,
+      ])
+      .join("\n"),
+  );
+};
 
 const names = async (env: Record<string, string>, platform = "linux") =>
   (await discoverNssDatabases(env, platform)).map(({ name, dir }) => ({ name, dir }));
@@ -128,6 +152,73 @@ describe("NSS database discovery", () => {
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+
+  test("Linux Firefox profile roots use posix separators", () => {
+    expect(linuxFirefoxProfileRoots("/home/u", {})).toEqual([
+      "/home/u/.mozilla/firefox",
+      "/home/u/.config/mozilla/firefox",
+    ]);
+    expect(linuxFirefoxProfileRoots("/home/u", { XDG_CONFIG_HOME: "/xdg" })).toEqual([
+      "/home/u/.mozilla/firefox",
+      "/xdg/mozilla/firefox",
+    ]);
+  });
+
+  test("Firefox finds profiles under the XDG config folder", async () => {
+    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
+    expect(await names({ HOME: home })).toEqual([
+      { name: "Firefox (default-release)", dir: join(xdgFirefoxDir(), "abc.default-release") },
+    ]);
+  });
+
+  test("Firefox uses an absolute XDG_CONFIG_HOME for the second profile root", async () => {
+    const xdgConfig = join(home, "xdg-config");
+    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "from-default", path: "default.profile" }]);
+    await writeFirefoxRoot(xdgFirefoxDir(xdgConfig), [{ name: "from-absolute", path: "absolute.profile" }]);
+    expect(await names({ HOME: home, XDG_CONFIG_HOME: xdgConfig })).toEqual([
+      { name: "Firefox (from-absolute)", dir: join(xdgFirefoxDir(xdgConfig), "absolute.profile") },
+    ]);
+  });
+
+  test("Firefox ignores a relative XDG_CONFIG_HOME and reads ~/.config instead", async () => {
+    const relative = "relative-xdg";
+    await writeFirefoxRoot(join(home, relative, "mozilla", "firefox"), [
+      { name: "from-relative", path: "relative.profile" },
+    ]);
+    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "from-fallback", path: "fallback.profile" }]);
+    expect(await names({ HOME: home, XDG_CONFIG_HOME: relative })).toEqual([
+      { name: "Firefox (from-fallback)", dir: join(xdgFirefoxDir(), "fallback.profile") },
+    ]);
+  });
+
+  test("Firefox suffixes only the XDG row when both roots still have the same profile name", async () => {
+    await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
+    await writeFirefoxRoot(xdgFirefoxDir(), [{ name: "default-release", path: "xyz.default-release" }]);
+    expect(await names({ HOME: home })).toEqual([
+      { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.default-release") },
+      {
+        name: "Firefox (default-release, ~/.config)",
+        dir: join(xdgFirefoxDir(), "xyz.default-release"),
+      },
+    ]);
+  });
+
+  test("Firefox reports one plain row when the XDG root is a symlink to ~/.mozilla/firefox", async () => {
+    await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
+    await mkdir(join(home, ".config", "mozilla"), { recursive: true });
+    await symlink(firefoxDir(), xdgFirefoxDir());
+    expect(await names({ HOME: home })).toEqual([
+      { name: "Firefox (default-release)", dir: join(firefoxDir(), "abc.default-release") },
+    ]);
+  });
+
+  test("Firefox refuses an XDG root that links into ~/snap", async () => {
+    const snapRoot = join(home, "snap", "firefox", "common", ".mozilla", "firefox");
+    await writeFirefoxRoot(snapRoot, [{ name: "snap", path: "s.default" }]);
+    await mkdir(join(home, ".config", "mozilla"), { recursive: true });
+    await symlink(snapRoot, xdgFirefoxDir());
+    expect(await names({ HOME: home })).toEqual([]);
   });
 
   test("finds nothing without a home directory or off Linux", async () => {

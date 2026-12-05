@@ -1,11 +1,12 @@
 /**
  * The NSS databases Linux browsers read their certificate trust from. Discovery only reads the
  * filesystem: it never creates a database. Chromium shares one database per user; Firefox keeps one
- * per profile. Snap and Flatpak sandboxes and the system-wide `/etc/pki/nssdb` are out of scope, as
- * are legacy `cert8.db` (DBM) databases, which current browsers no longer read.
+ * per profile under `~/.mozilla/firefox` and `${XDG_CONFIG_HOME:-~/.config}/mozilla/firefox`. Snap
+ * and Flatpak sandboxes and the system-wide `/etc/pki/nssdb` are out of scope, as are legacy
+ * `cert8.db` (DBM) databases, which current browsers no longer read.
  */
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, posix, sep } from "node:path";
 
 import type { HostEnv } from "./homebrew-trust.ts";
 
@@ -76,16 +77,66 @@ export const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
   return profiles;
 };
 
-const firefoxDatabases = async (home: string): Promise<ReadonlyArray<NssDatabase>> => {
-  const firefoxDir = join(home, ".mozilla", "firefox");
-  const ini = await readFile(join(firefoxDir, "profiles.ini"), "utf8").catch(() => undefined);
+/** `~/.config` unless `XDG_CONFIG_HOME` is an absolute directory; a relative value is ignored. */
+const xdgConfigHome = (home: string, env: HostEnv): string => {
+  const configured = env.XDG_CONFIG_HOME;
+  return configured !== undefined && isAbsolute(configured) ? configured : posix.join(home, ".config");
+};
+
+/**
+ * Linux Firefox profile directories: `~/.mozilla/firefox`, then the XDG config tree Firefox 147+
+ * uses when `~/.mozilla` is absent. Paths use posix separators, matching uninstall's other Linux
+ * NSS candidates.
+ */
+export const linuxFirefoxProfileRoots = (home: string, env: HostEnv): readonly [string, string] => {
+  const xdgConfig = xdgConfigHome(home, env);
+  return [posix.join(home, ".mozilla", "firefox"), posix.join(xdgConfig, "mozilla", "firefox")];
+};
+
+type FirefoxRootKind = "mozilla" | "xdg";
+
+interface FirefoxFound extends NssDatabase {
+  readonly profileName: string;
+  readonly rootKind: FirefoxRootKind;
+  readonly xdgLabel: string;
+}
+
+const isFirefoxFound = (row: NssDatabase | FirefoxFound): row is FirefoxFound => "rootKind" in row;
+
+const firefoxDatabasesFromRoot = async (
+  root: string,
+): Promise<ReadonlyArray<{ name: string; dir: string }>> => {
+  const ini = await readFile(posix.join(root, "profiles.ini"), "utf8").catch(() => undefined);
   if (ini === undefined) return [];
-  const databases: NssDatabase[] = [];
+  const found: Array<{ name: string; dir: string }> = [];
   for (const { name, path, isRelative } of parseProfilesIni(ini)) {
     if (path === undefined || path.length === 0) continue;
-    const dir = isRelative ? join(firefoxDir, path) : path;
-    if (!isAbsolute(dir) || !(await isFile(join(dir, "cert9.db")))) continue;
-    databases.push({ name: `Firefox (${name ?? basename(dir)})`, browser: "Firefox", dir });
+    const dir = isRelative ? posix.join(root, path) : path;
+    if (!isAbsolute(dir) || !(await isFile(posix.join(dir, "cert9.db")))) continue;
+    found.push({ name: name ?? basename(dir), dir });
+  }
+  return found;
+};
+
+const firefoxDatabases = async (home: string, env: HostEnv): Promise<ReadonlyArray<FirefoxFound>> => {
+  const xdgConfig = xdgConfigHome(home, env);
+  const xdgLabel = xdgConfig === posix.join(home, ".config") ? "~/.config" : xdgConfig;
+  const [mozilla, xdg] = linuxFirefoxProfileRoots(home, env);
+  const databases: FirefoxFound[] = [];
+  for (const { kind, root } of [
+    { kind: "mozilla" as const, root: mozilla },
+    { kind: "xdg" as const, root: xdg },
+  ]) {
+    for (const { name, dir } of await firefoxDatabasesFromRoot(root)) {
+      databases.push({
+        name: `Firefox (${name})`,
+        browser: "Firefox",
+        dir,
+        profileName: name,
+        rootKind: kind,
+        xdgLabel,
+      });
+    }
   }
   return databases;
 };
@@ -115,14 +166,26 @@ export const discoverNssDatabases = async (
   const realHome = await realpath(home).catch(() => undefined);
   if (realHome === undefined) return [];
   const chromium = await chromiumDatabase(home, env);
-  const found = [...(chromium === undefined ? [] : [chromium]), ...(await firefoxDatabases(home))];
+  const found: ReadonlyArray<NssDatabase | FirefoxFound> = [
+    ...(chromium === undefined ? [] : [chromium]),
+    ...(await firefoxDatabases(home, env)),
+  ];
   const seen = new Set<string>();
-  const unique: NssDatabase[] = [];
+  const unique: Array<NssDatabase | FirefoxFound> = [];
   for (const database of found) {
     const real = await realpath(database.dir).catch(() => undefined);
     if (real === undefined || !inScope(real, realHome) || seen.has(real)) continue;
     seen.add(real);
     unique.push(database);
   }
-  return unique;
+  const mozillaNames = new Set(
+    unique.flatMap((row) => (isFirefoxFound(row) && row.rootKind === "mozilla" ? [row.profileName] : [])),
+  );
+  return unique.map((row) => {
+    if (!isFirefoxFound(row)) return row;
+    const { profileName, rootKind, xdgLabel, ...database } = row;
+    return rootKind === "xdg" && mozillaNames.has(profileName)
+      ? { ...database, name: `Firefox (${profileName}, ${xdgLabel})` }
+      : database;
+  });
 };

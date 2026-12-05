@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +120,33 @@ describe("local CA uninstall step", () => {
     expect(step.detail).not.toContain("certutil.exe");
     expect(step.detail).toContain(`delete ${caroot},`);
     expect(step.detail).not.toContain("\n");
+  });
+
+  test("linux names both Firefox profile roots when one profiles.ini is missing or malformed", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = join(dir, "home");
+    const mozillaProfile = join(home, ".mozilla", "firefox", "abc.default");
+    const xdgProfile = join(home, ".config", "mozilla", "firefox", "xyz.default");
+    await mkdir(mozillaProfile, { recursive: true });
+    await mkdir(xdgProfile, { recursive: true });
+    await writeFile(join(mozillaProfile, "cert9.db"), "");
+    await writeFile(join(xdgProfile, "cert9.db"), "");
+    await writeFile(join(home, ".config", "mozilla", "firefox", "profiles.ini"), "not a profiles.ini");
+    const step = await plan("linux", {
+      env: { CAROOT: caroot, HOME: home, PATH: "" },
+      exists: existsSync,
+      listDirs: (path) => {
+        try {
+          return readdirSync(path, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => entry.name);
+        } catch {
+          return [];
+        }
+      },
+    });
+    expect(step.detail).toContain(`\`certutil -D -d sql:${mozillaProfile} -n '${NICKNAME}'\``);
+    expect(step.detail).toContain(`\`certutil -D -d sql:${xdgProfile} -n '${NICKNAME}'\``);
   });
 
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
