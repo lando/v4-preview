@@ -1,4 +1,5 @@
 import {
+  ColorSelectionError,
   JsonJqConflictError,
   JsonProjectionError,
   LogLevelSelectionError,
@@ -7,6 +8,7 @@ import {
 } from "@lando/sdk/errors";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { selectionOwnershipHint } from "./cli-help";
+import { resolveColorMode } from "./color-selection";
 import {
   activeJq,
   activeJsonControl,
@@ -31,13 +33,13 @@ import { type LandoFlagMatch, failedLandoFlag, scanLandoFlags } from "./lando-fl
 import { resolveLogLevel } from "./log-level-selection";
 import { resolveCliDeprecationWarnings, resolveCliRendererMode } from "./renderer-boundary";
 import { applyDebugRendererFlip, type readConfigCliGlobals } from "./renderer-mode-resolution";
-import { setActiveLogLevel } from "./renderer-mode-state";
+import { setActiveColorMode, setActiveLogLevel } from "./renderer-mode-state";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { resolveTrace, setActiveTrace } from "./trace-selection";
 
 /**
- * The selection chain: trace, log level, renderer, result format, and JSON
- * control, applied in typed order before any owner handler runs.
+ * The selection chain: trace, log level, renderer, color, result format, and
+ * JSON control, applied in typed order before any owner handler runs.
  */
 
 const jsonControlConflict = (): JsonJqConflictError | JsonProjectionError | undefined => {
@@ -118,7 +120,13 @@ const applyRendererSelections = async (
     ? resolution.mode
     : applyDebugRendererFlip({ verbose: logLevelResolution.verbose, renderer: resolution });
   setActiveRendererMode(mode);
-  return resolution.remainingArgv;
+  const color = resolveColorMode({
+    argv: resolution.remainingArgv,
+    env: context.env,
+    configValue: configGlobals.color,
+  });
+  setActiveColorMode(color.mode);
+  return color.remainingArgv;
 };
 
 const applyFormatSelections = (
@@ -139,11 +147,21 @@ const applyFormatSelections = (
   setActiveJq(extracted.jq);
 };
 
+type SelectionError =
+  | RendererSelectionError
+  | LogLevelSelectionError
+  | ColorSelectionError
+  | NotImplementedError;
+
 /** Keep the tagged error and fields; only the remediation gains the ownership guidance. */
-const extendSelectionError = (
-  error: RendererSelectionError | LogLevelSelectionError | NotImplementedError,
-  hint: string,
-): RendererSelectionError | LogLevelSelectionError | NotImplementedError => {
+const extendSelectionError = (error: SelectionError, hint: string): SelectionError => {
+  if (error instanceof ColorSelectionError)
+    return new ColorSelectionError({
+      message: error.message,
+      value: error.value,
+      source: error.source,
+      remediation: `${error.remediation} ${hint}`,
+    });
   if (error instanceof RendererSelectionError)
     return new RendererSelectionError({
       message: error.message,
@@ -193,15 +211,16 @@ export const applyInvocationSelections = async (
       !(
         error instanceof RendererSelectionError ||
         (!rendererSelected &&
-          (error instanceof LogLevelSelectionError || error instanceof NotImplementedError))
+          (error instanceof LogLevelSelectionError ||
+            error instanceof ColorSelectionError ||
+            error instanceof NotImplementedError))
       )
     )
       throw error;
     let commandId = "cli:format-selection";
-    if (!rendererSelected) {
-      commandId =
-        error instanceof LogLevelSelectionError ? "cli:log-level-selection" : "cli:renderer-selection";
-    }
+    if (error instanceof LogLevelSelectionError) commandId = "cli:log-level-selection";
+    else if (error instanceof ColorSelectionError) commandId = "cli:color-selection";
+    else if (!rendererSelected) commandId = "cli:renderer-selection";
     const match = failedLandoFlag(error);
     const rendered =
       selection.ownership !== undefined && match !== undefined

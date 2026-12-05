@@ -1,7 +1,12 @@
 import { waitForRendererOutput } from "@lando/renderer/output-drain";
 
 import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
-import type { RendererCapabilities, RendererIO, RendererNarrationIO } from "@lando/sdk/renderer";
+import {
+  type RendererCapabilities,
+  type RendererIO,
+  type RendererNarrationIO,
+  streamStyle,
+} from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 import { renderLandoLine } from "./format.ts";
@@ -29,13 +34,16 @@ const layerEventConsumer = (handle: (event: LandoEvent) => void): Layer.Layer<ne
     }),
   );
 
+/** Boxed notices follow the stderr terminal, or a pipe under color mode `always`. */
+const decorated = (io: RendererNarrationIO): boolean => streamStyle(io.isTTY === true, io.colorMode).styled;
+
 const nowTimestamp = (): DateTime.Utc => DateTime.nowUnsafe();
 
 const makeMessageContract = (io: RendererNarrationIO, color: boolean) => {
   const output = outputJournalFor(io);
   const emit = (event: LandoEvent): Effect.Effect<void> =>
     Effect.sync(() => {
-      const line = renderLandoLine(event, io.isTTY === true, io.terminalColumns, color);
+      const line = renderLandoLine(event, decorated(io), io.terminalColumns, color);
       if (line !== null) output.writeStderr(`${line}\n`);
     });
   return {
@@ -94,6 +102,6 @@ export const makeLineModeConsumer = (
   color: boolean,
 ): Layer.Layer<never, never, EventService> =>
   layerEventConsumer((event) => {
-    const line = renderLandoLine(event, io.isTTY === true, io.terminalColumns, color);
+    const line = renderLandoLine(event, decorated(io), io.terminalColumns, color);
     if (line !== null) io.writeStderr(`${line}\n`);
   });

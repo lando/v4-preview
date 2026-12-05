@@ -13,7 +13,7 @@ import { makeDoctorReport } from "../../src/cli/commands/doctor-report";
 import { type RenderContext, runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
-const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 80, noColor: true };
+const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 80, colorMode: "never" };
 const check = (overrides: Partial<DoctorSectionFinding> = {}): DoctorSectionFinding => ({
   section: "provider",
   name: "selected-provider",

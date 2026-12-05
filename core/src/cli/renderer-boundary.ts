@@ -30,6 +30,7 @@ import type { EventService, Renderer } from "@lando/sdk/services";
 import { Cause, Effect, ErrorReporter, Exit, Layer, References, Schema, Tracer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeChildOutputPolicy } from "./child-output.ts";
+import { withInvocationColor } from "./color-selection";
 import { type CliInvocationSnapshot, newInvocationId } from "./command-lifecycle";
 import { CommandPayloadStdout, machineOutputOnStderr } from "./command-payload-stdout";
 import { makeStage, withStageParent } from "./command-stage";
@@ -168,7 +169,9 @@ const resolveRunOutput = <A, R, RE>(
   const payloadStdout = options.payloadStdout === true && machineStdout;
   const humanChildOutput = !machineStdout && options.rendererMode !== "json";
   const realIO = withStdioTerminalNewlines(
-    options.io ?? createStdioRendererIO(undefined, undefined, undefined, { env: sourceEnv }),
+    withInvocationColor(
+      options.io ?? createStdioRendererIO(undefined, undefined, undefined, { env: sourceEnv }),
+    ),
     humanChildOutput,
   );
   const io = payloadStdout ? machineOutputOnStderr(realIO) : realIO;
@@ -320,7 +323,7 @@ const runInvocation = async <A, E, R, RE>(
     format: options.resultFormat ?? DEFAULT_RESULT_FORMAT,
     columns: io.stdoutColumns,
     isTTY: io.stdoutIsTTY === true,
-    noColor: io.noColor === true,
+    colorMode: io.colorMode ?? "auto",
   };
   const { planTerminal } = makeTerminalPlanners<A>({
     redaction,
@@ -414,7 +417,7 @@ const runInvocation = async <A, E, R, RE>(
       Effect.provideService(ResultTerminal, {
         isTTY: renderContext.isTTY,
         columns: renderContext.columns,
-        noColor: renderContext.noColor,
+        colorMode: renderContext.colorMode,
       }),
       // Runtime construction and teardown can publish outside the command body.
       Effect.provideService(CommandWarnings, commandWarnings),

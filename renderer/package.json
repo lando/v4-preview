@@ -19,6 +19,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./color": "./src/color.ts",
     "./console-layout": "./src/console-layout.ts",
     "./io": "./src/io.ts",
     "./native-stdio": "./src/native-stdio.ts",

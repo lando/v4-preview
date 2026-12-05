@@ -12,6 +12,7 @@ import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import { type ProjectedFailure, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { CommandInputValidationError, JqExpressionError } from "@lando/sdk/errors";
+import { streamStyle } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Exit, type Schema } from "effect";
 import { commandFailureOutcome, commandInterruptionExitCode } from "./command-interruption";
@@ -149,7 +150,9 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
         ...humanResult(retained?.rendered, text),
         ...diagnostics,
         diagnosticLine(
-          deps.rendererMode === "lando" && deps.io.isTTY === true ? dimBugReportDetails(message) : message,
+          deps.rendererMode === "lando" && streamStyle(deps.io.isTTY === true, deps.io.colorMode).styled
+            ? dimBugReportDetails(message)
+            : message,
         ),
         ...notices,
       ],

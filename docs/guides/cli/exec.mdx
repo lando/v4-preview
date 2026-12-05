@@ -43,7 +43,7 @@ printf 'hello\n' | lando exec -- cat
 lando exec db -- mysql -u lando -plando myapp < dump.sql
 ```
 
-The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text.
+The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text. Lando doesn't pass `--color=always` or `FORCE_COLOR` into the service, because piped output is usually data. To keep a tool's color in a pipe, ask the tool, as in `lando exec web -- env FORCE_COLOR=1 npm test | tee test.log`. See [Color from tools inside a service](./verbosity-and-debug.mdx#color-from-tools-inside-a-service).
 
 ## Back up and restore service files
 

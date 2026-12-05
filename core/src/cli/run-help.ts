@@ -9,6 +9,7 @@ import {
   renderColdRootHelp,
   renderColdTopicHelp,
 } from "./cold-path-output";
+import { invocationColorMode } from "./color-selection";
 import { splitCommandTokens } from "./command-tokens";
 import {
   pluginRowsForCache,
@@ -74,7 +75,7 @@ const pluginConflictNotice = (diagnostics: readonly { readonly message: string }
 const coldHelpStyle = (catalog: PluginCommandCatalog) => ({
   style: shouldStyleHelp({
     isTTY: catalog.context?.io.stdoutIsTTY === true,
-    env: catalog.context?.env ?? {},
+    colorMode: invocationColorMode(catalog.context),
     rendererMode: activeRendererMode(),
   }),
 });
