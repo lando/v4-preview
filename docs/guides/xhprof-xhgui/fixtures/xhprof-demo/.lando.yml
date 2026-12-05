@@ -13,12 +13,9 @@ services:
         readOnly: true
   xhgui:
     type: compose
-    image: xhgui/xhgui:0.23
+    image: xhgui/xhgui:0.24
     appMount: false
     mounts:
-      - source: "./xhgui-nginx.conf"
-        target: "/etc/nginx/http.d/default.conf"
-        readOnly: true
       - source: "./xhgui-php.ini"
         target: "/etc/php83/conf.d/zz-xhgui.ini"
         readOnly: true
