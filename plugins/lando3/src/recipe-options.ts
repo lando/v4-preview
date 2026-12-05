@@ -113,6 +113,20 @@ export const BUNDLED_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = 
     },
   ],
   ["backdrop", { recipeId: "backdrop", ...lampOptions }],
+  [
+    "craft",
+    {
+      recipeId: "craft",
+      options: {
+        php: enumeration(["8.2", "8.3", "8.4", "8.5", "8.6"]),
+        database: enumeration(["mariadb:11.4", "mysql:8.0"]),
+        composer: enumeration(["2", "2.7.7"]),
+        webroot: { kind: "string" },
+      },
+      defaults: { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "web" },
+      renames: composerRename,
+    },
+  ],
   ["joomla", { recipeId: "joomla", ...lampOptions }],
   [
     "mean",

@@ -142,6 +142,7 @@ export const buildConfig: BuildConfig = {
     { id: "symfony" },
     { id: "lamp" },
     { id: "backdrop" },
+    { id: "craft" },
     { id: "joomla" },
     { id: "lemp" },
     { id: "node-api" },

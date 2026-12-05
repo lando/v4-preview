@@ -39,7 +39,7 @@ const mapped = (content: string) => {
 
 describe("published recipe option tables", () => {
   test("contains exactly the closed catalog, aliases and hosters", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.size).toBe(9);
+    expect(BUNDLED_RECIPE_OPTION_MAPS.size).toBe(10);
     expect(PHP_VERSIONS).toEqual(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]);
     expect([...HOSTER_RECIPE_IDS]).toEqual(["pantheon", "platformsh", "upsun", "lagoon", "acquia"]);
     expect([...LEGACY_RECIPE_ALIASES]).toEqual([
@@ -74,6 +74,19 @@ describe("published recipe option tables", () => {
       recipeId: "wordpress",
       options: { php: { kind: "enum", values: [...PHP_VERSIONS] }, redis: { kind: "boolean" } },
       defaults: { php: "8.4", redis: false },
+      renames: { composer_version: "composer" },
+    });
+  });
+  test("matches craft", () => {
+    expect(BUNDLED_RECIPE_OPTION_MAPS.get("craft")).toEqual({
+      recipeId: "craft",
+      options: {
+        php: { kind: "enum", values: ["8.2", "8.3", "8.4", "8.5", "8.6"] },
+        database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0"] },
+        composer: { kind: "enum", values: ["2", "2.7.7"] },
+        webroot: { kind: "string" },
+      },
+      defaults: { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "web" },
       renames: { composer_version: "composer" },
     });
   });

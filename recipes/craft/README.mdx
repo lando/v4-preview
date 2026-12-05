@@ -1,0 +1,96 @@
+---
+id: craft
+provider: test
+timeout: 60000
+tags: [recipe, craft, php]
+---
+
+# Craft CMS
+
+Create the Lando services for Craft CMS 5 with PHP, Composer, and MariaDB or MySQL.
+The recipe writes the Landofile and a PHP memory limit file. Create the Craft
+project in the app root after start.
+
+Before you begin, install Lando and complete provider setup. For a new app,
+run the initialization command from the directory that will contain it. If this
+README is already in a generated app, skip the `lando init` and `cd` lines below. Run
+the remaining app commands from that directory.
+
+```sh
+lando init --recipe craft --name=my-craft-app --yes
+cd my-craft-app
+lando start
+lando info
+```
+
+`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`. Craft 5 needs PHP 8.2 or newer, so `--answer=php=8.1` is rejected.
+
+The generated `.lando/php/craft.ini` sets a 512M PHP memory limit for the Craft CLI and web requests. Edit that file to change the limit.
+
+After start, create Craft 5. `--no-scripts` skips the starter's Composer hooks, which would start its interactive installer:
+
+{/* lando-lint: not-e2e create-project is covered by the Craft CMS workflow e2e scenario */}
+
+```sh
+lando create-project craftcms/craft "^5" --no-scripts
+```
+
+Rename `composer.json.default` to `composer.json` in the app root. Then run `lando craft-install` and pass email, username, password, and site name. Lando writes database settings and development defaults into `.env`. `CRAFT_DB_PASSWORD` stays in the `appserver` environment. `PRIMARY_SITE_URL` is the URL Lando publishes for that service.
+
+To choose a different stack, use this initialization command instead of the
+default one above. Run it from the parent directory, not inside the app:
+
+```sh
+lando init --recipe craft --name=my-craft-mysql --yes \
+  --answer=php=8.2 \
+  --answer=database=mysql:8.0 \
+  --answer=composer=2.7.7 \
+  --answer=webroot=web
+```
+
+`lando start` prints the app URL. `lando info` repeats it.
+
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+
+<Guide>
+  <Scenario id="reader-path" render>
+    <Step name="scaffold">
+      <Variable name="appName" value="craft" display="my-craft-app" />
+      <Run command="lando init --recipe craft --name={{appName}} --yes" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify event="post-start" />
+    </Step>
+    <Step name="info">
+      <Run command="lando info" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="non-default-options" render>
+    <Step name="init">
+      <Variable name="appName" value="craft-mysql" display="my-craft-mysql" />
+      <Run command="lando init --recipe craft --name={{appName}} --yes --answer=php=8.2 --answer=database=mysql:8.0 --answer=composer=2.7.7 --answer=webroot=web" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.2\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mysql:8\\.0\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\"2\\.7\\.7\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"web\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"craft\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"cpresources\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_DRIVER\":\\s*\"mysql\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DEV_MODE\":\\s*\"true\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_PASSWORD\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PRIMARY_SITE_URL\":\\s*\"\\{\\{ service\\.url \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft-install\":\\s*\\{[^}]*\"--site-url=\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "50-lando-craft\\.ini" } }} />
+    </Step>
+  </Scenario>
+</Guide>

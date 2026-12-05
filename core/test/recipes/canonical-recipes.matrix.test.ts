@@ -60,6 +60,7 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   "node-ts": { name: "node-ts-canon" },
   toolbox: { name: "toolbox-canon" },
   backdrop: { name: "backdrop-canon", extras: { php: "8.3", database: "mysql:8.0" } },
+  craft: { name: "craft-canon", extras: { php: "8.3", database: "mysql:8.0" } },
   joomla: { name: "joomla-canon", extras: { php: "8.3", database: "mysql:8.0" } },
   mean: { name: "mean-canon", extras: { node: "22", redis: "true" } },
 };
@@ -88,6 +89,7 @@ const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   "node-ts": "web",
   toolbox: "toolbox",
   backdrop: "appserver",
+  craft: "appserver",
   joomla: "appserver",
   mean: "api",
 };

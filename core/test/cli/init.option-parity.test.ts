@@ -575,6 +575,50 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("craft --yes fills php 8.4, webroot web, mysql dotenv, and craft cli", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        full: false,
+        recipe: "craft",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "craft-defaults" },
+        postInitIO: { out: () => {}, err: () => {} },
+      });
+      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
+      expect(yaml).toContain('type: "php:{{ recipe.php }}"');
+      expect(yaml).toContain('composer: "2"');
+      expect(yaml).toContain("webroot: web");
+      expect(yaml).toContain('type: "{{ recipe.database }}"');
+      expect(yaml).toContain("framework: craft");
+      expect(yaml).toContain("CRAFT_DB_DRIVER: mysql");
+      expect(yaml).toContain("CRAFT_DB_PASSWORD:");
+      expect(yaml).toContain("PRIMARY_SITE_URL:");
+      expect(Bun.YAML.parse(yaml)).toMatchObject({
+        tooling: {
+          craft: { cmd: [":php-local", "craft"] },
+          "craft-install": {
+            cmd: [
+              ":php-local",
+              "craft",
+              "install",
+              "--site-url={{ services.appserver.url }}",
+              "--interactive=0",
+            ],
+          },
+        },
+      });
+      expect(yaml).not.toContain("via:");
+
+      const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
+      expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("web");
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
+    });
+  });
+
   test("mean --yes fills node lts, mongodb, npm start, and express scaffold files", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({

@@ -19,7 +19,7 @@ const mapRecipe = (content: string) => {
   return mapConfigOptions(recipe, root.entries.get("config"));
 };
 
-test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdrop", "joomla"])(
+test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdrop", "craft", "joomla"])(
   "uses PHP 8.4 when converting %s without a PHP override",
   (recipe) => {
     // Given a legacy recipe without a PHP selection.
@@ -30,6 +30,16 @@ test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdro
     expect(result.options.php).toBe("8.4");
   },
 );
+
+test("rejects PHP 8.1 when converting craft", () => {
+  // Given a legacy Craft PHP selection Craft 5 does not accept.
+  const result = mapRecipe(`recipe: craft\nconfig: {php: "8.1"}\n`);
+  // Then conversion keeps the v4 default and records the invalid override.
+  expect(result.options.php).toBe("8.4");
+  expect(result.invalid).toEqual([
+    expect.objectContaining({ legacyKey: "php", option: "php", value: "8.1" }),
+  ]);
+});
 
 test.each(["wordpress", "lemp"])("preserves all published PHP choices when converting %s", (recipe) => {
   // Given every supported PHP version, including a non-default older version.

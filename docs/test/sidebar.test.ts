@@ -11,6 +11,7 @@ const GROUP_LABELS = ["Guides", "Recipes", "Reference", "Embedding", "Telemetry"
 const RECIPE_IDS = [
   "astro",
   "backdrop",
+  "craft",
   "django",
   "drupal",
   "drupal-cms",
