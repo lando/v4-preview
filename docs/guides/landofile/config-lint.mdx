@@ -612,7 +612,7 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Run command="lando app:config:lint --format=json" expectExit={1} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"dup\",\\s*\"flags\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"wrapped\"" } }} />
-      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "tooling\\.dup\\.flags\\.note\\.alias: error[^\\n]*\\n    at [^\\n]*\\n    related: tooling\\.dup\\.flags\\.name\\.alias at [^\\n]*\\.lando\\.yml \\(canonical layer\\)" } }} />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "error \\[landofile\\.tooling\\] at tooling\\.dup\\.flags\\.note\\.alias:[^\\n]*\\n    at [^\\n]*\\n    related: tooling\\.dup\\.flags\\.name\\.alias at [^\\n]*\\.lando\\.yml \\(canonical layer\\)" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"ordered\",\\s*\"args\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"picky\",\\s*\"flags\",\\s*\"stage\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"reserved\",\\s*\"env\"" } }} />
