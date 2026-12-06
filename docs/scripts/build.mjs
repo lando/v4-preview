@@ -131,7 +131,13 @@ export async function buildAndCheck(inlineConfig = {}) {
     server: { host: "127.0.0.1", port: 0, open: false },
   });
   try {
-    return await checkBuiltLinks(resolvedConfig, server);
+    const result = await checkBuiltLinks(resolvedConfig, server);
+    if (process.env.LANDO_DOCS_CHECK_LAYOUT === "1") {
+      const { checkGuideLayout } = await import("./check-guide-layout.ts");
+      const base = `${resolvedConfig.base.replace(/\/$/, "")}/`;
+      await checkGuideLayout(fileURLToPath(resolvedConfig.outDir), `http://127.0.0.1:${server.port}${base}`);
+    }
+    return result;
   } finally {
     await server.stop();
   }

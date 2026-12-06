@@ -658,6 +658,8 @@ describe("ci workflow", () => {
     expect(docsBuild).toContain("        run: bun run codegen");
     expect(docsBuild).toContain("        run: bun run docs:check");
     expect(docsBuild).toContain("        run: bun run test:selection docs");
+    expect(docsBuild).toContain("        run: bun run --filter=@lando/docs install:layout-browser");
+    expect(docsBuild).toContain('          LANDO_DOCS_CHECK_LAYOUT: "1"');
     expect(docsBuild).toContain("        run: bun run docs:build");
     expect(docsBuild).toContain("        run: test -f docs/dist/reference/schemas/app-plan/index.html");
     expect(docsBuild).toContain(`        uses: ${pinnedAction("actions/upload-pages-artifact")}`);
