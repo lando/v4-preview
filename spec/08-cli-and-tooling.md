@@ -1037,14 +1037,14 @@ Renderers MUST meet §2.1 policy:
 
 | Event | Requirement |
 |---|---|
-| Pre-bootstrap banner | One line within 50 ms cold, before plugin import for bootstrap ≥ `plugins` |
+| Provisional startup title | For outer `app:start`, `app:restart`, and `app:rebuild` in default live TTY mode, paint on the command init event before any task tree; replace it in place when a tree starts, or erase it on terminal lifecycle or consumer shutdown without a tree |
 | TTY events | Flush as they arrive; only structured single-document output MAY buffer |
 | Table first paint | Headers by first row within 80 ms cold |
 | Spinner | Show after 100 ms without progress; avoid shorter flashes |
 | Completion | Final line within 50 ms of terminal event |
 | Level-`none` fast path | Direct native output without `Renderer`; dispatcher-routed `none` commands may use the normal renderer boundary |
 
-The tiny pre-renderer MUST NOT import Effect, OCLIF, renderer services, or plugins and is the only pre-Layer direct-output path. Renderer construction consumes synthetic `paint.banner` state to avoid duplication. Non-TTY output has no spinners; tables MAY buffer, but first-byte budgets remain. All narration, including live regions and every `message.*` contract, MUST use stderr. stdout MUST carry only command results, envelopes, stream frames, and tool payloads; when a CLI-granted data payload owns stdout, machine envelopes, frames, and `--jq` output MUST instead use stderr. A terminal stdout payload MUST suspend and erase the stderr live frame, write the original payload bytes to stdout, then repaint on stderr. A redirected stdout payload MUST NOT interact with the live frame. Result decoration and table width MUST use the destination's TTY state and dimensions (stdout normally, stderr for machine output accompanying a granted stdout payload). Non-streaming JSON emits one envelope on that destination; streaming JSON follows §8.11.3. In human result formats, the `json` renderer emits structured stderr events, with a first stderr event inside the meaningful-line budget; machine result formats keep its event narration off stderr and carry streamed events as §8.11.3 event frames.
+First paint MUST follow authoritative command and output selection; there is no speculative pre-bootstrap banner. The provisional title is presentation state owned by the live renderer, not a command result or synthetic lifecycle event. Prompt-first commands wait for actual work or prompt output; nested invocations MUST NOT paint a provisional title. Non-TTY output has no spinners; tables MAY buffer, but first-byte budgets remain. All narration, including live regions and every `message.*` contract, MUST use stderr. stdout MUST carry only command results, envelopes, stream frames, and tool payloads; when a CLI-granted data payload owns stdout, machine envelopes, frames, and `--jq` output MUST instead use stderr. A terminal stdout payload MUST suspend and erase the stderr live frame, write the original payload bytes to stdout, then repaint on stderr. A redirected stdout payload MUST NOT interact with the live frame. Result decoration and table width MUST use the destination's TTY state and dimensions (stdout normally, stderr for machine output accompanying a granted stdout payload). Non-streaming JSON emits one envelope on that destination; streaming JSON follows §8.11.3. In human result formats, the `json` renderer emits structured stderr events, with a first stderr event inside the meaningful-line budget; machine result formats keep its event narration off stderr and carry streamed events as §8.11.3 event frames.
 
 #### 8.9.2 Concurrent task tree contract
 
@@ -1061,10 +1061,10 @@ In human-result formats, `lando` line mode MUST emit stable-prefixed detail line
 `@lando/renderer-lando` uses `@opentui/core` for TTY rendering; the selected release is pinned in the package manifest and lockfile (§2).
 
 - Production code MUST use the literal dynamic import `import("@opentui/core")` inside the renderer plugin.
-- Core, level-`none`, pre-renderer, non-TTY, `plain`, and `json` paths MUST NOT load it.
+- Core, level-`none`, non-TTY, `plain`, and `json` paths MUST NOT load it.
 - Renderer tests MAY statically import `@opentui/core/testing`.
 
-Initialization failure MUST degrade to non-TTY line mode with a debug notice and MUST NOT fail the command or contaminate machine output. Task trees MUST paint inline on stderr with atomic frames, native scrollback, and resize replay. OpenTUI MUST use the stderr WriteStream for the expanded alternate-screen full-tail and prompt driver; custom-stream resize MUST be forwarded explicitly. OpenTUI is acquired lazily, and retirement (§8.9.2) leaves the final inline frame static. Animation runs only while needed and is capped at 30 fps. Prompt chrome uses the same substrate without changing `InteractionService` contracts. Headless frame snapshots cover task transitions, all prompt types, narrow terminals, and resize.
+Initialization failure MUST degrade to non-TTY line mode with a debug notice and MUST NOT fail the command or contaminate machine output. Task trees MUST paint inline on stderr with atomic frames, native scrollback, and resize replay. OpenTUI MUST use the stderr WriteStream for the expanded alternate-screen full-tail and prompt driver; custom-stream resize MUST be forwarded explicitly. OpenTUI is acquired lazily, and retirement (§8.9.2) leaves the final inline frame static. Animation runs only while needed and is capped at 30 fps. Visual timers MUST NOT keep the process alive, and their owner MUST clear them when the live region is released. Prompt chrome uses the same substrate without changing `InteractionService` contracts. Headless frame snapshots cover task transitions, all prompt types, narrow terminals, and resize.
 
 #### 8.9.4 Rich render events
 
