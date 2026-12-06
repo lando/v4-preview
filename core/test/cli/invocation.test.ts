@@ -1,16 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { bindToolingInput } from "@lando/landofile/tooling-input";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { NotImplementedError } from "@lando/sdk/errors";
 import type { ToolingInputDeclaration } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { specOwnerPolicy, toolingFlagClaims } from "../../src/cli/flag-claims.ts";
+import { type OwnerPolicy, splitCommandTokens } from "../../src/cli/command-tokens.ts";
+import { toolingPolicy as declaredToolingPolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { extractFormatFlags, resolveJsonControl, resolveResultFormat } from "../../src/cli/format-flags.ts";
-import {
-  type OwnerPolicy,
-  resolveInvocationHead,
-  splitCommandTokens,
-  splitInvocation,
-} from "../../src/cli/invocation.ts";
+import { resolveInvocationHead, splitInvocation } from "../../src/cli/invocation.ts";
 import { resolveLogLevel } from "../../src/cli/log-level-selection.ts";
 import { resolveRendererMode } from "../../src/cli/renderer-selection.ts";
 import { resolveTrace } from "../../src/cli/trace-selection.ts";
@@ -45,11 +42,8 @@ const toolingDeclaration = (specs: ReadonlyArray<ToolingFlagSpec>): ToolingInput
     (error) => error,
   );
 
-const toolingPolicy = (specs: ReadonlyArray<ToolingFlagSpec> = []): OwnerPolicy => ({
-  tail: "none",
-  claims: toolingFlagClaims(toolingDeclaration(specs)),
-  reservedOutput: [],
-});
+const toolingPolicy = (specs: ReadonlyArray<ToolingFlagSpec> = []): OwnerPolicy =>
+  declaredToolingPolicy(toolingDeclaration(specs));
 
 const execFlags = {
   service: { type: "option", char: "s" },
@@ -57,6 +51,75 @@ const execFlags = {
   cwd: { type: "option" },
   interactive: { type: "boolean", char: "i" },
 };
+
+test.each([
+  { flags: [{ name: "follow", alias: "f", boolean: true }], argv: "-fv", values: undefined },
+  {
+    flags: [
+      { name: "follow", alias: "f", boolean: true },
+      { name: "verbose", alias: "v", boolean: true },
+    ],
+    argv: "-fv",
+    values: { follow: true, verbose: true },
+  },
+  { flags: [{ name: "file", alias: "f" }], argv: "-fv", values: { file: "v" } },
+  { flags: [{ name: "whole", alias: "fv", boolean: true }], argv: "-fv", values: { whole: true } },
+  { flags: [{ name: "whole", alias: "fv", boolean: true }], argv: "-fv=false", values: { whole: false } },
+  {
+    flags: [{ name: "follow", alias: "f", boolean: true }],
+    argv: "-fj",
+    values: { follow: true },
+    globals: ["-j"],
+  },
+  { flags: [{ name: "follow", alias: "f", boolean: true }], argv: "-fjv", values: undefined },
+  {
+    flags: [
+      { name: "follow", alias: "f", boolean: true },
+      { name: "help", boolean: true },
+    ],
+    argv: "-fh",
+    values: undefined,
+  },
+  {
+    flags: [
+      { name: "follow", alias: "f", boolean: true },
+      { name: "help", alias: "h", boolean: true },
+    ],
+    argv: "-fh",
+    values: { follow: true, help: true },
+  },
+] as const)(
+  "binds declared tooling short options atomically: $argv $flags",
+  ({ flags, argv, values, ...row }) => {
+    const declaration = toolingDeclaration(flags);
+    const result = splitCommandTokens([argv], declaredToolingPolicy(declaration));
+    const bound = bindToolingInput({ name: "test" }, declaration, {
+      _tag: "RawArgv",
+      argv: result.command.argv,
+    });
+    expect(result.globals).toEqual("globals" in row ? row.globals : []);
+    expect(result.controls).toEqual([]);
+    if (values === undefined) {
+      expect(Result.isFailure(bound) && bound.failure).toMatchObject({
+        _tag: "ToolingInputError",
+        message: "Unknown tooling flag.",
+      });
+    } else {
+      expect(Result.getOrThrow(bound).flags).toEqual(values);
+    }
+  },
+);
+
+test("an undeclared task or wrapper forwards short bundles literally", () => {
+  for (const policy of [
+    declaredToolingPolicy(toolingDeclaration([])),
+    declaredToolingPolicy(toolingDeclaration([{ name: "follow", alias: "f", boolean: true }]), {
+      wrapper: true,
+    }),
+  ]) {
+    expect(splitCommandTokens(["-fv"], policy).command.argv).toEqual(["-fv"]);
+  }
+});
 
 describe("dispatcher table", () => {
   const accepted: ReadonlyArray<ReadonlyArray<string>> = [
@@ -235,9 +298,24 @@ describe("splitInvocation", () => {
   test("a bundle of short flags hands its last flag's value to the command, not the tail", () => {
     const result = split(["exec", "-is", "web", "--verbose", "ls", "--help"], commandPolicy(execFlags));
     expect(result.globals).toEqual(["--verbose"]);
-    expect(result.command.argv).toEqual(["-is", "web", "ls", "--help"]);
-    expect(result.command.tailStart).toBe(2);
+    expect(result.command.argv).toEqual(["-i", "-s", "web", "ls", "--help"]);
+    expect(result.command.tailStart).toBe(3);
   });
+
+  test.each([
+    [["-ij", "--", "true"], ["-j"], ["-i", "--", "true"], 1],
+    [["--", "true", "-ij"], [], ["--", "true", "-ij"], 0],
+    [["-ijX", "--", "true"], [], ["-ijX", "--", "true"], 1],
+    [["-s=--", "-j", "true"], ["-j"], ["-s=--", "true"], 1],
+  ] as const)(
+    "classifies short options atomically and only in the lead: %j",
+    (argv, globals, command, tailStart) => {
+      const result = split(["exec", ...argv], commandPolicy(execFlags));
+      expect(result.globals).toEqual(globals);
+      expect(result.command.argv).toEqual(command);
+      expect(result.command.tailStart).toBe(tailStart);
+    },
+  );
 
   test("a plugin command owns its tail from the first positional", () => {
     const result = split(["fixture:run", "ls", "--format=json", "--help"], commandPolicy({}));
@@ -270,7 +348,7 @@ describe("splitInvocation", () => {
     { argv: ["exec", "--json", "exitCode,service", "printf", "--help"], tailStart: 0 },
     { argv: ["exec", "--user", "root", "ls", "-la"], tailStart: 2 },
     { argv: ["exec", "--user", "--trace", "ls"], tailStart: 2 },
-    { argv: ["exec", "-is", "web", "--verbose", "ls"], tailStart: 2 },
+    { argv: ["exec", "-is", "web", "--verbose", "ls"], tailStart: 3 },
     { argv: ["exec", "-sweb", "ls", "-la"], tailStart: 1 },
     { argv: ["ssh", "-c", "echo", "hi"], tailStart: 1 },
     { argv: ["exec", "--help", "ls"], tailStart: 0 },
@@ -399,7 +477,7 @@ describe("selection chain over the split", () => {
       renderer,
       extracted,
       format,
-      json: resolveJsonControl(extracted, format.format),
+      json: resolveJsonControl(extracted),
     };
   };
 

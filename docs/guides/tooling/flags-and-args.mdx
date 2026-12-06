@@ -77,6 +77,10 @@ Each key under `flags:` is one `--flag`. Every option is optional; an empty obje
 | `description` | Help text for `lando <task> --help` |
 | `sensitive` | `true` protects supplied values in Lando output, errors, events, and traces |
 
+Use `-n team`, `-n=team`, or `-nteam`. You can combine single-letter aliases for declared inputs; a value-taking alias consumes the rest of the token as its value. A declared multi-letter alias takes precedence over a bundle. If any option in a bundle is unknown, the declared task refuses the whole token with `ToolingInputError`.
+
+Lando's help and version letters (`h`, `v`, and `V`) can appear in a bundle only when they are aliases declared by the task itself.
+
 A `boolean` flag can't take `choices` or a string `default`, a `default` has to be one of the `choices`, and two flags can't share an `alias`. Break one of these rules and Lando refuses that task; see [Fix an unavailable task](#fix-an-unavailable-task). Explicit false overrides a true default, both on the CLI and in named JSON input. For example, to default `loud` to true in the task above, use:
 
 ```yaml
@@ -511,6 +515,8 @@ tooling:
 
 Lando refuses a disabled task before it reads the declaration. A disabled task with a mistake in its flags stays hidden, isn't listed as unavailable, and still fails with `ToolingDisabledError`.
 
+The refusal is reported in the format you asked for, by [the usual order](../scripting-with-json.mdx): an explicit `--format` first, then `-j`, `--json`, or `--jq`. After the disabled task's name those flags only pick the format. `--json` doesn't list keys there, and `--json=<keys>` and `--jq` select nothing.
+
 This object can merge with an object task from a lower config layer. An authored task always replaces a service-type task of the same name, so this does not preserve a service type's definition. Deleting the key lets an inherited task return; use `false` when it must stay off.
 
 For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. From the next invocation on, it is hidden from listings, help, and the MCP tooling catalog, and direct calls fail with `ToolingDisabledError` without running the body.
@@ -676,7 +682,13 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
     <Step name="run-greet">
       <Verify command="lando greet dev -n team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
       <Verify command="lando greet prod --loud --format=json" expect={{ stdout: { regex: "hello WORLD from prod via app:greet" } }} />
+      <Verify command="lando greet dev -n=team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
     </Step>
+    <Hidden reason="An attached short alias value binds just like its separated form">
+      <Step name="alias-attached-value">
+        <Verify command="lando greet dev -nteam --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -740,6 +752,12 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Run command="lando legacy --help --format=json" expectExit={1} />
       <Verify errorTag="ToolingDisabledError" expect={{ regex: "legacy" }} />
     </Step>
+    <Hidden reason="A disabled task uses the last explicit format and does not run after-name selections">
+      <Step name="legacy-refusal-output-mode">
+        <Verify command="lando --format=json legacy --format=text -j" expectExit={1} expect={{ stdout: "", stderr: { regex: "code: ToolingDisabledError" } }} />
+        <Verify command="lando legacy --jq=false" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"ToolingDisabledError\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>

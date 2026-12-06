@@ -23,6 +23,12 @@ in one result frame carrying that envelope (see below). `--format=json` is equiv
 shorthand for that full envelope. Bare `--json` lists keys. `--json=key`
 projects that key inside `result`. `--jq` prints a raw jq selection.
 
+When more than one of these is present, an explicit `--format` decides the format, and the last one counts if you repeat it. Without `--format`, any of `-j`, `--json`, or `--jq` means JSON. Without those, the renderer decides: `--renderer`, then `LANDO_RENDERER`, then global config. So `lando version -j --format=text` prints text, on either side of `-j`. `--json=<keys>` and `--jq` still need an envelope to select from, so `--format=text --jq .ok` is an error; see [Select with `--jq`](#select-with---jq).
+
+A call Lando refuses before the command runs, such as one with an unknown flag, is reported in the format that same order picks. A `--format` value Lando doesn't accept is skipped when it picks: `lando --format=json --format=invalid version` reports the bad value as JSON.
+
+`-j` can share a token with a command's other short flags, as in `lando exec -ij -- cat`. Lando's help (`-h`) and version (`-v`, `-V`) controls must stand alone. If any letter in the token isn't a flag the command knows, Lando rejects the whole token, so the `-j` in it selects nothing. [Run a command in a service](./cli/exec.mdx) shows the rule.
+
 These flags, like Lando's other own flags (`--renderer`, `--verbose`, `--debug`,
 `--log-level`, `--trace`), always work before the command name, as in
 `lando --format=json version`. After the name they work too, unless the command
@@ -300,6 +306,16 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     </Step>
   </Scenario>
 
+  <Scenario id="failure-format-precedence" render={false} reason="Pre-command diagnostics honor explicit formats before JSON shorthands or renderer defaults">
+    <Step name="honor-final-explicit-format">
+      <Verify command="lando --renderer=json --format=json --format=text --log-level=bogus version" expectExit={2} expect={{ stdout: "", stderr: { regex: "code: LogLevelSelectionError" } }} />
+      <Verify command="lando --format=json --format=invalid version" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" } }} />
+      <Verify command="lando version -j --format=text" expect={{ stdout: { regex: "^\\d+\\.\\d+\\.\\d+" } }} />
+      <Verify command="lando version --format=text --jq .ok" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"JsonProjectionError\"" } }} />
+      <Verify command="lando version -jX" expectExit={2} expect={{ stdout: "", stderr: { regex: "Nonexistent flag: -X\\n" } }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="streaming-commands-offer-ndjson" render={false} reason="Streaming commands advertise the ndjson frame stream; commands without one do not">
     <Step name="read-offered-formats">
       <Verify command="lando exec --help" expect={{ stdout: { regex: "--format \\(text, json, yaml, ndjson\\)" } }} />
@@ -353,6 +369,9 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     <Step name="machine-help-reports-advertised-formats">
       <Verify command="lando help exec --format=json" expect={{ stdout: { regex: "\"advertisedFormats\":\\[\"text\",\"json\",\"yaml\",\"ndjson\"\\]" } }} />
     </Step>
+    <Step name="repeated-short-help-keeps-catalog-output">
+      <Verify command="lando help -hh --format=json" expect={{ stdout: { regex: "\"command\":\"cli:help\",\"ok\":true" } }} />
+    </Step>
   </Scenario>
 
   <Scenario id="help-refuses-table-and-ndjson" render={false} reason="Help only produces text, json, and yaml; it refuses table and ndjson">
@@ -382,7 +401,7 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
   </Scenario>
 </Guide>
 
-## List keys with --json
+## List keys with `--json`
 
 Bare `--json` after a command id lists the keys you can project. The command
 does not run, so `lando app:config --json` never needs a successful view of
@@ -394,7 +413,7 @@ for a single key.
 `--json=app` still emits the envelope. `ok` stays `true` and `result`
 contains only that key.
 
-## Select with --jq
+## Select with `--jq`
 
 `--jq .ok` prints the raw scalar `true`. Do not combine bare `--json` with
 `--jq`. An unknown key exits nonzero.

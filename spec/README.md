@@ -177,7 +177,7 @@ If you are looking for a public surface or policy:
 | CLI-owned `--yes`/`-y` confirmation flags | 08 | §8.3.1 |
 | Single native dispatch, help projection, unavailable rows, and internal/disabled visibility | 08 | §8.4.1 + §8.4.2 |
 | Structured tooling diagnostics, disclosure bounds, and tooling source provenance | 08 + 12 | §8.7 + §12.1 |
-| Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; unknown-flag rejection | 08 | §8.3, §8.5 |
+| Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; short-option bundles; unknown-flag rejection | 08 | §8.3, §8.5 |
 | Tooling schemas, named-first binding, boolean projection, sensitivity, retained input revisions, and live MCP catalog replacement | 08 | §8.5.1 |
 | Tooling steps, expressions, events, and scripts | 08 | §8.5 |
 | Service-contributed tooling precedence and ambiguous Node manager tasks | 06 + 08 | §6.11.3 + §8.5 |
@@ -193,7 +193,7 @@ If you are looking for a public surface or policy:
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
 | Host color opt-out (`NO_COLOR`, `TERM=dumb`) for narration, result decoration, help, and hyperlinks | 08 | §8.4.2 + §8.9 |
 | `InteractionService`, prompt schemas, and interaction errors | 08 | §8.10 |
-| Command completion, result projection, machine envelopes, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
+| Command completion, result projection, machine envelopes, early-failure output format and stream, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
 | `apps:list --prune` selection, `pruneFailures`, and partial-failure completion with a retained result | 05 + 08 | §5.5.2 + §8.2 + §8.11.1 |
 | Output routing table, JSON frame-stream events, and dropped-event warnings | 08 | §8.11.3 |
 | Command warnings: publication, identity, limits, renderer catch-up, SDK fitting, and MCP call isolation | 03 + 08 + 11 | §11.1 + §8.9 + §8.11.1 + §10.14 |

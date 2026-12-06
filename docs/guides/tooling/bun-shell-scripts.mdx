@@ -151,7 +151,7 @@ An optional input with no supplied value or default has an empty-string environm
 
 Named input preserves the difference between omission, an empty string, and boolean false. MCP and library callers can supply a later optional argument by name while leaving an earlier optional argument absent. Scripts read those maps directly; Lando does not create command-line tokens from them. An argv-only Landofile task instead rejects an interior positional gap before execution.
 
-For a CLI call, `$1` through `$9` retain the original physical tokens after Lando's global-option handling, not a reordered or default-filled list. In `lando greet prod release -n team --loud`, `$1` is `prod`. Defaults exist in the named inputs, not in those numeric parameters. Prefer named environment variables or `LANDO_INPUT` for declared inputs so the script also works for named-map callers. Without declarations, the JSON maps are empty; see [Pass arguments](#pass-arguments) for raw CLI tokens.
+For a CLI call, `$1` through `$9` receive the command's tokens after Lando handles its own flags and splits short bundles for declared inputs. In `lando greet prod release -nteam`, `$1` is `prod` and `$3` is `-n=team`. Lando does not reorder tokens or insert defaults. Prefer named environment variables or `LANDO_INPUT` for declared inputs so the script also works for named-map callers. Without declarations, the JSON maps are empty and bundles stay unchanged; see [Pass arguments](#pass-arguments) for raw CLI tokens.
 
 ### Use a flag name Lando also has
 
@@ -681,6 +681,17 @@ lando stamp abc1234
     </Step>
   </Scenario>
 
+  <Scenario id="declared-script-short-args" render={false} reason="A newly discovered declared script receives the normalized short option in numeric parameters">
+    <Step name="short-alias-and-numeric-parameter">
+      <UseFixture name="declared-inputs" />
+      <Verify command="lando greet prod release -nteam --format=json" expect={{ stdout: { regex: "Hello team: target=prod label=release" } }} />
+      <Verify file="declared-inputs/last-third-arg.txt" expect={{ regex: "^-n=team\\n$" }} />
+    </Step>
+    <Step name="cleanup-declared-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="declared-flag-shares-a-lando-flag-name" render>
     <Step name="prepare-report-script">
       <UseFixture name="declared-inputs" />
@@ -723,6 +734,7 @@ lando stamp abc1234
     </Step>
     <Step name="read-redacted-output">
       <Verify command="lando show-note dev --note=guide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify command="lando show-note dev -nguide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
       <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^ran\\n$" }} />
     </Step>
     <Step name="cleanup-sensitive-script">
@@ -736,6 +748,7 @@ lando stamp abc1234
     </Step>
     <Step name="reject-invalid-target-with-sensitive-note">
       <Verify command="lando show-note staging --note=guide-canary-note --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*ToolingInputError" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify command="lando show-note staging -nguide-canary-note --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*ToolingInputError" }, stderr: { not: { regex: "guide-canary-note" } } }} />
       <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
     </Step>
     <Step name="cleanup-sensitive-validation">

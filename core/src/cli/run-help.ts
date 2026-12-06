@@ -9,6 +9,7 @@ import {
   renderColdRootHelp,
   renderColdTopicHelp,
 } from "./cold-path-output";
+import { splitCommandTokens } from "./command-tokens";
 import {
   pluginRowsForCache,
   printCommandHelp,
@@ -24,6 +25,7 @@ import {
 } from "./compiled-runtime";
 import { escapeDiagnosticText } from "./diagnostic-text";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
+import { specOwnerPolicy } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { isEnvelopeResultFormat } from "./format-flags";
 import { redactHelpText } from "./help-redaction";
@@ -125,9 +127,11 @@ export const rejectUnknownHelpFlags = async (
   argv: ReadonlyArray<string>,
   context?: CliInvocationContext,
 ): Promise<boolean> => {
+  const definitions = { all: { type: "boolean" }, help: { type: "boolean", char: "h" } };
+  // Dispatch keeps help's tokens verbatim. Its own validator still accepts `help -hh`.
   const flagError = validateCommandCliFlags({
-    argv,
-    definitions: { all: { type: "boolean" }, help: { type: "boolean", char: "h" } },
+    tokens: splitCommandTokens(argv, specOwnerPolicy({ id: "cli:help" }, definitions), "none").command,
+    definitions,
     allowUnknownFlags: false,
   });
   if (flagError === undefined) return false;

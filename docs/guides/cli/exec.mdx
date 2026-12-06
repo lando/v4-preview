@@ -24,6 +24,8 @@ lando exec --cwd /srv/app -- pwd
 
 Put Lando's own flags (`-s`, `-i`, `--user`, `--cwd`) before `--`. Without `--`, the command starts at the first other word, and every token from there on is the command's, including flags such as `--help`. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs. A service name followed directly by a flag, as in `lando exec web -c 'echo hi'`, fails with `ToolingExecError` because Lando can't tell where the command starts; write `lando exec -s web -- sh -c 'echo hi'` instead.
 
+You can combine short flags in front of the command: `lando exec -ij -- cat` reads `-i` and `-j`. Lando's `-h`, `-v`, and `-V` controls must stand alone. A flag that takes a value uses the rest of the token, so `-sweb` means `--service web`, and `-sj` asks for a service named `j`, not for JSON. If one letter isn't a flag `exec` knows, Lando rejects the whole token and names that letter. After `--`, or from the first command word on, a token such as `-ij` reaches the command as typed.
+
 Open a shell with `lando ssh` or `lando shell --service <name>`.
 
 With a realized project user, `exec`, `ssh`, service shells, and tooling default
@@ -89,6 +91,14 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       <Run command="lando exec -i -- cat" />
       <Verify command="lando exec -i -- cat" expect={{ stdout: "cat\n", stderr: "" }} />
     </Step>
+    <Hidden reason="Short options select JSON before the command tail and stay literal inside it">
+      <Step name="short-options-and-command-tail">
+        <Verify command="lando exec -ij -- true" expect={{ stdout: { regex: "\"_tag\":\"result\",\"envelope\":\\{\"apiVersion\":\"v4\",\"command\":\"app:exec\",\"ok\":true" } }} />
+        <Verify command="lando exec -- true -ij" expect={{ stdout: "true -ij\n", stderr: "" }} />
+        <Verify command="lando exec -sapp -- true" expect={{ stdout: "true\n", stderr: "" }} />
+        <Verify command="lando exec -ijX -- true" expectExit={2} expect={{ stdout: "", stderr: { regex: "Nonexistent flag: -X\\n" } }} />
+      </Step>
+    </Hidden>
     <Step name="exec-positional-service">
       <Run command="lando exec app -- echo hello world" />
       <Verify command="lando exec app -- echo hello world" expect={{ stdout: "echo hello world\n", stderr: "" }} />

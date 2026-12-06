@@ -11,7 +11,7 @@ import {
   setActiveResultFormat,
 } from "../../src/cli/compiled-session.ts";
 import { runCli } from "../../src/cli/index.ts";
-import { withInvocationSession } from "../../src/cli/invocation-session-state.ts";
+import { currentInvocationSession, withInvocationSession } from "../../src/cli/invocation-session-state.ts";
 import { setActiveLogLevel } from "../../src/cli/renderer-mode-state.ts";
 
 test("overlapping invocations keep their own selections and leave the caller unchanged on out-of-order exit", async () => {
@@ -66,6 +66,8 @@ test("a nested CLI call's routing failure does not use its caller's output selec
     setActiveCommandId("meta:version");
     setActiveJq(".command");
     setActiveLogLevel("debug");
+    const parent = { globals: ["--format=json"], configRenderer: undefined, payloadStdout: true };
+    currentInvocationSession().failureOutput = parent;
     await runCli({
       argv: ["custom-tool", "--format=yaml"],
       rootUrl: "",
@@ -79,6 +81,7 @@ test("a nested CLI call's routing failure does not use its caller's output selec
       },
       context: { cwd, env: {}, io, setExitCode: (code) => statuses.push(code) },
     });
+    expect(currentInvocationSession().failureOutput).toEqual(parent);
   });
 
   expect(statuses).toEqual([1]);

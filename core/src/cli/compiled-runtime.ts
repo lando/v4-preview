@@ -31,11 +31,6 @@ const makeCompiledRuntime = (bootstrap: BootstrapLevel, context?: CliInvocationC
   makeLandoRuntime(cliRuntimeOptions({ bootstrap, plugins: { policy: "discovery" } }, context?.env));
 
 export {
-  flagTokenOf,
-  invocationParityError,
-  rejectInvalidInvocation,
-} from "./compiled-invocation-parity";
-export {
   type CompiledCommandInput,
   type JsonControl,
   activeCommandId,

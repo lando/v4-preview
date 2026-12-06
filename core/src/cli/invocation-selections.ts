@@ -19,20 +19,20 @@ import {
   setActiveRendererMode,
   setActiveResultFormat,
 } from "./compiled-runtime";
+import { preCommandOutputMode, refusalOutputMode } from "./failure-output";
 import {
   DEFAULT_RESULT_FORMAT,
   extractFormatFlags,
   isEnvelopeResultFormat,
   resolveJsonControl,
-  resolveResultFormat,
+  selectResultFormat,
 } from "./format-flags";
 import { type LandoFlagMatch, failedLandoFlag, scanLandoFlags } from "./lando-flags";
 import { resolveLogLevel } from "./log-level-selection";
 import { resolveCliDeprecationWarnings, resolveCliRendererMode } from "./renderer-boundary";
 import { applyDebugRendererFlip, type readConfigCliGlobals } from "./renderer-mode-resolution";
 import { setActiveLogLevel } from "./renderer-mode-state";
-import { refusalOutputMode } from "./result-format-guard";
-import { preCommandOutputMode, renderPreCommandFailure } from "./spec/command-boundary";
+import { renderPreCommandFailure } from "./spec/command-boundary";
 import { resolveTrace, setActiveTrace } from "./trace-selection";
 
 /**
@@ -63,19 +63,29 @@ const jsonControlConflict = (): JsonJqConflictError | JsonProjectionError | unde
   return undefined;
 };
 
+/** A known answer from a command declaration, or a lazy inference for owners without one. */
+export type PayloadStdoutIntent = boolean | (() => Promise<boolean>);
+
+export const failurePayloadStdout = async (
+  rendererMode: "plain" | "json",
+  intent: PayloadStdoutIntent | undefined,
+): Promise<boolean> =>
+  rendererMode === "json" && (typeof intent === "function" ? await intent() : intent === true);
+
 export const rejectJsonControlConflicts = async (
   context: CliInvocationContext,
-  payloadStdout: boolean,
+  payloadStdout: PayloadStdoutIntent | undefined,
 ): Promise<boolean> => {
   const error = jsonControlConflict();
   if (error === undefined) return false;
   setActiveCommandId("cli:json-control");
+  const output = refusalOutputMode();
   await renderPreCommandFailure({
     context,
     commandId: "cli:json-control",
     error,
-    ...refusalOutputMode(activeResultFormat()),
-    ...(payloadStdout ? { payloadStdout: true } : {}),
+    ...output,
+    payloadStdout: await failurePayloadStdout(output.rendererMode, payloadStdout),
     usage: true,
   });
   return true;
@@ -119,24 +129,14 @@ const applyFormatSelections = (
   const deprecationWarnings = resolveCliDeprecationWarnings({ argv, env: context.env });
   setActiveDeprecationWarnings(deprecationWarnings.enabled);
   const extracted = extractFormatFlags(deprecationWarnings.remainingArgv);
-  const formatResolution = resolveResultFormat({
-    argv: deprecationWarnings.remainingArgv,
-    rendererMode: activeRendererMode(),
-  });
+  const formatResolution = selectResultFormat(extracted, { rendererMode: activeRendererMode() });
   setActiveResultFormat(formatResolution.format);
   // Bare --json lists command result keys; without a command, retain root text help.
   if (formatResolution.source === "json" && extracted.jsonList && commandAbsent) {
     setActiveResultFormat(DEFAULT_RESULT_FORMAT);
   }
-  setActiveJsonControl(resolveJsonControl(extracted, formatResolution.format));
+  setActiveJsonControl(resolveJsonControl(extracted));
   setActiveJq(extracted.jq);
-  if (
-    extracted.jq !== undefined &&
-    activeJsonControl().mode === "off" &&
-    formatResolution.source !== "format"
-  ) {
-    setActiveResultFormat("json");
-  }
 };
 
 /** Keep the tagged error and fields; only the remediation gains the ownership guidance. */
@@ -175,7 +175,7 @@ export const applyInvocationSelections = async (
     /** Present only for an enabled, non-wrapper tooling owner. */
     readonly ownership?: { readonly taskName: string };
     /** Parsed argv requests the owner's stdout payload grant, so machine failures move to stderr. */
-    readonly payloadStdout?: boolean;
+    readonly payloadStdout?: PayloadStdoutIntent;
   },
 ): Promise<boolean> => {
   let rendererSelected = false;
@@ -208,12 +208,17 @@ export const applyInvocationSelections = async (
         ? extendSelectionError(error, selectionOwnershipHint(match, selection.ownership.taskName))
         : error;
     setActiveCommandId(commandId);
+    const output = preCommandOutputMode({
+      argv: globals,
+      env: context.env,
+      configRenderer: configGlobals.renderer,
+    });
     await renderPreCommandFailure({
       context,
       commandId,
       error: rendered,
-      ...preCommandOutputMode({ argv: globals, env: context.env }),
-      ...(selection.payloadStdout === true ? { payloadStdout: true } : {}),
+      ...output,
+      payloadStdout: await failurePayloadStdout(output.rendererMode, selection.payloadStdout),
       usage: true,
     });
     return true;

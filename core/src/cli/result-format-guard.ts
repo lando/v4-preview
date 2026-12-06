@@ -1,30 +1,14 @@
 import { RendererSelectionError } from "@lando/sdk/errors";
 import type { CliInvocationContext } from "../runtime/invocation-context";
-import { activeJq, activeJsonControl, activeRendererMode, activeResultFormat } from "./compiled-runtime";
+import { activeResultFormat } from "./compiled-runtime";
+import { refusalOutputMode } from "./failure-output";
 import {
-  type ResultFormat,
   type ResultFormatCapability,
   commandResultFormats,
   supportsResultFormat,
   unsupportedResultFormatError,
 } from "./format-flags";
 import { renderPreCommandFailure } from "./spec/command-boundary";
-
-/**
- * How to serialize a refused output selection: a format we cannot emit, or
- * JSON controls that conflict with the format. Under `--format=ndjson`,
- * the refusal is a stream result frame. For other machine requests
- * (`--renderer=json`, `--json`, `--jq`) the refusal is a JSON envelope.
- * Human requests get the plain diagnostic.
- */
-export const refusalOutputMode = (
-  requested: ResultFormat,
-): { readonly rendererMode: "json" | "plain"; readonly resultFormat: ResultFormat } => {
-  if (requested === "ndjson") return { rendererMode: "json", resultFormat: "ndjson" };
-  if (activeRendererMode() === "json" || activeJsonControl().mode !== "off" || activeJq() !== undefined)
-    return { rendererMode: "json", resultFormat: "json" };
-  return { rendererMode: "plain", resultFormat: "text" };
-};
 
 /**
  * Refuses a `--format` value the resolved command does not implement, naming
@@ -60,7 +44,7 @@ export const rejectUnsupportedResultFormat = async (
             source: refusal.source,
             remediation: `${refusal.remediation} ${options.remediationSuffix}`,
           }),
-    ...refusalOutputMode(activeResultFormat()),
+    ...refusalOutputMode(),
     ...(options.payloadStdout === true ? { payloadStdout: true } : {}),
     usage: true,
   });

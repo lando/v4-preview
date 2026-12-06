@@ -5,12 +5,10 @@ import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { runMetaMcp } from "./cli-adapters/meta-plugin";
-import { commandStructureExample } from "./compiled-argv";
+import type { CommandTokens } from "./command-tokens";
 import { compiledCommandInputFromArgv } from "./compiled-input";
-import { InvalidCliInvocationError, invocationParityError } from "./compiled-invocation-parity";
 import { runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
 import { type HostProxyLandoCall, withHostProxyCall } from "./host-proxy/call-context";
-import type { CommandTokens } from "./invocation";
 import type { LandoCommandSpec } from "./spec/command-base";
 
 export const compiledCommandOptionsFromSpec = (spec: LandoCommandSpec, input: unknown) => {
@@ -32,27 +30,6 @@ export const runBuiltInCommand = (
   context?: CliInvocationContext,
 ): Promise<void> => {
   if (parentSignal?.aborted) return Promise.resolve();
-  const diagnostic =
-    entry.spec.strict === false ? undefined : invocationParityError(entry.spec.id, tokens.argv);
-  if (diagnostic !== undefined) {
-    return runCompiledCommand(
-      Effect.fail(
-        new InvalidCliInvocationError({
-          message: diagnostic,
-          commandId: entry.spec.id,
-          remediation: `Example: ${commandStructureExample(entry.spec.id) ?? `lando ${entry.spec.id}`}`,
-        }),
-      ),
-      Layer.empty,
-      () => undefined,
-      {
-        preCommand: true,
-        usage: true,
-        ...(context === undefined ? {} : { context }),
-      },
-    );
-  }
-
   return runWithProcessAbortSignal(
     async (signal) => {
       const input = compiledCommandInputFromArgv(entry.spec.id, tokens.argv, {

@@ -11,13 +11,13 @@ import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { runSetup } from "./cli-adapters/app-lifecycle";
 import { runMetaShellenv, runMetaUninstall } from "./cli-adapters/meta-plugin";
 import { initOptionsFromInput } from "./command-specs/apps/init";
+import type { CommandTokens } from "./command-tokens";
 import { renderAgentSkillsResult } from "./commands/agent-skills";
 import { initApp } from "./commands/init";
 import { makeInitOutput } from "./commands/init-output.ts";
 import { initUsesMachineOutput, makeInitReview, renderInitReviewNext } from "./commands/init-review.ts";
 import { compiledCommandInputFromArgv } from "./compiled-input";
 import { activeResultFormat, runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
-import type { CommandTokens } from "./invocation";
 
 export const runNativeOnlyBuiltIn = async (
   entry: BuiltInCommandEntry,

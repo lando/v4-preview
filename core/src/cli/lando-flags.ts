@@ -140,6 +140,12 @@ const isWeakKey = (value: unknown): value is object =>
 export const failedLandoFlag = (error: unknown): LandoFlagMatch | undefined =>
   isWeakKey(error) ? failedMatches.get(error) : undefined;
 
+/** Associate a rejected selection with its exact occurrence for ownership guidance. */
+export const throwLandoFlagError = (error: unknown, match: LandoFlagMatch): never => {
+  if (isWeakKey(error)) failedMatches.set(error, match);
+  throw error;
+};
+
 /**
  * Walk `argv` up to the first `--`. Each token that matches a table flag with a
  * handler is passed to the handler and dropped (with its consumed value); every
@@ -169,8 +175,7 @@ export const scanLandoFlags = (
     try {
       handler(match);
     } catch (error) {
-      if (isWeakKey(error)) failedMatches.set(error, match);
-      throw error;
+      throwLandoFlagError(error, match);
     }
     index += match.consumed;
   }

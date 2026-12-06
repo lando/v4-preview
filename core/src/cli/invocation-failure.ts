@@ -1,0 +1,47 @@
+import { Cause, Effect, Layer } from "effect";
+import type { CliInvocationContext } from "../runtime/invocation-context";
+import { runCompiledCommand } from "./compiled-runtime";
+import { applyFailureOutputMode } from "./failure-output";
+import { type InvocationHead, resolveInvocationHead } from "./invocation";
+import { currentInvocationSession } from "./invocation-session-state";
+import { resolveLogLevel } from "./log-level-selection";
+import { setActiveLogLevel } from "./renderer-mode-state";
+
+/** Before routing, static declarations for the command word are the best evidence. */
+export const inferFailurePayloadStdout = async (
+  argv: ReadonlyArray<string>,
+  head: InvocationHead = resolveInvocationHead(argv),
+): Promise<boolean> => (await import("./failure-payload-stdout")).failurePayloadStdout(argv, head);
+
+export const renderInvocationFailure = async (input: {
+  readonly error: unknown;
+  readonly context: CliInvocationContext;
+  readonly argv: ReadonlyArray<string>;
+  readonly signal: AbortSignal | undefined;
+}): Promise<void> => {
+  const { error, context, argv, signal } = input;
+  const selections = currentInvocationSession().failureOutput;
+  const cause = Cause.isCause(error) ? error : Cause.die(error);
+  if (signal?.aborted && Cause.hasInterruptsOnly(cause)) return;
+  // Before argv is split, the raw tokens are the only evidence of the requested output mode.
+  const landoArgv = selections?.globals ?? argv;
+  const logLevel = Effect.runSync(
+    Effect.result(
+      Effect.try({
+        try: () => resolveLogLevel({ argv: landoArgv, env: context.env }),
+        catch: (selectionError) => selectionError,
+      }),
+    ),
+  );
+  if (logLevel._tag === "Success" && logLevel.success.source !== "default") {
+    setActiveLogLevel(logLevel.success.level);
+  }
+  const output = applyFailureOutputMode(argv, context.env);
+  await runCompiledCommand(Effect.failCause(cause), Layer.empty, () => undefined, {
+    context,
+    preCommand: true,
+    payloadStdout:
+      output.rendererMode === "json" &&
+      (selections?.payloadStdout ?? (await inferFailurePayloadStdout(argv))),
+  });
+};
