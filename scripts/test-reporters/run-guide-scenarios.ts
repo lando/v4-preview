@@ -34,11 +34,11 @@ const hasExplicitE2eLayer = (prefix: string): boolean => {
   return layers.length === 1 && layers[0] === "// @layer: e2e";
 };
 
-// The two CI legs use Bun's sorted-path split with a whole-file swap. Keep the
-// cost of Drupal CMS off shard 2 without moving its whole Drupal workload to shard 1.
+// The two CI legs use Bun's sorted-path split with a whole-file swap. Keep
+// heavy recipe smoke suites balanced across both shards under the 30m cap.
 const smokeE2eShardOverrides: ReadonlyMap<string, number> = new Map([
-  [`./${GENERATED_GUIDES}/drupal-cms-workflow/serve-docroot.test.ts`, 1],
-  [`./${GENERATED_GUIDES}/node-nuxt/scaffold-and-serve.test.ts`, 2],
+  [`./${GENERATED_GUIDES}/compose-service-block/paste-compose-service.test.ts`, 1],
+  [`./${GENERATED_GUIDES}/statamic-workflow/statamic-site.test.ts`, 2],
 ]);
 export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
