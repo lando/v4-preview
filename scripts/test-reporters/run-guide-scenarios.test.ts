@@ -248,6 +248,36 @@ test("the CI smoke shards split the eligible files by recorded duration and keep
   }
 });
 
+test("an untimed member of a co-located group weighs the median, not zero", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guide-smoke-colocated-"));
+  const guides = "test/scenarios/generated/guides/";
+  const heavy = `${guides}drupal-cms/reader-path.test.ts`;
+  const adminer = `${guides}adminer/browse.test.ts`;
+  const node = `${guides}node/serve.test.ts`;
+  const laravel = `${guides}laravel-testing/laravel-tests.test.ts`;
+  const statamic = `${guides}statamic-workflow/statamic-site.test.ts`;
+  const shard = async (spec: string) =>
+    (await expandGuideSelection(["--smoke-e2e", spec], root)).filter((arg) => arg.startsWith("./"));
+  try {
+    for (const path of [heavy, adminer, node, laravel, statamic]) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), header("docs,@smoke", "// @layer: e2e"));
+    }
+    // Statamic has no recording, so the group weighs 60 s plus the 100 s median: 160 s.
+    await writeFile(
+      join(root, ".guide-e2e-timings.json"),
+      timingsFile({ [heavy]: 200_000, [adminer]: 100_000, [node]: 100_000, [laravel]: 60_000 }),
+    );
+
+    expect(await shard("--shard=1/2")).toEqual([heavy, node].map((path) => `./${path}`).sort());
+    expect(await shard("--shard=2/2")).toEqual(
+      [adminer, laravel, statamic].map((path) => `./${path}`).sort(),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("the committed timings split the current @smoke [e2e] inventory into balanced CI legs under the job cap", async () => {
   // Outside the scenario step, a leg spends at most 4.5 min provisioning the provider and tearing it down.
   const setupMinutes = 4.5;

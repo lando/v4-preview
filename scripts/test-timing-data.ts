@@ -26,6 +26,17 @@ export const parseTestTimings = (document: unknown, source: string): ReadonlyMap
 
 export type TimedShard = { readonly files: readonly string[]; readonly load: number };
 
+/** The weight a file without a recorded timing gets: the median of the timed files. */
+export const medianTiming = (files: readonly string[], timings: ReadonlyMap<string, number>): number => {
+  const known = files
+    .flatMap((file) => {
+      const ms = timings.get(file);
+      return ms === undefined ? [] : [ms];
+    })
+    .sort((a, b) => a - b);
+  return known[Math.floor(known.length / 2)] ?? 1;
+};
+
 /**
  * Greedy longest-processing-time split of `files` into `count` nonempty shards.
  * A file without a recorded timing weighs the median of the timed files, so a
@@ -39,13 +50,7 @@ export const planTimedShards = (
   if (!Number.isSafeInteger(count) || count < 1 || count > files.length) {
     throw new RangeError(`cannot split ${files.length} files into ${count} nonempty shards`);
   }
-  const known = files
-    .flatMap((file) => {
-      const ms = timings.get(file);
-      return ms === undefined ? [] : [ms];
-    })
-    .sort((a, b) => a - b);
-  const median = known[Math.floor(known.length / 2)] ?? 1;
+  const median = medianTiming(files, timings);
   const weight = (file: string): number => Math.max(1, timings.get(file) ?? median);
 
   // Bun packs contiguous path ranges. Assign the largest files first so one

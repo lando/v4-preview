@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings, planTimedShards } from "../test-timing-data.ts";
+import {
+  GUIDE_E2E_TIMINGS_FILE,
+  medianTiming,
+  parseTestTimings,
+  planTimedShards,
+} from "../test-timing-data.ts";
 
 export const GENERATED_GUIDES = "test/scenarios/generated/guides";
 
@@ -39,14 +44,14 @@ export const selectSmokeE2eShard = async (
   const groups = new Map(smokeE2eColocated.map((group) => [group[0], group]));
   const grouped = new Set(smokeE2eColocated.flat());
   const units = files.filter((file) => groups.has(file) || !grouped.has(file));
+  // An untimed group member weighs the median, as an untimed file on its own would.
+  const median = medianTiming(files, timings);
   const unitTimings = new Map(timings);
   for (const [lead, group] of groups) {
-    if (group.some((file) => timings.has(file))) {
-      unitTimings.set(
-        lead,
-        group.reduce((total, file) => total + (timings.get(file) ?? 0), 0),
-      );
-    }
+    unitTimings.set(
+      lead,
+      group.reduce((total, file) => total + (timings.get(file) ?? median), 0),
+    );
   }
   const selected = planTimedShards(units, shard.count, unitTimings)[shard.index - 1];
   if (selected === undefined) throw new RangeError(`shard index ${shard.index} is not in the plan`);
