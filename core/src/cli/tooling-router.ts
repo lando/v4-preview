@@ -14,6 +14,7 @@ import {
   ToolingCommandUnavailableError,
 } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { CliInvocation } from "../runtime/invocation-context";
 import { listPluginRows, routeByOwnership, routeUnindexedAlias } from "./alias-route";
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
 import { type CommandCatalog, buildCommandCatalog, commandView } from "./command-catalog";
@@ -68,7 +69,8 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   const name = toolingName(token);
 
   const globalPolicy = options.catalog?.globalAliasPolicy;
-  const appRoot = yield* findAppRoot(options.cwd);
+  // The invocation, not the process, says where the command runs: in-process hosts never chdir.
+  const appRoot = yield* findAppRoot(options.cwd ?? (yield* CliInvocation).cwd);
   if (appRoot === undefined) {
     // Outside an app only the global alias policy can move a token off its built-in.
     if (globalPolicy === undefined) return { _tag: "not-tooling" } as const;

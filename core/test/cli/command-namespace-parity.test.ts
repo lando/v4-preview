@@ -20,7 +20,6 @@ import { resolveInvocationHead } from "../../src/cli/invocation.ts";
 import { type InvocationOwner, resolveInvocationOwner } from "../../src/cli/invocation-owner.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import type { CliInvocationContext } from "../../src/runtime/invocation-context.ts";
-import { withCwd } from "../_support/temp-cwd.ts";
 import { emptyToolingInput } from "../_support/tooling-input.ts";
 
 /**
@@ -117,17 +116,14 @@ afterAll(async () => {
 type Verdict = { readonly source: string; readonly id: string } | "help" | undefined;
 
 const ownerOf = async (token: string): Promise<InvocationOwner> => {
-  // App discovery reads the process directory, as a real invocation started in the app does.
-  const owner: InvocationOwner | "handled" = await withCwd(root, () =>
-    resolveInvocationOwner({
-      head: resolveInvocationHead([token]),
-      rawArgv: [token],
-      catalog: createPluginCommandCatalog(undefined, () => Effect.succeed(graph), context),
-      context,
-      hostProxy: false,
-      precheckLeadingFlags: async () => false,
-    }),
-  );
+  const owner: InvocationOwner | "handled" = await resolveInvocationOwner({
+    head: resolveInvocationHead([token]),
+    rawArgv: [token],
+    catalog: createPluginCommandCatalog(undefined, () => Effect.succeed(graph), context),
+    context,
+    hostProxy: false,
+    precheckLeadingFlags: async () => false,
+  });
   if (owner === "handled") throw new Error(`Unexpected pre-check for ${token}`);
   return owner;
 };
