@@ -1012,13 +1012,17 @@ The `docs-build` job runs on Linux x64 for every PR profile and broad CI. Its re
 ```bash
 bun run docs:check
 bun run docs:test
-bun run docs:build
+LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build
 test -f docs/dist/reference/schemas/app-plan/index.html
 ```
 
+The layout check renders representative built guides at 390px and desktop width, including the original overflow regression, and verifies that long code blocks scroll inside the guide rather than widening the page. Broad CI runs the same check against every built guide and recipe page. Use `LANDO_DOCS_CHECK_LAYOUT=all bun run docs:build` to reproduce broad coverage locally.
+
+The check uses the installed Google Chrome with its sandbox enabled and does not run guide commands. To use an installed Chromium instead, set `LANDO_DOCS_CHROMIUM` to its executable path.
+
 | Job | Commands |
 | --- | --- |
-| `docs-build` | `bun run docs:check`, `bun run docs:test`, `bun run docs:build`, then confirm `docs/dist/reference/schemas/app-plan/index.html` |
+| `docs-build` | `bun run docs:check`, `bun run docs:test`, `LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build` (or `all` for broad CI), then confirm `docs/dist/reference/schemas/app-plan/index.html` |
 
 ## Branch protection
 

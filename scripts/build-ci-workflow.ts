@@ -318,6 +318,8 @@ ${codegenStep}
         run: ${testSelectionCommand("docs")}
 
       - name: Build docs
+        env:
+          LANDO_DOCS_CHECK_LAYOUT: \${{ needs.selection.outputs.broad == 'true' && 'all' || 'smoke' }}
         run: bun run docs:build
 
       - name: Confirm generated schema reference is published
