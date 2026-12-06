@@ -25,7 +25,6 @@ const git = (runner: Runner, root: string, args: readonly string[], stdin?: stri
       cwd: root,
       capture: true,
       timeoutMs: 5_000,
-      env: { GIT_TERMINAL_PROMPT: "0" },
       ...(stdin === undefined ? {} : { stdin }),
     })
     .pipe(

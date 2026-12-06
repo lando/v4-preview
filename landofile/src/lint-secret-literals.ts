@@ -115,8 +115,8 @@ const literalKind = (
     return isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
       ? undefined
       : "url-credential";
-  const segments = nameSegments(name);
   if (!isSecretStructuralName(name)) return undefined;
+  const segments = nameSegments(name);
   if (segments.some((segment) => segment === "public" || segment === "publishable")) return undefined;
   if (
     path[0] === "services" &&
