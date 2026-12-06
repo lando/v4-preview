@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
-// Ordinary authored step fields. Inheritance positioning is handled by the
-// enclosing source composition schema, before these declarations are compiled.
+// Metadata retained after source composition. Inheritance placement fields
+// belong to the future authoring schema and are consumed before this stage.
 const stepMetadata = {
   id: Schema.optionalKey(Schema.String.annotate({ description: "Optional step identifier." })),
   when: Schema.optionalKey(
@@ -10,8 +10,8 @@ const stepMetadata = {
   group: Schema.optionalKey(Schema.String.annotate({ description: "Optional step group." })),
 };
 
-/** Ordinary file-set step; the enclosing manifest assigns merges to it. */
-export const TemplateFileStepDeclaration = Schema.Struct({
+/** Composed file-set step before directory defaults and merge assignment. */
+export const ComposedTemplateFileStep = Schema.Struct({
   ...stepMetadata,
   files: Schema.Struct({
     directory: Schema.optionalKey(
@@ -21,17 +21,18 @@ export const TemplateFileStepDeclaration = Schema.Struct({
     ),
   }).annotate({ description: "File set to write." }),
 }).annotate({
-  identifier: "TemplateFileStepDeclaration",
-  description: "Ordinary template file-set declaration with optional common step metadata.",
+  identifier: "ComposedTemplateFileStep",
+  description:
+    "File-set step after template source composition, before defaults; excludes inheritance placement metadata.",
 });
-export type TemplateFileStepDeclaration = typeof TemplateFileStepDeclaration.Type;
+export type ComposedTemplateFileStep = typeof ComposedTemplateFileStep.Type;
 
-/** Ordinary message step; its text is an unevaluated authored expression. */
-export const TemplateMessageStepDeclaration = Schema.Struct({
+/** Composed message step; its text is an unevaluated authored expression. */
+export const ComposedTemplateMessageStep = Schema.Struct({
   ...stepMetadata,
   message: Schema.String.annotate({ description: "Authored message expression text." }),
 }).annotate({
-  identifier: "TemplateMessageStepDeclaration",
-  description: "Ordinary template message declaration with optional common step metadata.",
+  identifier: "ComposedTemplateMessageStep",
+  description: "Message step after template source composition; excludes inheritance placement metadata.",
 });
-export type TemplateMessageStepDeclaration = typeof TemplateMessageStepDeclaration.Type;
+export type ComposedTemplateMessageStep = typeof ComposedTemplateMessageStep.Type;

@@ -597,7 +597,7 @@ import { SqliteTargetConfig } from "./sqlite.ts";
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
-import { TemplateFileStepDeclaration, TemplateMessageStepDeclaration } from "./template-steps.ts";
+import { ComposedTemplateFileStep, ComposedTemplateMessageStep } from "./template-steps.ts";
 import {
   NormalizedToolingArg,
   NormalizedToolingFlag,
@@ -1075,8 +1075,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   RecipeRegistryResolution,
   RecipeRegistryResponse,
   TemplateRenderContext,
-  TemplateFileStepDeclaration,
-  TemplateMessageStepDeclaration,
+  ComposedTemplateFileStep,
+  ComposedTemplateMessageStep,
   RecipeSource,
   RecipeSourceOption,
   RecipeSourcePrompt,

@@ -175,7 +175,7 @@ Recipe support files use the same renderer (§8.8.2).
       step: extras
   ```
 
-- A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended.
+- A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended. A merge-only template without a `files/` directory MUST declare an explicit `files: {}` step. It selects the default directory and contributes no files, only its assigned merges. The presence of merges does not itself cause an implicit files step to be inserted.
 - When the template has a Lando part and no `lando` step, one is inserted before the first `command`, `exec`, or `task` step, else appended before trailing `message` steps.
 - An `exec` or `task` step MUST be preceded by an `app:start` command step; a manifest that violates this fails compilation. A `task` step MUST NOT name a task that targets the host.
 - The `command` allowlist is generated from `templateStepAllowed` command metadata (§8.3). The built-in members are `app:start`, `app:stop`, `app:restart`, `app:rebuild`, `app:open`, `app:pull`, `app:agent:skills:install`, and `app:destroy`. Plugin commands opt in through their descriptor (§23.14). Flags and args are explicit; outer input is never forwarded. Plugin installation, setup, global configuration, and `meta:*` commands are never allowed.
@@ -224,7 +224,7 @@ Rules:
 
 ### 23.10 Composition
 
-**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. The source composition layer consumes `before` and `after` placement metadata before ordinary step compilation. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
+**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. The source composition layer consumes `before` and `after` placement metadata before ordinary step compilation. The composed step schemas exclude placement metadata; they do not define the complete authored manifest schema. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
 
 **Applying another template.** A `template` step names a locator, maps its questions through `answers`, and MAY set `path` and `instance`. The nested template's unmapped questions are asked under the step's id. Its steps run inside the parent's run, journal, and rollback.
 

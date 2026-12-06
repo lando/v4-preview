@@ -1,13 +1,13 @@
-import { TemplateFileStepDeclaration, TemplateMessageStepDeclaration } from "@lando/sdk/schema";
+import { ComposedTemplateFileStep, ComposedTemplateMessageStep } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const ordinaryDeclarations = Schema.Array(
-  Schema.Union([TemplateFileStepDeclaration, TemplateMessageStepDeclaration]),
+  Schema.Union([ComposedTemplateFileStep, ComposedTemplateMessageStep]),
 );
 
 export type CompiledFileMessageDeclaration =
-  | (TemplateFileStepDeclaration & { readonly files: { readonly directory: string } })
-  | TemplateMessageStepDeclaration;
+  | (ComposedTemplateFileStep & { readonly files: { readonly directory: string } })
+  | ComposedTemplateMessageStep;
 
 /**
  * Strictly decode ordinary, composed file/message declarations and normalize
