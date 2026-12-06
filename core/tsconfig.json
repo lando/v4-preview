@@ -29,6 +29,9 @@
       "path": "../source-acquisition"
     },
     {
+      "path": "../scaffold"
+    },
+    {
       "path": "../data-mover"
     },
     {

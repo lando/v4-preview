@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { formatLocalSourceLocator, parseLocalSourceLocator } from "../../src/recipes/local-source-locator.ts";
+import { formatLocalSourceLocator, parseLocalSourceLocator } from "../src/local-source-locator.ts";
 
 describe("local/bare source locator syntax", () => {
   for (const name of ["node-postgres", "wordpress", "7", "demo-2"]) {

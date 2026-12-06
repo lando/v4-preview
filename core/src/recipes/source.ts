@@ -1,5 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
+import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   NotImplementedError,
   type RecipeExtendsError,
@@ -12,8 +14,6 @@ import {
 import type { RecipeSource } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { BUNDLED_RECIPES } from "./bundled";
-import { parseLocalSourceLocator } from "./local-source-locator.ts";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
 import { validateRecipeSourceObject } from "./source-parse";

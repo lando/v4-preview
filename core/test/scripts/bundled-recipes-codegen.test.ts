@@ -13,7 +13,10 @@ test("bundled generation has no bootstrap dependency on its own generated consum
         name: "reject-generated-recipe-inputs",
         setup(build) {
           build.onResolve(
-            { filter: /(?:^|\/)bundled(?:\.ts)?$|generated\/(?:catalog|bundled-recipes)(?:\.ts)?$/u },
+            {
+              filter:
+                /^@lando\/scaffold\/(?:bundled-recipes|catalog)$|(?:^|\/)bundled(?:\.ts)?$|generated\/(?:catalog|bundled-recipes)(?:\.ts)?$/u,
+            },
             (args) => {
               throw new Error(`Recipe generator depends on generated consumer ${args.path}`);
             },

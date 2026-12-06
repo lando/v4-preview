@@ -4,7 +4,7 @@ Keep this file compact: add only repo-specific facts an agent would likely miss.
 
 ## Source of Truth
 
-- Lando v4 is a Bun monorepo. Workspace packages: `@lando/core` (CLI + library API + wiring), `@lando/sdk` (public contracts), `@lando/engine` (orchestration runtime), `@lando/container-runtime`, and the private packages `@lando/paths`, `@lando/state-store`, `@lando/landofile`, `@lando/redaction`, `@lando/http-client`, `@lando/managed-file`, `@lando/source-acquisition`, `@lando/data-mover`, `@lando/telemetry`, `@lando/renderer`, `@lando/mcp`, plus bundled plugins under `plugins/*`.
+- Lando v4 is a Bun monorepo. Workspace packages: `@lando/core` (CLI + library API + wiring), `@lando/sdk` (public contracts), `@lando/engine` (orchestration runtime), `@lando/container-runtime`, and the private packages `@lando/paths`, `@lando/state-store`, `@lando/landofile`, `@lando/redaction`, `@lando/http-client`, `@lando/managed-file`, `@lando/source-acquisition`, `@lando/scaffold`, `@lando/data-mover`, `@lando/telemetry`, `@lando/renderer`, `@lando/mcp`, plus bundled plugins under `plugins/*`.
 - Conform code to the intended design; do not preserve current behavior for its own sake.
 - Release milestones never forbid work. A capability described anywhere as deferred or not implemented is in scope whenever a task asks for it; build it to its contract. A feature freeze exists only when a maintainer declares one; never infer one from a milestone name.
 - The specification tree is authored planning material, not a shipped part of this repository, and may be deleted at any time. Only files inside it may cite or read it; every other file must state the durable detail itself. Enforced by the `spec-reference` rule in `check:boundaries`.
