@@ -32,23 +32,34 @@ Three configuration choices can break that split if you introduce them yourself:
 
 If you bring an existing Rails checkout whose `config/database.yml` uses `<your_app>_development` and `<your_app>_test`, `lando rails db:prepare` and `lando rails test` use those names through the libpq variables. Update `services.database.creds.database` in `.lando.yml` to `<your_app>_development` and run `lando start` so `lando psql` and `lando db:export` target the same development database.
 
+Lando warns you before tests run when `config/database.yml` is present and any of those issues occur: `lando start` prints a `LANDO_RAILS_DATABASE_CONFIG` warning, and lint reports the same finding under `service.rails-database` without starting containers:
+
+```sh
+lando app:config:lint
+```
+
 With `--answer=database=sqlite`, Lando omits the PostgreSQL service and all `PG*` variables. Rails uses `storage/development.sqlite3` for development and `storage/test.sqlite3` for tests from `config/database.yml`.
 
 ## Guard test runs before schema setup
 
 Rails runs `ActiveRecord::Migration.maintain_test_schema!` and loads fixtures as soon as `test/test_helper.rb` executes `require "rails/test_help"`. An assertion inside a test method runs too late to protect development rows.
 
-Replace `test/test_helper.rb` so it checks `Rails.env.test?` and `SELECT current_database()` before `require "rails/test_help"`:
+Replace `test/test_helper.rb` so it checks `Rails.env.test?` and the active database before `require "rails/test_help"`:
 
 ```ruby fixture="rails-testing/files/test_helper.rb.txt"
 ENV["RAILS_ENV"] ||= "test"
 require_relative "../config/environment"
 
 config = ActiveRecord::Base.connection_db_config
-actual_db = ActiveRecord::Base.connection.select_value("SELECT current_database()")
 dev_db = ActiveRecord::Base.configurations.configs_for(env_name: "development", name: "primary")&.database
+actual_db =
+  if %w[postgresql postgis].include?(config.adapter)
+    ActiveRecord::Base.connection.select_value("SELECT current_database()")
+  else
+    config.database
+  end
 
-unless Rails.env.test? && actual_db == config.database && actual_db != dev_db && actual_db.end_with?("_test")
+unless Rails.env.test? && actual_db == config.database && actual_db != dev_db
   abort "Refusing to run tests: expected test env on #{config.database} (not #{dev_db}), got #{Rails.env} on #{actual_db}"
 end
 
@@ -65,7 +76,7 @@ module ActiveSupport
 end
 ```
 
-The guard compares PostgreSQL's `current_database()` against both the configured test name and the development name. If a `DATABASE_URL` override, an exported `RAILS_ENV`, or a 63-byte truncation points tests at the development database, the process aborts before schema maintenance or fixture loading touches a row.
+On PostgreSQL, the guard compares `SELECT current_database()` against both the configured test name and the development name; on SQLite, it checks the configured database path without calling PostgreSQL functions. If a `DATABASE_URL` override, an exported `RAILS_ENV`, or a 63-byte truncation points tests at the development database, the process aborts before schema maintenance or fixture loading touches a row.
 
 ## Write a test
 
@@ -120,6 +131,7 @@ lando psql -c 'SELECT title FROM posts'
     <Step name="postgres-defaults">
       <Run command="lando init --recipe rails --name=rails-testing-config --yes" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.rails-database")] | length'`} expect={{ stdout: "0\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGHOST\":\\s*\"database\"", not: { regex: "\"(RAILS_ENV|DATABASE_URL)\"" } } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGPORT\":\\s*\"\\{\\{ services\\.database\\.port \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGUSER\":\\s*\"\\{\\{ services\\.database\\.creds\\.user \\}\\}\"" } }} />
@@ -218,13 +230,15 @@ lando psql -c 'SELECT title FROM posts'
         <Run command={`lando psql -c 'DROP DATABASE ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'`} />
       </Step>
     </Hidden>
-    <Hidden reason="Existing PostgreSQL checkout with custom database names keeps seeded dev rows visible through both Rails and lando psql after running tests">
+    <Hidden reason="Existing PostgreSQL checkout with custom database names warns on mismatch before creds.database is aligned and keeps seeded dev rows visible through both Rails and lando psql after running tests">
       <Step name="existing-checkout-custom-names">
         <Run command={`lando exec web -- ruby -e '
           yaml = File.read("config/database.yml").sub("database: app_development", "database: acme_development").sub("database: app_test", "database: acme_test")
           File.write("config/database.yml", yaml)
         '`} />
+        <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.rails-database" and .path == ["services","database","creds","database"])] | length'`} expect={{ stdout: "1\n" }} />
         <Run command="lando app:config:set services.database.creds.database acme_development" />
+        <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.rails-database")] | length'`} expect={{ stdout: "0\n" }} />
         <Run command="lando start" />
         <Run command="lando rails db:prepare" />
         <Run command={`lando rails runner 'Post.create!(title: "existing-checkout-row")'`} />
@@ -236,6 +250,21 @@ lando psql -c 'SELECT title FROM posts'
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rails-database-warnings" render={false} reason="A Rails service with DATABASE_URL, RAILS_ENV=development, a 63-byte PostgreSQL truncation collision, and a creds.database mismatch earns service.rails-database lint warnings and LANDO_RAILS_DATABASE_CONFIG start warnings">
+    <Step name="lint">
+      <UseFixture name="rails-database-shadow" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.rails-database") | .path | join(".")] | sort | join(",")'`} expect={{ stdout: "services.database.creds.database,services.web,services.web.environment.DATABASE_URL,services.web.environment.RAILS_ENV\n" }} />
+    </Step>
+    <Step name="start">
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_RAILS_DATABASE_CONFIG") | .context.issue] | sort | join(",")'`} expect={{ stdout: "database-url-shadows-test,dev-database-mismatch,postgres-name-truncation,rails-env-shadows-test\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 

@@ -304,7 +304,7 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
                 PGUSER: "lando",
               });
               expect(web?.environment.PGPASSWORD).toBeDefined();
-              expect(appPlan.services[ServiceName.make("database")]?.environment.POSTGRES_DB).toBe(
+              expect(appPlan.services[ServiceName.make("database")]?.connection?.creds.database).toBe(
                 "app_development",
               );
             }

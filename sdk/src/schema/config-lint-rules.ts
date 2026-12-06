@@ -158,6 +158,17 @@ export const CONFIG_LINT_RULES = {
       "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An `<env>` without a `value` attribute declares nothing; an explicit `value=\"\"` warns unless the name is one of Drupal core's environment-supplied placeholders.",
     examplePaths: ["services.appserver.environment.DB_CONNECTION"],
   },
+  "service.rails-database": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A Rails service (`framework: rails`) with `config/database.yml` sets `DATABASE_URL` or `RAILS_ENV=development` in its container environment, configures colliding `development` and `test` database names (including after PostgreSQL's 63-byte UTF-8 truncation), or targets a different PostgreSQL development database than the app's PostgreSQL service `creds.database`.",
+    examplePaths: [
+      "services.web.environment.DATABASE_URL",
+      "services.web.environment.RAILS_ENV",
+      "services.database.creds.database",
+    ],
+  },
   "service.system-database": {
     stages: ["planning"],
     severities: ["error"],

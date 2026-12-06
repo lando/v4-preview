@@ -147,6 +147,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/phpunit-env-shadow.ts"],
   },
   {
+    feature: "rails-database-env",
+    guide: "docs/guides/recipes/rails-testing.mdx",
+    sources: ["engine/src/operations/rails-database-env.ts"],
+  },
+  {
     feature: "service-dotenv",
     guide: "docs/guides/services/dotenv-files.mdx",
     sources: [
