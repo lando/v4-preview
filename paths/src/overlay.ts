@@ -67,7 +67,7 @@ const assignDeep = (target: Record<string, unknown>, path: ReadonlyArray<string>
 export const envOverlay = (env: Record<string, string | undefined> = process.env): Record<string, unknown> =>
   envOverlayWithVariables(env).tree;
 
-/** A variable the overlay refuses: it sets one entry of a key only a whole value may set. */
+/** A variable the overlay refuses: it sets one entry of a whole-value key, or a key global config can't hold. */
 export interface RejectedEnvSetting {
   readonly variable: string;
   readonly path: readonly string[];
@@ -75,23 +75,44 @@ export interface RejectedEnvSetting {
   readonly suggestion: string;
 }
 
-/** Keys an environment variable sets only whole, as one JSON value, never entry by entry. */
+/** Keys an environment variable sets only whole, as one JSON value of this shape, never entry by entry. */
 const WHOLE_VALUE_KEYS = [
-  ["commandAliases", "custom", "object"],
-  ["commandAliases", "disabled", "array"],
+  [["serviceDefaults", "environment"], "object"],
+  [["serviceDefaults", "labels"], "object"],
+  [["commandAliases", "custom"], "object"],
+  [["commandAliases", "disabled"], "array"],
 ] as const;
 
-const wholeValueRejection = (variable: string, path: readonly string[]): RejectedEnvSetting | undefined => {
-  if (path.length <= 2) return undefined;
-  const key = WHOLE_VALUE_KEYS.find(([head, field]) => path[0] === head && path[1] === field);
+// `commandAliases` -> `COMMAND_ALIASES`, the inverse of `segmentToKey`.
+const keyToSegment = (key: string): string => key.replace(/[A-Z]/g, (char) => `_${char}`).toUpperCase();
+
+const samePath = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every((segment, index) => segment === right[index]);
+
+/** The variable that sets `path` whole: its friendly alias when it has one, else the generic overlay. */
+const wholeValueVariable = (path: readonly string[]): string =>
+  FRIENDLY_ENV_OVERLAYS.find(([, friendly]) => samePath(friendly, path))?.[0] ??
+  `${ENV_OVERLAY_PREFIX}${path.map(keyToSegment).join("__")}`;
+
+const rejectedSetting = (variable: string, path: readonly string[]): RejectedEnvSetting | undefined => {
+  // `serviceDefaults.env_file` names files beside one app's Landofile, so global config never sets it.
+  if (path[0] === "serviceDefaults" && path[1] === "envFile")
+    return {
+      variable,
+      path: ["serviceDefaults", "env_file"],
+      message: `${variable} sets serviceDefaults.env_file, which only an app's Landofile sets.`,
+      suggestion: `Unset ${variable} and set serviceDefaults.env_file in the app's Landofile instead.`,
+    };
+  const key = WHOLE_VALUE_KEYS.find(
+    ([whole]) => path.length > whole.length && samePath(whole, path.slice(0, whole.length)),
+  );
   if (key === undefined) return undefined;
-  const [head, field, shape] = key;
-  const whole = `${ENV_OVERLAY_PREFIX}COMMAND_ALIASES__${field.toUpperCase()}`;
+  const [whole, shape] = key;
   return {
     variable,
     path,
-    message: `${variable} sets one entry of ${head}.${field}, which the environment sets only as a whole.`,
-    suggestion: `Unset ${variable} and set ${whole} to the whole JSON ${shape} instead.`,
+    message: `${variable} sets one entry of ${whole.join(".")}, which the environment sets only as a whole.`,
+    suggestion: `Unset ${variable} and set ${wholeValueVariable(whole)} to the whole JSON ${shape} instead.`,
   };
 };
 
@@ -136,7 +157,7 @@ export const envOverlayWithVariables = (
     if (path[0] === "hostEvents") continue;
     if (path[0] === "appEnv" || path[0] === "appLabels") continue;
     if (path[0] === "router" && path[1] === "portHelper") continue;
-    const rejection = wholeValueRejection(name, path);
+    const rejection = rejectedSetting(name, path);
     if (rejection !== undefined) {
       rejected.push(rejection);
       continue;
