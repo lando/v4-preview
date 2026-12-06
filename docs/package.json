@@ -19,8 +19,7 @@
     "dev": "astro dev",
     "build": "bun scripts/build.mjs",
     "preview": "astro preview",
-    "check": "astro check",
-    "install:layout-browser": "playwright-core install chromium"
+    "check": "astro check"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",

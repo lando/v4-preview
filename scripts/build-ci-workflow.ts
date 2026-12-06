@@ -317,12 +317,9 @@ ${codegenStep}
       - name: Test docs
         run: ${testSelectionCommand("docs")}
 
-      - name: Install docs layout browser
-        run: bun run --filter=@lando/docs install:layout-browser
-
       - name: Build docs
         env:
-          LANDO_DOCS_CHECK_LAYOUT: "1"
+          LANDO_DOCS_CHECK_LAYOUT: \${{ needs.selection.outputs.broad == 'true' && 'all' || 'smoke' }}
         run: bun run docs:build
 
       - name: Confirm generated schema reference is published

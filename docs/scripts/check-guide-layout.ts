@@ -4,6 +4,14 @@ import { type Page, chromium } from "playwright-core";
 const MOBILE = 390;
 const DESKTOP = 1280;
 const fixtureRoute = "guides/landofile/zero-services/";
+const smokeRoutes = [
+  fixtureRoute,
+  "guides/recipes/canonical-public-transcript/",
+  "guides/agent-native/mcp/",
+  "recipes/lamp/",
+] as const;
+
+export type GuideLayoutMode = "smoke" | "all";
 
 const measure = (page: Page) =>
   page.evaluate(() => ({
@@ -41,20 +49,33 @@ const fixture = async (page: Page) => {
   );
 };
 
-export async function checkGuideLayout(outDir: string, siteUrl: string): Promise<void> {
+export async function checkGuideLayout(
+  outDir: string,
+  siteUrl: string,
+  mode: GuideLayoutMode,
+): Promise<void> {
   const routes: string[] = [];
-  for (const pattern of ["guides/**/index.html", "recipes/**/index.html"])
-    for await (const file of new Bun.Glob(pattern).scan({ cwd: outDir }))
-      routes.push(file.replaceAll("\\", "/").replace(/index\.html$/, ""));
-  routes.sort();
+  if (mode === "all") {
+    for (const pattern of ["guides/**/index.html", "recipes/**/index.html"])
+      for await (const file of new Bun.Glob(pattern).scan({ cwd: outDir }))
+        routes.push(file.replaceAll("\\", "/").replace(/index\.html$/, ""));
+    routes.sort();
+  } else {
+    routes.push(...smokeRoutes);
+  }
   if (routes.length === 0) throw new Error("Layout check found no built guide pages.");
-  if (!(await Bun.file(join(outDir, fixtureRoute, "index.html")).exists()))
-    throw new Error("Layout check fixture guide is missing.");
+  for (const route of smokeRoutes)
+    if (!(await Bun.file(join(outDir, route, "index.html")).exists()))
+      throw new Error(`Layout check guide is missing: ${route}`);
 
+  // Use the runner's packaged Chrome (or an explicit local Chromium).
+  // Never fall back to an unsandboxed browser.
+  const executablePath = process.env.LANDO_DOCS_CHROMIUM;
   const browser = await chromium.launch({
-    executablePath: process.env.LANDO_DOCS_CHROMIUM || undefined,
+    ...(executablePath ? { executablePath } : { channel: "chrome" }),
     chromiumSandbox: true,
   });
+  console.log(`Guide layout browser: ${browser.version()} (${mode} mode).`);
   const failures: string[] = [];
   try {
     for (const width of [MOBILE, DESKTOP]) {
@@ -63,6 +84,7 @@ export async function checkGuideLayout(outDir: string, siteUrl: string): Promise
         viewport: { width, height: 844 },
         isMobile: width === MOBILE,
         deviceScaleFactor: 1,
+        serviceWorkers: "block",
       });
       try {
         const origin = new URL(siteUrl).origin;

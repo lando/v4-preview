@@ -106,6 +106,10 @@ export function parseBuildArgs(args) {
 }
 
 export async function buildAndCheck(inlineConfig = {}) {
+  const layout = process.env.LANDO_DOCS_CHECK_LAYOUT;
+  if (layout !== undefined && layout !== "smoke" && layout !== "all") {
+    throw new Error("LANDO_DOCS_CHECK_LAYOUT must be smoke or all.");
+  }
   let resolvedConfig;
   const config = {
     root: fileURLToPath(new URL("../", import.meta.url)),
@@ -132,10 +136,14 @@ export async function buildAndCheck(inlineConfig = {}) {
   });
   try {
     const result = await checkBuiltLinks(resolvedConfig, server);
-    if (process.env.LANDO_DOCS_CHECK_LAYOUT === "1") {
+    if (layout !== undefined) {
       const { checkGuideLayout } = await import("./check-guide-layout.ts");
       const base = `${resolvedConfig.base.replace(/\/$/, "")}/`;
-      await checkGuideLayout(fileURLToPath(resolvedConfig.outDir), `http://127.0.0.1:${server.port}${base}`);
+      await checkGuideLayout(
+        fileURLToPath(resolvedConfig.outDir),
+        `http://127.0.0.1:${server.port}${base}`,
+        layout,
+      );
     }
     return result;
   } finally {
