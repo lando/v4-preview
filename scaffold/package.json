@@ -22,7 +22,8 @@
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "dependencies": {
-    "@lando/sdk": "workspace:*"
+    "@lando/sdk": "workspace:*",
+    "effect": "catalog:"
   },
   "scripts": {
     "build": "tsc -b",
