@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   createRedactor,
-  hasPublicNameSegment,
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,
+  nameSegments,
 } from "@lando/sdk/secrets";
 
 const oldParts = [
@@ -96,15 +96,12 @@ test.each([
   "AUTHToken",
 ])("recognizes structural name %s", (name) => expect(isSecretStructuralName(name)).toBe(true));
 test.each([
-  ["NEXT_PUBLIC_API_TOKEN", true],
-  ["VITE_PUBLIC_API_TOKEN", true],
-  ["STRIPE_PUBLISHABLE_TOKEN", true],
-  ["STRIPE_PUBLISHABLE_KEY", true],
-  ["NUXT_PUBLIC_API_SECRET", true],
-  ["STRIPE_SECRET_KEY", false],
-  ["GITHUB_TOKEN", false],
-] as const)("public name segment for %s is %s", (name, expected) => {
-  expect(hasPublicNameSegment(name)).toBe(expected);
+  ["NEXT_PUBLIC_API_TOKEN", ["next", "public", "api", "token"]],
+  ["stripePublishableKey", ["stripe", "publishable", "key"]],
+  ["KCBootstrapAdmin", ["kc", "bootstrap", "admin"]],
+  ["mongo.initdb-root", ["mongo", "initdb", "root"]],
+] as const)("splits %s into name segments", (name, expected) => {
+  expect(nameSegments(name)).toEqual([...expected]);
 });
 
 test.each([

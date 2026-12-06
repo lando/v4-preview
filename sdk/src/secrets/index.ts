@@ -27,11 +27,11 @@ export {
   startSecretContinuation,
 } from "./secret-continuation.ts";
 export {
-  hasPublicNameSegment,
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,
   isSignedQueryName,
+  nameSegments,
 } from "./secret-names.ts";
 export { findOpenSecretConstruct, maskOpenSecretConstruct } from "./secret-scanner.ts";
 export { encodeUriComponent } from "./uri-component.ts";
