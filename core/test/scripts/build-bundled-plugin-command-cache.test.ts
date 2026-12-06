@@ -12,6 +12,7 @@ const repoRoot = resolve(import.meta.dirname, "../../..");
 const fixtureFiles = [
   "package.json",
   "biome.jsonc",
+  "scripts/biome/qualified-renderer-timers.grit",
   "core/build.config.ts",
   "core/src/recipes/lando3-ports.ts",
   "scripts/_codegen-output.ts",
