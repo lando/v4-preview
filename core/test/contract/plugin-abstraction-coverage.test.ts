@@ -142,6 +142,7 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
       "core/test/recipes/drupal.decomposer.test.ts",
       "core/test/recipes/drupal-cms.decomposer.test.ts",
       "core/test/recipes/drupal-contrib.decomposer.test.ts",
+      "core/test/recipes/wordpress-plugin.decomposer.test.ts",
       "core/test/recipes/backdrop.decomposer.test.ts",
       "core/test/recipes/joomla.decomposer.test.ts",
       "core/test/recipes/node-postgres.decomposer.test.ts",

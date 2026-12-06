@@ -174,21 +174,21 @@ test("the two CI smoke shards partition the eligible files with only the measure
   const root = await mkdtemp(join(tmpdir(), "guide-smoke-shards-"));
   const prefix = "./test/scenarios/generated/guides/";
   const adminer = "adminer/browse.test.ts";
-  const cms = "drupal-cms-workflow/serve-docroot.test.ts";
-  const nuxt = "node-nuxt/scaffold-and-serve.test.ts";
+  const compose = "compose-service-block/paste-compose-service.test.ts";
+  const statamic = "statamic-workflow/statamic-site.test.ts";
   const storage = "storage/reset.test.ts";
   try {
-    for (const path of [storage, cms, adminer, nuxt]) {
+    for (const path of [storage, compose, adminer, statamic]) {
       const file = join(root, prefix, path);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, header("docs,@smoke", "// @layer: e2e"));
     }
-    const excluded = join(root, prefix, "node-nuxt/non-smoke.test.ts");
+    const excluded = join(root, prefix, "statamic-workflow/non-smoke.test.ts");
     await writeFile(excluded, header("docs", "// @layer: e2e"));
 
     for (const [shard, paths] of [
-      [1, [adminer, cms]],
-      [2, [nuxt, storage]],
+      [1, [adminer, compose]],
+      [2, [statamic, storage]],
     ] as const) {
       expect(await expandGuideSelection(["--smoke-e2e", `--shard=${shard}/2`, "--bail"], root)).toEqual([
         ...paths.map((path) => prefix + path),
@@ -206,23 +206,23 @@ test("the two CI smoke shards partition the eligible files with only the measure
     await writeFile(join(root, prefix, extra), header("@smoke", "// @layer: e2e"));
     expect(await expandGuideSelection(["--smoke-e2e", "--shard=1/2"], root)).toEqual([
       prefix + adminer,
-      prefix + cms,
+      prefix + compose,
       prefix + extra,
       "--test-name-pattern=@smoke.*\\[e2e\\]",
     ]);
     expect(await expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).toEqual([
-      prefix + nuxt,
+      prefix + statamic,
       "--test-name-pattern=@smoke.*\\[e2e\\]",
     ]);
 
-    await rm(join(root, prefix, nuxt));
+    await rm(join(root, prefix, statamic));
     await expect(expandGuideSelection(["--smoke-e2e", "--shard=1/2"], root)).rejects.toThrow(
-      `Pinned scenarios missing from the @smoke [e2e] inventory: ${prefix + nuxt}.`,
+      `Pinned scenarios missing from the @smoke [e2e] inventory: ${prefix + statamic}.`,
     );
-    await writeFile(join(root, prefix, nuxt), header("@smoke", "// @layer: e2e"));
-    await writeFile(join(root, prefix, cms), header("docs", "// @layer: e2e"));
+    await writeFile(join(root, prefix, statamic), header("@smoke", "// @layer: e2e"));
+    await writeFile(join(root, prefix, compose), header("docs", "// @layer: e2e"));
     await expect(expandGuideSelection(["--smoke-e2e", "--shard=2/2"], root)).rejects.toThrow(
-      `Pinned scenarios missing from the @smoke [e2e] inventory: ${prefix + cms}.`,
+      `Pinned scenarios missing from the @smoke [e2e] inventory: ${prefix + compose}.`,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

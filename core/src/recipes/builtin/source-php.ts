@@ -102,13 +102,18 @@ export const drupalSiteOptions = {
 } as const satisfies Readonly<Record<string, RecipeSourceOption>>;
 
 /** Separate additions avoid deleting Apache fields in the FPM branch. */
-export const drupalWebVariantsFor = (webroot: string) =>
+export const phpWebVariantsFor = (options: {
+  readonly webroot: string;
+  readonly uploadDirs: readonly string[];
+  readonly fpmAppserver?: Readonly<Record<string, unknown>>;
+  readonly edge?: Readonly<Record<string, unknown>>;
+}) =>
   [
     {
       when: '{{ eq(options.webserver, "apache") }}',
       config: {
         services: {
-          appserver: { allowOverride: true, port: 80, routes: defaultRoutes, uploadDirs: ["sites/*/files"] },
+          appserver: { allowOverride: true, port: 80, routes: defaultRoutes, uploadDirs: options.uploadDirs },
         },
       },
     },
@@ -116,17 +121,21 @@ export const drupalWebVariantsFor = (webroot: string) =>
       when: '{{ eq(options.webserver, "nginx") }}',
       config: {
         services: {
-          appserver: { via: "fpm" },
+          appserver: { via: "fpm", ...options.fpmAppserver },
           edge: {
             type: "nginx",
             backend: "appserver",
-            webroot,
-            uploadDirs: ["sites/*/files"],
+            webroot: options.webroot,
+            uploadDirs: options.uploadDirs,
             routes: defaultRoutes,
+            ...options.edge,
           },
         },
       },
     },
   ] as const satisfies readonly RecipeConfigLayer[];
+
+export const drupalWebVariantsFor = (webroot: string) =>
+  phpWebVariantsFor({ webroot, uploadDirs: ["sites/*/files"] });
 
 export const drupalWebVariants = drupalWebVariantsFor("{{ recipe.webroot }}");
