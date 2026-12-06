@@ -143,11 +143,11 @@ This shape is frozen by the schema artifact-set gate. `--format` defaults to `te
 
 ## Read schema violations
 
-Text output prints each finding's severity, rule, path, and message, then where it came from: the file, line, and column, the layer, and the scope. A typo in `.lando.local.yml` reads like this:
+Text output prints each finding's path, severity, rule, and message, then where it came from: the file, line, and column, the layer, and the scope. A typo in `.lando.local.yml` reads like this:
 
 ```
 /tmp/demo-app/.lando.local.yml: 1 config lint finding.
-  error [landofile.validation] at services.web.imagee: Expected no excess property
+  services.web.imagee: error [landofile.validation] Expected no excess property
     at /tmp/demo-app/.lando.local.yml:3:5 (local layer; fragment and effective)
     fix: Did you mean "image"?
 ```
@@ -161,12 +161,21 @@ Wrong values name the expected shape, not an internal schema name. For example,
 `prefix: 5` reports the prefix's wrong type once, with both scopes. It does not
 report errors for other filter kinds you didn't choose.
 
+A malformed `{{ ... }}` or `${...}` is one finding with both scopes, and its
+message comes from the expression parser. `NOTE: "{{ app.name + }}"` under
+`services.web.environment` reports `Unexpected token "+" in expression.` at
+`["services", "web", "environment", "NOTE"]`, and `FALLBACK: "${HOME:=/root}"`
+reports `Unsupported shell parameter operator ":=".` An expression that parses
+but names an unknown helper or scope, or doesn't fit the field, is one finding
+too, with a suggestion; see
+[Find a bad expression](./expressions.mdx#find-a-bad-expression).
+
 A malformed endpoint scalar is an indexed finding. For example,
 `endpoints: [tcp:9000, http:65536]` fails at `["services", "web", "endpoints", 1]`
 with a message that names the accepted `protocol:port` or `name=protocol:port`
 form (and `kind` objects). The `source.path` keeps the authored index.
 
-An unknown key gets a `suggestion` naming the closest allowed key, as long as the typo is within two edits. `imgae` suggests `image`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
+An unknown key gets a `suggestion` naming the closest allowed key when the typo is close: one edit when the unknown name has four characters or fewer, two edits otherwise. `imgae` suggests `image` and `tpye` suggests `type`, but `nope` gets no suggestion, even though it is two edits from `type`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
 
 A removed spelling such as `workingDirectory` or `dockerfileInline` is one `landofile.validation` finding with `reason: "key.renamed"`. The `suggestion` names the canonical key (`working_dir`, `dockerfile_inline`). Match on `reason` rather than the message.
 
@@ -274,13 +283,13 @@ With a script that has no front matter, one that sets `wrapper: true`, and one w
 
 ```
 /tmp/lint-scripts-demo/.lando.yml: 3 config lint findings.
-  error [script.front-matter] at .lando/scripts/bad.bun.sh: .bun.sh script at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh is missing the front-matter block.
+  .lando/scripts/bad.bun.sh: error [script.front-matter] .bun.sh script at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh is missing the front-matter block.
     at /tmp/lint-scripts-demo/.lando/scripts/bad.bun.sh (script layer)
     fix: Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.
-  error [script.front-matter] at .lando/scripts/wrapped.bun.sh: Expected no excess property
+  .lando/scripts/wrapped.bun.sh: error [script.front-matter] Expected no excess property
     at /tmp/lint-scripts-demo/.lando/scripts/wrapped.bun.sh:3:3, authored as wrapper (script layer)
     fix: Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.
-  error [script.host-shell] at .lando/scripts/greet.bun.sh: Bun Shell does not expand ${HOME}.
+  .lando/scripts/greet.bun.sh: error [script.host-shell] Bun Shell does not expand ${HOME}.
     at /tmp/lint-scripts-demo/.lando/scripts/greet.bun.sh:5:6 (script layer)
     fix: Write $HOME, or "$HOME" when a letter, digit, or underscore follows it.
 ```
@@ -303,7 +312,7 @@ One run lists every affected task, not only the first. Fix them in any order.
 Each finding has a `reason` that names the rule, such as `alias-collision`, `default-outside-choices`, `argument-order-duplicate`, `wrapper-command-count`, `reserved-env`, or `service-flag`, and a `suggestion` written for that rule. Two flags sharing `-n` read like this:
 
 ```
-  error [landofile.tooling] at tooling.broken.flags.note.alias: Flag alias collides with another flag name or alias.
+  tooling.broken.flags.note.alias: error [landofile.tooling] Flag alias collides with another flag name or alias.
     at /tmp/malformed-task/.lando.yml:14:9 (canonical layer; effective)
     related: tooling.broken.flags.name.alias at /tmp/malformed-task/.lando.yml (canonical layer)
     fix: Choose an alias that is not used by another flag name or alias.
@@ -320,7 +329,7 @@ These findings are lint-only. A malformed task doesn't stop unrelated tasks or `
 A task var written as `{ sh: <command> }` is computed when the task runs. Two positions cannot read such a value: another var's definition and the task-level `service`, `user`, and `dir`. Lint reports a read from one of those positions as a `landofile.tooling` finding at the var or field that reads it, with the same message `lando <task>` fails with (`ToolingCompileError`):
 
 ```
-  error [landofile.tooling] at tooling.badref.vars.LABEL: Dynamic tooling vars cannot be read by var definitions or task-level service, user, or dir.
+  tooling.badref.vars.LABEL: error [landofile.tooling] Dynamic tooling vars cannot be read by var definitions or task-level service, user, or dir.
     at /tmp/lint-dynamic-vars-demo/.lando.yml:9:7 (canonical layer; effective)
     fix: Use a literal or invocation input in this field; read shell-computed vars in commands or step overrides.
 ```
@@ -335,7 +344,7 @@ Unlike a malformed declaration, a refused key or scope still fails the load. `la
 
 ## Run it from doctor
 
-`lando doctor --app` runs the same lint, including the local-isolable load path and final planning after a clean earlier pass, as part of the combined doctor report under the `app-config-lint` check name. Both commands call the same pass, so they never disagree about which events exist, which load findings appear next to independent service findings, or which final-planning findings appear. Doctor JSON puts each lint message in `context.message`. Doctor text shows the rule and path as a warn or fail row; it does not reprint the lint message.
+`lando doctor --app` runs the same lint, including the local-isolable load path and final planning after a clean earlier pass, as part of the combined doctor report under the `app-config-lint` check name. Both commands call the same pass, so they never disagree about which events exist, which load findings appear next to independent service findings, or which final-planning findings appear.
 
 A passing app-config check doesn't mean every check ran. Look for `app-config` entries in the doctor report's `skipped` list to see which checks weren't run.
 
@@ -372,6 +381,12 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
     <Step name="lint">
       <UseFixture name="key-renamed-working-directory" />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"key[.]renamed\".*\"path\":\\[\"services\",\"web\",\"workingDirectory\"\\].*\"suggestion\":.*working_dir", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="finding-at-secret-named-key" render={false} reason="Text output keeps a finding's message at a secret-named key (#3191)">
+    <Step name="lint">
+      <UseFixture name="secret-named-finding" />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\n  services\\.web\\.environment\\.API_TOKEN: error \\[landofile\\.validation\\] For environment key \"API_TOKEN\", supply a concrete value" } }} />
     </Step>
   </Scenario>
   <Scenario id="canonical-working-dir" render={false} reason="Canonical working_dir spelling lints clean">
@@ -468,6 +483,36 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
     </Step>
     <Step name="cleanup-wrong-type"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="malformed-expression-reported-once" render={false} reason="Issue 3170: each malformed expression is one finding with both scopes">
+    <Step name="lint-malformed-expressions">
+      <UseFixture name="malformed-expressions" />
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "NOTE"],
+    message: 'Unexpected token "+" in expression.',
+    scopes: ["fragment", "effective"],
+  }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "GREETING"],
+    message: 'Unexpected token ")" after expression.',
+    scopes: ["fragment", "effective"],
+  }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "FALLBACK"],
+    message: 'Unsupported shell parameter operator ":=".',
+    scopes: ["fragment", "effective"],
+  }),
+]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="reject-missing-http-binding" render>
     <Step name="lint-missing-http">
       <UseFixture name="route-missing-http" />
@@ -512,6 +557,23 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
     </Step>
   </Scenario>
 
+  <Scenario id="short-key-typo-threshold" render={false} reason="A short key gets a closest-key suggestion only one edit away">
+    <Step name="lint-short-key-typos">
+      <UseFixture name="short-key-typos" />
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toEqual([
+  expect.objectContaining({ path: ["services", "web", "tpye"], suggestion: 'Did you mean "type"?' }),
+  expect.objectContaining({
+    path: ["services", "web", "nope"],
+    suggestion: 'Remove the unknown key "nope"; it is not part of the canonical Landofile schema.',
+  }),
+]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="three-problems-three-violations" render>
     <Step name="scaffold-invalid">
       <UseFixture name="config-lint-invalid" />
@@ -589,7 +651,7 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\"[\\s\\S]*\"source\":\\s*\\{\"layer\":\"script\",\"file\":\"[^\"]*bad\\.bun\\.sh\",\"path\":\\[\\]\\}" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"wrapper\"\\][^}]*\"line\":\\s*3,\\s*\"column\":\\s*3" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.host-shell\"[\\s\\S]*?\"line\":\\s*5,\\s*\"column\":\\s*6" } }} />
-      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "error \\[script\\.host-shell\\] at \\.lando/scripts/greet\\.bun\\.sh:" } }} />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\.lando/scripts/greet\\.bun\\.sh: error \\[script\\.host-shell\\]" } }} />
     </Step>
     <Step name="cleanup-scripts"><Cleanup /></Step>
   </Scenario>
@@ -612,7 +674,7 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Run command="lando app:config:lint --format=json" expectExit={1} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"dup\",\\s*\"flags\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"wrapped\"" } }} />
-      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "error \\[landofile\\.tooling\\] at tooling\\.dup\\.flags\\.note\\.alias:[^\\n]*\\n    at [^\\n]*\\n    related: tooling\\.dup\\.flags\\.name\\.alias at [^\\n]*\\.lando\\.yml \\(canonical layer\\)" } }} />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "tooling\\.dup\\.flags\\.note\\.alias: error[^\\n]*\\n    at [^\\n]*\\n    related: tooling\\.dup\\.flags\\.name\\.alias at [^\\n]*\\.lando\\.yml \\(canonical layer\\)" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"ordered\",\\s*\"args\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"picky\",\\s*\"flags\",\\s*\"stage\"" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\"[^}]*\"path\":\\s*\\[\"tooling\",\\s*\"reserved\",\\s*\"env\"" } }} />

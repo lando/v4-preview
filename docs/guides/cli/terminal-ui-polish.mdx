@@ -12,7 +12,7 @@ Use these design tokens and presentation rules when contributing to the bundled 
 
 Everyday CLI work lives in [everyday commands](./everyday-commands.mdx). Do not treat the TTY rail, OpenTUI, or desktop-notification policy as something you configure from a Landofile.
 
-You get a compact live task tree on the stderr terminal, even when you redirect stdout to a file. Piping stdout into another command switches to one line per event. plain, json, non-TTY, and CI output stay undecorated. All narration, prompts, and notification controls use stderr, leaving stdout for command results and output. Result summaries use stdout's terminal width and styling. A missing native binding never fails the command. The process falls back to line input.
+You get a compact live task tree on the stderr terminal, even when you redirect stdout to a file. Piping stdout into another command switches to one line per event. plain and json output stay undecorated. So do non-TTY and CI output, unless the [color mode](#color-modes) is `always`. All narration, prompts, and notification controls use stderr, leaving stdout for command results and output. Result summaries use stdout's terminal width and styling. A missing native binding never fails the command. The process falls back to line input.
 
 Redirect stderr to hide the tree without hiding your result summary. Prompts need terminal stdin and stderr, but still work with stdout redirected. Expand a task with Enter and collapse it with Escape; the alternate-screen tail and resize handling use the stderr terminal too.
 
@@ -38,13 +38,63 @@ Layout tokens:
 
 Anti-patterns: no undifferentiated rainbow logs, no SaaS-purple gradients, no dense ASCII art, no decorative motion.
 
-## Color opt-out
+## Color modes
 
-The host opts out of color when `NO_COLOR` holds any non-empty value or `TERM` is `dumb`. `FORCE_COLOR` does not override it. The stdio IO resolves this once as `RendererNarrationIO.noColor`; renderer code reads that fact, or the `color` capability derived from it, and never reads the environment itself.
+Every invocation resolves one color mode: `auto`, `always`, or `never`. The first of `--color`, `LANDO_COLOR`, and global `color:` that is present decides. When none is present, or the one that decides says `auto`, the host conventions apply in this order:
 
-Under the opt-out, the task tree, notices, result summaries, OSC 8 hyperlinks, help, and interactive prompts drop every foreground and background color. Bold, dim, and default-color resets may stay, and the glyphs, text, and layout must match the colored frame once escape sequences are stripped. That is why status is never color-only. `TERM=dumb` also omits the terminal stream, so the tree falls back to one line per event. Tool payload bytes pass through untouched.
+1. `NO_COLOR` with any non-empty value (including `0`), or `TERM=dumb`, gives `never`.
+2. `FORCE_COLOR`, or its older alias `CLICOLOR_FORCE`, with a non-empty value other than `0` or `false` gives `always`.
+3. Anything else gives `auto`.
 
-Painters take a palette from `@lando/renderer/palette` as a required argument, so a new call site cannot forget the opt-out; only the public summary facades keep a default. The shared renderer contract suite fails any renderer whose narration emits color while its IO reports `noColor`. Prompts receive the resolved fact through `loadInteractivePromptDriver({ noColor })` and use default foreground and background intents; the `▶` selection marker carries state, inline confirmations stay plain text, and the driver suppresses OpenTUI's cursor-color (OSC 12) writes.
+So `--color=always` beats an exported `NO_COLOR`, and `LANDO_COLOR=never` beats an ambient `FORCE_COLOR`. The user-facing rules and their tests live in [Choose when Lando uses color](./verbosity-and-debug.mdx#choose-when-lando-uses-color).
+
+The CLI resolves the mode once and carries it as `RendererNarrationIO.colorMode`. Renderer code reads that field, or the `color` capability derived from it, and never reads the environment itself. `streamStyle(isTTY, mode)` from `@lando/sdk/renderer` turns the mode into two facts for one stream:
+
+| Fact | True when |
+| --- | --- |
+| `styled` | the stream is a TTY, or the mode is `always` |
+| `color` | the stream is `styled` and the mode is not `never` |
+
+### Color opt-out
+
+Under `never`, the task tree, notices, result summaries, OSC 8 hyperlinks, help, and interactive prompts drop every foreground and background color. Bold, dim, and default-color resets may stay, and the glyphs, text, and layout must match the colored frame once escape sequences are stripped. That is why status is never color-only. `TERM=dumb` also omits the terminal stream, so the tree falls back to one line per event. Tool payload bytes pass through untouched.
+
+Painters take a palette from `@lando/renderer/palette` as a required argument, so a new call site cannot forget the mode. Only the public summary facades keep a default. The shared renderer contract suite fails any renderer whose narration emits color while its IO reports `colorMode: "never"`. Prompts receive the fact through `loadInteractivePromptDriver({ noColor })` and use default foreground and background intents. The `▶` selection marker carries state, inline confirmations stay plain text, and the driver suppresses OpenTUI's cursor-color (OSC 12) writes.
+
+### Color force
+
+`always` makes the `lando` renderer style a pipe or file the way it styles a terminal, without the parts that need one:
+
+| Surface | Non-TTY stream under `always` |
+| --- | --- |
+| Color, including dimmed failure details | on |
+| Boxed INFO, WARNING, and lock-wait notices on stderr | on |
+| Decorated result summaries on stdout | on |
+| Width | `COLUMNS` when it is a positive integer, else 80 |
+| Task narration | one line per event, never a live region |
+| Interactive prompts and raw-mode input | off |
+| Desktop notifications | off |
+| OSC 8 hyperlinks | off, they need a stdout TTY |
+| QR codes | off |
+
+### Capabilities and result decoration
+
+The capability preset follows stderr:
+
+| Renderer | stderr | Capabilities |
+| --- | --- | --- |
+| `lando` | TTY | `RENDERER_CAPABILITIES_TTY`, with `color` false under `never` |
+| `lando` | not a TTY, mode `always` | `RENDERER_CAPABILITIES_COLOR` |
+| `lando` | anything else | `RENDERER_CAPABILITIES_NONE` |
+| `verbose` | TTY or mode `always`, and mode not `never` | `RENDERER_CAPABILITIES_COLOR` |
+| `verbose` | anything else | `RENDERER_CAPABILITIES_NONE` |
+| `plain`, `json` | any | `RENDERER_CAPABILITIES_NONE` |
+
+Result decoration follows stdout instead. It applies when the renderer is `lando` and `streamStyle` reports stdout as `styled`, and it is colored when `color` is true. OSC 8 hyperlinks need a stdout TTY and a mode other than `never`. `--renderer=plain`, `--renderer=json`, `--format=json`, and the other machine formats stay uncolored under `always`.
+
+### Containers
+
+The mode stays on the host, with one exception. When the mode is `never` and `lando exec`, `lando ssh`, or a tooling task runs on a terminal, Lando passes `NO_COLOR=1` into the container, unless the service or an explicit environment already defines `NO_COLOR`. That follows the resolved mode, so `--color=never` forwards it without a host `NO_COLOR`, and `--color=always` does not forward a host `NO_COLOR`. Lando never passes `FORCE_COLOR` or `CLICOLOR_FORCE` into a container, because piped `lando exec` output is usually captured as data.
 
 ## Desktop notification policy
 
@@ -56,7 +106,7 @@ Subscriber registration uses metadata without discovering an app or loading its 
 
 `notify.enabled: false` silences desktop notification policy. Environment overrides `LANDO_NOTIFY_ENABLED`, `LANDO_NOTIFY_THRESHOLD_MS`, and `LANDO_NOTIFY_COMMANDS` map to `notify.enabled`, `notify.thresholdMs`, and the JSON-array `notify.commands` value.
 
-Only the outer invocation (`parentInvocationId` absent) may publish one success or failure notification. Nested events carry `parentInvocationId` and stay observable, but they never independently trigger foreground presentation. The renderer decides presentation through `renderer.capabilities.notifications`. The default `lando` renderer publishes all four capabilities as true when stderr is a terminal at construction, except `color`, which is false under the [color opt-out](#color-opt-out). It does this without importing OpenTUI or probing the terminal. Notifications use OSC 99 on stderr immediately; terminals without OSC 99 support ignore them. Non-terminal stderr publishes all four capabilities as false and drops desktop notifications.
+Only the outer invocation (`parentInvocationId` absent) may publish one success or failure notification. Nested events carry `parentInvocationId` and stay observable, but they never independently trigger foreground presentation. The renderer decides presentation through `renderer.capabilities.notifications`. The default `lando` renderer publishes all four capabilities as true when stderr is a terminal at construction, except `color`, which is false when the [color mode](#color-modes) is `never`. It does this without importing OpenTUI or probing the terminal. Notifications use OSC 99 on stderr immediately; terminals without OSC 99 support ignore them. Non-terminal stderr publishes `notifications` as false and drops desktop notifications, also when the color mode is `always`, which turns on `color` alone.
 
 <Guide>
   <Scenario id="tree-start-declares-child-labels" render={false} reason="A task tree declares each child label before the child starts">

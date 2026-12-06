@@ -373,6 +373,19 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RAILS_DATABASE_CONFIG: {
+    summary:
+      "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",
+    remediation:
+      "Remove DATABASE_URL and RAILS_ENV=development from the Rails service environment (use PGHOST, PGPORT, PGUSER, and PGPASSWORD for PostgreSQL), keep development and test database names distinct within 63 UTF-8 bytes in config/database.yml, and align services.database.creds.database with config/database.yml.",
+    context: {
+      service: "Service affected by the Rails database configuration issue.",
+      issue: "Specific Rails database configuration hazard detected.",
+      name: "Environment variable or database name involved.",
+      file: "Rails database configuration file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:

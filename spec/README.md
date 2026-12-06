@@ -143,6 +143,7 @@ If you are looking for a public surface or policy:
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
+| Rails recipe libpq database variables, `app_development` default, and unset `RAILS_ENV` in the Ruby `rails` preset | 06 + 08 | §6.12.2 + §8.8.10 |
 | User-app admission order, single admission for whole-app restart and rebuild, and the activation applier | 06 + 11 | §6.15 + §10.3 |
 | Pathless console aliases, pipe selection, file followers, and PHP Apache/FPM routing | 06 | §6.10 + §6.14 |
 | Landofile discovery and file forms | 07 | §7.1 |
@@ -177,7 +178,7 @@ If you are looking for a public surface or policy:
 | CLI-owned `--yes`/`-y` confirmation flags | 08 | §8.3.1 |
 | Single native dispatch, help projection, unavailable rows, and internal/disabled visibility | 08 | §8.4.1 + §8.4.2 |
 | Structured tooling diagnostics, disclosure bounds, and tooling source provenance | 08 + 12 | §8.7 + §12.1 |
-| Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; unknown-flag rejection | 08 | §8.3, §8.5 |
+| Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; short-option bundles; unknown-flag rejection | 08 | §8.3, §8.5 |
 | Tooling schemas, named-first binding, boolean projection, sensitivity, retained input revisions, and live MCP catalog replacement | 08 | §8.5.1 |
 | Tooling steps, expressions, events, and scripts | 08 | §8.5 |
 | Service-contributed tooling precedence and ambiguous Node manager tasks | 06 + 08 | §6.11.3 + §8.5 |
@@ -191,9 +192,9 @@ If you are looking for a public surface or policy:
 | Single preparation, immutable pre-publication review, and unattended init paths | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
-| Host color opt-out (`NO_COLOR`, `TERM=dumb`) for narration, result decoration, help, and hyperlinks | 08 | §8.4.2 + §8.9 |
+| Color mode (`--color`, `LANDO_COLOR`, `color:`), host color opt-out (`NO_COLOR`, `TERM=dumb`) and force (`FORCE_COLOR`, `CLICOLOR_FORCE`) for narration, result decoration, help, hyperlinks, and container forwarding | 08 | §8.3 + §8.4.2 + §8.9 |
 | `InteractionService`, prompt schemas, and interaction errors | 08 | §8.10 |
-| Command completion, result projection, machine envelopes, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
+| Command completion, result projection, machine envelopes, early-failure output format and stream, bounded output capture, streams, closed pipes, and shared stdio descriptors | 08 + 11 | §8.3 + §8.11 + §10.14 |
 | `apps:list --prune` selection, `pruneFailures`, and partial-failure completion with a retained result | 05 + 08 | §5.5.2 + §8.2 + §8.11.1 |
 | Output routing table, JSON frame-stream events, and dropped-event warnings | 08 | §8.11.3 |
 | Command warnings: publication, identity, limits, renderer catch-up, SDK fitting, and MCP call isolation | 03 + 08 + 11 | §11.1 + §8.9 + §8.11.1 + §10.14 |
@@ -241,6 +242,7 @@ If you are looking for a public surface or policy:
 | Browser authorization (loopback PKCE, device flow) | 11 | §10.3.5 |
 | Scope-owned per-service environment overrides | 06 | §6.9 |
 | `LANDO_PHPUNIT_ENV_SHADOWED` and `service.phpunit-env` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
+| `LANDO_RAILS_DATABASE_CONFIG` and `service.rails-database` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
 | Managed-file ownership, ledger, and errors | 11 | §10.13 |
 | MCP service, catalog, transport, and errors | 11 | §10.14 |
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |

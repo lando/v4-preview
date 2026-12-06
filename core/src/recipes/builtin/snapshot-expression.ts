@@ -51,12 +51,9 @@ const base64 = (value: string): string => {
 };
 
 /**
- * Carry a string value that the restricted recipe-manifest YAML cannot hold
- * verbatim. `snapshot-yaml.ts` refuses double quotes, tabs, line breaks, and
- * whitespace before `#`, all of which appear in the multi-line shell scaffolds
- * and JSON settings blobs these recipes author. Base64 uses none of them, and
- * The reserved Literal payload is decoded by the SDK snapshot renderers before
- * compilation, preserving authored intent. Ordinary b64decode calls remain data.
+ * Carry a string value as an inert historical literal payload. The reserved
+ * Literal payload is decoded by the SDK snapshot renderers before compilation,
+ * preserving authored intent. Ordinary b64decode calls remain data.
  * This cold-path module cannot import the Effect-bearing SDK recipes barrel.
  *
  * The readable source string stays in its own module; only its serialized form

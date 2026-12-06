@@ -60,7 +60,9 @@ Static files are copied byte for byte, so {{ app.name }} stays literal here.
 
 `config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a static file is copied byte for byte, and a `template: true` file is decoded as strict UTF-8 with only `{{ app.name }}` replaced. Lando computes each file's digest at init time, so edit `README.tmpl` freely.
 
-The recipe parser is restricted to block YAML: use block mappings and block sequences, never inline `{ ... }` or `[ ... ]`. Leave `options:` out when the recipe has none.
+The recipe parser is restricted to block YAML: write mappings as block mappings, never inline `{ ... }`. Leave `options:` out when the recipe has none.
+
+`recipe.yml` types and quotes values by the same rules as a Landofile, so `yes` is text, while `True`, `~`, `1e3`, and `"\q"` are errors. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). Two things differ: a `|` or `>` block scalar is not accepted, so write the value as one quoted string, and there are no YAML anchors, aliases, or tags, so quote a value that starts with `&`, `*`, or `!`. A value Lando can't read fails with `RecipeManifestParseError`, the line and column, and the fix. Lando writes every number in `config` to the app's `.lando.yml` as plain decimal digits, including a number inside an expression, so the generated file reads back with the values you wrote.
 
 ## Validate before you push
 
@@ -74,7 +76,9 @@ lando meta recipes validate ./tool-runner --format=json
 
 `historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
 
-A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. Init runs the same compilation first, so an invalid recipe fails before anything is written.
+A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe and explains what is wrong. Once the file reads as a recipe, Lando compiles it, and each issue compilation reports also carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. A problem found before compiling, such as a missing `config:` or an `id` that doesn't match the directory name, reports the field without a `source`. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
+
+One run reports every mistake it can check independently, so an invalid field in `config` and a misspelled option in a `when` come back together as two issues. Each issue carries a machine-readable `reason`, such as `config-invalid` for a `config` value or `condition-invalid` for a `when`. A check that depends on another waits for it: Lando skips the expression checks in a `config` block whose structure is invalid until you fix that structure.
 
 ## Init from a local directory
 
@@ -109,6 +113,67 @@ Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal 
     </Step>
     <Step name="cleanup-generated-app">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-scalar-rules" render={false} reason="Regression for #3024 to #3027: recipe.yml shares the Landofile scalar rules and generated numbers reload as numbers.">
+    <Step name="compile-scalar-recipe">
+      <Run runtime="library" displayCode="lando meta recipes validate ./scalar-recipe --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const dir = join(context.testDir, "scalar-recipe");
+const bs = String.fromCharCode(92);
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(join(dir, "recipe.yml"), [
+  "id: scalar-recipe", "title: Scalar Recipe", "description: Recipe values follow the Landofile scalar rules.",
+  "version: 1.0.0", "config:", "  runtime: 4", "  services:", "    tools:", "      type: lando",
+  "      image: busybox:1.37", "      command: sleep infinity",
+  ...lines.map((line) => "  " + line), "",
+].join("\n")));
+yield* Effect.promise(() => fs.mkdir(dir, { recursive: true }));
+
+const cases = [
+  { line: 'x-note: "' + bs + 'q"', column: 12, fix: /single quotes/ },
+  { line: "x-note: b: c", column: 12, fix: /Quote the whole value/ },
+  { line: "x-note: @home", column: 11, fix: /Quote the whole value/ },
+  { line: "x-note: |", column: 11, fix: /Quote the whole value/ },
+  { line: "x-note: True", column: 11, fix: /true or false for a boolean, or quote the value/ },
+  { line: "x-note: 1e3", column: 11, fix: /plain decimal, or quote the value/ },
+  { line: "007: a", column: 3, fix: /Quote the key/ },
+];
+for (const { line, column, fix } of cases) {
+  yield* write([line]);
+  const refused = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
+  expect(refused.exitCode, line + refused.stdout).toBe(1);
+  const error = JSON.parse(refused.stdout).error;
+  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 12, column });
+  expect(error.remediation, line).toMatch(fix);
+}
+
+yield* write([
+  "x-text:", "  - yes", "  - 'True'", '  - "~"', "  - '1e3'", "  - 8080:80",
+  'x-escaped: "' + bs + 'x41"',
+  "x-single: 'C:" + bs + "Users" + bs + "me'",
+  "x-small: 0.0000001",
+  'x-expression: "{{ app.name ? 0.0000001 : 2 }}"',
+]);
+const valid = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
+expect(valid.exitCode, valid.stdout).toBe(0);
+const init = yield* context.runCli("lando init --recipe=./scalar-recipe --name=scalar-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const written = yield* Effect.promise(() => fs.readFile(join(context.testDir, "scalar-app", ".lando.yml"), "utf8"));
+expect(written).toContain("x-small: 0.0000001" + String.fromCharCode(10));
+expect(written).toContain("{{ app.name ? 0.0000001 : 2 }}");
+expect(written).not.toContain("1e-7");
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
+  name: "scalar-app",
+  "x-text": ["yes", "True", "~", "1e3", "8080:80"],
+  "x-escaped": "A",
+  "x-single": "C:" + bs + "Users" + bs + "me",
+  "x-small": 0.0000001,
+  "x-expression": "{{ app.name ? 0.0000001 : 2 }}",
+});
+}`} />
     </Step>
   </Scenario>
 
@@ -148,6 +213,46 @@ Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal 
       <UseFixture name="broken-recipe" />
       <Run command="lando meta recipes validate ./broken --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "config" }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-compile-diagnostics" render={false} reason="Regression for issue 3169: both commands report the authored field and expected type.">
+    <Step name="invalid-config">
+      <UseFixture name="invalid-field-recipe" />
+      <Run command="lando meta recipes validate ./invalid-field --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"kind":\\s*"type"' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "Expected string" }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"invalid-field",\\s*"file":\\s*"[^"]*invalid-field[\\\\/]+recipe\\.yml"' }} />
+      <Run command="lando init --recipe=./invalid-field --name=demo-app --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"kind":\\s*"type"' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "Expected string" }} />
+    </Step>
+    <Step name="invalid-recipe-metadata-and-option">
+      <Run command="lando meta recipes validate ./misnamed --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["id"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
+      <Run command="lando meta recipes validate ./typo-option --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Did you mean' }} />
+    </Step>
+    <Step name="invalid-expression-scope-and-shell-text">
+      <Run command="lando meta recipes validate ./wrong-scope --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*Expression scope .{1,2}env.{1,2} is not available at this field[^}]*Scopes this field can read: options' }} />
+      <Run command="lando meta recipes validate ./shell-config --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","command"\\][^}]*.\\$\\{HOME\\}. is shell syntax Lando does not expand' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, each with its own reason.">
+    <Step name="two-independent-mistakes">
+      <UseFixture name="invalid-field-recipe" />
+      <Run command="lando meta recipes validate ./two-mistakes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Recipe source is invalid \\(2 issues\\)' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"config-invalid",\\s*"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"condition-invalid",\\s*"path":\\s*\\["variants",0,"when"\\][^}]*Did you mean' }} />
     </Step>
   </Scenario>
 
@@ -163,7 +268,7 @@ Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal 
 
 ## Add a typed option
 
-Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `options` that Lando evaluates at init time.
+Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `options` that Lando evaluates at init time. A `when` that reads anything else fails validation: `when: env.CI` reports `Expression scope "env" is not available at this field.` at `["variants", 0, "when"]`, and a misspelled option name suggests the declared one.
 
 ```yaml
 id: tool-runner-worker

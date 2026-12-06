@@ -288,6 +288,27 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
               ).toEqual(["DB_CONNECTION", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME"]);
             }
           }
+          if (recipeId === "rails") {
+            const web = appPlan.services[ServiceName.make("web")];
+            expect(web?.environment.RAILS_ENV).toBeUndefined();
+            expect(web?.environment.DATABASE_URL).toBeUndefined();
+            expect(web?.environment.RAILS_LOG_TO_STDOUT).toBe("true");
+            if (sqlite) {
+              for (const key of ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD"]) {
+                expect(web?.environment[key]).toBeUndefined();
+              }
+            } else {
+              expect(web?.environment).toMatchObject({
+                PGHOST: "database",
+                PGPORT: "5432",
+                PGUSER: "lando",
+              });
+              expect(web?.environment.PGPASSWORD).toBeDefined();
+              expect(appPlan.services[ServiceName.make("database")]?.connection?.creds.database).toBe(
+                "app_development",
+              );
+            }
+          }
           if (recipeId === "hugo" || recipeId === "jekyll") {
             const builder = Object.values(appPlan.services).find((service) => service.name === "builder");
             expect(builder?.command).toBe(

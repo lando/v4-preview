@@ -1,6 +1,18 @@
 import { dirname } from "node:path";
 
 import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
+import { InvalidConfigFile } from "@lando/paths/config-sources";
+import { ConfigError } from "@lando/sdk/errors";
+import { Effect } from "effect";
+
+export const withConfigRootResolution = <A>(resolve: () => A): Effect.Effect<A, ConfigError> =>
+  Effect.try({
+    try: resolve,
+    catch: (error) => {
+      if (error instanceof InvalidConfigFile) return new ConfigError(error);
+      throw error;
+    },
+  });
 
 // Thin delegations over the single Paths primitive; names/signatures preserved
 // so the cold-start fast path and existing call sites keep resolving through one

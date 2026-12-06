@@ -17,18 +17,19 @@ import {
   isReservedNamespaceHead,
   resolveBuiltInCommand,
 } from "./built-in-command-registry";
+import type { OwnerPolicy } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
+import { preCommandOutputMode } from "./failure-output";
 import { NO_CLAIMS, nonePolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
-import type { InvocationHead, OwnerPolicy } from "./invocation";
+import type { InvocationHead } from "./invocation";
 import type {
   PluginCommandCatalog,
   PluginCommandDiagnostic,
   PluginCommandRow,
 } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-import { preCommandOutputMode } from "./spec/command-boundary";
 import { type NormalizedToolingRoute, type ToolingRoute, resolveToolingRoute } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 
@@ -118,6 +119,7 @@ export interface ResolveInvocationOwnerInput {
   readonly catalog: PluginCommandCatalog;
   readonly context: CliInvocationContext;
   readonly hostProxy: boolean;
+  readonly configRenderer?: string | undefined;
   readonly signal?: AbortSignal;
   /** Runs the selection chain over leading Lando flags; true when it rendered a failure. */
   readonly precheckLeadingFlags: (globals: ReadonlyArray<string>) => Promise<boolean>;
@@ -136,7 +138,11 @@ const resolveToolingRouteExit = async (token: string, input: ResolveInvocationOw
           rebuild: !input.hostProxy,
           // Output modes are not resolved yet; machine-output argv/env still silences the notice.
           rebuildNotice:
-            preCommandOutputMode({ argv: input.rawArgv, env: input.context.env }).rendererMode !== "json",
+            preCommandOutputMode({
+              argv: input.rawArgv,
+              env: input.context.env,
+              configRenderer: input.configRenderer,
+            }).rendererMode !== "json",
         }),
       ),
       input.signal,

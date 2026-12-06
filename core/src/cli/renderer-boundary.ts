@@ -30,11 +30,13 @@ import type { EventService, Renderer } from "@lando/sdk/services";
 import { Cause, Effect, ErrorReporter, Exit, Layer, References, Schema, Tracer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeChildOutputPolicy } from "./child-output.ts";
+import { withInvocationColor } from "./color-selection";
 import { type CliInvocationSnapshot, newInvocationId } from "./command-lifecycle";
 import { CommandPayloadStdout, machineOutputOnStderr } from "./command-payload-stdout";
 import { makeStage, withStageParent } from "./command-stage";
 import { type CommandTraceCapture, formatCommandTrace } from "./command-tracer";
 import { withCommandTracing } from "./command-tracing";
+import type { RenderedResult } from "./diagnostic-report";
 import { DEFAULT_RESULT_FORMAT, type ResultFormat } from "./format-flags";
 import { withInvocationServices } from "./invocation-services";
 import { resolveOutputRouting } from "./output-routing";
@@ -97,7 +99,7 @@ export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly suppressDeprecationDiagnostics?: boolean;
   readonly suppressInterruptionDiagnostics?: boolean;
   readonly signal?: AbortSignal;
-  readonly render?: (value: A, ctx: RenderContext) => string | undefined;
+  readonly render?: (value: A, ctx: RenderContext) => RenderedResult;
   /** A human render that writes through the `Renderer`; its output is captured into the terminal document. */
   readonly renderEffect?: (completed: CompletedCommandResult<A>) => Effect.Effect<void, unknown, R>;
   readonly completion?: (value: A) => CommandCompletion;
@@ -168,7 +170,9 @@ const resolveRunOutput = <A, R, RE>(
   const payloadStdout = options.payloadStdout === true && machineStdout;
   const humanChildOutput = !machineStdout && options.rendererMode !== "json";
   const realIO = withStdioTerminalNewlines(
-    options.io ?? createStdioRendererIO(undefined, undefined, undefined, { env: sourceEnv }),
+    withInvocationColor(
+      options.io ?? createStdioRendererIO(undefined, undefined, undefined, { env: sourceEnv }),
+    ),
     humanChildOutput,
   );
   const io = payloadStdout ? machineOutputOnStderr(realIO) : realIO;
@@ -320,7 +324,7 @@ const runInvocation = async <A, E, R, RE>(
     format: options.resultFormat ?? DEFAULT_RESULT_FORMAT,
     columns: io.stdoutColumns,
     isTTY: io.stdoutIsTTY === true,
-    noColor: io.noColor === true,
+    colorMode: io.colorMode ?? "auto",
   };
   const { planTerminal } = makeTerminalPlanners<A>({
     redaction,
@@ -414,7 +418,7 @@ const runInvocation = async <A, E, R, RE>(
       Effect.provideService(ResultTerminal, {
         isTTY: renderContext.isTTY,
         columns: renderContext.columns,
-        noColor: renderContext.noColor,
+        colorMode: renderContext.colorMode,
       }),
       // Runtime construction and teardown can publish outside the command body.
       Effect.provideService(CommandWarnings, commandWarnings),

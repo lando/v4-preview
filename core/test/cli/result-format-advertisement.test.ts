@@ -3,12 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { renderCommandHelp } from "../../src/cli/cli-help.ts";
 import { commandRegistryManifest, flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
+import { universalFormatFlagDefs } from "../../src/cli/format-flag-metadata.ts";
 import {
   OPT_IN_RESULT_FORMATS,
   UNIVERSAL_RESULT_FORMATS,
   commandResultFormats,
   supportsResultFormat,
-  universalFormatFlagDefs,
 } from "../../src/cli/format-flags.ts";
 
 /**

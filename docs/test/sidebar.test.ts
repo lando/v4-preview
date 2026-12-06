@@ -140,6 +140,7 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/recipes/lamp-stack-variants");
     expect(slugs).toContain("guides/recipes/lamp-workflow");
     expect(slugs).toContain("guides/recipes/rails-workflow");
+    expect(slugs).toContain("guides/recipes/rails-testing");
     expect(slugs).toContain("guides/recipes/astro-workflow");
     expect(slugs).toContain("guides/recipes/django-workflow");
     expect(slugs).toContain("guides/recipes/fastapi-workflow");

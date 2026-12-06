@@ -577,7 +577,8 @@ describe("@lando/service-lando registration", () => {
 
     expect(web.type).toBe("ruby:3.3");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("ruby:3.3");
-    expect(web.environment.RAILS_ENV).toBe("development");
+    expect(web.environment.RAILS_ENV).toBeUndefined();
+    expect(web.environment.RAILS_LOG_TO_STDOUT).toBe("true");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/public");
     expect(web.healthcheck).toBeUndefined();
     expect(firstEndpointPort(web)).toBe(3000);

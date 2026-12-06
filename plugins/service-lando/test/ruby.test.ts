@@ -141,7 +141,7 @@ describe("ruby:3.3 ServiceType", () => {
     ]);
     expect(plan.healthcheck).toBeUndefined();
     expect(String(plan.workingDirectory)).toBe("/app");
-    expect(plan.environment.RAILS_ENV).toBe("development");
+    expect(plan.environment.RAILS_ENV).toBeUndefined();
     expect(plan.environment.RAILS_LOG_TO_STDOUT).toBe("true");
     expect(plan.environment.BINDING).toBe("0.0.0.0");
     expect(plan.environment.LANDO_WEBROOT).toBe("/app/public");
@@ -218,10 +218,16 @@ describe("ruby:3.3 ServiceType", () => {
       framework: "rails",
       webroot: "frontend/public",
       working_dir: "/work",
-      environment: { RAILS_ENV: "production", FOO: "bar", BINDING: "127.0.0.2" },
+      environment: {
+        RAILS_ENV: "production",
+        RAILS_LOG_TO_STDOUT: "false",
+        FOO: "bar",
+        BINDING: "127.0.0.2",
+      },
     });
 
     expect(plan.environment.RAILS_ENV).toBe("production");
+    expect(plan.environment.RAILS_LOG_TO_STDOUT).toBe("false");
     expect(plan.environment.BINDING).toBe("127.0.0.2");
     expect(plan.environment.FOO).toBe("bar");
     expect(plan.environment.LANDO_PROJECT).toBe("myapp");

@@ -23,7 +23,7 @@ const expectQuiet = (text: string, width: number): void => {
 };
 
 const decorated = (columns = 80): RenderContext => ({
-  noColor: false,
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns,
@@ -415,7 +415,7 @@ describe("renderStartAppResult endpoint hyperlinks", () => {
       "ready: my-app - web (running) Host: http://my-app.lndo.site, https://my-app.lndo.site, http://localhost:3000, tcp://localhost:5432";
     const plain = renderStartAppResult(counterpartResult);
     const nonTty = renderStartAppResult(counterpartResult, {
-      noColor: false,
+      colorMode: "auto",
       mode: "lando",
       format: "text",
       columns: 80,

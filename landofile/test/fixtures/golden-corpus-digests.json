@@ -334,6 +334,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/malformed-expressions",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileLoadError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/marker-warning",
       "digest": "8243d238dba13dd7175234aea03cbdbc7a953c2b5568aa9618c133b83c709102"
     },
@@ -351,6 +358,20 @@
     {
       "fixture": "docs/guides/config-lint/fixtures/route-missing-http",
       "digest": "ab78ee10251571f12549ce10a6d9728201df7344889fe42eee427380bf283cb9"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/secret-named-finding",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/short-key-typos",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/two-broken-includes",
@@ -620,6 +641,13 @@
       }
     },
     {
+      "fixture": "docs/guides/expressions/fixtures/expressions-malformed-string-literal",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/expressions/fixtures/expressions-missing-creds",
       "digest": "3f87f8dee3d4ef8425cb5472ec1ba2bbb9a40c70c036e9d6ef8242099da7fcaf"
     },
@@ -630,6 +658,10 @@
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-own-port-read",
       "digest": "babdc1923cc8b573016e9956b0077dd31231ae7350b269eb6fd1626c7f9f2d62"
+    },
+    {
+      "fixture": "docs/guides/expressions/fixtures/expressions-plan-time-text-results",
+      "digest": "b1bc7411bbc9d72b31c4f1b9b3bd03fb91789f8410b2ef3f04bc8bdeeaefcea7"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-plan-time-typed-field",
@@ -649,6 +681,13 @@
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url",
       "digest": "186f218664c4b95705419e8ec0e300868ceee0b523e9329d0089e9ac0b9fd828"
+    },
+    {
+      "fixture": "docs/guides/expressions/fixtures/expressions-refused-causes",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileLoadError"
+      }
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-creds",
@@ -1516,6 +1555,10 @@
       "digest": "de88a1e8aca8ba165c38ea35a4670ff2b6eb0c970ef7d190a23e7aab49c5bb32"
     },
     {
+      "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
+      "digest": "506e862e71cd6ed1b8783359fd127f2c177ba099951d66ba2a01ac1744b731ab"
+    },
+    {
       "fixture": "docs/guides/redis/fixtures/ephemeral",
       "digest": "970ad5a1dfccb859f7b38b16ced1daafeacf263586b645d1bd72a8818f6d3890"
     },
@@ -1972,6 +2015,10 @@
       "digest": "34b3ba40a3eeb9209453f996b06113230fffa1954c454f6d840d8071ae2b5ced"
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/config-unset-block-scalar",
+      "digest": "af149a82e090576d7cc659b076c519ae65aaa69f30cacdb69e0589f563092330"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/dual-form-conflict",
       "invalid": {
         "status": "invalid",
@@ -1995,7 +2042,7 @@
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/scalar-values",
-      "digest": "e47785cb147f4d2c9ec83117c65b10ec65787d905b7e0ac6a7d647270ea0be28"
+      "digest": "684030dad260b4bce7be686a4aecc84c4c759e76f0b27d94a27b27d08d69ff5a"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/schema-merge-rules",
@@ -2008,6 +2055,13 @@
     {
       "fixture": "docs/guides/your-landofile/fixtures/selector-quoted-key",
       "digest": "5682194162d20965fa999f3e6107ed9a68bb496682dcf1755e96c9da8a71713d"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/typed-spelling",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileParseError"
+      }
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/typescript-local-layer",

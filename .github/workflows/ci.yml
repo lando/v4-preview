@@ -985,6 +985,7 @@ jobs:
           pull_image docker.io/library/postgres:18
           pull_image docker.io/library/httpd:2.4-alpine
           pull_image docker.io/library/redis:7
+          pull_image docker.io/library/ruby:3.3-slim
           pull_image docker.io/library/busybox:1.37
           pull_image docker.io/library/golang:1.22
           pull_image docker.elastic.co/elasticsearch/elasticsearch:8.19.25
@@ -2361,6 +2362,7 @@ jobs:
             docker.io/library/postgres:18
             docker.io/library/httpd:2.4-alpine
             docker.io/library/redis:7
+            docker.io/library/ruby:3.3-slim
             docker.io/library/busybox:1.37
             docker.io/library/golang:1.22
             docker.elastic.co/elasticsearch/elasticsearch:8.19.25

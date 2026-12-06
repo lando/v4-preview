@@ -98,14 +98,17 @@ export const buildBugReport = (input: {
   const causeFields = causes
     .toReversed()
     .reduce<ReadonlyArray<readonly [string, string]>>(
-      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause)),
+      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause, redactor.redactString)),
       [],
     );
   const deepest = causes.at(-1);
   const extra = mergeExtraFields(
-    [...(deepest === undefined ? [] : [["cause", deepest._tag] as const]), ...causeFields],
-    diagnosticFields(error),
-  ).map(([key, value]) => [key, redactor.redactString(value)] as const);
+    [
+      ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
+      ...causeFields,
+    ],
+    diagnosticFields(error, redactor.redactString),
+  );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
   const text: Record<"message" | "remediation", string[]> = { message: [], remediation: [] };

@@ -18,49 +18,28 @@ import {
   hostProxyCapabilities,
   hostProxyContainerTargets,
 } from "@lando/container-runtime/capabilities";
+import {
+  assembleContainerRuntimeProvider,
+  makeAppliedPlanServiceList,
+} from "@lando/container-runtime/container-provider";
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
-import { validateHealthcheckExecution } from "@lando/container-runtime/healthcheck-attempt";
-import { buildContainerArtifact } from "@lando/container-runtime/image-build";
-import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
-import { listContainerArtifacts } from "@lando/container-runtime/image-list";
-import { pullImage } from "@lando/container-runtime/image-pull";
-import { removeContainerArtifact } from "@lando/container-runtime/image-remove";
-import {
-  type ResolveContainerHelper,
-  makeProviderLogSourceBinding,
-} from "@lando/container-runtime/log-source-binding";
-import { serviceContainerName } from "@lando/container-runtime/plan";
+import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import { makePodmanApiClient as makeRuntimePodmanApiClient } from "@lando/container-runtime/podman/api-client";
-import {
-  type BringUpOptions,
-  bringUp,
-  podmanVolumeCreationLabels,
-  scratchLabelsForPlan,
-} from "@lando/container-runtime/podman/bring-up";
+import { type BringUpOptions, podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
 import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
-import {
-  discoverLabeledContainers,
-  mergeDiscoveredContainers,
-} from "@lando/container-runtime/podman/discover";
-import { exec, execStream } from "@lando/container-runtime/podman/exec";
-import { inspect } from "@lando/container-runtime/podman/inspect";
-import { containerConsoleLogs, logs } from "@lando/container-runtime/podman/logs";
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
 } from "@lando/container-runtime/podman/version-floor";
 import {
-  bindResolvedProviderOps,
-  makeProviderPlanState,
   makeResourceOwnershipStore,
   noPlanErrorFactory,
   providerHostInputs,
-  rememberAppliedPlan,
 } from "@lando/container-runtime/provider-assembly";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import {
@@ -70,14 +49,6 @@ import {
   runtimeDiagnosticContext,
   standaloneSecretsRedactor,
 } from "@lando/container-runtime/redact";
-import { inspectEngineResourceNames } from "@lando/container-runtime/resource-names";
-import { readAppEnvironment } from "@lando/container-runtime/runtime-provider";
-import {
-  BRING_DOWN_NO_OP,
-  postExactServiceLifecycle,
-  postServiceLifecycle,
-} from "@lando/container-runtime/service-lifecycle";
-import { waitForExit } from "@lando/container-runtime/wait-for-exit";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   type ProviderCapabilityError,
@@ -100,7 +71,7 @@ import {
   hostPlatformFamily,
 } from "@lando/sdk/schema";
 import { AppPlanSanitizer, RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Schema } from "effect";
 
 import {
   listAppliedPlans,
@@ -735,14 +706,6 @@ const assembleRuntimeProvider = (
             hostProxyContainerTargets(containerArch),
             engineInfoRootless(info) ?? true,
           );
-          const logSourceBinding = makeProviderLogSourceBinding({
-            ...(PODMAN_CTX.redactor === undefined ? {} : { redactor: PODMAN_CTX.redactor }),
-            sourceEnv: PODMAN_CTX.env,
-            providerId: PROVIDER_ID,
-            logFileAccess: options.logFileAccess,
-            helperTarget: capabilities.hostProxy?.containerTargets[0],
-            resolveHelper: options.resolveContainerHelper,
-          });
           return {
             serverVersion,
             crunAdvisory: crunExecAdvisory(info),
@@ -750,9 +713,7 @@ const assembleRuntimeProvider = (
             capabilities: {
               ...capabilities,
               serviceHealth: podmanServiceHealth(info),
-              serviceLogSources: logSourceBinding.supported,
             },
-            logSourceBinding,
           };
         }),
       ),
@@ -781,86 +742,47 @@ const assembleRuntimeProvider = (
     const {
       serverVersion,
       crunAdvisory,
-      capabilities: resolvedCapabilities,
-      logSourceBinding,
+      capabilities: baseCapabilities,
       engineIdentity,
     } = yield* gatedRuntime;
-    const execHelper = {
-      resolveContainerHelper: options.resolveContainerHelper,
-      helperTarget: resolvedCapabilities.hostProxy?.containerTargets[0],
-      ...(crunAdvisory === undefined ? {} : { crunExecDenied: true }),
-    };
     const agentBridge = yield* resolvePodmanAgentBridge({ ...options, platform });
-    const planState = makeProviderPlanState({
-      ctx: PODMAN_CTX,
-      userDataRoot: options.userDataRoot,
+    const assembled = assembleContainerRuntimeProvider({
       providerId: providerIdBranded,
-      endpointNamespace: endpoint,
-      ...(engineIdentity === undefined ? {} : { engineIdentity }),
-      pullHelperImage: (ref) =>
-        pullImage(podmanApi, ref, {
-          ctx: PODMAN_CTX,
-          dialect: libpodPullDialect,
-          policy: "missing",
-        }),
-      api: podmanApi,
-      capabilities: resolvedCapabilities,
-      redactor: redactorFor(PODMAN_CTX),
-      volumeCreationLabels: podmanVolumeCreationLabels,
       providerName: "provider-podman",
-      ...(options.appliedPlanState === undefined ? {} : { appliedPlanState: options.appliedPlanState }),
-      ...(options.sanitizeAppliedPlan === undefined
-        ? {}
-        : { sanitizeAppliedPlan: options.sanitizeAppliedPlan }),
-      load: loadAppliedPlanStrict,
-      persist: persistAppliedPlan,
-      remove: removeAppliedPlan,
-    });
-    const providerBringDown = planState.bringDownWith({ api: podmanApi });
-    const { appliedPlans } = planState;
-    const plans = appliedPlans.plans;
-    const resolvePlan = appliedPlans.resolvePlan;
-
-    const resolvedOps = bindResolvedProviderOps(planState, {
-      readAppEnvironment: (target, names) =>
-        readAppEnvironment(target, names, { api: podmanApi, ctx: PODMAN_CTX }),
+      platform,
       ctx: PODMAN_CTX,
-      noPlanError: makeNoPlanError,
-      service: {
-        restart: (plan, target) =>
-          postServiceLifecycle(plan, target, "restart", { api: podmanApi, ctx: PODMAN_CTX }),
-        resume: (target, identity) =>
-          postExactServiceLifecycle(target, identity, "start", { api: podmanApi, ctx: PODMAN_CTX }),
-        suspend: (target, identity) =>
-          postExactServiceLifecycle(target, identity, "stop", { api: podmanApi, ctx: PODMAN_CTX }),
-        waitForExit: (plan, target, waitOptions) =>
-          waitForExit(plan, target, {
-            api: podmanApi,
-            ctx: PODMAN_CTX,
-            dialect: libpodWaitDialect,
-            ...(waitOptions?.signal === undefined ? {} : { signal: waitOptions.signal }),
-          }),
-        exec: (plan, target, command) =>
-          exec(plan, target, command, {
-            api: podmanApi,
-            ctx: PODMAN_CTX,
-            ...execHelper,
-          }),
-        execStream: (plan, target, command) =>
-          execStream(plan, target, command, {
-            api: podmanApi,
-            ctx: PODMAN_CTX,
-            ...execHelper,
-          }),
-        inspect: (plan, target) => inspect(plan, target, { api: podmanApi, ctx: PODMAN_CTX }),
+      api: podmanApi,
+      capabilities: baseCapabilities,
+      dialect: {
+        pull: libpodPullDialect,
+        wait: libpodWaitDialect,
+        volumeCreationLabels: podmanVolumeCreationLabels,
       },
+      appliedState: {
+        ...(options.appliedPlanState === undefined ? {} : { store: options.appliedPlanState }),
+        ...(options.sanitizeAppliedPlan === undefined ? {} : { sanitize: options.sanitizeAppliedPlan }),
+        load: loadAppliedPlanStrict,
+        persist: persistAppliedPlan,
+        remove: removeAppliedPlan,
+        noPlanError: makeNoPlanError,
+      },
+      endpointNamespace: endpoint,
+      daemonUrl: socketPath,
+      ...(engineIdentity === undefined ? {} : { engineIdentity }),
+      userDataRoot: options.userDataRoot,
+      fileModeStagingRoot: options.fileModeStagingRoot,
+      env: effectiveEnv,
+      ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
+      ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.resolveContainerHelper === undefined
+        ? {}
+        : { resolveContainerHelper: options.resolveContainerHelper }),
+      ...(crunAdvisory === undefined ? {} : { crunExecDenied: true }),
     });
+    const plans = assembled.planState.appliedPlans.plans;
 
     return {
       id: PROVIDER_ID,
-      inspectResourceNames: Effect.fn("RuntimeProvider.inspectResourceNames")((query) =>
-        inspectEngineResourceNames(podmanApi, query, PODMAN_CTX),
-      ),
       displayName: "Podman Runtime Provider (user-installed)",
       version: "0.0.0",
       platform,
@@ -868,7 +790,7 @@ const assembleRuntimeProvider = (
       ...(engineIdentity === undefined ? {} : { engineIdentity }),
       ...(crunAdvisory === undefined ? {} : { advisories: [crunAdvisory] }),
       capabilities: {
-        ...resolvedCapabilities,
+        ...assembled.capabilities,
         ...(agentBridge === undefined ? {} : { agentSocket: { delivery: "guest-bridge" } }),
       },
       ...agentBridge,
@@ -889,135 +811,18 @@ const assembleRuntimeProvider = (
       ),
       getVersions: Effect.succeed({ provider: "0.0.0", runtime: serverVersion }),
       getContainerDiedEvents: getContainerDiedEvents(podmanApi, PODMAN_CTX),
-      buildArtifact: Effect.fn("RuntimeProvider.buildArtifact")((spec) =>
-        buildContainerArtifact(spec, { providerId: PROVIDER_ID, api: podmanApi, sourceEnv: PODMAN_CTX.env }),
-      ),
-      pullArtifact: Effect.fn("RuntimeProvider.pullArtifact")((spec) =>
-        pullImage(podmanApi, spec.ref, {
-          ctx: PODMAN_CTX,
-          dialect: libpodPullDialect,
-          ...(spec.policy === undefined ? {} : { policy: spec.policy }),
-          ...(spec.platform === undefined ? {} : { platform: spec.platform }),
-          publish: (event) =>
-            options.eventService?.publish(event).pipe(Effect.catch(() => Effect.void)) ?? Effect.void,
-        }).pipe(
-          Effect.map((result) => ({
-            providerId: providerIdBranded,
-            ref: result.ref,
-            ...(result.digest === undefined ? {} : { digest: result.digest }),
-          })),
-        ),
-      ),
-      removeArtifact: (request) => removeContainerArtifact(podmanApi, request, PODMAN_CTX),
-      listArtifacts: (selector) => listContainerArtifacts(podmanApi, selector, PODMAN_CTX),
-      adoptDataRoot: Effect.fn("RuntimeProvider.adoptDataRoot")(function* (plan, witness) {
-        if (plan.identity?.dataRoot === undefined) return;
-        yield* planState.ownership.adopt(plan, yield* appliedPlans.resolveMutationPlan(plan.id), witness);
-      }),
-      healthyDependencyContinuation: true,
-      apply: Effect.fn("RuntimeProvider.apply")(function* (plan, applyOptions) {
-        yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
-        const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
-        const adoptionReceipts = yield* planState.ownership.prepare(plan, previous);
-        return yield* bringUp(plan, {
-          adoptionReceipts,
-          ...(applyOptions.executeReadinessAttempt === undefined
-            ? {}
-            : { executeReadinessAttempt: applyOptions.executeReadinessAttempt }),
-          api: podmanApi,
-          ctx: PODMAN_CTX,
-          ...execHelper,
-          ensureImage: makeEnsureImage(podmanApi, { ctx: PODMAN_CTX, dialect: libpodPullDialect }),
-          platform,
-          daemonUrl: socketPath,
-          userDataRoot:
-            options.userDataRoot ?? options.fileModeStagingRoot ?? effectiveEnv.LANDO_USER_DATA_ROOT,
-          ...(applyOptions.signal === undefined ? {} : { signal: applyOptions.signal }),
-          ...(applyOptions.resolveServiceEnvironment === undefined
-            ? {}
-            : { resolveServiceEnvironment: applyOptions.resolveServiceEnvironment }),
-          reconcile: applyOptions.reconcile,
-          onVolumeCreated: applyOptions.onVolumeCreated,
-          continueHealthyDependency: applyOptions.continueHealthyDependency,
-          completionPlan: applyOptions.completionPlan ?? applyOptions.recordedPlan ?? plan,
-          ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
-        }).pipe(
-          Effect.tap(() => planState.removeOrphanedNetworks(plan, previous)),
-          Effect.tap(() => rememberAppliedPlan(appliedPlans, plan, applyOptions)),
-        );
-      }),
-      cleanupOwnedResources: planState.cleanupOwnedResources,
-      bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (target, bringDownOptions) {
-        const previous = yield* appliedPlans.resolveMutationPlan(target.app);
-        const plan = target.plan ?? previous;
-        if (plan === undefined) return BRING_DOWN_NO_OP;
-        return yield* providerBringDown.app({
-          app: target.app,
-          plan,
-          options: bringDownOptions,
-          ...(previous === undefined ? {} : { recordedPlan: previous }),
-        });
-      }),
-      bringDownObserved: providerBringDown.observed,
-      logs: (target, logOptions) =>
-        Stream.unwrap(
-          resolvePlan(target.app).pipe(
-            Effect.map((recorded) => target.plan ?? recorded),
-            Effect.map((plan) => {
-              if (plan !== undefined)
-                return logs(plan, target, logOptions, {
-                  api: podmanApi,
-                  ctx: PODMAN_CTX,
-                  ...logSourceBinding.bind(podmanApi, serviceContainerName(plan, target.service)),
-                });
-              if (podmanApi.request === undefined) return Stream.fail(makeNoPlanError(target.app, "logs"));
-              return Stream.fromEffect(discoverLabeledContainers(podmanApi, PODMAN_CTX)).pipe(
-                Stream.flatMap((containers) => {
-                  const container = containers.find(
-                    (entry) => entry.app === target.app && entry.service === target.service,
-                  );
-                  return container?.containerId === undefined
-                    ? Stream.fail(makeNoPlanError(target.app, "logs"))
-                    : containerConsoleLogs(
-                        podmanApi,
-                        PODMAN_CTX,
-                        container.containerId,
-                        target.service,
-                        logOptions,
-                      );
-                }),
-              );
-            }),
-          ),
-        ),
-      list: Effect.fn("RuntimeProvider.list")(function* (filter) {
-        const allPlans =
+      ...assembled.operations,
+      list: makeAppliedPlanServiceList({
+        api: podmanApi,
+        ctx: PODMAN_CTX,
+        providerId: providerIdBranded,
+        loadPlans:
           options.appliedPlanState === undefined
-            ? [...plans.values()]
-            : (yield* listAppliedPlans(options.appliedPlanState)).plans;
-
-        const inspected =
-          filter.app === undefined ? allPlans : allPlans.filter((plan) => plan.id === filter.app);
-        const snapshots = yield* Effect.forEach(inspected, (plan) =>
-          Effect.forEach(Object.values(plan.services), (service) =>
-            inspect(plan, { app: plan.id, service: service.name }, { api: podmanApi, ctx: PODMAN_CTX }).pipe(
-              Effect.map((snapshot) => ({
-                ...snapshot,
-                appRoot: plan.root,
-                providerId: providerIdBranded,
-                // Inspected labels prove ownership; a row without a container keeps the plan's scratch identity.
-                labels: snapshot.labels ?? scratchLabelsForPlan(plan),
-              })),
-            ),
-          ),
-        );
-
-        const discovered =
-          filter.includeUnplanned === true ? yield* discoverLabeledContainers(podmanApi, PODMAN_CTX) : [];
-        const flat = mergeDiscoveredContainers(snapshots.flat(), discovered, filter.includeScratch === true);
-        return filter.app === undefined ? flat : flat.filter((snapshot) => snapshot.app === filter.app);
+            ? Effect.sync(() => [...plans.values()])
+            : listAppliedPlans(options.appliedPlanState).pipe(
+                Effect.map(({ plans: diskPlans }) => diskPlans),
+              ),
       }),
-      ...resolvedOps,
     } satisfies RuntimeProviderWithContainerEvents;
   });
 };

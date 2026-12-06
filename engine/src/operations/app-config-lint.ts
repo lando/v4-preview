@@ -50,6 +50,11 @@ import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
 import { projectUserLintFindings } from "./project-user-lint.ts";
+import {
+  planHasRailsService,
+  readRailsDatabaseConfig,
+  selectRailsDatabaseLintViolations,
+} from "./rails-database-env.ts";
 import { systemDatabaseLintFindings } from "./system-database-lint.ts";
 
 export type AppConfigLintOptions = LintLandofileOptions;
@@ -276,6 +281,11 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
         const phpunit = yield* readPhpunitEnv(fileSystem, resolution.appRoot);
         if (phpunit !== undefined)
           planningFindings.push(...selectPhpunitEnvLintViolations(planned.success, phpunit));
+      }
+      if (fileSystem !== undefined && planHasRailsService(planned.success)) {
+        const railsDatabase = yield* readRailsDatabaseConfig(fileSystem, resolution.appRoot);
+        if (railsDatabase !== undefined)
+          planningFindings.push(...selectRailsDatabaseLintViolations(planned.success, railsDatabase));
       }
     }
   } else {

@@ -22,6 +22,7 @@ export const commentOffset = (text: string): number => stripYamlLineComment(text
 
 export const scanYamlLines = (source: string): Result.Result<readonly YamlLine[], UnsupportedEdit> => {
   const lines: YamlLine[] = [];
+  let scalarIndent: number | undefined;
   for (const match of source.matchAll(/[^\r\n]*(?:\r\n|\n|\r|$)/g)) {
     if (match[0] === "") continue;
     const start = match.index;
@@ -31,13 +32,25 @@ export const scanYamlLines = (source: string): Result.Result<readonly YamlLine[]
     }
     const body = text.trimStart();
     const indent = text.length - body.length;
+    if (body !== "" && scalarIndent !== undefined && indent <= scalarIndent) scalarIndent = undefined;
+    const scalarContent = scalarIndent !== undefined;
+    if (!scalarContent) {
+      const itemPrefix = body.match(/^-\s+/)?.[0] ?? "";
+      const item = body.slice(itemPrefix.length);
+      const mapping = splitMappingEntry(item, { compactValue: itemPrefix === "" });
+      const raw = (mapping?.rawValue ?? (itemPrefix === "" ? "" : item)).trimStart();
+      const value = raw.slice(0, commentOffset(raw)).trimEnd();
+      if (/^(?:&[^\s,[\]{}]+\s+)?(?:!(?:override|reset)\s+)?[|>][+-]?$/.test(value)) {
+        scalarIndent = indent + (mapping === undefined ? 0 : itemPrefix.length);
+      }
+    }
     lines.push({
       start,
       end: start + match[0].length,
       contentEnd: start + text.length,
       indent,
       body,
-      code: body.startsWith("#") ? "" : body,
+      code: !scalarContent && body.startsWith("#") ? "" : body,
     });
   }
   return Result.succeed(lines);

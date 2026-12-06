@@ -10,7 +10,7 @@ const PHPSTAN_CONFIGS = [
 const DRUPAL_STANDARD = "Drupal,DrupalPractice";
 const DRUPAL_EXTENSIONS = "engine,inc,info,install,module,php,profile,test,theme,yml";
 const DRUPAL_IGNORE = "*/node_modules/*,*/vendor/*";
-const DRUSH_URI_HINT = "Run lando open --print, or set DRUSH_OPTIONS_URI.";
+const DRUSH_URI_HINT = "Run lando open --print, or set DRUSH_OPTIONS_URI or DRUPAL_URI.";
 
 const script = `lando_find_ancestor_file() {
   lando_scan_dir=\${1%/}
@@ -53,10 +53,15 @@ if [ ! -f "$lando_binary" ] || [ ! -x "$lando_binary" ]; then
   case "$lando_contrib:$lando_tool" in
     true:phpstan) lando_hint=' Add phpstan/phpstan to require-dev in the extension composer.json, then run lando drupal-contrib-sync.' ;;
     true:phpcs|true:phpcbf|true:drush) lando_hint=' Run lando drupal-contrib-sync.' ;;
+    true:dr) lando_hint=' Run lando drupal-contrib-sync. dr needs Drupal 11.4 or newer.' ;;
     false:phpcs|false:phpcbf) lando_hint=' Run lando composer require --dev drupal/coder.' ;;
     false:phpstan) lando_hint=' Run lando composer require --dev phpstan/phpstan mglaman/phpstan-drupal phpstan/extension-installer.' ;;
     false:drush) lando_hint=' Run lando composer require drush/drush.' ;;
+    false:dr) lando_hint=' dr needs Drupal 11.4 or newer.' ;;
   esac
+  if [ "$lando_tool" = drush ] && [ -f "$lando_site_root/vendor/bin/dr" ]; then
+    lando_hint="\${lando_hint%.}, or lando dr for the Drupal core CLI."
+  fi
   if [ "$lando_contrib" = false ] && [ -n "$lando_hint" ]; then
     lando_display_binary="vendor/bin/$lando_tool"
   fi
@@ -65,13 +70,29 @@ if [ ! -f "$lando_binary" ] || [ ! -x "$lando_binary" ]; then
 fi
 
 case "$lando_tool" in
-  drush)
-    if [ -n "$DRUSH_OPTIONS_URI" ]; then exec "$lando_binary" "$@"; fi
+  drush|dr)
+    if [ "$lando_tool" = drush ]; then
+      # Composer writes vendor/bin/drush as a proxy; the stub is vendor/drush/drush/drush.
+      lando_stub_source="$lando_binary"
+      if [ -f "$lando_site_root/vendor/drush/drush/drush" ]; then
+        lando_stub_source="$lando_site_root/vendor/drush/drush/drush"
+      fi
+      if head -n 16 "$lando_stub_source" | grep -Fq 'Instead of calling drush, call dr'; then
+        printf '%s\\n' "Drush 15 runs its commands through Drupal core's dr. Run lando dr instead, with --url in place of --uri or -l." >&2
+        exec "$lando_binary" "$@"
+      fi
+    fi
+    if [ -n "$DRUSH_OPTIONS_URI" ] || [ -n "$DRUPAL_URI" ]; then
+      DRUSH_OPTIONS_URI="\${DRUSH_OPTIONS_URI:-$DRUPAL_URI}" DRUPAL_URI="\${DRUPAL_URI:-$DRUSH_OPTIONS_URI}" exec "$lando_binary" "$@"
+    fi
     for lando_arg do
-      case "$lando_arg" in --) break ;; --uri|--uri=*|-l*) exec "$lando_binary" "$@" ;; esac
+      case "$lando_tool:$lando_arg" in
+        dr:--|drush:--) break ;;
+        dr:--url|dr:--url=*|drush:--uri|drush:--uri=*|drush:-l) exec "$lando_binary" "$@" ;;
+      esac
     done
     lando_json=$(lando app:open --print --format=json) || {
-      printf '%s\\n' 'Could not resolve this app URL for Drush. ${DRUSH_URI_HINT}' >&2
+      printf '%s\\n' "Could not resolve this app URL for $lando_tool. ${DRUSH_URI_HINT}" >&2
       exit 1
     }
     lando_uri=$(printf '%s' "$lando_json" | php -r '
@@ -83,10 +104,10 @@ case "$lando_tool" in
         || preg_match("/[[:space:]]/", $url)) exit(1);
       echo $url;
     ') || {
-      printf '%s\\n' 'Lando returned an invalid app URL for Drush. ${DRUSH_URI_HINT}' >&2
+      printf '%s\\n' "Lando returned an invalid app URL for $lando_tool. ${DRUSH_URI_HINT}" >&2
       exit 1
     }
-    DRUSH_OPTIONS_URI="$lando_uri" exec "$lando_binary" "$@"
+    DRUSH_OPTIONS_URI="$lando_uri" DRUPAL_URI="$lando_uri" exec "$lando_binary" "$@"
     ;;
   phpcs|phpcbf)
     if lando_find_ancestor_file "$PWD" ${PHPCS_RULESETS.join(" ")} >/dev/null; then

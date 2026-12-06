@@ -1,10 +1,10 @@
 import { type ExpressionNode, type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import { eligibleBindingPath } from "@lando/sdk/landofile";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Predicate, Result } from "effect";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
 
 export const keyValueEntryPath = (path: readonly (string | number)[]): boolean =>
   eligibleBindingPath(path) ||

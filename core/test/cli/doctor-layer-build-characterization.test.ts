@@ -7,7 +7,7 @@ import { DefaultGlobalAppDoctorLayer } from "../../src/cli/commands/doctor-globa
 import { DefaultMcpDoctorLayer } from "../../src/cli/commands/doctor-mcp.ts";
 import { DefaultSubsystemDoctorLayer } from "./doctor-subsystem-fixture.ts";
 
-const characterizeBuilds = async <R, S>(live: Layer.Layer<R>, read: Effect.Effect<S, never, R>) => {
+const characterizeBuilds = async <R, E, S>(live: Layer.Layer<R, E>, read: Effect.Effect<S, never, R>) => {
   // Given: observe the real doctor graph and also count distinct constructed service objects.
   const instances: S[] = [];
   const layer = live.pipe(

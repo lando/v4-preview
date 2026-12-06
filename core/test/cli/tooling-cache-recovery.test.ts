@@ -11,8 +11,8 @@ import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/compiled-help.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { toolingMetadataStatus } from "../../src/cli/tooling-cache-status.ts";

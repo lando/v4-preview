@@ -40,11 +40,11 @@ import {
   Stream,
 } from "effect";
 import { initSpec } from "../cli/command-specs/apps/init.ts";
+import { splitCommandTokens } from "../cli/command-tokens";
 import { resolveInitDestination } from "../cli/commands/init-destination";
 import { specOwnerPolicy } from "../cli/flag-claims";
 import { flagDefinitionsByToken } from "../cli/flag-tokens";
-import { formatFlagDefsForCommand } from "../cli/format-flags";
-import { splitCommandTokens } from "../cli/invocation";
+import { formatFlagDefsForCommand } from "../cli/format-flag-metadata";
 import { redactDetails } from "../cli/redact";
 import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";

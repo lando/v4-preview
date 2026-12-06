@@ -190,7 +190,9 @@ lando exec app -- printenv LANDO_WEBROOT
 
 The webroot doesn't move the working directory or start a Rails server.
 Use `working_dir:` and `command:` for those. The Rails preset supplies
-development environment and host defaults; authored values for those defaults still win.
+`RAILS_LOG_TO_STDOUT`, `PORT`, `BINDING`, and `webroot` defaults without
+exporting `RAILS_ENV`, so Rails defaults to `development` while test helpers can
+still select `test`; authored values for those defaults still win.
 With `appMount: false`, Ruby omits its implicit webroot context. If you explicitly
 set a relative or absolute `webroot:`, planning fails instead of silently dropping it.
 Remove `webroot:` or enable the app mount. A plugin can also supply a feature
@@ -202,6 +204,48 @@ Check planning without starting services:
 ```sh
 lando app:cache:refresh --format=json
 ```
+
+  <Scenario id="rails-preset-defaults" render={false} reason="The framework: rails preset sets RAILS_LOG_TO_STDOUT, BINDING, PORT, and webroot without exporting RAILS_ENV">
+    <Step name="verify-preset">
+      <Run runtime="library" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = context.testDir;
+yield* Effect.promise(() => Bun.write(join(appRoot, ".lando.yml"), "name: ruby-rails-preset\nprimary: app\nservices:\n  app:\n    type: \"ruby:3.3\"\n    framework: rails\n  staging:\n    type: \"ruby:3.3\"\n    framework: rails\n    environment:\n      RAILS_ENV: staging\n"));
+const previousCwd = process.cwd();
+process.chdir(appRoot);
+try {
+  const layer = LandoCore.makeLandoRuntime({
+    bootstrap: "app",
+    plugins: { policy: "bundled-only" },
+    cwd: appRoot,
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const plan = yield* Effect.gen(function* () {
+    const landofile = yield* Effect.flatMap(LandoCore.LandofileService, (service) => service.discover);
+    const registry = yield* LandoCore.RuntimeProviderRegistry;
+    const capabilities = yield* registry.capabilities;
+    const planner = yield* LandoCore.AppPlanner;
+    return yield* planner.plan(landofile, capabilities);
+  }).pipe(Effect.provide(layer));
+  const appEnv = plan.services[ServiceName.make("app")]?.environment;
+  const stagingEnv = plan.services[ServiceName.make("staging")]?.environment;
+  expect(appEnv?.RAILS_ENV).toBeUndefined();
+  expect(appEnv?.RAILS_LOG_TO_STDOUT).toBe("true");
+  expect(appEnv?.BINDING).toBe("0.0.0.0");
+  expect(appEnv?.PORT).toBe("3000");
+  expect(appEnv?.LANDO_WEBROOT).toBe("/app/public");
+  expect(stagingEnv?.RAILS_ENV).toBe("staging");
+} finally {
+  process.chdir(previousCwd);
+}
+}`} displayCode={`# Planned framework: rails environment omits RAILS_ENV and preserves authored overrides.`} />
+    </Step>
+  </Scenario>
 
   <Scenario id="rejects-unmounted-explicit-root" render={false} reason="Full planner rejects explicit Ruby context without an app mount">
     <Step name="reject">

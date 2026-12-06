@@ -2,6 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { InvalidConfigFile } from "@lando/paths/config-sources";
+import { PluginRegistry } from "@lando/sdk/services";
+import { Effect, Result } from "effect";
 
 import {
   managedFileLedger,
@@ -9,6 +12,7 @@ import {
   resolveUserConfRoot,
   resolveUserDataRoot,
 } from "../../src/config/roots.ts";
+import { layerWith } from "../../src/plugins/registry.ts";
 
 const ENV_KEYS = [
   "HOME",
@@ -157,11 +161,14 @@ describe("config.yml userDataRoot layer", () => {
     expect(resolveUserDataRoot()).toBe("/explicit");
   });
 
-  test("an indented userDataRoot recorded on the root object is honored (matches ConfigService)", () => {
+  test("invalid root indentation cannot select a data directory", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("defaultProviderId: lando\n  userDataRoot: /indented\n");
 
-    expect(resolveUserDataRoot()).toBe("/indented");
+    expect(() => resolveUserDataRoot()).toThrow(InvalidConfigFile);
+    expect(() => resolveUserDataRoot()).toThrow(/Malformed YAML indentation at line 2, column 3/);
+    process.env.LANDO_USER_DATA_ROOT = "/explicit";
+    expect(resolveUserDataRoot()).toBe("/explicit");
   });
 
   test("a YAML null userDataRoot falls back instead of becoming the literal path 'null'", () => {
@@ -171,11 +178,34 @@ describe("config.yml userDataRoot layer", () => {
     expect(resolveUserDataRoot()).toBe("/xdg/data/lando");
   });
 
-  test("a malformed config.yml falls back to the platform default instead of breaking shell startup", () => {
+  test("unsupported flow syntax cannot select a data directory", () => {
     setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
     writeConfig("userDataRoot: [unsupported]\n");
 
-    expect(resolveUserDataRoot()).toBe("/xdg/data/lando");
+    expect(() => resolveUserDataRoot()).toThrow(InvalidConfigFile);
+    expect(() => resolveUserDataRoot()).toThrow(/line 1, column 15/);
+    process.env.LANDO_USER_DATA_ROOT = "/explicit";
+    expect(resolveUserDataRoot()).toBe("/explicit");
+  });
+
+  test("standalone plugin discovery rejects an unreadable root through its failure channel", async () => {
+    setEnv({ HOME: "/home/test", XDG_DATA_HOME: "/xdg/data", LANDO_USER_CONF_ROOT: withConfRoot() });
+    writeConfig("notes: |\n  not a root\n");
+
+    const result = await Effect.runPromise(
+      Effect.flatMap(PluginRegistry, (registry) => registry.list).pipe(
+        Effect.provide(layerWith({ app: false }, [])),
+        Effect.result,
+      ),
+    );
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      expect(result.failure).toMatchObject({
+        _tag: "ConfigError",
+        path: join(confRoot, "config.yml"),
+        remediation: expect.stringContaining("Edit"),
+      });
+    }
   });
 
   test("LANDO_CONFIG__user_conf_root redirects which config.yml is read (matches ConfigService)", () => {

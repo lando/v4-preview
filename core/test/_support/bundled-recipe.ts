@@ -43,7 +43,7 @@ export const recompiledBundledDigest = async (manifest: RecipeManifest) => {
         assets,
         inputs: {},
         parents,
-        configLayers: current.configLayers,
+        configLayers: current.configLayers.map(({ value }) => value),
       }),
     );
     if (source.value.id === manifest.id) return compiled.snapshot.identity.contentDigest;

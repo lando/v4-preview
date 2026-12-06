@@ -122,6 +122,7 @@ test.each([
 });
 
 describe("renderConfigLintResult", () => {
+  const unredacted = (component: string) => component;
   const restoreExitCode = <T>(run: () => T): T => {
     const previous = process.exitCode;
     try {
@@ -135,7 +136,7 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = { app: "ok", file: "/x/.lando.yml", valid: true, violations: [] };
     restoreExitCode(() => {
       const before = process.exitCode;
-      const text = renderConfigLintResult(result, "text");
+      const text = renderConfigLintResult(result, unredacted);
       expect(text).toContain("no config lint findings");
       expect(process.exitCode).toBe(before);
     });
@@ -159,7 +160,7 @@ describe("renderConfigLintResult", () => {
     };
     restoreExitCode(() => {
       const before = process.exitCode;
-      const text = renderConfigLintResult(result, "text");
+      const text = renderConfigLintResult(result, unredacted);
       expect(text).toContain("1 config lint finding");
       expect(text).toContain("warning [env-file.literal]");
       expect(text).toContain("decodes differently from its raw text");
@@ -184,7 +185,7 @@ describe("renderConfigLintResult", () => {
     };
     restoreExitCode(() => {
       process.exitCode = 37;
-      const text = renderConfigLintResult(result, "text");
+      const text = renderConfigLintResult(result, unredacted);
       expect(text).toContain("bogus");
       expect(text).toContain("fix:");
       expect(process.exitCode).toBe(37);

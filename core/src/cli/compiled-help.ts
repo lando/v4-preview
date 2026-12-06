@@ -14,10 +14,12 @@ import {
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "./cli-help";
 import { type ThisAppHelpRow, commonRows } from "./cold-path-output";
+import { invocationColorMode } from "./color-selection";
 import { buildCommandCatalog } from "./command-catalog";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
-import { commandResultFormats, formatFlagDefsForCommand, isEnvelopeResultFormat } from "./format-flags";
+import { formatFlagDefsForCommand } from "./format-flag-metadata";
+import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { HelpCommandDescriptor, toolingHelpFields } from "./help-command-descriptor";
 import { commandHelpInput } from "./help-command-input";
@@ -242,7 +244,7 @@ export const printCommandHelp = (
     renderCommandHelp(entry, {
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
-        env: context.env,
+        colorMode: invocationColorMode(context),
         rendererMode: activeRendererMode(),
       }),
     }),
@@ -291,7 +293,7 @@ export const printToolingHelp = (
     renderToolingHelp(entry, {
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
-        env: context.env,
+        colorMode: invocationColorMode(context),
         rendererMode: activeRendererMode(),
       }),
       ...(aliasPolicy === undefined ? {} : { aliasPolicy }),

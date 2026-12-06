@@ -1,5 +1,10 @@
 import { SchemaAST as AST, Array as Arr, Schema } from "effect";
-import { authoringSource, recordAuthoringSource, recordExpressionSlot } from "./authoring-issue-metadata.ts";
+import {
+  authoringSource,
+  recordAuthoringSource,
+  recordExpressionSlot,
+  recordPlainTextAlternative,
+} from "./authoring-issue-metadata.ts";
 import { authoringSemanticSite } from "./authoring-semantic-site.ts";
 import { executionSiteSources } from "./execution-site-source.ts";
 import {
@@ -149,18 +154,17 @@ const deriveTree = (ast: AST.AST, options: DeriveAuthoringOptions, semantic: boo
     }
     const kind = leafKind(node);
     if (kind) {
-      const leaf =
-        kind === "string"
-          ? Schema.make<Schema.Codec<string>>(node).check(
-              Schema.makeFilter(isPlainAuthoringString, {
-                identifier: AST.resolveIdentifier(node),
-                title: AST.resolveTitle(node),
-                description: AST.resolveDescription(node),
-                message: "Expected plain authoring text",
-              }),
-            ).ast
-          : node;
-      return allowExpression ? union([leaf, slot(kind)]) : leaf;
+      if (kind !== "string") return allowExpression ? union([node, slot(kind)]) : node;
+      const plainText = Schema.makeFilter(isPlainAuthoringString, {
+        identifier: AST.resolveIdentifier(node),
+        title: AST.resolveTitle(node),
+        description: AST.resolveDescription(node),
+        message: "Expected plain authoring text",
+      });
+      const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
+      if (!allowExpression) return leaf;
+      recordPlainTextAlternative(plainText);
+      return union([leaf, slot(kind)]);
     }
     switch (node._tag) {
       case "Declaration": {

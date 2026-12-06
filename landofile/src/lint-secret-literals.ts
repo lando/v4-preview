@@ -1,4 +1,10 @@
-import { isLandofileOverride, isLandofileReset, isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
+import {
+  eligibleBindingPath,
+  isLandofileOverride,
+  isLandofileReset,
+  isPlainRecord,
+  valueOriginAt,
+} from "@lando/sdk/landofile";
 import {
   type ConfigLintViolation,
   type ValidationIssuePath,
@@ -14,7 +20,6 @@ import { isAuthoredSensitiveLiteral, sensitiveLandofileOccurrences } from "./aut
 import { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import type { AuthoredDocument } from "./provenance.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
 
 const SECRET_STORES_GUIDE = "https://docs.lando.dev/guides/config/secret-stores";
