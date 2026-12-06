@@ -1,6 +1,6 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalDatabaseUrl, drupalSiteTestingVariants } from "../drupal-testing.ts";
-import { siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
+import { siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
 import { composerTool, drupalSiteOptions, drupalWebVariants, phpAppserver } from "../source-php.ts";
 import { DRUPAL_CMS_GIT_ARTIFACT, drupalCmsInstallCommand } from "./commands.ts";
 import { DRUPAL_CMS_PHP_INI_PATH, DRUPAL_CMS_PHP_INI_TARGET } from "./php-config.ts";
@@ -46,6 +46,7 @@ export const source = {
     },
     tooling: {
       drush: siteDrush,
+      dr: siteDr,
       composer: composerTool,
       ...siteQualityTooling,
       "drupal-cms-install": {

@@ -23,6 +23,8 @@ Confirm project-local Drush after start:
 lando drush --version
 ```
 
+`lando dr` runs Drupal core's CLI, including Drush commands if you've upgraded to Drush 15. See [Run Drupal core's dr CLI](https://lando.github.io/v4-preview/guides/recipes/drupal-workflow/#run-drupal-cores-dr-cli).
+
 The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dist` and `phpstan.neon.dist`, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` check your custom modules and themes. See [Lint PHP](https://lando.github.io/v4-preview/guides/recipes/drupal-workflow/#lint-php).
 
 ## Choose stack options
