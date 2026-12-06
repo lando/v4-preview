@@ -1633,6 +1633,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       const read = readVolumeHolders(
         (input) => request(options, "volumeHolders", input),
         volumeName(ref.store),
+        options.providerId,
       ).pipe(
         Effect.flatMap((inventory) =>
           inventory.kind === "complete"
@@ -2060,7 +2061,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           Effect.fnUntraced(function* (cause) {
             if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
             const holders =
-              options.api.request === undefined ? [] : yield* listVolumeHolders(options.api.request, volume);
+              options.api.request === undefined
+                ? []
+                : yield* listVolumeHolders(options.api.request, volume, options.providerId);
             const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
               providerId: options.providerId,
               holders,
@@ -2076,7 +2079,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                     const remaining =
                       options.api.request === undefined
                         ? holders
-                        : yield* listVolumeHolders(options.api.request, volume);
+                        : yield* listVolumeHolders(options.api.request, volume, options.providerId);
                     return yield* volumeInUseFailure(retryCause, remaining);
                   });
                 }),
