@@ -81,6 +81,47 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+
+  <Scenario id="test-database-isolation-postgres" layer="e2e" timeout={900000} render={false} reason="Regression for #2907: Symfony on Postgres resolves APP_ENV=test to <db>_test, creates and drops it, and preserves dev rows">
+    <Step name="verify-postgres-test-db">
+      <Run command="lando init --recipe symfony --name=symfony-test-pg --yes" />
+      <Run command="lando start --format=json" />
+      <Run command="lando create-project symfony/skeleton" />
+      <Run command="lando composer require symfony/orm-pack --no-interaction" />
+      <Run command={`lando console dbal:run-sql "CREATE TABLE IF NOT EXISTS dev_sentinel (val VARCHAR(64))"`} />
+      <Run command={`lando console dbal:run-sql "INSERT INTO dev_sentinel (val) VALUES ('keep-pg')"`} />
+      <Verify command="lando console doctrine:database:create --env=test" expect={{ stdout: { regex: "symfony-test-pg_test" } }} />
+      <Run command={`lando console dbal:run-sql --env=test "CREATE TABLE IF NOT EXISTS test_sentinel (val VARCHAR(64))"`} />
+      <Verify command="lando console doctrine:database:drop --force --env=test" expect={{ stdout: { regex: "symfony-test-pg_test" } }} />
+      <Verify command={`lando console dbal:run-sql "SELECT val FROM dev_sentinel"`} expect={{ stdout: { regex: "keep-pg" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="test-database-isolation-mariadb" layer="e2e" timeout={900000} render={false} reason="Regression for #2907: Symfony on MariaDB creates and drops <db>_test with scoped grants while rejecting unrelated schemas and preserving dev rows">
+    <Step name="verify-mariadb-test-db">
+      <Run command="lando init --recipe symfony --name=symfony-test-maria --answer=database=mariadb:11.4 --yes" />
+      <Run command="lando start --format=json" />
+      <Run command="lando create-project symfony/skeleton" />
+      <Run command="lando composer require symfony/orm-pack --no-interaction" />
+      <Run command={`lando console dbal:run-sql "CREATE TABLE IF NOT EXISTS dev_sentinel (val VARCHAR(64))"`} />
+      <Run command={`lando console dbal:run-sql "INSERT INTO dev_sentinel (val) VALUES ('keep-maria')"`} />
+      <Verify command="lando console doctrine:database:create --env=test" expect={{ stdout: { regex: "symfony-test-maria_test" } }} />
+      <Run command={`lando console dbal:run-sql --env=test "CREATE TABLE IF NOT EXISTS test_sentinel (val VARCHAR(64))"`} />
+      <Verify command={`lando exec appserver -- php -r 'require "vendor/autoload.php"; $k = new App\\Kernel("test", true); $k->boot(); echo $k->getContainer()->get("doctrine")->getConnection()->getDatabase();'`} expect={{ stdout: { regex: "symfony-test-maria_test" } }} />
+      <Verify command="lando console doctrine:database:drop --force --env=test" expect={{ stdout: { regex: "symfony-test-maria_test" } }} />
+      <Verify command={`lando exec appserver -- sh -c 'TEST_TOKEN=1 php bin/console doctrine:database:create --env=test && TEST_TOKEN=1 php bin/console doctrine:database:drop --force --env=test'`} expect={{ stdout: { regex: "symfony-test-maria_test1" } }} />
+      <Verify command={`lando console dbal:run-sql "CREATE DATABASE unrelated_forbidden"`} expectExit={255} expect={{ stderr: { regex: "Access denied" } }} />
+      <Verify command={`lando console dbal:run-sql "SELECT val FROM dev_sentinel"`} expect={{ stdout: { regex: "keep-maria" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Connect Doctrine and Redis
@@ -101,6 +142,17 @@ lando composer require symfony/orm-pack
 Doctrine reads `DATABASE_URL`, so its `config/packages/doctrine.yaml` can use the injected connection settings. Symfony's Dotenv never overrides a real environment variable, so the injected value wins over whatever `.env` ships with. Leave the `DATABASE_URL` line in `.env` alone or delete it; either way `appserver` uses Lando's.
 
 Do not paste the Postgres password into `.env.local`. The Landofile fills it from the database service's resolved credentials, so it follows an authored `creds:` block and survives a rebuild. `lando info` shows the user and database name and redacts the password. `lando exec appserver -- printenv DATABASE_URL` masks the user and password in what it prints, so the Postgres default shows as `postgresql://[redacted]@database:5432/symfony-demo?serverVersion=16&charset=utf8`. Symfony inside `appserver` still gets the real value.
+
+## Run tests on their own database
+
+DoctrineBundle reads `DATABASE_URL` and applies the `when@test` `dbname_suffix` in `config/packages/doctrine.yaml` (`_test%env(default::TEST_TOKEN)%`), so `APP_ENV=test` targets `<database>_test` instead of the development database. On both PostgreSQL and MariaDB, create and drop the test schema with the recipe's normal credentials:
+
+```sh
+lando console doctrine:database:create --env=test
+lando console doctrine:database:drop --force --env=test
+```
+
+On MariaDB, Lando scopes the application user's test privileges to `<database>_test*` without granting access to unrelated or system databases. Your development rows stay untouched while tests create, migrate, and drop the test database.
 
 To run queued messages in their own service, see [Run Symfony Messenger workers](./symfony-messenger.mdx). To run a console command on a timer, add a `schedule:` job to `appserver`; see [Run scheduled jobs](../services/schedule.mdx).
 

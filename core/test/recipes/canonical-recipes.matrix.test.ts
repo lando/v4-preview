@@ -168,7 +168,15 @@ const planLandofile = (landofile: LoadScopedLandofile) =>
     ),
   );
 
-const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "NODE_ENV"] as const;
+const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "LOG_LEVEL"] as const;
+const FORBIDDEN_CONTAINER_SELECTOR_ENV = [
+  "NODE_ENV",
+  "RAILS_ENV",
+  "DJANGO_SETTINGS_MODULE",
+  "FLASK_APP",
+  "APP_ENV",
+  "SYMFONY_ENV",
+] as const;
 
 const withScrubbedRecipeEnv = async <T>(run: () => Promise<T>): Promise<T> => {
   const scrubbed = DETERMINISTIC_RECIPE_ENV_KEYS;
@@ -262,6 +270,14 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           });
 
           const appPlan = await planLandofile(landofile);
+          for (const planned of Object.values(appPlan.services)) {
+            for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
+              expect(
+                planned.environment[key],
+                `[${recipeId}/${planned.name}] must not export ${key} in container environment`,
+              ).toBeUndefined();
+            }
+          }
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
           if (recipeId === "laravel") {
             const appserver = appPlan.services[ServiceName.make("appserver")];

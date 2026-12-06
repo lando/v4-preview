@@ -57,7 +57,7 @@ uses `sqlite:////app/db.sqlite3` at the app root, matching Django's
 `BASE_DIR / "db.sqlite3"` after `django-admin startproject config .` creates
 `config/settings.py`. See [Use SQLite](../../docs/guides/recipes/django-workflow.mdx#use-sqlite).
 
-The generated Landofile writes `DJANGO_SETTINGS_MODULE: config.settings` into `environment` on `web` and the optional `worker`. Edit either value if your project uses another module. `port:` on `web` sets the endpoint and `PORT` (default `8000`). Django `runserver` does not read `PORT`, so keep the `0.0.0.0:8000` argument aligned with `port:`. An authored `environment.PORT` must equal the planned port or planning fails; change `port:` instead.
+Neither the recipe nor `framework: django` exports `DJANGO_SETTINGS_MODULE`, so `manage.py`, `pytest.ini`, and `config/celery.py` choose your settings module. `port:` on `web` sets the endpoint and `PORT` (default `8000`). Django `runserver` does not read `PORT`, so keep the `0.0.0.0:8000` argument aligned with `port:`. An authored `environment.PORT` must equal the planned port or planning fails; change `port:` instead.
 
 `lando start` keeps the web container running for project setup; it does not start Django's server. The route from `lando info` reaches your app only while the server is running.
 

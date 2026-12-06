@@ -48,6 +48,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mongodb\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"NODE_ENV\")[\\s\\S]*$" } }} />
       <Verify file="{{appName}}/package.json" expect={{ regex: "\"start\":\\s*\"node server\\.js\"" }} />
     </Step>
     <Step name="start">
@@ -73,6 +74,20 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "REDIS_URL" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="node-env-unset" layer="e2e" timeout={300000} render={false} reason="Regression for #3209: api starts without exporting NODE_ENV so Express defaults to development and test runners can default to test">
+    <Step name="start-and-check-node-env">
+      <Run command="lando init --recipe mean --name=mean-node-env --yes" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec api -- printenv NODE_ENV" expectExit={1} />
+      <Verify command={`lando exec api -- node -e 'process.env.NODE_ENV ||= "test"; console.log(process.env.NODE_ENV)'`} expect={{ stdout: { regex: "^test\\s*$" } }} />
+      <Verify command={`lando exec api -- node -e 'const express = require("express"); console.log(express().get("env"))'`} expect={{ stdout: { regex: "^development\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

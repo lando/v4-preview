@@ -524,12 +524,13 @@ describe("@lando/service-lando registration", () => {
 
     expect(web.type).toBe("python:3.12");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("python:3.12");
-    expect(web.environment.DJANGO_SETTINGS_MODULE).toBe("config.settings");
+    expect(web.environment.DJANGO_SETTINGS_MODULE).toBeUndefined();
     expect(web.healthcheck).toBeUndefined();
     expect(firstEndpointPort(web)).toBe(8000);
 
     expect(api.type).toBe("python:3.12");
-    expect(api.environment.FLASK_APP).toBe("app");
+    expect(api.environment.FLASK_APP).toBeUndefined();
+    expect(api.environment.FLASK_RUN_HOST).toBe("0.0.0.0");
     expect(api.healthcheck).toBeUndefined();
     expect(firstEndpointPort(api)).toBe(5000);
   });
