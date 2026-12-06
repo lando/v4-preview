@@ -550,6 +550,8 @@ export interface AppFeatureContractHarness {
   readonly feature: AppFeatureDefinition;
   readonly services: ReadonlyArray<AppFeatureContractService>;
   readonly expectNoActivation?: boolean;
+  /** Expect selection and activation, but no mutations, clones, or endpoint declarations. */
+  readonly expectActiveNoOp?: boolean;
   readonly appName?: string;
   readonly appRoot?: string;
   readonly config?: Readonly<Record<string, unknown>>;
@@ -729,6 +731,11 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     input.expectNoActivation === true ||
     (feature.activatedBy !== undefined && activatedServices.length === 0);
 
+  yield* requireAppFeature(
+    !(expectNoActivation && input.expectActiveNoOp === true),
+    "active no-op fixture has an activation match",
+  );
+
   if (expectNoActivation) {
     const { context, records, selectedNames, forbiddenReads, clones } = makeRecordingAppFeatureContext(
       input,
@@ -762,8 +769,8 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     { activatedBy: feature.activatedBy },
   );
 
-  const { context, records, selectedNames, conflicts, forbiddenReads, clones } =
-    makeRecordingAppFeatureContext(input);
+  const first = makeRecordingAppFeatureContext(input);
+  const { context, selectedNames, conflicts, forbiddenReads, clones } = first;
   const declarations = yield* appEndpointDeclarations(feature, context);
 
   yield* requireAppFeature(
@@ -811,15 +818,24 @@ export const runAppFeatureContract = Effect.fnUntraced(function* (
     { first: clones, second: replay.clones },
   );
 
-  const mutatedSelected = selectedNames.some((name) => records.get(name)?.mutated === true);
-  yield* requireAppFeature(
-    selectedNames.length === 0 ||
-      mutatedSelected ||
-      clones.length > 0 ||
-      Object.values(declarations).some((endpoints) => endpoints.length > 0),
-    "app feature mutates at least one selected service draft or queues a clone",
-    { selectedNames, clones },
-  );
+  const hasContribution = (run: ReturnType<typeof makeRecordingAppFeatureContext>): boolean =>
+    run.selectedNames.some((name) => run.records.get(name)?.mutated === true) ||
+    run.clones.length > 0 ||
+    Object.values(declarations).some((endpoints) => endpoints.length > 0);
+
+  if (input.expectActiveNoOp === true) {
+    yield* requireAppFeature(
+      !hasContribution(first) && !hasContribution(replay),
+      "active no-op feature makes no contributions",
+      { selectedNames, clones },
+    );
+  } else {
+    yield* requireAppFeature(
+      hasContribution(first),
+      "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
+      { selectedNames, clones },
+    );
+  }
 
   input.onRecordedClones?.(clones);
 });

@@ -2,22 +2,14 @@ import { expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { ServiceConfig, ServicePlan, landoServiceHomeStoreName as homeStoreName } from "@lando/sdk/schema";
 import type { ServiceImageIdentity } from "@lando/sdk/services";
-import { Schema } from "effect";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { DateTime, Schema } from "effect";
 import { applyServiceHome, hasCustomImage, serviceHomeIntent } from "../../src/planner/home.ts";
 
 const identity: ServiceImageIdentity = { defaultUser: "root", homes: { root: "/root", node: "/home/node" } };
-const basePlan = Schema.decodeUnknownSync(ServicePlan)({
-  name: "web",
+const basePlan = makeServicePlanFixture({
   type: "node:22",
-  provider: "test",
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "test", runtime: 4 },
-  extensions: {},
+  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
 });
 
 test.each([

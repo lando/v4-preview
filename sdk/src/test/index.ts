@@ -31,6 +31,7 @@ export * from "./interaction-contract.ts";
 export * from "./managed-file-contract.ts";
 export * from "./minting-certificate-authority.ts";
 export * from "./network-service-fixtures.ts";
+export * from "./plan-fixtures.ts";
 /**
  * runPluginContract arguments:
  * - manifest: decoded or encoded plugin manifest object to validate.

@@ -150,6 +150,95 @@ describe("runAppFeatureContract", () => {
     expect(result._tag).toBe("Success");
   });
 
+  test.each([{}, { php: [] }] as const)(
+    "accepts an explicitly expected active no-op with empty declarations %j",
+    async (declarations) => {
+      const feature: AppFeatureDefinition = {
+        id: "conditional",
+        priority: 100,
+        activatedBy: { services: { type: "php" } },
+        selectors: { types: ["php"] },
+        declareEndpoints: () => Effect.succeed(declarations),
+        apply: () => Effect.void,
+      };
+      expect(
+        await Effect.runPromiseExit(
+          runAppFeatureContract({
+            feature,
+            services,
+            expectActiveNoOp: true,
+          }),
+        ),
+      ).toMatchObject({ _tag: "Success" });
+      await expectAppFeatureFailure(
+        { feature, services },
+        "app feature mutates at least one selected service draft, queues a clone, or declares an endpoint",
+      );
+      await expectAppFeatureFailure(
+        { feature, services: [{ serviceName: "node", serviceType: "node" }], expectActiveNoOp: true },
+        "active no-op fixture has an activation match",
+      );
+    },
+  );
+
+  test("rejects contributions in an expected active no-op", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "unexpected-contribution",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("X", "1"))),
+    };
+    await expectAppFeatureFailure(
+      { feature, services, expectActiveNoOp: true },
+      "active no-op feature makes no contributions",
+    );
+  });
+
+  test("rejects an endpoint-only contribution in an expected active no-op", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "unexpected-endpoint",
+      priority: 100,
+      selectors: { types: ["php"] },
+      declareEndpoints: () => Effect.succeed({ php: [{ kind: "internal", protocol: "http", port: 8080 }] }),
+      apply: () => Effect.void,
+    };
+    await expectAppFeatureFailure(
+      { feature, services, expectActiveNoOp: true },
+      "active no-op feature makes no contributions",
+    );
+  });
+
+  test("rejects a clone contribution in an expected active no-op", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "unexpected-clone",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => ctx.addClonedService({ from: "php", name: "php-companion", command: ["true"] })),
+    };
+    await expectAppFeatureFailure(
+      { feature, services, expectActiveNoOp: true },
+      "active no-op feature makes no contributions",
+    );
+  });
+
+  test("rejects an active no-op that mutates only on replay", async () => {
+    let calls = 0;
+    const feature: AppFeatureDefinition = {
+      id: "unstable-no-op",
+      priority: 100,
+      selectors: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          if (++calls === 2) ctx.forEachSelected((service) => service.addEnv("X", "1"));
+        }),
+    };
+    await expectAppFeatureFailure(
+      { feature, services, expectActiveNoOp: true },
+      "active no-op feature makes no contributions",
+    );
+  });
+
   test("rejects unstable app endpoint declarations", async () => {
     // Given
     let port = 8080;
