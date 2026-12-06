@@ -93,6 +93,7 @@ import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
 import { compileCliTo } from "../_support/compiled-cli.ts";
+import { renderedText } from "../_support/rendered-text.ts";
 import { buildRuntimeTarGz, nativeInitBridgeFixture } from "../_support/runtime-bundle.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
@@ -889,8 +890,7 @@ describe("meta:setup command", () => {
     expect(applied(result).trustStores).toEqual(trustStores);
     expect(Schema.is(SetupResultSchema)(result)).toBe(true);
     expect(
-      setupSpec
-        .render?.(result)
+      renderedText(setupSpec.render?.(result))
         ?.split("\n")
         .filter((line) => line.startsWith("trust:")),
     ).toEqual([
@@ -903,7 +903,7 @@ describe("meta:setup command", () => {
         format: "text",
         columns: 160,
         isTTY: true,
-        noColor: true,
+        colorMode: "never",
       }) ?? "";
     expect(decorated).toContain("trust");
     expect(decorated).toContain("/opt/homebrew/etc/ca-certificates/cert.pem");
@@ -1657,19 +1657,21 @@ describe("meta:setup command", () => {
 
   test("switch report suggests only supported command flags", () => {
     const output =
-      setupSpec.render?.({
-        dryRun: false,
-        hostChanges: [],
-        providerId: "docker",
-        installDir: "/opt/lando",
-        fileSyncStatus: "satisfied",
-        networkCaInjectionConfigured: false,
-        providerSwitch: {
-          fromProviderId: "lando",
-          toProviderId: "docker",
-          remainingApps: [{ kind: "user", id: "demo", root: AbsolutePath.make("/apps/demo") }],
-        },
-      }) ?? "";
+      renderedText(
+        setupSpec.render?.({
+          dryRun: false,
+          hostChanges: [],
+          providerId: "docker",
+          installDir: "/opt/lando",
+          fileSyncStatus: "satisfied",
+          networkCaInjectionConfigured: false,
+          providerSwitch: {
+            fromProviderId: "lando",
+            toProviderId: "docker",
+            remainingApps: [{ kind: "user", id: "demo", root: AbsolutePath.make("/apps/demo") }],
+          },
+        }),
+      ) ?? "";
     const commands = [...output.matchAll(/`lando ([^`]+)`/gu)].map((match) => match[1] ?? "");
     expect(commands.length).toBe(2);
     for (const command of commands) {
@@ -2268,7 +2270,7 @@ describe("meta:setup command", () => {
       );
 
       expect(applied(result).networkCaInjectionConfigured).toBe(true);
-      const rendered = setupSpec.render?.(result) ?? "";
+      const rendered = renderedText(setupSpec.render?.(result)) ?? "";
       expect(rendered).toBe(`${setupCompleteOutput(TestRuntimeProvider.id)}\n${caInjectionNote}`);
       // Assert the rendered production note, not a test-local copy of the same string.
       expect(rendered.split("\n").at(-1)).not.toMatch(/\d/u);

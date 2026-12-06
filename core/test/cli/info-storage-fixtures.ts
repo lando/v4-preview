@@ -59,7 +59,7 @@ export const result = (...services: ReadonlyArray<InfoAppService>): InfoAppResul
 });
 
 export const decorated = (columns: number): RenderContext => ({
-  noColor: false,
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns,

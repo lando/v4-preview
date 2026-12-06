@@ -64,6 +64,36 @@ const invalidCases = [
     code: "guide.command.syntax",
   },
   {
+    name: "env on a visible step",
+    body: step('<Run command="lando version" env={{ NO_COLOR: "private-value" }} />'),
+    code: "guide.env.visible",
+  },
+  ...[
+    "PATH",
+    "path",
+    "PathExt",
+    "SystemRoot",
+    "COMSPEC",
+    "windir",
+    "LANDO_USER_DATA_ROOT",
+    "lando_user_cache_root",
+    "LANDO_USER_CONF_ROOT",
+    "LANDO_SYSTEM_PLUGIN_ROOT",
+    "LANDO_CONFIG__USER_DATA_ROOT",
+    "LANDO_SCENARIO_E2E_BINARY",
+    "LANDO_TEST_PODMAN_SOCKET",
+    "LANDO_GUIDE_E2E",
+  ].map((key) => ({
+    name: `runner-owned env ${key}`,
+    body: `<Hidden reason="Internal environment coverage">${step(`<Verify command="lando version" env={{ ${key}: "private-value" }} />`, "hidden")}</Hidden>`,
+    code: "guide.env.refused",
+  })),
+  {
+    name: "env keys that differ only by case",
+    body: `<Hidden reason="Internal environment coverage">${step('<Run command="lando version" env={{ NO_COLOR: "1", no_color: "" }} />', "hidden")}</Hidden>`,
+    code: "guide.env.duplicate",
+  },
+  {
     name: "mixed cleanup mode",
     body: `${step('<Run command="lando version" />')}<Hidden reason="Internal cleanup coverage">${step('<Cleanup /><Run runtime="library" code="private-value" displayCode="shown" />', "cleanup")}</Hidden>`,
     code: "guide.runtime.mixed",
@@ -188,6 +218,41 @@ describe("canonical guide rejection", () => {
     expect(lintGuideContent(SOURCE, source).diagnostics).toMatchObject([
       { code: "guide.event.e2e", line: expect.any(Number) },
     ]);
+  });
+
+  test("locates refused env keys without leaking values", () => {
+    const source = document(
+      scenario(
+        `<Hidden reason="Internal environment coverage">${step('<Run command="lando version" env={{ NO_COLOR: "1", LANDO_CONFIG__USER_CACHE_ROOT: "private-value" }} />', "hidden")}</Hidden>`,
+      ),
+    );
+
+    const diagnostics = lintGuideContent(SOURCE, source).diagnostics;
+
+    expect(diagnostics).toMatchObject([
+      {
+        code: "guide.env.refused",
+        line: source.split("\n").findIndex((line) => line.includes("env={{")) + 1,
+        component: "Run",
+        prop: "env",
+        name: "LANDO_CONFIG__USER_CACHE_ROOT",
+      },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain("private-value");
+  });
+
+  test("accepts hidden env without publishing values", () => {
+    const hidden = `<Hidden reason="Internal environment coverage">${step('<Run command="lando version" env={{ DOCKER_CONFIG: "./private-value" }} />', "hidden")}</Hidden>`;
+    const source = document(
+      `${scenario(`${hidden}\n${step('<Run command="lando version" />')}`)}\n<Scenario id="internal" render={false} reason="Internal environment coverage">\n${step('<Verify command="lando version" env={{ NO_COLOR: "private-value" }} />')}\n</Scenario>`,
+    );
+
+    const result = project(source);
+
+    expect(result.lint).toEqual([]);
+    expect(result.cells).toHaveLength(2);
+    expect(JSON.stringify(result.cells.map((cell) => cell.transcript))).not.toContain("private-value");
+    expect(JSON.stringify(result.readmes)).not.toContain("private-value");
   });
 
   test("rejects e2e library mode even in a skipped cell", () => {

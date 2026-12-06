@@ -1,8 +1,8 @@
 name: wait-execution-metadata
+primary: identity
 services:
   identity:
     type: "node:22"
-    primary: true
     healthcheck:
       target: service
       command: curl -fsS http://localhost:3000/health

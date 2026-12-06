@@ -18,7 +18,6 @@ const baseServiceFields = {
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref" as const, ref: "debian:12" },
   environment: {},
   mounts: [] as ServicePlan["mounts"],

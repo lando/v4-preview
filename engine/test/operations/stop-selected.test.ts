@@ -31,7 +31,6 @@ const redis: ServicePlan = {
   ...web,
   name: ServiceName.make("redis"),
   type: "redis",
-  primary: false,
   command: ["redis-server"],
   endpoints: [
     {

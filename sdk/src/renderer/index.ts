@@ -15,6 +15,7 @@
  */
 import type { Layer } from "effect";
 
+import type { ColorMode } from "../schema/renderer-mode.ts";
 import type { EventService, Renderer } from "../services/index.ts";
 
 export {
@@ -36,9 +37,9 @@ export {
 } from "../schema/keymap.ts";
 export { validateKeymapConfigConflicts } from "../schema/keymap-conflict.ts";
 export {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
   RENDERER_CAPABILITIES_TTY,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
   RendererCapabilities,
   type RendererCapabilities as RendererCapabilitiesType,
 } from "../schema/renderer-capabilities.ts";
@@ -75,8 +76,8 @@ export interface RendererNarrationIO {
   readonly externalOutputStream?: NodeJS.WriteStream;
   /** `true` engages the interactive task-tree tail; `undefined`/`false` falls back to plain. */
   readonly isTTY?: boolean;
-  /** Resolved host color opt-out; injected IO is authoritative. */
-  readonly noColor?: boolean;
+  /** Resolved color mode for both streams; absent means `auto`. */
+  readonly colorMode?: ColorMode;
   /** Terminal width used by the TTY tail to account for wrapped rows. */
   readonly terminalColumns?: number | undefined;
   /** Terminal height used to bound the expanded task-detail tail. */
@@ -88,11 +89,27 @@ export interface RendererNarrationIO {
 const NARRATION_OPTIONAL_KEYS = [
   "externalOutputStream",
   "isTTY",
-  "noColor",
+  "colorMode",
   "terminalColumns",
   "terminalRows",
   "subscribeInput",
 ] as const satisfies ReadonlyArray<keyof RendererNarrationIO>;
+
+export interface StreamStyle {
+  /** Terminal layout such as boxed notices and dimmed details. */
+  readonly styled: boolean;
+  /** Chromatic SGR on top of the layout. */
+  readonly color: boolean;
+}
+
+/**
+ * How one stream paints under a resolved color mode: a terminal or `always`
+ * gets terminal styling, and `never` keeps that styling colorless.
+ */
+export const streamStyle = (isTTY: boolean, mode: ColorMode = "auto"): StreamStyle => {
+  const styled = isTTY || mode === "always";
+  return { styled, color: styled && mode !== "never" };
+};
 
 const narrationViews = new WeakMap<RendererNarrationIO, RendererNarrationIO>();
 const narrationViewSet = new WeakSet<RendererNarrationIO>();

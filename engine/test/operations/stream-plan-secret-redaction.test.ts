@@ -55,6 +55,7 @@ const plan: CurrentExecutableAppPlan = {
   slug: "stream-plan-secret-redaction",
   root: AbsolutePath.make("/tmp/stream-plan-secret-redaction"),
   provider: providerId,
+  primaryService: serviceName,
   services: Object.fromEntries([
     [
       serviceName,
@@ -62,7 +63,6 @@ const plan: CurrentExecutableAppPlan = {
         name: serviceName,
         type: "postgres",
         provider: providerId,
-        primary: true,
         environment: { DISPLAY_VALUE: "${secret:X}", DISPLAY_URL: "${secret:Y}" },
         mounts: [],
         endpoints: [],

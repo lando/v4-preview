@@ -55,14 +55,12 @@ const planService = (
         readonly rootPassword?: string;
       };
     };
-    readonly primary?: boolean;
     readonly dotenv?: { readonly file: string; readonly values: Readonly<Record<string, string>> };
   } = {},
 ) => ({
   name,
   type: "test",
   provider: "test",
-  primary: extra.primary ?? (name === "app" || name === "appserver" || name === "database" || name === "db"),
   environment: extra.environment ?? {},
   mounts: [],
   endpoints: [],
@@ -242,7 +240,6 @@ describe("app-plan redaction tokens", () => {
           },
         }),
         phpmyadmin: planService("phpmyadmin", {
-          primary: false,
           environment: { PMA_PASSWORD: "magento" },
         }),
         appserver: planService("appserver", {
@@ -373,11 +370,9 @@ describe("app-plan redaction tokens", () => {
           environment: { MYSQL_PASSWORD: "lando", MYSQL_ROOT_PASSWORD: "lando" },
         }),
         storage: planService("storage", {
-          primary: false,
           environment: { MINIO_ROOT_PASSWORD: "landolando" },
         }),
         custom: planService("custom", {
-          primary: false,
           environment: { DB_PASSWORD: "private-plan-password" },
         }),
       }),

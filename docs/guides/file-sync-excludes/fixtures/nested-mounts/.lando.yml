@@ -1,8 +1,8 @@
 name: nested-mounts-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     appMount:
       target: /app
       excludes:

@@ -343,7 +343,6 @@ const makeFixture = async (directory: string) => {
                     name: ServiceName.make(name),
                     type: "compose",
                     provider: providerId,
-                    primary: false,
                     artifact: { kind: "ref" as const, ref: service.image ?? "test:latest" },
                     environment: {},
                     mounts: [],

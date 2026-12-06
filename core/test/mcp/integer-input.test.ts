@@ -8,11 +8,11 @@ import { Effect, Layer, Result, Schema } from "effect";
 import { logsSpec as typedLogsSpec } from "../../src/cli/command-specs/app/logs";
 import { openSpec as typedOpenSpec } from "../../src/cli/command-specs/app/open";
 import { metaSourcesGcSpec } from "../../src/cli/command-specs/meta/sources/gc";
+import { splitCommandTokens } from "../../src/cli/command-tokens";
 import { parseFlagValue } from "../../src/cli/compiled-argv";
 import { validateEventCommandInput } from "../../src/cli/event-command-input";
 import { specOwnerPolicy } from "../../src/cli/flag-claims";
 import { validateCliFlagValues } from "../../src/cli/flag-value-validation";
-import { splitCommandTokens } from "../../src/cli/invocation";
 import {
   pluginFlagDefinitions,
   pluginOwnedCliFlagError,

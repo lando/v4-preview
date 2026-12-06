@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import {
   RecipeExtendsError,
@@ -106,6 +106,7 @@ const flattenRaw = Effect.fnUntraced(function* (
         return {
           kind: "directory" as const,
           root,
+          file: join(root, basename(source)),
           ...(acquisitionRoot === undefined ? {} : { acquisitionRoot }),
         };
       },
@@ -118,7 +119,7 @@ const flattenRaw = Effect.fnUntraced(function* (
       new RecipeManifestValidationError({
         source,
         message: "Remote recipe trees cannot evaluate TypeScript.",
-        issues: [validationIssue([], "remote extends hops load YAML only")],
+        issues: [validationIssue(["extends"], "Remote extends hops load YAML only.")],
       }),
     );
   const { extends: _extends, ...portableSource } = value;

@@ -1,0 +1,6 @@
+id: child
+title: Child
+description: Inherits from a parent that fails to read.
+version: 0.1.0
+extends: ../parent
+config:

@@ -5,6 +5,8 @@ import {
   encodeExpressionLiteral,
 } from "@lando/sdk/expressions";
 
+import { decimalNumberText } from "@lando/sdk/yaml";
+
 const segmentsSource = (segments: readonly PathSegment[]): string =>
   segments
     .map((segment) => {
@@ -14,7 +16,7 @@ const segmentsSource = (segments: readonly PathSegment[]): string =>
         case "key":
           return `[${JSON.stringify(segment.key)}]`;
         case "index":
-          return `[${segment.index}]`;
+          return `[${decimalNumberText(segment.index)}]`;
         case "dynamic":
           return `[${expressionSource(segment.expr)}]`;
         default:
@@ -26,7 +28,7 @@ const segmentsSource = (segments: readonly PathSegment[]): string =>
 export const expressionSource = (node: ExpressionNode): string => {
   switch (node.kind) {
     case "Literal":
-      return JSON.stringify(node.value);
+      return typeof node.value === "number" ? decimalNumberText(node.value) : JSON.stringify(node.value);
     case "Path":
       return node.head + segmentsSource(node.segments);
     case "Access":

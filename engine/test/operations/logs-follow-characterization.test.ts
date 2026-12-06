@@ -31,7 +31,6 @@ const plan: AppPlan = {
           name,
           type: "node",
           provider: providerId,
-          primary: id === "web",
           artifact: { kind: "ref", ref: "node:22-alpine" },
           command: [],
           environment: {},

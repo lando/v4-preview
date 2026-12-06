@@ -21,6 +21,7 @@ import { buildGlobalStatusSummary } from "../../src/cli/commands/meta/global-sta
 import { buildScratchListSummary } from "../../src/cli/commands/scratch.ts";
 import { buildUninstallSummary } from "../../src/cli/commands/uninstall.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
+import { renderedText } from "../_support/rendered-text.ts";
 import { connections } from "./connection-fixtures";
 
 const nonEmptyLines = (text: string): ReadonlyArray<string> =>
@@ -35,7 +36,7 @@ const expectFramed = (text: string, width: number): void => {
 };
 
 const decorated = (columns: number): RenderContext => ({
-  noColor: false,
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns,
@@ -644,20 +645,22 @@ describe("doctor summary", () => {
 });
 
 describe("setup summary via spec render", () => {
-  const ctx: RenderContext = { mode: "lando", format: "text", columns: 72, isTTY: true, noColor: false };
+  const ctx: RenderContext = { mode: "lando", format: "text", columns: 72, isTTY: true, colorMode: "auto" };
 
   test("decorates setup completion in lando TTY mode", () => {
-    const out = setupSpec.render?.(
-      {
-        dryRun: false,
-        hostChanges: [],
-        providerId: "podman",
-        installDir: LONG_PATH,
-        fileSyncStatus: "deferred",
-        networkCaInjectionConfigured: false,
-      },
-      undefined,
-      ctx,
+    const out = renderedText(
+      setupSpec.render?.(
+        {
+          dryRun: false,
+          hostChanges: [],
+          providerId: "podman",
+          installDir: LONG_PATH,
+          fileSyncStatus: "deferred",
+          networkCaInjectionConfigured: false,
+        },
+        undefined,
+        ctx,
+      ),
     );
     expect(out).toBeDefined();
     expectFramed(out ?? "", 72);
@@ -665,17 +668,19 @@ describe("setup summary via spec render", () => {
   });
 
   test("shows the CA injection note inside the decorated frame", () => {
-    const out = setupSpec.render?.(
-      {
-        dryRun: false,
-        hostChanges: [],
-        providerId: "podman",
-        installDir: "/opt/lando",
-        fileSyncStatus: "satisfied",
-        networkCaInjectionConfigured: true,
-      },
-      undefined,
-      ctx,
+    const out = renderedText(
+      setupSpec.render?.(
+        {
+          dryRun: false,
+          hostChanges: [],
+          providerId: "podman",
+          installDir: "/opt/lando",
+          fileSyncStatus: "satisfied",
+          networkCaInjectionConfigured: true,
+        },
+        undefined,
+        ctx,
+      ),
     );
     expect(out).toBeDefined();
     expectFramed(out ?? "", 72);
@@ -684,17 +689,19 @@ describe("setup summary via spec render", () => {
   });
 
   test("omits the CA injection note from the decorated frame when injection is unconfigured", () => {
-    const out = setupSpec.render?.(
-      {
-        dryRun: false,
-        hostChanges: [],
-        providerId: "podman",
-        installDir: "/opt/lando",
-        fileSyncStatus: "satisfied",
-        networkCaInjectionConfigured: false,
-      },
-      undefined,
-      ctx,
+    const out = renderedText(
+      setupSpec.render?.(
+        {
+          dryRun: false,
+          hostChanges: [],
+          providerId: "podman",
+          installDir: "/opt/lando",
+          fileSyncStatus: "satisfied",
+          networkCaInjectionConfigured: false,
+        },
+        undefined,
+        ctx,
+      ),
     );
     expect(out).toBeDefined();
     expectFramed(out ?? "", 72);
@@ -704,17 +711,19 @@ describe("setup summary via spec render", () => {
   });
 
   test("stays a plain line when not decorated", () => {
-    const out = setupSpec.render?.(
-      {
-        dryRun: false,
-        hostChanges: [],
-        providerId: "podman",
-        installDir: "/opt/lando",
-        fileSyncStatus: "installed",
-        networkCaInjectionConfigured: false,
-      },
-      undefined,
-      { mode: "plain", format: "text", columns: 80, isTTY: false, noColor: false },
+    const out = renderedText(
+      setupSpec.render?.(
+        {
+          dryRun: false,
+          hostChanges: [],
+          providerId: "podman",
+          installDir: "/opt/lando",
+          fileSyncStatus: "installed",
+          networkCaInjectionConfigured: false,
+        },
+        undefined,
+        { mode: "plain", format: "text", columns: 80, isTTY: false, colorMode: "auto" },
+      ),
     );
     expect(stripAnsi(out ?? "")).toContain("setup complete: Lando runtime (podman)");
     expect(out ?? "").not.toContain("╭─");

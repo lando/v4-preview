@@ -1,8 +1,8 @@
 name: bound-creds
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ url.encodeComponent(services.db.creds.password) }}@db:{{ services.db.port }}/{{ services.db.creds.database }}"
   db:

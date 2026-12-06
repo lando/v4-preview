@@ -24,7 +24,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   environment: {},
   mounts: [],

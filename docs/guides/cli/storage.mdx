@@ -30,10 +30,10 @@ To try the examples with disposable data, save this as `.lando.yml` in a new app
 
 ```yaml fixture="storage-reset/.lando.yml"
 name: app-lifecycle-reset
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
   db:
     type: mysql
   cache:

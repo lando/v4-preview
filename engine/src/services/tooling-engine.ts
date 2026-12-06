@@ -17,9 +17,6 @@ import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
 
-const findPrimary = (services: AppPlan["services"]): ReadonlyArray<ServicePlan> =>
-  Object.values(services).filter((service) => service.primary === true);
-
 const availableServiceList = (services: AppPlan["services"]) =>
   Object.values(services)
     .map((service) => service.name)
@@ -41,7 +38,7 @@ const noPrimaryServiceError = (tool: string, services: AppPlan["services"]) => {
     remediation:
       available.length === 0
         ? `Declare a service in the Landofile, or set service: on tooling.${tool}.`
-        : `Set service: on tooling.${tool} to one of: ${available}, or mark a service primary: true.`,
+        : `Set service: on tooling.${tool} or top-level primary: to one of: ${available}.`,
   });
 };
 
@@ -68,7 +65,8 @@ const resolveService = (
     }
     return Effect.succeed(matching);
   }
-  const [primary] = findPrimary(plan.services);
+  const name = plan.primaryService;
+  const primary = Object.values(plan.services).find((service) => service.name === name);
   if (primary === undefined) {
     return Effect.fail(noPrimaryServiceError(invocation.tool, plan.services));
   }

@@ -1,4 +1,5 @@
 import { Effect, Schema, SchemaTransformation } from "effect";
+import { numberText } from "../yaml/index.ts";
 import { Environment, EnvironmentValue } from "./environment-value.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
@@ -53,7 +54,15 @@ export const ComposeEnvironmentInput = Schema.Union([
                     return [entry.slice(0, separator), entry.slice(separator + 1)] as const;
                   })
                 : Object.entries(input).map(
-                    ([key, value]) => [key, typeof value === "object" ? value : String(value)] as const,
+                    ([key, value]) =>
+                      [
+                        key,
+                        typeof value === "number"
+                          ? numberText(value)
+                          : typeof value === "object"
+                            ? value
+                            : String(value),
+                      ] as const,
                   ),
             ),
           ),

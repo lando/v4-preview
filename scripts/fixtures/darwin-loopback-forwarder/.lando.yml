@@ -1,9 +1,9 @@
 name: darwin-loopback-forwarder
+primary: web
 services:
   web:
     type: compose
     image: nginx:1.27-alpine
-    primary: true
     ports:
       - "80"
     routes:

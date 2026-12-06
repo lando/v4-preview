@@ -86,9 +86,9 @@ reserved name `__proto__`.
 
 It checks the file as you wrote it, so expressions pass where Lando accepts
 them. A boolean, number, list, or object field takes the literal or one
-whole-value `{{ ... }}`: `primary: "{{ recipe.primary }}"` and
+whole-value `{{ ... }}`: `packageCache: "{{ recipe.packageCache }}"` and
 `httpPort: "{{ number(default(env.PORT, '8080')) }}"` stay green,
-`primary: maybe` goes red. That whole value is one interpolation and nothing
+`packageCache: maybe` goes red. That whole value is one interpolation and nothing
 else. Spaces around it are text, so `"  {{ recipe.flag }}  "` goes red at a
 typed field. `{{-` / `-}}` trim markers inside the braces are fine. Text
 fields take plain or interpolated text. The editor matches that shape and
@@ -101,7 +101,8 @@ them:
 | Check | Where it runs |
 | --- | --- |
 | A plan-time scope (`app.*`, `proxy.*`, `services.*`) sits at a boolean, number, list, or object field | `lando app:config:lint` |
-| A load-time expression resolves to the type the field needs, so `{{ number(env.PORT) }}` at `name:` or `boolean('maybe')` at `primary:` fail there | `lando app:config:lint` |
+| A load-time expression resolves to the type the field needs, so `{{ number(env.PORT) }}` at `name:` or `boolean('maybe')` at `packageCache:` fail there | `lando app:config:lint` |
+| Top-level `primary:` names a service in the merged Landofile | `lando app:config:lint` |
 | Event names match tasks your services actually contribute | `lando app:config:lint` |
 | A versioned service type names a version Lando ships | `lando app:config:lint` |
 | Service-type configuration holds up: a native port var such as `PGPORT` matches `port:`, a reserved port is not taken, `webroot` and `appMount` land on a type that supports them, log source ids are unique | `lando app:config:lint` |

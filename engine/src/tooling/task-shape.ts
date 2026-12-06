@@ -13,6 +13,7 @@ import { ConfigExpressionError, ToolingCompileError, ToolingInputError } from "@
 import { type ExpressionContext, expressionScopeMembers } from "@lando/sdk/expressions";
 import type { Environment, SecretRef } from "@lando/sdk/schema";
 import { ToolingTaskShape } from "@lando/sdk/schema";
+import { numberText } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";
 
 /** Execution-scoped bindings lowered for the shell command sites of one resolved task. */
@@ -217,7 +218,7 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
             }),
           );
         command.push(...result);
-      } else command.push(String(result));
+      } else command.push(typeof result === "number" ? numberText(result) : String(result));
     }
     if (!command[0])
       return yield* Effect.fail(
@@ -273,7 +274,11 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
     value = replaceSiteValue(
       value,
       site.path,
-      environment && (typeof result === "number" || typeof result === "boolean") ? String(result) : result,
+      environment && (typeof result === "number" || typeof result === "boolean")
+        ? typeof result === "number"
+          ? numberText(result)
+          : String(result)
+        : result,
     );
   }
   if (Array.isArray(task.cmd)) value = replaceSiteValue(value, ["cmd"], yield* argv(vars));

@@ -47,7 +47,6 @@ const service: ServicePlan = {
   name: serviceName,
   type: "lando",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment: { KEEP_ME: "yes" },
   connection: {

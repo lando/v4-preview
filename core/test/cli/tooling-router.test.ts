@@ -15,7 +15,7 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import type { LandofileShape } from "@lando/sdk/schema";
 import { Context, Effect, Result, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {

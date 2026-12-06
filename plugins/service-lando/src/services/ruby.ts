@@ -24,10 +24,7 @@ export const FRAMEWORK_PRESETS: Readonly<Record<SupportedRubyFramework, Language
     hostDefaults: { BINDING: "0.0.0.0" },
     when: "framework: rails",
     webroot: "public",
-    env: new Map([
-      ["RAILS_ENV", "development"],
-      ["RAILS_LOG_TO_STDOUT", "true"],
-    ]),
+    env: new Map([["RAILS_LOG_TO_STDOUT", "true"]]),
   },
   none: {
     port: 3000,

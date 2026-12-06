@@ -24,7 +24,6 @@ export const checkHealthyDependencyContinuation = Effect.fnUntraced(function* (
       [dependency]: {
         ...service,
         name: dependency,
-        primary: false,
         readiness: {
           kind: "command",
           command: ["true"],

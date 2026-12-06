@@ -1,9 +1,9 @@
 name: php-custom-build
+primary: app
 services:
   app:
     type: php:8.3
     via: fpm
-    primary: true
     home: false
     build:
       context: .

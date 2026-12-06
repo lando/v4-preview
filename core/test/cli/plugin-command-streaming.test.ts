@@ -8,11 +8,11 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { StreamFrame } from "@lando/sdk/schema";
 import { StreamFrameSink } from "@lando/sdk/services";
 import { Context, Effect, Option, Schema } from "effect";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
 import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { type ResultFormat, commandResultFormats } from "../../src/cli/format-flags.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import { tryPluginCommandHelp } from "../../src/cli/plugin-command-help.ts";
 import {

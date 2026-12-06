@@ -54,7 +54,6 @@ const fixture = (
     name: ServiceName.make("worker"),
     type: "node",
     provider: ProviderId.make("test"),
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],
@@ -71,6 +70,7 @@ const fixture = (
     slug: "tooling-test",
     root: AbsolutePath.make(process.cwd()),
     provider: service.provider,
+    primaryService: service.name,
     services: {
       [service.name]: service,
       ...(database === undefined
@@ -79,7 +79,6 @@ const fixture = (
             [ServiceName.make("database")]: {
               ...service,
               name: ServiceName.make("database"),
-              primary: false,
               connection: database,
             },
           }),

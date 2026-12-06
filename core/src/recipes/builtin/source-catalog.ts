@@ -24,6 +24,7 @@ import { source as sveltekit } from "./sveltekit/source.ts";
 import { source as symfony } from "./symfony/source.ts";
 import { source as toolbox } from "./toolbox/source.ts";
 import { source as wordpress } from "./wordpress/source.ts";
+import { source as wordpressPlugin } from "./wordpress-plugin/source.ts";
 
 export const BUNDLED_RECIPE_SOURCES: ReadonlyMap<string, RecipeSource> = new Map<string, RecipeSource>([
   ["node-postgres", nodePostgres],
@@ -43,6 +44,7 @@ export const BUNDLED_RECIPE_SOURCES: ReadonlyMap<string, RecipeSource> = new Map
   ["drupal", drupal],
   ["drupal-cms", drupalCms],
   ["drupal-contrib", drupalContrib],
+  ["wordpress-plugin", wordpressPlugin],
   ["fastapi", fastapi],
   ["rails", rails],
   ["jekyll", jekyll],

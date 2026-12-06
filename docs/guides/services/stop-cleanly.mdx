@@ -17,10 +17,10 @@ In your Landofile, set the service's `command:` and give it enough time to finis
 
 ```yaml fixture="node-stop-handler/.lando.yml"
 name: node-stop-handler
+primary: app
 services:
   app:
     type: node:22
-    primary: true
     command: node server.mjs
     readiness: curl -fsS http://localhost:3000/
     stop_grace_period: 15s

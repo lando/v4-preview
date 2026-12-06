@@ -34,7 +34,7 @@ authors no `appMount` entries for it.
   `sqlite.path: database/database.sqlite` beneath its `/app` mount. Composer
   creates and migrates this file when it creates the Laravel project.
 - `cache`: `redis`.
-- `node`: `node:22`, `primary: false`, no `command`, so it idles until
+- `node`: `node:22`, no `command`, so it idles until
   `lando npm` runs. It shares the app root at `/app` (sources, lockfiles,
   `public/build`) with the PHP services; the Node service type excludes
   `node_modules`, which puts it in a service-private named volume.

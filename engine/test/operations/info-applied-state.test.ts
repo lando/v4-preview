@@ -27,7 +27,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "web",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   command: ["nginx"],
   environment: {},
@@ -47,6 +46,7 @@ const demoPlan = (): AppPlan => ({
   root,
   identity: { appRoot: root, ownerKey: "demo-owner" },
   provider: providerId,
+  primaryService: service.name,
   services: { [service.name]: service },
   routes: [],
   stores: [],
@@ -92,6 +92,22 @@ describe("info applied-state observation", () => {
     const result = await runInfo(baseRegistry());
     expect(result).not.toHaveProperty("appliedStateIssue");
     expect(result.fileSync).not.toHaveProperty("applied");
+  });
+
+  test("marks only the elected service primary in service info", async () => {
+    const worker = ServiceName.make("worker");
+    const plan = {
+      ...demoPlan(),
+      primaryService: worker,
+      services: { [service.name]: service, [worker]: { ...service, name: worker } },
+    };
+    const result = await Effect.runPromise(
+      infoForPlan(plan).pipe(Effect.provideService(RuntimeProviderRegistry, baseRegistry())),
+    );
+    expect(result.services.map(({ service, primary }) => ({ service, primary }))).toEqual([
+      { service: "web", primary: false },
+      { service: "worker", primary: true },
+    ]);
   });
 
   test("omits the issue when the targeted strict read returns the applied plan", async () => {

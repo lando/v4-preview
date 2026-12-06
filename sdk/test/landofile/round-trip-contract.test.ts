@@ -342,3 +342,28 @@ describe("@lando/sdk/landofile — native merge directive round-trip", () => {
     expect(() => emitLandofileYaml({ a: override(payload) })).toThrow(LandofileEmitError);
   });
 });
+
+test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
+  "round-trips decimal %s",
+  async (number) => {
+    expect(await roundTrip({ number })).toEqual({ number });
+  },
+);
+
+test("round-trips escaped controls and structural strings", async () => {
+  const value = {
+    "key\u007f\u0080": "\0\x07\b\t\n\v\f\r\x1b\u0085\u00a0\u2028\u2029\ufffe\uffff😀",
+    list: ["b: c", "- b", "@x", "|2", "a,b"],
+  };
+  expect(await roundTrip(value)).toEqual(value);
+});
+
+test.each([{ value: "\ud800" }, { "\udc00": 1 }])("rejects malformed UTF-16", (value) => {
+  expect(() => emitLandofileYaml(value)).toThrow(LandofileEmitError);
+});
+
+test("preserves the sign of negative zero", async () => {
+  const result = await roundTrip({ number: -0 });
+  expect(result).toEqual({ number: -0 });
+  expect(Object.is(Reflect.get(Object(result), "number"), -0)).toBe(true);
+});

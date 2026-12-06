@@ -67,7 +67,6 @@ const servicePlan = (name: "node" | "postgres" | "memcached" | "valkey"): Servic
   name: ServiceName.make(name),
   type: name === "node" ? "node:lts" : name,
   provider: providerId,
-  primary: name === "node",
   artifact: {
     kind: "ref",
     ref:

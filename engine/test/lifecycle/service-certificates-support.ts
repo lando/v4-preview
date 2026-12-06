@@ -32,7 +32,6 @@ export const service = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider,
-  primary: name === "web",
   artifact: { kind: "ref", ref: "alpine:3" },
   environment: {},
   mounts: [],

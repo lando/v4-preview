@@ -3,14 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  compileEffectiveEvents,
-  hostEventStatusesForApp,
-  planServicePrimary,
-  stampPlanServices,
-} from "@lando/engine/planner/effective-events";
 import * as ConfigLayer from "@lando/engine/services/config";
 import { makeLandoPaths } from "@lando/paths";
+import { ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { hostEventStatusesForPlan as statusesEffect } from "../../src/cli/commands/host-event-status.ts";
 
@@ -48,22 +43,64 @@ const withConfRoot = async (write: (dir: string) => Promise<void>, run: () => vo
 };
 
 describe("hostEventStatusesForPlan", () => {
-  test("uses landofile services including an explicit primary", async () => {
+  test.each([
+    { web: {}, db: {} },
+    { db: {}, web: {} },
+  ])("dedupes against the explicit primary regardless of service order", async (services) => {
     await withConfRoot(
       (dir) =>
         writeFile(
           join(dir, "config.yml"),
-          "hostEvents:\n  post-start:\n    - echo web\n    - cmd: echo db\n      service: db\n",
+          "hostEvents:\n  post-start:\n    - echo db\n    - cmd: echo web\n      service: web\n",
         ),
       () => {
         const statuses = hostEventStatusesForPlan({
           name: "site",
           root: "/apps/site",
-          services: { web: { primary: true }, db: {} },
+          services,
+          primary: ServiceName.make("db"),
+          events: { "post-start": [{ cmd: "echo db", service: "db" }] },
         });
         expect(statuses.map((entry) => [entry.step, entry.status])).toEqual([
-          ["echo web", "active"],
-          [{ cmd: "echo db", service: "db" }, "active"],
+          ["echo db", "deduped"],
+          [{ cmd: "echo web", service: "web" }, "active"],
+        ]);
+      },
+    );
+  });
+
+  test.each([
+    { primary: ServiceName.make("typo") },
+    { uncertainPaths: [["primary"]] },
+    { uncertainPaths: [["services", "other"]] },
+  ] as const)("omits invalid or uncertain defaults while retaining independent statuses", async (claims) => {
+    await withConfRoot(
+      (dir) =>
+        writeFile(
+          join(dir, "config.yml"),
+          [
+            "hostEvents:",
+            "  post-start:",
+            "    - echo default",
+            "    - cmd: echo possible duplicate",
+            "      service: db",
+            "    - cmd: echo explicit",
+            "      service: db",
+            "    - cmd: echo host",
+            '      service: ":host"',
+          ].join("\n"),
+        ),
+      () => {
+        const statuses = hostEventStatusesForPlan({
+          name: "site",
+          root: "/apps/site",
+          services: { web: {}, db: {} },
+          ...claims,
+          events: { "post-start": ["echo possible duplicate"] },
+        });
+        expect(statuses.map(({ index, status }) => [index, status])).toEqual([
+          [2, "active"],
+          [3, "active"],
         ]);
       },
     );
@@ -82,21 +119,21 @@ describe("hostEventStatusesForPlan", () => {
           hostEventStatusesForPlan({
             name: "global",
             root: "/apps/site",
-            services: { web: { primary: true } },
+            services: { web: {} },
           }),
         ).toEqual([]);
         expect(
           hostEventStatusesForPlan({
             name: "site",
             root: paths.globalAppRoot,
-            services: { web: { primary: true } },
+            services: { web: {} },
           }),
         ).toEqual([]);
         expect(
           hostEventStatusesForPlan({
             name: "scratch",
             root: join(paths.scratchDir, "work"),
-            services: { web: { primary: true } },
+            services: { web: {} },
           }),
         ).toEqual([]);
       },
@@ -107,51 +144,26 @@ describe("hostEventStatusesForPlan", () => {
     await withConfRoot(
       (dir) => writeFile(join(dir, "config.yml"), "hostEvents:\n  post-start:\n    - echo web\n"),
       () => {
-        const hostEvents = { "post-start": ["echo web"] };
-        const authored = { web: {} };
-        const runtime = compileEffectiveEvents({
-          landofile: {},
-          hostEvents,
-          services: stampPlanServices(authored),
-        });
         const statuses = hostEventStatusesForPlan({
           name: "site",
           root: "/apps/site",
-          services: authored,
+          services: { web: {}, worker: {} },
         });
-        expect(planServicePrimary("web", undefined)).toBe(true);
-        expect(statuses).toEqual(hostEventStatusesForApp(runtime));
         expect(statuses.map((entry) => [entry.step, entry.status])).toEqual([["echo web", "active"]]);
       },
     );
   });
 
-  test("does not treat a lamp recipe as adding a primary when the landofile has none", async () => {
+  test("skips an implicit host step when there is no default service", async () => {
     await withConfRoot(
       (dir) => writeFile(join(dir, "config.yml"), "hostEvents:\n  post-start:\n    - echo web\n"),
       () => {
-        const hostEvents = { "post-start": ["echo web"] };
-        const services = { php: { primary: false } };
-        const runtime = compileEffectiveEvents({
-          landofile: {},
-          hostEvents,
-          services: stampPlanServices(services),
-        });
         const statuses = hostEventStatusesForPlan({
           name: "site",
           root: "/apps/site",
-          services,
+          services: { app: {}, worker: {} },
         });
-        expect(statuses).toEqual(hostEventStatusesForApp(runtime));
-        expect(statuses).toEqual([
-          {
-            event: "post-start",
-            index: 0,
-            step: "echo web",
-            status: "skipped",
-            reason: "no primary service",
-          },
-        ]);
+        expect(statuses.map(({ index, status }) => [index, status])).toEqual([[0, "skipped"]]);
       },
     );
   });
@@ -164,7 +176,7 @@ describe("hostEventStatusesForPlan", () => {
           hostEventStatusesForPlan({
             name: "site",
             root: "/apps/site",
-            services: { web: { primary: true } },
+            services: { web: {} },
           }),
         ).toThrow(/config\.yml hostEvents\.pre-start\[0\]/);
       },

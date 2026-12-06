@@ -75,10 +75,10 @@ Short intro. Working Landofile or command early.
 
 ```yaml
 name: demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 ## Non-executed detail

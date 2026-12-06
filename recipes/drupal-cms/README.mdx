@@ -56,7 +56,7 @@ lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output
 
 Each prints `200`. Anything else means Drupal didn't render the page, so check `lando logs -s appserver`.
 
-The generated Drush task uses the current app URL, including its proxy port, for login links. Set `DRUSH_OPTIONS_URI` or pass Drush `--uri` to choose another URL.
+The generated `drush` and `dr` tasks use the current app URL, including its proxy port, for login links. Set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` to choose another URL. For one command, pass `--uri` to Drush or `--url` to `dr`.
 
 Every flag after `lando drush` goes to Drush, including ones Lando also has: `lando drush status --format=json` passes `--format=json` to Drush. Put Lando's own flags before `drush`, as in `lando --format=json drush status`.
 

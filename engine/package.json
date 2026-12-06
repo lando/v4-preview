@@ -169,6 +169,7 @@
     "./planner/home-expectations": "./src/planner/home-expectations.ts",
     "./planner/mounts": "./src/planner/mounts.ts",
     "./planner/naming": "./src/planner/naming.ts",
+    "./planner/primary-service": "./src/planner/primary-service.ts",
     "./planner/project-file-snapshot": "./src/planner/project-file-snapshot.ts",
     "./planner/tooling-name-shadows": "./src/planner/tooling-name-shadows.ts",
     "./plugins/certificate-authority-resolver": "./src/plugins/certificate-authority-resolver.ts",

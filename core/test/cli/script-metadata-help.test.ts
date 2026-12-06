@@ -8,7 +8,7 @@ import { discoverBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { Effect, Result } from "effect";
 import { renderToolingHelp } from "../../src/cli/cli-help.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { type ToolingRoute, resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context";

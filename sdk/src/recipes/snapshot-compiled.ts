@@ -1,9 +1,12 @@
 import { Result, Schema } from "effect";
 import { RecipeSnapshotError } from "../errors/recipe.ts";
+import { admitExpression } from "../expressions/admission.ts";
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
+import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither, evaluateTemplateEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
+import { commandShellAt } from "../landofile/execution-sites.ts";
 import {
   type CompilationContext,
   ComposedCompiledLandofile,
@@ -12,8 +15,8 @@ import {
 import { LandofileSourceValue } from "../schema/landofile-source.ts";
 import type { RecipeOptionValue } from "../schema/recipe-identity.ts";
 import type { RecipeSnapshot } from "../schema/recipe-snapshot.ts";
-import { recipeConfigExpressionAdmitted } from "../schema/recipe-source-literals.ts";
 import type { ValidationIssuePath } from "../schema/validation-issue.ts";
+import { recipeConfigExpressionPolicy } from "./config-expression-policy.ts";
 import { SNAPSHOT_RENDER_BUDGET, renderRecipeSnapshot, validateSnapshotTemplate } from "./snapshot-render.ts";
 import { decodeSnapshotSourceLiterals } from "./snapshot-source.ts";
 
@@ -25,13 +28,17 @@ export const renderCompiledRecipeSnapshot = (
   context: CompilationContext,
 ): Result.Result<ComposedCompiledLandofile, RecipeSnapshotError> => {
   const recipeId = snapshot.identity.recipeId;
-  const fail = (path: ValidationIssuePath, message: string) =>
+  const fail = (
+    path: ValidationIssuePath,
+    message: string,
+    remediation = "Correct the authored snapshot literal or use plain option/helper data.",
+  ) =>
     new RecipeSnapshotError({
       recipeId,
       reason: "render-output-invalid",
       path: path.join("."),
       message,
-      remediation: "Correct the authored snapshot literal or use plain option/helper data.",
+      remediation,
     });
   if (containsReservedBinding(options) || containsReservedBinding(snapshot.defaults))
     return Result.fail(fail(["options"], "Recipe options cannot contain reserved binding objects."));
@@ -59,10 +66,13 @@ export const renderCompiledRecipeSnapshot = (
           bareShellParameters: "preserve",
         });
         if (Result.isFailure(parsed)) return Result.fail(fail(sourcePath, parsed.failure.message));
-        if (!recipeConfigExpressionAdmitted(parsed.success, path))
-          return Result.fail(
-            fail(sourcePath, "Unsupported authored snapshot expression at this destination."),
-          );
+        const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));
+        if (admission._tag === "Rejected") {
+          const { message, suggestion } = expressionCauseText(admission.causes[0], {
+            shell: commandShellAt(path),
+          });
+          return Result.fail(fail(sourcePath, message, suggestion));
+        }
         const active = parsed.success.segments.some(
           (segment) => segment.kind === "InterpolationSegment" || segment.kind === "SecretRefSegment",
         );

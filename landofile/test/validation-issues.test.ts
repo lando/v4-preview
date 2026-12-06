@@ -48,7 +48,7 @@ describe("Landofile validation issues", () => {
     const root = await mkdtemp(join(tmpdir(), "lando-unknown-planner-key-"));
     const file = join(root, ".lando.yml");
     try {
-      await writeFile(file, 'name: typo\nservices:\n  web:\n    primry: "{{ app.name }}"\n');
+      await writeFile(file, 'name: typo\nservices:\n  web:\n    imgae: "{{ app.name }}"\n');
       // When
       const result = await Effect.runPromise(loadLandofileFile(file).pipe(Effect.result));
       // Then
@@ -57,8 +57,8 @@ describe("Landofile validation issues", () => {
       }
       expect(result.failure.issues).toContainEqual(
         expect.objectContaining({
-          path: ["services", "web", "primry"],
-          suggestion: 'Did you mean "primary"?',
+          path: ["services", "web", "imgae"],
+          suggestion: 'Did you mean "image"?',
         }),
       );
     } finally {
@@ -67,8 +67,8 @@ describe("Landofile validation issues", () => {
   });
 
   test.each([
-    [{ services: { web: { primary: "maybe" } } }, "invalid values"],
-    [{ services: { web: { primary: "maybe", imgae: "node" } } }, "unknown keys and invalid values"],
+    [{ services: { web: { init: "maybe" } } }, "invalid values"],
+    [{ services: { web: { init: "maybe", imgae: "node" } } }, "unknown keys and invalid values"],
     [{ services: { web: { imgae: "node" } } }, "unknown keys"],
   ])("classifies schema issues for %j", async (value, headline) => {
     // Given / When

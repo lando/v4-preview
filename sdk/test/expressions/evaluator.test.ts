@@ -64,6 +64,20 @@ const evaluateTemplateFailure = (source: string, context: ExpressionContext = {}
 };
 
 describe("evaluateExpression happy paths", () => {
+  test("interpolates numbers as decimal text", () => {
+    expect(
+      evaluateTemplateValue(
+        "n={{ 0.0000001 }}; big={{ 1000000000000000000000 }}; zero={{ -0 }}; half={{ 1.5 }}",
+      ),
+    ).toBe("n=0.0000001; big=1000000000000000000000; zero=0; half=1.5");
+  });
+  test("renders numeric URL query values as decimal text", () => {
+    expect(
+      evaluateExpressionValue("{{ url.build(options.url) }}", {
+        options: { url: { protocol: "https", hostname: "example.test", query: { ratio: 1e-7, big: 1e21 } } },
+      }),
+    ).toBe("https://example.test?ratio=0.0000001&big=1000000000000000000000");
+  });
   for (const [helper, cases] of [
     [
       "number",

@@ -42,6 +42,7 @@ describe("LANDO_FLAGS", () => {
       "-j",
       "--jq",
       "--renderer",
+      "--color",
       "--verbose",
       "--debug",
       "--log-level",
@@ -148,7 +149,7 @@ describe("matchLandoFlag", () => {
     });
   });
 
-  for (const spelling of ["--format", "--renderer", "--log-level", "--jq"] as const) {
+  for (const spelling of ["--format", "--renderer", "--color", "--log-level", "--jq"] as const) {
     test(`${spelling} distinguishes missing, flag-shaped, attached-empty, and adjacent-empty values`, () => {
       expect(matchShape(spelling)).toEqual({ spelling, value: undefined, attached: false, consumed: 0 });
       expect(matchShape(spelling, "--json")).toEqual({
@@ -281,6 +282,7 @@ describe("landoFlagFooterLabels", () => {
       "--json [fields]",
       "--jq",
       "--renderer",
+      "--color",
       "--verbose",
       "--log-level",
       "--debug",

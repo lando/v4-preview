@@ -1,5 +1,11 @@
 import { Schema, SchemaIssue } from "effect";
-import { authoringSource, directiveValue, isSemanticSite } from "./authoring-issue-metadata.ts";
+import {
+  EXPRESSION_CAUSE,
+  EXPRESSION_CAUSE_SUGGESTION,
+  authoringSource,
+  directiveValue,
+  isSemanticSite,
+} from "./authoring-issue-metadata.ts";
 import { applyRenamedConfigKey } from "./renamed-keys.ts";
 import { validationExpectation } from "./validation-expectation.ts";
 import { schemaIssueKind } from "./validation-issue-kind.ts";
@@ -21,85 +27,19 @@ import {
   unionValueMessage,
 } from "./validation-union.ts";
 
+export {
+  formatValidationIssueLine,
+  formatValidationIssuePath,
+  parseValidationIssuePath,
+} from "./validation-issue-path.ts";
 export { ValidationIssue, ValidationIssuePath, ValidationIssueSource } from "./validation-issue-schema.ts";
 export { closestKeys, suggestionForUnknownKey } from "./validation-key-suggestion.ts";
-
-const IDENTIFIER = "[A-Za-z_][A-Za-z0-9_-]*";
-const PLAIN_KEY = new RegExp(`^${IDENTIFIER}$`, "u");
 
 export const validationIssue = (
   path: ValidationIssuePath,
   message: string,
   suggestion?: string,
 ): ValidationIssue => (suggestion === undefined ? { path, message } : { path, message, suggestion });
-
-/** Parse a config selector, including the canonical spelling of a diagnostic path. */
-export const parseValidationIssuePath = (
-  text: string,
-  onBareKey?: (position: number, key: string) => void,
-): ValidationIssuePath | undefined => {
-  const bracket = /\[(?:(\d+)|("(?:[^"\\]|\\[\s\S])*"))\]/uy;
-  const bare = /[^.\x5b]+/uy;
-  const path: Array<string | number> = [];
-  let cursor = 0;
-  while (cursor < text.length) {
-    const afterDot = text[cursor] === ".";
-    if (afterDot) {
-      if (cursor === 0 || cursor === text.length - 1) return undefined;
-      cursor += 1;
-    }
-    if (text[cursor] === "[") {
-      bracket.lastIndex = cursor;
-      const match = bracket.exec(text);
-      if (match === null) return undefined;
-      const [, index, quoted] = match;
-      if (quoted !== undefined) {
-        if (afterDot) return undefined;
-        try {
-          const key: unknown = JSON.parse(quoted);
-          if (typeof key !== "string") return undefined;
-          path.push(key);
-        } catch (error) {
-          if (error instanceof SyntaxError) return undefined;
-          throw error;
-        }
-      } else {
-        const number = Number(index);
-        if (!Number.isSafeInteger(number)) return undefined;
-        path.push(number);
-      }
-      cursor = bracket.lastIndex;
-    } else {
-      if (cursor > 0 && !afterDot) return undefined;
-      bare.lastIndex = cursor;
-      const match = bare.exec(text);
-      if (match === null) return undefined;
-      onBareKey?.(path.length, match[0]);
-      path.push(match[0]);
-      cursor = bare.lastIndex;
-    }
-  }
-  return path;
-};
-
-/** `services.web.environment["x.dotted"]` or `services.web.ports[0].mode`. Root is `""`. */
-export const formatValidationIssuePath = (path: ValidationIssuePath): string => {
-  let text = "";
-  for (const segment of path) {
-    if (typeof segment === "number") text += `[${segment}]`;
-    else if (PLAIN_KEY.test(segment)) text += text === "" ? segment : `.${segment}`;
-    else text += `[${JSON.stringify(segment)}]`;
-  }
-  return text;
-};
-
-/** One text line: `<path>: <message>`, root path with no prefix, suggestion on the same line. */
-export const formatValidationIssueLine = (issue: ValidationIssue): string => {
-  const where = formatValidationIssuePath(issue.path);
-  const suggestion =
-    issue.suggestion === undefined ? "" : `${/[.?!:]$/.test(issue.message) ? "" : "."} ${issue.suggestion}`;
-  return where.length === 0 ? `${issue.message}${suggestion}` : `${where}: ${issue.message}${suggestion}`;
-};
 
 export interface SchemaValidationIssueOptions {
   readonly fallback?: string;
@@ -119,16 +59,19 @@ export const SchemaIssueLeaf = Schema.Struct({
 });
 export type SchemaIssueLeaf = typeof SchemaIssueLeaf.Type;
 
+/** A leaf plus the identity of the expression cause behind it, which never leaves this projection. */
+type ProjectedLeaf = SchemaIssueLeaf & { readonly cause?: string };
+
 // Competing union members, or a property plus a matching pattern key, that report
-// the same issue at the same path describe one defect.
-const distinctLeaves = (leaves: ReadonlyArray<SchemaIssueLeaf>): ReadonlyArray<SchemaIssueLeaf> => {
+// the same issue at the same path describe one defect. Expression slots name their
+// defect by cause, so arms that word one cause differently still report it once.
+const distinctLeaves = (leaves: ReadonlyArray<ProjectedLeaf>): ReadonlyArray<ProjectedLeaf> => {
   const seen = new Set<string>();
   return leaves.filter((leaf) => {
     const key = JSON.stringify([
       leaf._tag,
       leaf.path.map(String),
-      leaf.message,
-      leaf.suggestion,
+      ...(leaf.cause === undefined ? [leaf.message, leaf.suggestion] : [leaf.cause]),
       leaf.kind,
       leaf.reason,
     ]);
@@ -138,12 +81,20 @@ const distinctLeaves = (leaves: ReadonlyArray<SchemaIssueLeaf>): ReadonlyArray<S
   });
 };
 
+/** The identity and remediation of the cause an expression slot attached, if any. */
+const expressionCauseFields = (issue: SchemaIssue.Issue): Pick<ProjectedLeaf, "cause" | "suggestion"> => {
+  if (issue._tag !== "InvalidValue") return {};
+  const cause = issue.annotations?.[EXPRESSION_CAUSE];
+  const suggestion = issue.annotations?.[EXPRESSION_CAUSE_SUGGESTION];
+  return typeof cause === "string" && typeof suggestion === "string" ? { cause, suggestion } : {};
+};
+
 /** Flatten diagnostics, hiding authoring-only alternatives and synthetic directive payload paths. */
 const schemaIssueLeavesInner = (
   issue: SchemaIssue.Issue,
   path: ReadonlyArray<PropertyKey> = [],
   options?: SchemaValidationIssueOptions,
-): ReadonlyArray<SchemaIssueLeaf> => {
+): ReadonlyArray<ProjectedLeaf> => {
   const walk = (child: SchemaIssue.Issue) => schemaIssueLeavesInner(child, path, options);
   const kind = schemaIssueKind(
     issue,
@@ -179,7 +130,7 @@ const schemaIssueLeavesInner = (
       const resolveReason = (authoringSource(issue.ast) ?? issue.ast).annotations?.[
         "lando/union-failure-reason"
       ];
-      const summarize = (message: string): readonly SchemaIssueLeaf[] => {
+      const summarize = (message: string): readonly ProjectedLeaf[] => {
         const reason: unknown =
           typeof resolveReason === "function"
             ? resolveReason(
@@ -276,6 +227,7 @@ const schemaIssueLeavesInner = (
     ...classification,
     ...(typeof reason === "string" ? { reason } : {}),
     ...(suggestion === undefined ? {} : { suggestion }),
+    ...expressionCauseFields(issue),
   }));
 };
 
@@ -289,7 +241,7 @@ export const schemaIssueLeaves = (
     schemaIssueLeavesInner(issue, path, options).map((leaf) =>
       applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path)),
     ),
-  );
+  ).map(({ cause: _cause, ...leaf }) => leaf);
 
 /** Standard Schema V1 path and message, plus a closest-key suggestion for unexpected keys. */
 export const validationIssuesFromSchemaIssue = (

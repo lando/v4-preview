@@ -13,8 +13,13 @@ import { join } from "node:path";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
-import { AmbiguousConfigFile } from "@lando/paths/config-sources";
+import {
+  InvalidConfigFile,
+  mergeGlobalConfigSources,
+  readGlobalConfigSources,
+} from "@lando/paths/config-sources";
 
+import { isHelpColorMode } from "../src/cli/help-style";
 import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
 import { installProcessLifecycle } from "../src/cli/process-lifecycle";
 import { runWithProcessSignalReraise } from "../src/cli/process-signals";
@@ -30,7 +35,10 @@ const argv = cliUserArgv(Bun.argv);
 const hasDiagnosticOverride = (tokens: ReadonlyArray<string>, env: NodeJS.ProcessEnv): boolean => {
   if (hasDiagnosticFlag(tokens)) return true;
   const level = env.LANDO_LOG_LEVEL;
-  return level !== undefined && level !== "" && level !== "none";
+  if (level !== undefined && level !== "" && level !== "none") return true;
+  // An unsupported LANDO_COLOR must fail through the dispatcher's selection error.
+  const color = env.LANDO_COLOR;
+  return color !== undefined && color !== "" && !isHelpColorMode(color);
 };
 
 const writeLine = async (destination: "stdout" | "stderr", text: string): Promise<void> => {
@@ -39,12 +47,20 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
 };
 const isCompiledEntry = Bun.isStandaloneExecutable;
 
+// `LANDO_COLOR` outranks the config file, so the file is read only without it.
+const coldConfigColor = (env: Readonly<Record<string, string | undefined>>): unknown =>
+  env.LANDO_COLOR !== undefined && env.LANDO_COLOR !== ""
+    ? undefined
+    : mergeGlobalConfigSources(
+        readGlobalConfigSources({ env: { ...env }, sources: { user: true, env: true } }),
+      ).tree.color;
+
 const deferredReceiptRoots = () => {
   try {
     const roots = resolveLandoRoots({}, ["userDataRoot"]);
     return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
   } catch (error) {
-    if (error instanceof AmbiguousConfigFile) return undefined; // Leave receipts alone until config is repaired.
+    if (error instanceof InvalidConfigFile) return undefined; // Leave receipts alone until config is repaired.
     throw error;
   }
 };
@@ -135,8 +151,13 @@ const main = async (): Promise<void> => {
       (argv[0] === "meta:shellenv" || (argv[0] === "shellenv" && !appAliasContext))
     ) {
       const { defaultShellenvShell, renderShellenv } = await import("../src/cli/commands/shellenv");
-      await writeLine("stdout", renderShellenv(defaultShellenvShell()));
-      return;
+      try {
+        await writeLine("stdout", renderShellenv(defaultShellenvShell()));
+        return;
+      } catch (error) {
+        if (!(error instanceof InvalidConfigFile)) throw error;
+        // Dispatch failures through the command's tagged error channel.
+      }
     }
 
     if (
@@ -146,7 +167,13 @@ const main = async (): Promise<void> => {
       !appAliasContext
     ) {
       const { renderColdRootHelp } = await import("../src/cli/cold-path-output");
-      await writeLine("stdout", renderColdRootHelp());
+      const { helpColorMode, shouldStyleHelp } = await import("../src/cli/help-style");
+      const style = shouldStyleHelp({
+        isTTY: process.stdout.isTTY === true,
+        colorMode: helpColorMode(capturedEnv, coldConfigColor(capturedEnv)),
+        rendererMode: undefined,
+      });
+      await writeLine("stdout", renderColdRootHelp(undefined, { style }));
       return;
     }
 

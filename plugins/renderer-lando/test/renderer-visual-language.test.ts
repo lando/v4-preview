@@ -526,7 +526,6 @@ describe("renderer visual language docs", () => {
       "cached",
       "skipped",
       "40 columns",
-      "plain, json, non-TTY, and CI output stay undecorated",
       "identity-only titles",
       "two-space row rhythm",
       "glyph plus compact optional metadata",

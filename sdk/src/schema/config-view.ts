@@ -20,6 +20,7 @@ export const GlobalConfigView = Schema.toType(
       "telemetry",
       "renderer",
       "logLevel",
+      "color",
       "allowLoadOutsideRoot",
       "loadMaxFileBytes",
       "loadMaxFilesPerExpression",

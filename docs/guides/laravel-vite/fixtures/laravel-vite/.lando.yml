@@ -1,8 +1,8 @@
 name: laravel-vite
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: laravel
     webroot: public
     composer: "2"
@@ -31,7 +31,6 @@ services:
     type: redis
   node:
     type: node:22
-    primary: false
     port: 5173
     environment:
       APP_URL: "{{ services.appserver.url }}"

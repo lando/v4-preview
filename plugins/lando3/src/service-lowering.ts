@@ -20,6 +20,7 @@ import { lowerCatalogCommon } from "./lower-catalog-common.ts";
 import { lowerEvents } from "./lower-events.ts";
 import { lowerListenPort } from "./lower-listen-port.ts";
 import { lowerPhpOptions } from "./lower-php.ts";
+import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import { bindPortlessRouteDefaults, lowerProxy } from "./lower-proxy.ts";
 import { lowerRawService } from "./lower-raw-service.ts";
 import { withHomeIntent } from "./lower-runtime-intent.ts";
@@ -33,7 +34,7 @@ import {
   hasPlainObjectPrototype,
   mergePatches,
 } from "./lowering-contract.ts";
-import { makeReport } from "./lowering-report.ts";
+import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import { missingImage, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
@@ -136,29 +137,29 @@ export const lowerServiceViews = (
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
     if (!hasPlainObjectPrototype(doc) || fallbackSourceId === undefined) continue;
-    const top = lowerTopLevel(doc, {
+    const provenance: DocumentLoweringContext = {
       fallbackSourceId,
       occurrenceAt: (relative) => occurrencesAt(view.merged, relative).at(-1),
-    });
+    };
+    const top = lowerTopLevel(doc, provenance);
     diagnostics.push(...top.diagnostics);
     let topLevel = top.fragment;
-    const report = makeReport(
-      { fallbackSourceId, occurrenceAt: (relative) => occurrencesAt(view.merged, relative).at(-1) },
-      diagnostics,
-    );
+    const report = makeReport(provenance, diagnostics);
     const tooling = lowerTooling(doc.tooling, report);
     const proxy = lowerProxy(doc.proxy, report);
+    const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
+    const primaryClaims = legacyPrimaryClaims(authored);
     const events = lowerEvents(
       doc.events,
       {
-        services: doc.services,
+        services: authored,
+        legacyPrimary: primaryClaims[0],
         recipeServices: view.recipe === undefined ? [] : inherited.recipeServices,
         tasks: tooling.tasks,
         inheritedTools: inherited.tools,
       },
       report,
     );
-    const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
@@ -202,6 +203,7 @@ export const lowerServiceViews = (
         );
         continue;
       }
+      if (service.api === 4) accountPrimary(cursor, diagnostics);
       const lowered = withHomeIntent(lowerService(service, ctx), service, ctx);
       diagnostics.push(...lowered.diagnostics);
       const unknownRoots = unknownKeys.flatMap(([section, name, ...rest]) =>
@@ -235,6 +237,7 @@ export const lowerServiceViews = (
       serviceFacts,
       external: inherited.recipeServiceWires ?? new Map(),
     });
+    const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
@@ -244,6 +247,7 @@ export const lowerServiceViews = (
         ...(Object.keys(events).length === 0 ? {} : { events }),
         ...proxy.fragment,
         ...topLevel,
+        ...(primary === undefined ? {} : { primary }),
       },
     });
   }

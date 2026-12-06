@@ -17,6 +17,7 @@ const runQuality = async (input: {
   readonly configs?: readonly string[];
   readonly args?: readonly string[];
   readonly missing?: boolean;
+  readonly drExists?: boolean;
   readonly mode?: number;
   readonly composerDir?: string;
   readonly toolExit?: number;
@@ -42,6 +43,10 @@ const runQuality = async (input: {
         `#!/bin/sh\nprintf 'BIN=%s\\n' "$0"\nfor arg do printf 'ARG=%s\\n' "$arg"; done\nexit ${input.toolExit ?? 0}\n`,
         { mode: input.mode ?? 0o755 },
       );
+    }
+    if (input.drExists) {
+      await mkdir(join(siteRoot, "vendor", "bin"), { recursive: true });
+      await writeFile(join(siteRoot, "vendor", "bin", "dr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     }
     const proc = Bun.spawnSync([...drupalLocalLauncher, input.tool, ...(input.args ?? [])], {
       cwd,
@@ -234,6 +239,7 @@ const runQuality = async (input: {
     ["phpcs", "Run lando drupal-contrib-sync."],
     ["phpcbf", "Run lando drupal-contrib-sync."],
     ["drush", "Run lando drupal-contrib-sync."],
+    ["dr", "Run lando drupal-contrib-sync. dr needs Drupal 11.4 or newer."],
     [
       "phpstan",
       "Add phpstan/phpstan to require-dev in the extension composer.json, then run lando drupal-contrib-sync.",
@@ -242,6 +248,14 @@ const runQuality = async (input: {
     const { result } = await runQuality({ tool, contrib: true, mode: 0o644 });
     expect(result).toMatchObject({ stdout: "", exitCode: 1 });
     expect(result.stderr).toEndWith(`/vendor/bin/${tool} is not installed. ${hint}\n`);
+  });
+
+  test("contrib drush keeps the sync hint and names lando dr when vendor/bin/dr exists", async () => {
+    const { result } = await runQuality({ tool: "drush", contrib: true, missing: true, drExists: true });
+    expect(result).toMatchObject({ stdout: "", exitCode: 1 });
+    expect(result.stderr).toEndWith(
+      "/vendor/bin/drush is not installed. Run lando drupal-contrib-sync, or lando dr for the Drupal core CLI.\n",
+    );
   });
 
   test("finds the nearest composer.json including webroot and passes unknown tools through", async () => {

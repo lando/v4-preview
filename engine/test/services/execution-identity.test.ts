@@ -9,7 +9,6 @@ const service = (overrides: Partial<ServicePlan> = {}): ServicePlan =>
     name: ServiceName.make("web"),
     type: "php:8.3",
     provider: "lando",
-    primary: true,
     environment: {},
     home: { state: "persisted", target: "/var/www", store: "lando-app--home", user: "www-data" },
     mounts: [],

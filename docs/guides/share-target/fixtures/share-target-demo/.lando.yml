@@ -1,7 +1,7 @@
 name: share-target-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   storybook:
     type: "node:22"

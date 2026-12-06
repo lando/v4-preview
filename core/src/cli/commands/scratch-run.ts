@@ -5,7 +5,6 @@ import { UnobservedServiceExit } from "@lando/engine/operations/exec-stream-drai
 import {
   acquireScratchAppWithPlan,
   detachScratchApp,
-  findPrimaryServiceName,
   readScratchLandofile,
 } from "@lando/engine/scratch-app/service";
 import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-context";
@@ -127,18 +126,20 @@ const resolveRunService = (
       }),
     );
   }
-  const primaryName = findPrimaryServiceName(plan);
-  const primary =
-    primaryName === undefined
-      ? undefined
-      : Object.values(plan.services).find((service) => service.name === primaryName);
-  if (primary !== undefined) return Effect.succeed(primary);
+  const target = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  if (target !== undefined) return Effect.succeed(target);
   return Effect.fail(
     new ScratchRunTargetError({
-      message: "The resolved recipe defines no services to run the command in.",
+      message:
+        available.length === 0
+          ? "The resolved recipe defines no services to run the command in."
+          : "The resolved recipe has no default service to run the command in.",
       service: "",
       available,
-      remediation: "Use --from with a recipe that defines at least one service.",
+      remediation:
+        available.length === 0
+          ? "Use --from with a recipe that defines at least one service."
+          : `Pass --service with one of: ${available.join(", ")}.`,
     }),
   );
 };

@@ -78,13 +78,16 @@ describe("defaultTunnelTarget", () => {
     expect(target).toEqual({ _tag: "route", routeId: routedPlan.id });
   });
 
-  test("selects the primary listener route instead of the first route", () => {
+  test("selects the elected service's primary listener route over other routes", () => {
+    const worker = ServiceName.make("worker");
     const plan: AppPlan = {
       ...routedPlan,
+      primaryService: worker,
       services: {
-        [service]: {
+        [service]: web,
+        [worker]: {
           ...web,
-          name: service,
+          name: worker,
           endpoints: [
             { kind: "internal", protocol: "http", port: 8080 },
             { kind: "internal", protocol: "http", port: 3000, primary: true },
@@ -94,11 +97,18 @@ describe("defaultTunnelTarget", () => {
       routes: [
         ...routedPlan.routes,
         {
+          hostname: "alternate.demo.test",
+          scheme: "https",
+          priority: 2,
+          service: worker,
+          backend: { service: worker, protocol: "http", port: 8080 },
+        },
+        {
           hostname: "primary.demo.test",
           scheme: "https",
           priority: 2,
-          service,
-          backend: { service, protocol: "http", port: 3000 },
+          service: worker,
+          backend: { service: worker, protocol: "http", port: 3000 },
         },
       ],
     };
@@ -110,6 +120,7 @@ describe("defaultTunnelTarget", () => {
 test("shares the generated HTTPS default route of a service whose primary listener is HTTP", () => {
   const plan: AppPlan = {
     ...routedPlan,
+    primaryService: service,
     services: {
       [service]: {
         ...web,
@@ -141,6 +152,7 @@ test("shares the generated HTTPS default route of a service whose primary listen
 test("selects the primary listener of a service that holds no generated certificate", () => {
   const plan: AppPlan = {
     ...routedPlan,
+    primaryService: service,
     services: {
       [service]: {
         ...web,

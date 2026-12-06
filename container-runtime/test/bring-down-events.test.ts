@@ -13,7 +13,6 @@ test("publishes paired stop events for each service when containers are already 
     name,
     type: "node",
     provider,
-    primary: name === "web",
     artifact: { kind: "ref" as const, ref: "node:22" },
     environment: {},
     mounts: [],

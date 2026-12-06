@@ -23,7 +23,6 @@ const webPlan: ServicePlan = {
   name: web,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node"],
   environment: {},

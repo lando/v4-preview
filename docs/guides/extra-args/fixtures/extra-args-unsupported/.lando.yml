@@ -1,7 +1,7 @@
 name: extra-args-unsupported
+primary: web
 services:
   web:
     type: node:22
-    primary: true
     extraArgs:
       - --inspect

@@ -1,5 +1,6 @@
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { renderPluginTopicHelp } from "./cold-path-output";
+import { invocationColorMode } from "./color-selection";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy } from "./flag-claims";
 import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
@@ -69,7 +70,7 @@ export const tryPluginCommandHelp = async (
           aliases,
           styled: shouldStyleHelp({
             isTTY: catalog.context?.io.stdoutIsTTY === true,
-            env: catalog.context?.env ?? {},
+            colorMode: invocationColorMode(catalog.context),
             rendererMode: activeRendererMode(),
           }),
         }),
@@ -105,7 +106,7 @@ export const printPluginTopicHelp = async (
       renderPluginTopicHelp(token, topic.description, pluginHelpRows(listing.rows), {
         style: shouldStyleHelp({
           isTTY: catalog.context?.io.stdoutIsTTY === true,
-          env: catalog.context?.env ?? {},
+          colorMode: invocationColorMode(catalog.context),
           rendererMode: activeRendererMode(),
         }),
       }),

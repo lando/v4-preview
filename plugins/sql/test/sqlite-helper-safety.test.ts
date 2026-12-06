@@ -116,7 +116,6 @@ test("creates a new database inside the service container's user namespace", asy
     name: ServiceName.make("appserver"),
     type: "php:8.3",
     provider: ProviderId.make("test"),
-    primary: true,
     environment: {},
     projectUser,
     mounts: [],

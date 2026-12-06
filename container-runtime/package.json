@@ -107,6 +107,7 @@
     "./podman/container-events": "./src/podman/container-events.ts",
     "./podman/version-floor": "./src/podman/version-floor.ts",
     "./provider-assembly": "./src/provider-assembly.ts",
+    "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
     "./purge-placement": "./src/purge-placement.ts"
   },

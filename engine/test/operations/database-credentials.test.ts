@@ -46,7 +46,6 @@ const service = (connection: DatabaseConnection | undefined): ServicePlan => ({
   name: ServiceName.make("db"),
   type: "mariadb",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

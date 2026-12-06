@@ -35,7 +35,6 @@ test("settles declared artifact tasks when interrupted after tree-start delivery
           name,
           type: "test",
           provider: "test",
-          primary: name === "web",
           environment: {},
           mounts: [],
           endpoints: [],

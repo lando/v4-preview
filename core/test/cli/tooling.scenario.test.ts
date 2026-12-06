@@ -90,11 +90,10 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const makeService = (name: string, primary = false): ServicePlan => ({
+const makeService = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "node",
   provider: providerId,
-  primary,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment: {},
   mounts: [],
@@ -106,12 +105,13 @@ const makeService = (name: string, primary = false): ServicePlan => ({
   extensions: {},
 });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
+const makePlan = (services: ReadonlyArray<ServicePlan>, primaryName?: string): AppPlan => ({
   id: AppId.make("scenario"),
   name: "scenario",
   slug: "scenario",
   root: AbsolutePath.make("/tmp/scenario"),
   provider: providerId,
+  ...(primaryName === undefined ? {} : { primaryService: ServiceName.make(primaryName) }),
   services: Object.fromEntries(
     services.map((service) => [String(service.name), service]),
   ) as AppPlan["services"],
@@ -340,7 +340,7 @@ describe("runTooling — CLI rendering", () => {
       },
     };
     const service = {
-      ...makeService("appserver", true),
+      ...makeService("appserver"),
       environment: { DB_PASSWORD: "bare-db-password", APP_REGION: "us-east-1" },
     };
     const layer = Layer.mergeAll(
@@ -387,7 +387,7 @@ describe("runTooling — CLI rendering", () => {
       tooling: { composer: { service: "appserver", cmd: "composer install" } },
     };
     const layer = Layer.mergeAll(
-      makeLayer({ landofile, plan: makePlan([makeService("appserver", true)]), provider }),
+      makeLayer({ landofile, plan: makePlan([makeService("appserver")], "appserver"), provider }),
       recordingEventLayer(events),
     );
 
@@ -409,7 +409,7 @@ describe("runTooling — CLI rendering", () => {
 
   test("resolves the app plan through AppPlanner (not a separate tooling cache key)", async () => {
     await withTempToolingApp(async (root, cacheRoot) => {
-      const plan = { ...makePlan([makeService("appserver", true)]), root: AbsolutePath.make(root) };
+      const plan = { ...makePlan([makeService("appserver")], "appserver"), root: AbsolutePath.make(root) };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "from-planner\n" }]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -431,7 +431,7 @@ describe("runTooling — CLI rendering", () => {
 
   test("plans through AppPlanner when bundled plugins are present", async () => {
     await withTempToolingApp(async (root, cacheRoot) => {
-      const plan = { ...makePlan([makeService("appserver", true)]), root: AbsolutePath.make(root) };
+      const plan = { ...makePlan([makeService("appserver")], "appserver"), root: AbsolutePath.make(root) };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "bundled-planner\n" }]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -456,7 +456,7 @@ describe("runTooling — CLI rendering", () => {
 
   test("plans from the app root when tooling runs from a subdirectory", async () => {
     await withTempToolingApp(async (root, cacheRoot) => {
-      const planned = { ...makePlan([makeService("appserver", true)]), root: AbsolutePath.make(root) };
+      const planned = { ...makePlan([makeService("appserver")], "appserver"), root: AbsolutePath.make(root) };
       const { provider } = makeProvider([{ exitCode: 0, stdout: "planned\n" }]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -481,8 +481,11 @@ describe("runTooling — CLI rendering", () => {
 
   test("bypasses the app-plan cache when plugin manifests cannot be enumerated", async () => {
     await withTempToolingApp(async (root, cacheRoot) => {
-      const cachedPlan = { ...makePlan([makeService("cached", true)]), root: AbsolutePath.make(root) };
-      const freshPlan = { ...makePlan([makeService("appserver", true)]), root: AbsolutePath.make(root) };
+      const cachedPlan = { ...makePlan([makeService("cached")], "cached"), root: AbsolutePath.make(root) };
+      const freshPlan = {
+        ...makePlan([makeService("appserver")], "appserver"),
+        root: AbsolutePath.make(root),
+      };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -534,7 +537,7 @@ describe("runTooling — CLI rendering", () => {
     await withTempToolingApp(async (root, cacheRoot) => {
       const configuredProviderId = ProviderId.make("docker");
       const planned = {
-        ...makePlan([makeService("appserver", true)]),
+        ...makePlan([makeService("appserver")], "appserver"),
         root: AbsolutePath.make(root),
         provider: configuredProviderId,
       };
@@ -561,11 +564,11 @@ describe("runTooling — CLI rendering", () => {
   test("does not read legacy tooling-only app-plan cache keys", async () => {
     await withTempToolingApp(async (root, cacheRoot) => {
       const stalePlan = {
-        ...makePlan([makeService("stale", true)]),
+        ...makePlan([makeService("stale")], "stale"),
         root: AbsolutePath.make(root),
         provider: ProviderId.make("docker"),
       };
-      const freshPlan = { ...makePlan([makeService("fresh", true)]), root: AbsolutePath.make(root) };
+      const freshPlan = { ...makePlan([makeService("fresh")], "fresh"), root: AbsolutePath.make(root) };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
       const staleLandofile: LandofileShape = {
         name: "scenario",
@@ -599,9 +602,10 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("returns the verbatim exit code, stdout, and stderr from RuntimeProvider.exec", async () => {
-    const plan = makePlan([
-      { ...makeService("appserver", true), environment: { PLAN_SECRET: "plan-secret" } },
-    ]);
+    const plan = makePlan(
+      [{ ...makeService("appserver"), environment: { PLAN_SECRET: "plan-secret" } }],
+      "appserver",
+    );
     const { provider, calls } = makeProvider([
       { exitCode: 5, stdout: "out-1\nbare-task-password\n", stderr: "bare-default-token\n" },
     ]);
@@ -649,7 +653,7 @@ describe("runTooling — CLI rendering", () => {
 
   test("passes folded tooling defaults through the provider engine", async () => {
     // Given
-    const plan = makePlan([makeService("default-service", true), makeService("worker")]);
+    const plan = makePlan([makeService("default-service"), makeService("worker")], "default-service");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const authoredLandofile: LandofileShape = {
       name: "scenario",
@@ -681,7 +685,7 @@ describe("runTooling — CLI rendering", () => {
 
   test("passes folded task overrides through the provider engine", async () => {
     // Given
-    const plan = makePlan([makeService("default-service", true), makeService("worker")]);
+    const plan = makePlan([makeService("default-service"), makeService("worker")], "default-service");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const authoredLandofile: LandofileShape = {
       name: "scenario",
@@ -719,7 +723,7 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("appends pass-through args to argv-form cmd", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const landofile: LandofileShape = {
       name: "scenario",
@@ -742,7 +746,7 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("runs each entry in cmds: sequentially under sh -c, appending args to the last entry only", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([
       { exitCode: 0, stdout: "install-out\n" },
       { exitCode: 0, stdout: "test-out\n" },
@@ -771,7 +775,7 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("fails fast with ToolingCompileError on unknown tooling command", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const landofile: LandofileShape = {
       name: "scenario",
@@ -790,7 +794,7 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("fails with ToolingExecError when the task has neither cmd nor cmds", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const landofile: LandofileShape = {
       name: "scenario",
@@ -805,7 +809,7 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("does NOT write stderr to process.stderr directly — result.stderr is returned for the CLI boundary to render", async () => {
-    const plan = makePlan([makeService("appserver", true)]);
+    const plan = makePlan([makeService("appserver")], "appserver");
     const { provider } = makeProvider([{ exitCode: 1, stdout: "", stderr: "boom\n" }]);
     const landofile: LandofileShape = {
       name: "scenario",
@@ -833,7 +837,7 @@ describe("runTooling — CLI rendering", () => {
   });
 
   test("resolves to the primary service when the task does not declare service:", async () => {
-    const plan = makePlan([makeService("web", true), makeService("database")]);
+    const plan = makePlan([makeService("web"), makeService("database")], "web");
     const { provider, calls } = makeProvider([{ exitCode: 0 }]);
     const landofile: LandofileShape = {
       name: "scenario",
@@ -892,7 +896,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ["# ---", "# desc: Print a greeting", "# ---", "echo -n 'hi-from-bun-sh'", ""].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const planCalls: number[] = [];
@@ -953,7 +957,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         "build.bun.sh",
         ["# ---", "# desc: Script build", "# ---", "echo from-script", ""].join("\n"),
       );
-      const service = makeService("appserver", true);
+      const service = makeService("appserver");
       const plan = attachEffectiveTooling(makePlan([service]), {
         build: { service: "appserver", cmd: "from-service" },
       });
@@ -983,7 +987,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         "recover.bun.sh",
         ["# ---", "# desc: Recovery script", "# ---", "echo -n recovered", ""].join("\n"),
       );
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -1011,7 +1015,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
   test("preserves the planning failure when no matching script exists", async () => {
     await withAppRoot(async (root) => {
       // Given
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider } = makeProvider([]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -1045,7 +1049,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       );
 
       const events: LandoEvent[] = [];
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const layer = Layer.mergeAll(makeLayer({ landofile, plan, provider }), recordingEventLayer(events));
@@ -1072,7 +1076,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ["# ---", "# desc: Wait for the DB", "# ---", "echo -n 'db-ok'", ""].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });
@@ -1100,7 +1104,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });
@@ -1129,7 +1133,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "from-provider" }]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -1160,7 +1164,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "from-provider" }]);
       const landofile: LandofileShape = {
         name: "scenario",
@@ -1192,7 +1196,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });
@@ -1214,7 +1218,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
     await withAppRoot(async (root) => {
       await writeBunShScript(root, "broken.bun.sh", ["console.log('no front matter');", ""].join("\n"));
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });
@@ -1234,7 +1238,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
         ["# ---", "# desc: Real task", "# ---", "console.log('build');", ""].join("\n"),
       );
 
-      const plan = makePlan([makeService("appserver", true)]);
+      const plan = makePlan([makeService("appserver")], "appserver");
       const { provider, calls } = makeProvider([]);
       const landofile: LandofileShape = { name: "scenario" };
       const layer = makeLayer({ landofile, plan, provider });

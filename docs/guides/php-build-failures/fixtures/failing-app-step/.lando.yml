@@ -1,8 +1,8 @@
 name: bt-failapp
+primary: app
 services:
   app:
     type: compose
-    primary: true
     image: docker.io/library/alpine:3.20
     command: sleep infinity
     environment:

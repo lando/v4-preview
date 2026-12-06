@@ -73,7 +73,7 @@ const tty: RenderContext = {
   format: "text",
   isTTY: true,
   columns: 160,
-  noColor: false,
+  colorMode: "auto",
 };
 const renderers = {
   info: (ctx: RenderContext) => renderInfoAppResult(info, ctx),

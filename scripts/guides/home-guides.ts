@@ -147,6 +147,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/phpunit-env-shadow.ts"],
   },
   {
+    feature: "rails-database-env",
+    guide: "docs/guides/recipes/rails-testing.mdx",
+    sources: ["engine/src/operations/rails-database-env.ts"],
+  },
+  {
     feature: "service-dotenv",
     guide: "docs/guides/services/dotenv-files.mdx",
     sources: [
@@ -442,16 +447,33 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "expressions",
     guide: "docs/guides/landofile/expressions.mdx",
-    sources: ["sdk/src/expressions/parser.ts", "sdk/src/expressions/tag-scanner.ts"],
+    sources: [
+      "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/expressions/admission.ts",
+      "sdk/src/expressions/cause-text.ts",
+      "sdk/src/expressions/parser.ts",
+      "sdk/src/expressions/string-escape.ts",
+      "sdk/src/expressions/tag-scanner.ts",
+    ],
   },
   {
     feature: "recipe-compiled-serialization",
     guide: "docs/guides/recipes/remote-sources.mdx",
     sources: [
       "core/src/recipes/compiled-decomposer.ts",
+      "core/src/recipes/compile-diagnostics.ts",
+      "core/src/recipes/compiled-source.ts",
+      "core/src/recipes/acquire.ts",
+      "sdk/src/schema/recipe-source-compiler.ts",
+      "sdk/src/schema/recipe-source-layers.ts",
       "landofile/src/expression-source.ts",
       "landofile/src/serializer.ts",
     ],
+  },
+  {
+    feature: "recipe-composition",
+    guide: "docs/guides/recipes/extending-recipes.mdx",
+    sources: ["core/src/recipes/manifest/flatten.ts", "core/src/recipes/manifest/merge.ts"],
   },
   {
     feature: "cli-poweroff",
@@ -494,9 +516,24 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
   },
   {
+    feature: "app-primary-service",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "landofile-scalar-rules",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/yaml/scalar-codec.ts"],
+  },
+  {
+    feature: "landofile-config-edit-regions",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["engine/src/config-write/yaml-locate.ts"],
   },
   {
     feature: "landofile-author-packages",
@@ -522,5 +559,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-mcp",
     guide: "docs/guides/agent-native/mcp.mdx",
     sources: ["core/src/cli/command-specs/meta/mcp.ts"],
+  },
+  {
+    feature: "docker-endpoint-selection",
+    guide: "docs/guides/setup/provider-selection.mdx",
+    sources: [
+      "plugins/provider-docker/src/docker-endpoint.ts",
+      "plugins/provider-docker/src/docker-endpoint-check.ts",
+    ],
+  },
+  {
+    feature: "color-selection",
+    guide: "docs/guides/cli/verbosity-and-debug.mdx",
+    sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
   },
 ];

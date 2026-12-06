@@ -1,11 +1,7 @@
-import {
-  AmbiguousConfigFile,
-  type ConfigLayer,
-  configRecord,
-  mergeGlobalConfigSources,
-} from "@lando/paths/config-sources";
+import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { AgentEnvPatternError, ConfigError } from "@lando/sdk/errors";
 import {
+  COLOR_MODES,
   GlobalConfig,
   HostEvents,
   LOG_LEVELS,
@@ -58,14 +54,7 @@ export const decodeGlobalConfigSources = (
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
     if ("error" in layer && layer.error !== undefined) {
-      if (layer.error instanceof AmbiguousConfigFile) return Result.fail(new ConfigError(layer.error));
-      return Result.fail(
-        new ConfigError({
-          path: layer.file,
-          message: `Invalid YAML in config file ${layer.file}: ${layer.error}`,
-          remediation: `Fix the YAML syntax with \`lando config edit\` or edit ${layer.file} directly.`,
-        }),
-      );
+      return Result.fail(new ConfigError(layer.error));
     }
   }
   const merged = mergeGlobalConfigSources(stack);
@@ -155,6 +144,8 @@ export const decodeGlobalConfigSources = (
     });
   if (typeof tree.logLevel === "string" && !LOG_LEVELS.some((level) => level === tree.logLevel))
     issues.push({ path: ["logLevel"], kind: "value", message: `Expected one of ${LOG_LEVELS.join(", ")}.` });
+  if (typeof tree.color === "string" && !COLOR_MODES.some((mode) => mode === tree.color))
+    issues.push({ path: ["color"], kind: "value", message: `Expected one of ${COLOR_MODES.join(", ")}.` });
   if (Result.isFailure(decoded))
     issues.push(...validationIssuesFromCause(decoded.failure, { input: schemaTree }));
   else if (decoded.success.hostEvents !== undefined && hostIssues.length === 0)

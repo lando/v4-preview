@@ -21,7 +21,6 @@ const service = (input: Omit<Partial<ServicePlan>, "connection" | "nonSqlCreds">
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

@@ -13,7 +13,7 @@ import {
 } from "../../src/cache/command-index.ts";
 
 describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
-  test.each([2n, 3n, 4n, 5n, 6n])(
+  test.each([2n, 3n, 4n, 5n, 6n, 16n])(
     "returns a cache miss for an old payload with header %s",
     (headerVersion) => {
       // Given
@@ -30,6 +30,7 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
         },
         sourceMtimeMs: 0,
         sourceSize: 0,
+        versionConstraints: [],
         generatedAtMs: 0,
         entries: [],
       });

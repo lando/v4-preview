@@ -1,8 +1,8 @@
 name: selector-quoted-key
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       APP_ENV: dev
       "0": zero-key

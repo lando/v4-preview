@@ -31,7 +31,6 @@ export const sourcePlan = (root: string, type = "mysql:8.0", names: readonly str
           name: ServiceName.make(name),
           type,
           provider,
-          primary: true,
           connection: {
             family: familyFromServiceType(type) ?? "mysql",
             port: PortNumber.make(DATABASE_FAMILY_DEFAULT_PORTS[familyFromServiceType(type) ?? "mysql"]),

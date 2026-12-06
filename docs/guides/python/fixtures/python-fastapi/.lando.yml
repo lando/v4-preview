@@ -1,9 +1,9 @@
 name: python-fastapi
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
 tooling:
   pip:

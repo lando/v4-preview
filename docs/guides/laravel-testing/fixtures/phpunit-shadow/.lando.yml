@@ -1,8 +1,8 @@
 name: phpunit-shadow
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     environment:
       DB_CONNECTION: mysql
       DB_URL: mysql://lando:lando@database:3306/phpunit-shadow

@@ -31,7 +31,6 @@ import type { HostPlatform } from "@lando/sdk/schema";
 import type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
 
 import {
-  AmbiguousConfigFile,
   type ConfigLayer,
   type ConfigSourceInputs,
   mergeGlobalConfigSources,
@@ -70,7 +69,7 @@ export const resolveLandoRootsFromSources = (
   // not mistake that for an absent setting, unless a later layer fixes the root.
   if (required !== undefined) {
     for (const [index, layer] of layers.entries()) {
-      if (!("error" in layer) || !(layer.error instanceof AmbiguousConfigFile)) continue;
+      if (!("error" in layer) || layer.error === undefined) continue;
       for (const key of required) {
         if (key === "userConfRoot") continue; // Fixed before discovering any file.
         if (typeof merged[key] !== "string" || layers.indexOf(originAt([key]).layer) <= index)
