@@ -22,17 +22,131 @@ import {
   replaceSpansBounded,
 } from "./bounded-redaction.ts";
 import { BEARER_LENGTH, isBearerWord, matchBearer } from "./secret-bearer.ts";
-import type { OpenSecretConstruct, SecretConstruct } from "./secret-constructs.ts";
+import type { OpenSecretConstruct, ScanContext, SecretConstruct } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
-import { isNameCode, nameRunEnd } from "./secret-lexeme.ts";
+import {
+  type EnclosingQuote,
+  countBackslashes,
+  isNameCode,
+  isQuoteCode,
+  isWordCode,
+  nameRunEnd,
+} from "./secret-lexeme.ts";
 import { openConstructReplacement } from "./secret-value-mask.ts";
 import { signedQuery } from "./secret-value-view.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo } from "./url-userinfo.ts";
+
+const QUOTE_DOUBLE = 34;
+const QUOTE_SINGLE = 39;
+const BACKSLASH = 92;
+const NEWLINE = 10;
+const CARRIAGE_RETURN = 13;
 
 interface SecretScan {
   readonly spans: readonly SecretSpan[];
   readonly open: OpenSecretConstruct | undefined;
 }
+
+/**
+ * Module-scoped non-reentrant scan context reused across `scanSecretText`
+ * calls so the hot path allocates zero closures or context objects per line.
+ */
+let activeText = "";
+let quoteCursor = 0;
+let quoteOpen: EnclosingQuote | undefined;
+
+const enclosingQuoteAt = (position: number): EnclosingQuote | undefined => {
+  const text = activeText;
+  let cursor = quoteCursor;
+  let open = quoteOpen;
+  if (position < cursor) {
+    // Out-of-order lookahead (e.g. `matchBearer` falling back to an earlier trigger)
+    // resets cleanly to the start of `position`'s line.
+    cursor = text.lastIndexOf("\n", position - 1) + 1;
+    open = undefined;
+  } else if (position > cursor) {
+    const lineStart = text.lastIndexOf("\n", position - 1) + 1;
+    if (lineStart > cursor) {
+      cursor = lineStart;
+      open = undefined;
+    }
+  }
+  while (cursor < position) {
+    const code = text.charCodeAt(cursor);
+    if (code === NEWLINE || code === CARRIAGE_RETURN) {
+      open = undefined;
+      cursor += 1;
+      continue;
+    }
+    if (open === undefined) {
+      if (code === BACKSLASH) {
+        const run = countBackslashes(text, cursor);
+        const next = text.charCodeAt(cursor + run);
+        if (isQuoteCode(next)) {
+          if (
+            next === QUOTE_SINGLE &&
+            cursor > 0 &&
+            isWordCode(text.charCodeAt(cursor - 1)) &&
+            isWordCode(text.charCodeAt(cursor + run + 1))
+          ) {
+            cursor += run + 1;
+            continue;
+          }
+          open = { quote: next, run };
+          cursor += run + 1;
+          continue;
+        }
+        cursor += run;
+        continue;
+      }
+      if (isQuoteCode(code)) {
+        if (
+          code === QUOTE_SINGLE &&
+          cursor > 0 &&
+          isWordCode(text.charCodeAt(cursor - 1)) &&
+          isWordCode(text.charCodeAt(cursor + 1))
+        ) {
+          cursor += 1;
+          continue;
+        }
+        open = { quote: code, run: 0 };
+        cursor += 1;
+        continue;
+      }
+      cursor += 1;
+      continue;
+    }
+    if (open.run === 0) {
+      if (open.quote === QUOTE_DOUBLE && code === BACKSLASH) {
+        cursor += 2;
+        continue;
+      }
+      if (code === open.quote) open = undefined;
+      cursor += 1;
+      continue;
+    }
+    if (code === BACKSLASH) {
+      const run = countBackslashes(text, cursor);
+      if (run === open.run && text.charCodeAt(cursor + run) === open.quote) {
+        open = undefined;
+        cursor += run + 1;
+        continue;
+      }
+      cursor += run;
+      continue;
+    }
+    cursor += 1;
+  }
+  quoteCursor = cursor;
+  quoteOpen = open;
+  return open;
+};
+
+const SHARED_SCAN_CONTEXT: ScanContext = {
+  lastSpanEnd: -1,
+  lastSpanCode: -1,
+  enclosingQuoteAt,
+};
 
 /**
  * Every position that can start a scanner-owned construct. `password` and its
@@ -44,23 +158,30 @@ const TRIGGER =
   /(?:password|passwd|secret|token|credential|bearer|api[_-]?key|auth|signature|sig|key|[?&]|:\/\/|%3a%2f%2f)/giu;
 
 /** Find the construct a trigger position belongs to, if any. */
-const constructAtTrigger = (text: string, index: number, trigger: string): SecretConstruct | undefined => {
-  if (trigger === "?" || trigger === "&") return signedQuery(text, index);
+const constructAtTrigger = (
+  text: string,
+  index: number,
+  trigger: string,
+  context: ScanContext,
+): SecretConstruct | undefined => {
+  if (trigger === "?" || trigger === "&") return signedQuery(text, index, context);
   if (isBearerWord(text, index)) {
-    const bearer = matchBearer(text, index);
+    const bearer = matchBearer(text, index, context);
     if (bearer !== undefined) return bearer;
   }
   let runStart = index;
-  while (runStart > 0 && isNameCode(text.charCodeAt(runStart - 1))) runStart -= 1;
+  while (runStart > 0 && runStart > context.lastSpanEnd && isNameCode(text.charCodeAt(runStart - 1)))
+    runStart -= 1;
   const runEnd = nameRunEnd(text, index);
   if (runEnd === runStart) return undefined;
-  const grammar = grammarAt(text, runStart, runEnd);
+  const grammar = grammarAt(text, runStart, runEnd, context);
   if (grammar !== undefined) return grammar;
-  // A run may contain a `Bearer` word after a `.` or `-`, which is a word
-  // boundary even though the run is one name; the bearer stage still owns it.
-  for (let at = runStart + 1; at + BEARER_LENGTH <= runEnd; at += 1) {
-    if (!isBearerWord(text, at)) continue;
-    const bearer = matchBearer(text, at);
+  // A run may end with a `Bearer` word after `.` or `-` (`foo.Bearer tok`):
+  // earlier positions inside the name run are followed by name characters,
+  // never whitespace, so only the tail of the run can introduce a Bearer token.
+  const bearerAt = runEnd - BEARER_LENGTH;
+  if (bearerAt > runStart && isBearerWord(text, bearerAt)) {
+    const bearer = matchBearer(text, bearerAt, context);
     if (bearer !== undefined) return bearer;
   }
   return undefined;
@@ -77,6 +198,12 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
   let cursor = 0;
   let match = TRIGGER.exec(text);
   if (match === null) return { spans, open };
+  activeText = text;
+  quoteCursor = 0;
+  quoteOpen = undefined;
+  SHARED_SCAN_CONTEXT.lastSpanEnd = -1;
+  SHARED_SCAN_CONTEXT.lastSpanCode = -1;
+  const context = SHARED_SCAN_CONTEXT;
   while (match !== null) {
     const index = match.index;
     const trigger = match[0];
@@ -84,7 +211,7 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
       match = TRIGGER.exec(text);
       continue;
     }
-    const construct = constructAtTrigger(text, index, trigger);
+    const construct = constructAtTrigger(text, index, trigger, context);
     if (construct === undefined) {
       cursor =
         trigger === "?" || trigger === "&" || !isNameCode(text.charCodeAt(index))
@@ -92,17 +219,24 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
           : nameRunEnd(text, index);
     } else {
       if (construct.open !== undefined && open === undefined) open = construct.open;
-      if (collectSpans && construct.replacement !== undefined)
-        spans.push({
-          start: construct.spanStart,
-          end: construct.spanEnd,
-          replacement: construct.replacement,
-        });
+      if (construct.replacement !== undefined) {
+        if (construct.replacement.length > 0) {
+          context.lastSpanEnd = construct.spanEnd;
+          context.lastSpanCode = construct.replacement.charCodeAt(construct.replacement.length - 1);
+        }
+        if (collectSpans)
+          spans.push({
+            start: construct.spanStart,
+            end: construct.spanEnd,
+            replacement: construct.replacement,
+          });
+      }
       cursor = Math.max(cursor, construct.end);
     }
     if (cursor > index) TRIGGER.lastIndex = cursor;
     match = TRIGGER.exec(text);
   }
+  activeText = "";
   return { spans, open };
 };
 
@@ -122,7 +256,14 @@ const renderSecretSpans = (text: string, spans: readonly SecretSpan[]): string =
 /** Spans plus the closing of an unproven value, in ascending order. */
 const finalSpans = (text: string, scan: SecretScan): readonly SecretSpan[] => {
   const open = scan.open;
-  if (open === undefined || open.quote === undefined) return scan.spans;
+  if (open === undefined) return scan.spans;
+  if (open.maskReplacement !== undefined) {
+    const start = open.maskStart ?? open.valueStart;
+    const end = open.maskEnd ?? text.length;
+    const before = scan.spans.filter((span) => span.end <= start);
+    return [...before, { start, end, replacement: open.maskReplacement }];
+  }
+  if (open.quote === undefined) return scan.spans;
   const before = scan.spans.filter((span) => span.end <= open.valueStart);
   const replacement = openConstructReplacement(text.slice(open.valueStart), open.keepsValueQuoting);
   return [...before, { start: open.valueStart, end: text.length, replacement }];
@@ -149,6 +290,11 @@ export const findOpenSecretConstruct = (text: string): OpenSecretConstruct | und
 
 /** Mask an unresolved construct in complete text from its value to the end. */
 export const maskOpenSecretConstruct = (text: string, construct: OpenSecretConstruct): string => {
+  if (construct.maskReplacement !== undefined) {
+    const start = construct.maskStart ?? construct.valueStart;
+    const end = construct.maskEnd ?? text.length;
+    return `${text.slice(0, start)}${construct.maskReplacement}${text.slice(end)}`;
+  }
   if (construct.quote === undefined) return text;
   const replacement = openConstructReplacement(text.slice(construct.valueStart), construct.keepsValueQuoting);
   return `${text.slice(0, construct.valueStart)}${replacement}`;

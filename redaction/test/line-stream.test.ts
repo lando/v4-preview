@@ -656,4 +656,98 @@ describe("live time bound on the output pipeline", () => {
     expect(output.expire()).toEqual(["password=[redacted]"]);
     expect(output.deadline()).toBeUndefined();
   });
+
+  test("preserves key context on payload expiry in the output line pipeline (#3011)", () => {
+    const clock = liveClock();
+    const values = ["SECRET_KEY_12345"];
+    const output = createOutputLineRedactor(
+      { redactor: createRedactor("secrets", { values }), payloadValues: () => values },
+      { timeBound: clock.timeBound },
+    );
+    expect(output.write(encoder.encode("API_SECRET_KEY"))).toEqual([]);
+    clock.advance(500);
+    expect(output.expire()).toEqual([]);
+    const lines = [...output.write(encoder.encode("=hunter2-canary\n")), ...output.end()];
+    expect(lines.join("\n")).not.toContain("hunter2-canary");
+    expect(lines.join("\n")).toContain("[redacted]");
+  });
+});
+
+describe("YAML block scalar streaming (#2993)", () => {
+  const redactor = createRedactor("secrets");
+
+  test("holds and masks a YAML block scalar until a less-indented line arrives", () => {
+    const stream = createLineStreamRedactor(redactor);
+    expect(stream.push("private_key: |-")).toEqual([]);
+    expect(stream.push("  -----BEGIN PRIVATE KEY-----")).toEqual([]);
+    expect(stream.push("  MIIEvgIBADANBgkqhkiG9w0BAQEF")).toEqual([]);
+    expect(stream.push("  -----END PRIVATE KEY-----")).toEqual([]);
+    expect(stream.push("other: public")).toEqual(["private_key: |-", "  [redacted]", "other: public"]);
+    expect(stream.flush()).toEqual([]);
+  });
+
+  test("suppresses indented continuation lines after a YAML block scalar exceeds hold bounds", () => {
+    const stream = createLineStreamRedactor(redactor, { maxHeldLines: 2 });
+    expect(stream.push("db_password: |")).toEqual([]);
+    expect(stream.push("  line-one-canary")).toEqual([]);
+    const released = stream.push("  line-two-canary");
+    expect(released).toEqual(["db_password: |", "  [redacted]"]);
+    expect(stream.push("  line-three-canary")).toEqual([]);
+    expect(stream.push("")).toEqual([]);
+    expect(stream.push("other: public")).toEqual(["other: public"]);
+    expect(stream.flush()).toEqual([]);
+  });
+});
+
+describe("adjacent Bearer and multiline quoted assignment in line stream (#3012)", () => {
+  const redactor = createRedactor("secrets");
+
+  test.each([
+    { lines: ['Bearer password="first', "canary-line", 'last"'] },
+    { lines: ['Authorization: Bearer DB_PASSWORD: "first', "canary-line", 'last"'] },
+    { lines: ["Authorization: Bearer", 'password="first', "canary-line", 'last"'] },
+    { lines: ['?sig=password="first', "canary-line", 'last"'] },
+  ])("holds and masks every credential line across $lines", ({ lines: inputLines }) => {
+    const stream = createLineStreamRedactor(redactor);
+    const out: string[] = [];
+    for (const line of inputLines) out.push(...stream.push(line));
+    out.push(...stream.flush());
+    const joined = out.join("\n");
+    expect(joined).toBe(redactor.redactString(inputLines.join("\n")));
+    expect(joined).not.toContain("first");
+    expect(joined).not.toContain("canary-line");
+    expect(joined).not.toContain("last");
+  });
+
+  test("preserves bounded release when a Bearer-adjacent quoted value spans past the hold limit", () => {
+    const stream = createLineStreamRedactor(redactor, { maxHeldLines: 1 });
+    expect(stream.push('Bearer password="first')).toEqual([]);
+    expect(stream.push("canary-inside")).toEqual(["Bearer [redacted]"]);
+    expect(stream.push('last" public')).toEqual([" public"]);
+    expect(stream.push("unrelated")).toEqual(["unrelated"]);
+  });
+});
+
+describe("redactLineSequence embedded newline positions (#3022)", () => {
+  test("preserves one result slot per input entry when entries contain newlines", () => {
+    const scope = { redactor: createRedactor("secrets"), payloadValues: () => [] };
+    expect(redactLineSequence(scope, ["first\nsecond", "third"])).toEqual(["first\nsecond", "third"]);
+    expect(redactLineSequence(scope, ['first\npassword="secret-1', 'secret-2"', "third"])).toEqual([
+      "first\npassword=[redacted]",
+      undefined,
+      "third",
+    ]);
+    expect(
+      redactLineSequence(scope, ['{"msg":"token=a\\""}\n{"cmd":"export TOKEN=","password":"hunter2"}', "ok"]),
+    ).toEqual(['{"msg":"token=[redacted]\\""}\n{"cmd":"export TOKEN=","password":"[redacted]"}', "ok"]);
+  });
+
+  test("keeps entry alignment when a registered multiline value collapses an entry-internal newline", () => {
+    const values = ["first\nsecond"];
+    const scope = {
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+    };
+    expect(redactLineSequence(scope, ["first\nsecond", "third"])).toEqual(["[redacted]", "third"]);
+  });
 });

@@ -89,6 +89,8 @@ export interface LineStreamRedactor {
   readonly releaseFragment: (text: string) => string;
   /** True while a released value's continuation is still being suppressed. */
   readonly suppressing: () => boolean;
+  /** Enter continuation suppression for an externally detected open construct. */
+  readonly beginSuppression: (text: string, open: OpenSecretConstruct) => void;
   /** Deadline of the current hold, or `undefined` when nothing is held. */
   readonly deadline: () => number | undefined;
   /**
@@ -108,6 +110,14 @@ export interface LineStreamRedactorOptions {
 }
 
 const encoder = new TextEncoder();
+
+const staysInsideYamlBlock = (line: string, keyIndent: number): boolean => {
+  const content = line.endsWith("\r") ? line.slice(0, -1) : line;
+  let indent = 0;
+  while (indent < content.length && (content.charCodeAt(indent) === 32 || content.charCodeAt(indent) === 9))
+    indent += 1;
+  return indent === content.length || indent > keyIndent;
+};
 
 /**
  * Create a line-stream redactor. `redactor.redactPrefix` is the canonical
@@ -130,8 +140,10 @@ export const createLineStreamRedactor = (
   let held: string[] = [];
   let heldBytes = 0;
   let heldTruncated = false;
-  // Quote character of the leftmost open construct; undefined for `Bearer`.
+  // Quote character of the leftmost open construct; undefined for `Bearer` or YAML block.
   let heldQuote: string | undefined;
+  // Key column indentation when the leftmost open construct is a YAML block scalar.
+  let heldYamlIndent: number | undefined;
   // Set by the push that began the hold; later pushes never reset it.
   let holdStart: number | undefined;
   // Set when a fail-closed release left an unresolved value: the following
@@ -145,11 +157,19 @@ export const createLineStreamRedactor = (
     heldBytes = 0;
     heldTruncated = false;
     heldQuote = undefined;
+    heldYamlIndent = undefined;
     holdStart = undefined;
   };
 
   const holdDeadline = (): number | undefined =>
     holdStart === undefined || timeBound === undefined ? undefined : holdStart + timeBound.maxHeldMillis;
+
+  const beginSuppression = (text: string, open: OpenSecretConstruct): void => {
+    const continuation = startSecretContinuation(text, open);
+    if (continuation !== undefined) {
+      suppression = { continuation, lines: 0, bytes: 0, desynchronized: false };
+    }
+  };
 
   const failClosed = (output: string, open: OpenSecretConstruct): readonly string[] => {
     const masked = maskOpenSecretConstruct(output, open);
@@ -171,6 +191,7 @@ export const createLineStreamRedactor = (
     heldTruncated ||= pushOptions.truncated === true;
     const overBound = heldTruncated || held.length > maxHeldLines || heldBytes > maxHeldBytes;
     if (heldQuote !== undefined && !overBound && !line.includes(heldQuote)) return [];
+    if (heldYamlIndent !== undefined && !overBound && staysInsideYamlBlock(line, heldYamlIndent)) return [];
 
     const output = redactedBlock();
     const open = findOpenSecretConstruct(output);
@@ -180,6 +201,7 @@ export const createLineStreamRedactor = (
     }
     if (overBound) return failClosed(output, open);
     heldQuote = open.quote;
+    heldYamlIndent = open.yamlBlockIndent;
     holdStart ??= pushOptions.heldSince ?? timeBound?.now();
     return [];
   };
@@ -287,6 +309,7 @@ export const createLineStreamRedactor = (
     flush,
     releaseFragment,
     suppressing: () => suppression !== undefined,
+    beginSuppression,
     deadline: holdDeadline,
     expire,
     retainedBytes: () => heldBytes,
