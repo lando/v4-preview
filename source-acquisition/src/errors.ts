@@ -44,16 +44,20 @@ const CLOSING_WRAPPER: Readonly<Record<string, string>> = {
 };
 
 const stripUrlCredentials = (raw: string): string => {
+  const schemeEnd = raw.indexOf("://") + 3;
   try {
     const url = new URL(raw);
     url.username = "";
     url.password = "";
     url.search = "";
     url.hash = "";
-    return url.toString();
+    const formatted = url.toString();
+    // Avoid synthesizing a trailing `/` on origin-only URLs (`http://host:8080`).
+    const queryOrHash = raw.search(/[?#]/u);
+    const beforeQuery = queryOrHash >= 0 ? raw.slice(schemeEnd, queryOrHash) : raw.slice(schemeEnd);
+    return !beforeQuery.includes("/") && formatted.endsWith("/") ? formatted.slice(0, -1) : formatted;
   } catch (cause) {
     if (!(cause instanceof TypeError)) throw cause;
-    const schemeEnd = raw.indexOf("://") + 3;
     let authorityEnd = raw.length;
     for (let index = schemeEnd; index < raw.length; index += 1) {
       const code = raw.charCodeAt(index);
@@ -68,6 +72,24 @@ const stripUrlCredentials = (raw: string): string => {
   }
 };
 
+const TRAILING_SENTENCE_PUNCTUATION = /[,.:;)\]}]/u;
+
+const countChar = (text: string, end: number, char: string): number => {
+  let count = 0;
+  for (let index = 0; index < end; index += 1) {
+    if (text[index] === char) count += 1;
+  }
+  return count;
+};
+
+const isUnwrappedTrailingPunctuation = (candidate: string, trimEnd: number): boolean => {
+  const char = candidate[trimEnd - 1];
+  if (char === undefined || !TRAILING_SENTENCE_PUNCTUATION.test(char)) return false;
+  if (char === "]") return countChar(candidate, trimEnd, "]") > countChar(candidate, trimEnd, "[");
+  if (char === ")") return countChar(candidate, trimEnd, ")") > countChar(candidate, trimEnd, "(");
+  return true;
+};
+
 export const displaySource = (source: string): string =>
   source.replace(URL_SPAN, (raw, offset: number, full: string) => {
     const opener = offset > 0 ? full[offset - 1] : undefined;
@@ -78,7 +100,7 @@ export const displaySource = (source: string): string =>
       let trimEnd = candidate.length;
       while (
         trimEnd > 0 &&
-        /[,.:;)\]}]/u.test(candidate[trimEnd - 1] ?? "") &&
+        TRAILING_SENTENCE_PUNCTUATION.test(candidate[trimEnd - 1] ?? "") &&
         candidate[trimEnd - 1] !== closer
       ) {
         trimEnd -= 1;
@@ -87,6 +109,15 @@ export const displaySource = (source: string): string =>
         const splitAt = trimEnd - 1;
         suffix = candidate.slice(splitAt);
         candidate = candidate.slice(0, splitAt);
+      }
+    } else {
+      let trimEnd = candidate.length;
+      while (trimEnd > 0 && isUnwrappedTrailingPunctuation(candidate, trimEnd)) {
+        trimEnd -= 1;
+      }
+      if (trimEnd < candidate.length) {
+        suffix = candidate.slice(trimEnd);
+        candidate = candidate.slice(0, trimEnd);
       }
     }
     return `${stripUrlCredentials(candidate)}${suffix}`;

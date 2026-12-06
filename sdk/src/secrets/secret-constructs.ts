@@ -26,6 +26,7 @@ import {
   isNameCode,
   isQuoteCode,
   isSpaceCode,
+  isWordCode,
   readQuoted,
   readQuotedWord,
   readUnquoted,
@@ -40,6 +41,10 @@ import {
 } from "./secret-value-mask.ts";
 
 const BACKSLASH = 92;
+const QUOTE_DOUBLE = 34;
+const QUOTE_SINGLE = 39;
+const NEWLINE = 10;
+const CARRIAGE_RETURN = 13;
 const COLON = 58;
 const EQUALS = 61;
 const DOT_CHAR = 46;
@@ -59,14 +64,109 @@ const AMPERSAND = 38;
  * Per-scan lexical context passed from `scanSecretText` to construct matchers:
  * - `lastSpanEnd` / `lastSpanCode` supply the effective left-boundary character
  *   after an earlier masked span so single-pass redaction stays idempotent.
- * - `enclosingQuoteAt(pos)` lazily advances a forward quote-state cursor
- *   (strictly linear over the whole scan) only when a value starts with a quote.
+ * - `quoteCursor` / `quoteOpen` track the lazy forward quote-state cursor
+ *   advanced by {@link enclosingQuoteAt} with zero closure allocations and no
+ *   module-global text retention.
  */
 export interface ScanContext {
+  readonly text: string;
   lastSpanEnd: number;
   lastSpanCode: number;
-  readonly enclosingQuoteAt: (position: number) => EnclosingQuote | undefined;
+  quoteCursor: number;
+  quoteOpen: EnclosingQuote | undefined;
 }
+
+/** Lazily advance the per-scan quote cursor to `position` on its current line. */
+export const enclosingQuoteAt = (
+  context: ScanContext | undefined,
+  position: number,
+): EnclosingQuote | undefined => {
+  if (context === undefined) return undefined;
+  const text = context.text;
+  let cursor = context.quoteCursor;
+  let open = context.quoteOpen;
+  if (position < cursor) {
+    // Out-of-order lookahead (e.g. `matchBearer` falling back to an earlier trigger)
+    // resets cleanly to the start of `position`'s line.
+    cursor = text.lastIndexOf("\n", position - 1) + 1;
+    open = undefined;
+  } else if (position > cursor) {
+    const lineStart = text.lastIndexOf("\n", position - 1) + 1;
+    if (lineStart > cursor) {
+      cursor = lineStart;
+      open = undefined;
+    }
+  }
+  while (cursor < position) {
+    const code = text.charCodeAt(cursor);
+    if (code === NEWLINE || code === CARRIAGE_RETURN) {
+      open = undefined;
+      cursor += 1;
+      continue;
+    }
+    if (open === undefined) {
+      if (code === BACKSLASH) {
+        const run = countBackslashes(text, cursor);
+        const next = text.charCodeAt(cursor + run);
+        if (isQuoteCode(next)) {
+          if (
+            next === QUOTE_SINGLE &&
+            cursor > 0 &&
+            isWordCode(text.charCodeAt(cursor - 1)) &&
+            isWordCode(text.charCodeAt(cursor + run + 1))
+          ) {
+            cursor += run + 1;
+            continue;
+          }
+          open = { quote: next, run };
+          cursor += run + 1;
+          continue;
+        }
+        cursor += run;
+        continue;
+      }
+      if (isQuoteCode(code)) {
+        if (
+          code === QUOTE_SINGLE &&
+          cursor > 0 &&
+          isWordCode(text.charCodeAt(cursor - 1)) &&
+          isWordCode(text.charCodeAt(cursor + 1))
+        ) {
+          cursor += 1;
+          continue;
+        }
+        open = { quote: code, run: 0 };
+        cursor += 1;
+        continue;
+      }
+      cursor += 1;
+      continue;
+    }
+    if (open.run === 0) {
+      if (open.quote === QUOTE_DOUBLE && code === BACKSLASH) {
+        cursor += 2;
+        continue;
+      }
+      if (code === open.quote) open = undefined;
+      cursor += 1;
+      continue;
+    }
+    if (code === BACKSLASH) {
+      const run = countBackslashes(text, cursor);
+      if (run === open.run && text.charCodeAt(cursor + run) === open.quote) {
+        open = undefined;
+        cursor += run + 1;
+        continue;
+      }
+      cursor += run;
+      continue;
+    }
+    cursor += 1;
+  }
+  context.quoteCursor = cursor;
+  context.quoteOpen = open;
+  return open;
+};
 
 const isCloserFollowCode = (code: number): boolean =>
   Number.isNaN(code) ||
@@ -237,7 +337,7 @@ export const matchAssignment = (
     while (isBlank(text.charCodeAt(valueStart))) valueStart += 1;
     const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
     const hasQuoteStart = isQuoteCode(text.charCodeAt(valueQuoteAt));
-    const enclosing = hasQuoteStart ? context?.enclosingQuoteAt(runStart) : undefined;
+    const enclosing = hasQuoteStart ? enclosingQuoteAt(context, runStart) : undefined;
     const quoted = hasQuoteStart ? readQuotedWord(text, valueStart, isAssignmentStop, enclosing) : undefined;
     if (quoted !== undefined) {
       if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;
@@ -275,7 +375,7 @@ export const matchAssignment = (
   if (blanks === 0) return undefined;
   const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
   if (!isQuoteCode(text.charCodeAt(valueQuoteAt))) return undefined;
-  const enclosing = context?.enclosingQuoteAt(runStart);
+  const enclosing = enclosingQuoteAt(context, runStart);
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;
   if (closesEnclosingQuote(text, valueStart, value, enclosing)) return undefined;

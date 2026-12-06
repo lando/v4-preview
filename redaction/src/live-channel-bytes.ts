@@ -2,19 +2,28 @@
  * The live byte channel shapes.
  *
  * A raw channel redacts values only and hands bytes straight through; a held
- * channel chunks at a newline or the piece cap, releases complete lines through
- * the time-bounded line hold, and hands a cut piece or the final tail to the
- * hold's `releaseFragment`, which owns suppression, prefix redaction, and the
- * fail-closed start of the next suppression.
+ * channel chunks at a newline or a safe delimiter before the piece cap,
+ * releases complete lines through the time-bounded line hold, and hands a cut
+ * piece or the final tail to the hold's `releaseFragment`, which owns
+ * suppression, prefix redaction, and the fail-closed start of the next
+ * suppression.
  */
 import { REDACTED, createPayloadRedactor } from "@lando/sdk/secrets";
 import { type LineStreamRedactor, createLineStreamRedactor } from "./line-hold.ts";
 import type { DeliveredChunk, LiveBytesChannel, LiveChannelOptions } from "./live-channel.ts";
 import {
+  applyExpiryOverrideToLineHold,
   createPayloadExpiryGuard,
   extractPieceContext,
   unwrapUnquotedMemberSentinel,
 } from "./payload-expiry-guard.ts";
+import {
+  type UrlAuthorityMode,
+  findOverlongUrlUserinfoBytes,
+  findTrailingUrlAuthorityBytes,
+  stepSuppressedUrlAuthority,
+  trailingPercentCarry,
+} from "./url-authority.ts";
 
 export const EMPTY = new Uint8Array(0);
 export const DEFAULT_MAX_PIECE_BYTES = 65_536;
@@ -30,33 +39,6 @@ const concatBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
 
 const earliest = (left: number | undefined, right: number | undefined): number | undefined =>
   left === undefined ? right : right === undefined ? left : Math.min(left, right);
-
-const isSchemeByte = (byte: number): boolean =>
-  (byte >= 65 && byte <= 90) ||
-  (byte >= 97 && byte <= 122) ||
-  (byte >= 48 && byte <= 57) ||
-  byte === 43 ||
-  byte === 45 ||
-  byte === 46;
-
-const isUrlAuthorityHardStopByte = (byte: number): boolean =>
-  byte <= 32 ||
-  byte === 47 || // /
-  byte === 63 || // ?
-  byte === 35 || // #
-  byte === 60 || // <
-  byte === 62 || // >
-  byte === 123 || // {
-  byte === 125; // }
-
-const isQuoteFollowStopByte = (byte: number | undefined): boolean =>
-  byte !== undefined &&
-  (byte <= 32 ||
-    byte === 44 || // ,
-    byte === 58 || // :
-    byte === 125 || // }
-    byte === 93 || // ]
-    byte === 41); // )
 
 const isWordByte = (byte: number): boolean =>
   (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte === 95;
@@ -83,164 +65,75 @@ const isBearerWordBytes = (piece: Uint8Array, at: number): boolean => {
   return true;
 };
 
-const isAsciiHexByte = (byte: number, upper: number): boolean =>
-  byte === upper || (upper >= 65 && upper <= 70 && byte === upper + 32);
+const isSplitBlank = (byte: number): boolean => byte === 32 || byte === 9;
 
-const isEncodedByte = (piece: Uint8Array, at: number, hi: number, lo: number): boolean =>
-  at >= 0 &&
-  at + 2 < piece.length &&
-  piece[at] === 37 &&
-  isAsciiHexByte(piece[at + 1] ?? 0, hi) &&
-  isAsciiHexByte(piece[at + 2] ?? 0, lo);
+const isHardSplitDelimiter = (byte: number): boolean =>
+  byte === 10 ||
+  byte === 13 ||
+  byte === 44 || // ,
+  byte === 59 || // ;
+  byte === 123 || // {
+  byte === 125; // }
 
-const isEncodedSchemeSep = (piece: Uint8Array, at: number): boolean =>
-  isEncodedByte(piece, at, 51, 65) && // %3A
-  isEncodedByte(piece, at + 3, 50, 70) && // %2F
-  isEncodedByte(piece, at + 6, 50, 70); // %2F
+const isSplitDelimiter = (byte: number): boolean => isSplitBlank(byte) || isHardSplitDelimiter(byte);
 
 /**
- * If a capped piece ends mid-URL authority (`scheme://user:pass` or encoded
- * `scheme%3A%2F%2F...` with no authority terminator yet, honoring embedded
- * quotes the same way `URL_USERINFO_PATTERN` does) or mid-`Bearer <token>`
- * (including JWT-sized credentials anywhere within the piece cap), return the
- * byte offset where that construct starts so it stays intact for the next piece.
+ * True when splitting `piece` at `splitAt` (`0 < splitAt < piece.length`) does
+ * not sever a key from its separator (`=`, `:`) or `Bearer` from its token.
+ */
+const isSafeSplitBoundary = (piece: Uint8Array, splitAt: number): boolean => {
+  const prevByte = piece[splitAt - 1] ?? 0;
+  if (isHardSplitDelimiter(prevByte)) return true;
+  if (!isSplitBlank(prevByte)) return false;
+  let beforeEnd = splitAt;
+  while (beforeEnd > 0 && isSplitBlank(piece[beforeEnd - 1] ?? 0)) beforeEnd -= 1;
+  if (beforeEnd === 0) return true;
+  const lastBefore = piece[beforeEnd - 1] ?? 0;
+  if (lastBefore === 61 || lastBefore === 58) return false; // `=` or `:`
+  if (beforeEnd >= 6 && isBearerWordBytes(piece, beforeEnd - 6)) return false;
+  let afterStart = splitAt;
+  while (afterStart < piece.length && isSplitBlank(piece[afterStart] ?? 0)) afterStart += 1;
+  const firstAfter = piece[afterStart] ?? 0;
+  if (firstAfter === 61 || firstAfter === 58) return false; // `=` or `:`
+  return true;
+};
+
+/**
+ * Find a clean ASCII split point before `piece.length` when a line hits
+ * `maxPieceBytes` without a newline, so constructs shorter than the piece cap
+ * (URLs, `Bearer <token>`, assignments, JSON members, colon-quoted forms) stay
+ * intact for the next piece instead of being cut mid-token.
  */
 const findSafeCapSplit = (piece: Uint8Array): number => {
-  let encodedTerminated = false;
-  for (let index = piece.length - 1; index >= 0; index -= 1) {
-    const byte = piece[index] ?? 0;
-    if (byte === 47) {
-      if (index >= 2 && piece[index - 1] === 47 && piece[index - 2] === 58) {
-        let schemeStart = index - 2;
-        while (schemeStart > 0 && isSchemeByte(piece[schemeStart - 1] ?? 0)) schemeStart -= 1;
-        if (schemeStart > 0 && schemeStart < index - 2) return schemeStart;
-      }
-      break;
-    }
-    if (byte === 37 && !encodedTerminated) {
-      const encodedSep = isEncodedSchemeSep(piece, index)
-        ? index
-        : isEncodedSchemeSep(piece, index - 3)
-          ? index - 3
-          : isEncodedSchemeSep(piece, index - 6)
-            ? index - 6
-            : -1;
-      if (encodedSep >= 0) {
-        let schemeStart = encodedSep;
-        while (schemeStart > 0 && isSchemeByte(piece[schemeStart - 1] ?? 0)) schemeStart -= 1;
-        if (schemeStart > 0 && schemeStart < encodedSep) return schemeStart;
-        break;
-      }
-      if (
-        isEncodedByte(piece, index, 50, 70) || // %2F
-        isEncodedByte(piece, index, 51, 70) || // %3F
-        isEncodedByte(piece, index, 50, 51) // %23
-      ) {
-        encodedTerminated = true;
-      }
-    }
-    if (isUrlAuthorityHardStopByte(byte)) break;
-    if (byte === 38) encodedTerminated = true;
-    if (byte === 34 || byte === 39) {
-      encodedTerminated = true;
-      if (isQuoteFollowStopByte(piece[index + 1])) break;
-    }
+  const trailingUrl = findTrailingUrlAuthorityBytes(piece);
+  if (trailingUrl !== undefined) {
+    return trailingUrl.schemeStart > 0 ? trailingUrl.schemeStart : piece.length;
   }
+
   let tokenStart = piece.length;
   while (tokenStart > 0 && isBearerTokenByte(piece[tokenStart - 1] ?? 0)) tokenStart -= 1;
   if (tokenStart < piece.length) {
     let spaceStart = tokenStart;
-    while (spaceStart > 0 && (piece[spaceStart - 1] === 32 || piece[spaceStart - 1] === 9)) spaceStart -= 1;
+    while (spaceStart > 0 && isSplitBlank(piece[spaceStart - 1] ?? 0)) spaceStart -= 1;
     const bearerStart = spaceStart - 6;
-    if (spaceStart < tokenStart && bearerStart > 0 && isBearerWordBytes(piece, bearerStart)) {
-      return bearerStart;
+    if (spaceStart < tokenStart && bearerStart >= 0 && isBearerWordBytes(piece, bearerStart)) {
+      return bearerStart > 0 ? bearerStart : piece.length;
     }
   }
-  return piece.length;
-};
 
-type UrlAuthorityMode = "raw" | "encoded";
-
-interface OverlongUrlUserinfo {
-  readonly authorityStart: number;
-  readonly mode: UrlAuthorityMode;
-}
-
-const isNonPortTailBytes = (
-  piece: Uint8Array,
-  authorityStart: number,
-  colonAt: number,
-  sepLen: number,
-): boolean => {
-  if (colonAt === authorityStart) return true; // password-only form (`scheme://:password`)
-  const afterStart = colonAt + sepLen;
-  const afterLen = piece.length - afterStart;
-  if (afterLen === 0) return colonAt - authorityStart >= 256;
-  if (afterLen > 5) return true;
-  for (let cursor = afterStart; cursor < piece.length; cursor += 1) {
-    const byte = piece[cursor] ?? 0;
-    if (byte < 48 || byte > 57) return true;
-  }
-  return false;
-};
-
-const trailingPercentCarry = (piece: Uint8Array): Uint8Array => {
-  if (piece.length >= 1 && piece[piece.length - 1] === 37) return piece.slice(piece.length - 1);
-  if (piece.length >= 2 && piece[piece.length - 2] === 37) return piece.slice(piece.length - 2);
-  return EMPTY;
-};
-
-/**
- * When an entire capped piece starting at byte 0 is a single unterminated raw
- * (`scheme://user:pass...` or `scheme://:pass...`) or percent-encoded
- * (`scheme%3A%2F%2F...`) authority (so `findSafeCapSplit` cannot split before
- * it) and the post-colon tail cannot be a TCP port, return the authority start
- * and mode so the channel fails closed to `scheme://[redacted]` or
- * `scheme%3A%2F%2F[redacted]` before emitting userinfo bytes.
- */
-const findOverlongUrlUserinfo = (piece: Uint8Array): OverlongUrlUserinfo | undefined => {
-  let index = 0;
-  while (index < piece.length && isSchemeByte(piece[index] ?? 0)) index += 1;
-  if (index === 0) return undefined;
-  if (index + 3 < piece.length && piece[index] === 58 && piece[index + 1] === 47 && piece[index + 2] === 47) {
-    const authorityStart = index + 3;
-    if (piece[authorityStart] === 91) return undefined; // IPv6 bracketed host
-    let colonAt = -1;
-    for (let cursor = authorityStart; cursor < piece.length; cursor += 1) {
-      const byte = piece[cursor] ?? 0;
-      if (isUrlAuthorityHardStopByte(byte)) return undefined;
-      if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(piece[cursor + 1])) return undefined;
-      if (byte === 58 && colonAt < 0) colonAt = cursor;
+  let cursor = piece.length;
+  let bestSplit = 0;
+  for (let tokens = 0; tokens < 3 && cursor > 0; tokens += 1) {
+    while (cursor > 0 && isSplitBlank(piece[cursor - 1] ?? 0)) cursor -= 1;
+    if (cursor === 0 || isHardSplitDelimiter(piece[cursor - 1] ?? 0)) {
+      if (cursor > 0 && isSafeSplitBoundary(piece, cursor)) bestSplit = cursor;
+      break;
     }
-    if (colonAt < authorityStart) return undefined;
-    return isNonPortTailBytes(piece, authorityStart, colonAt, 1)
-      ? { authorityStart, mode: "raw" }
-      : undefined;
+    while (cursor > 0 && !isSplitDelimiter(piece[cursor - 1] ?? 0)) cursor -= 1;
+    if (cursor > 0 && isSafeSplitBoundary(piece, cursor)) bestSplit = cursor;
+    if (cursor === 0 || isHardSplitDelimiter(piece[cursor - 1] ?? 0)) break;
   }
-  if (index + 9 < piece.length && isEncodedSchemeSep(piece, index)) {
-    const authorityStart = index + 9;
-    if (piece[authorityStart] === 91 || isEncodedByte(piece, authorityStart, 53, 66)) return undefined;
-    let colonAt = -1;
-    for (let cursor = authorityStart; cursor < piece.length; cursor += 1) {
-      const byte = piece[cursor] ?? 0;
-      if (isUrlAuthorityHardStopByte(byte) || byte === 38 || byte === 34 || byte === 39) return undefined;
-      if (byte === 37) {
-        if (
-          isEncodedByte(piece, cursor, 50, 70) || // %2F
-          isEncodedByte(piece, cursor, 51, 70) || // %3F
-          isEncodedByte(piece, cursor, 50, 51) // %23
-        ) {
-          return undefined;
-        }
-        if (colonAt < 0 && isEncodedByte(piece, cursor, 51, 65)) colonAt = cursor; // %3A
-      }
-    }
-    if (colonAt < authorityStart) return undefined;
-    return isNonPortTailBytes(piece, authorityStart, colonAt, 3)
-      ? { authorityStart, mode: "encoded" }
-      : undefined;
-  }
-  return undefined;
+  return bestSplit > 0 ? bestSplit : piece.length;
 };
 
 const stripEmittedPrefix = (text: string, prefix: string): string => {
@@ -291,7 +184,8 @@ export const createBytesChannel = (
   // 0–2 trailing bytes (`%` or `%x`) carried between pieces while suppressing an
   // overlong encoded URL authority so `%40`/`%2F`/`%3F`/`%23` straddling a cut match.
   let encodedCarry: Uint8Array = EMPTY;
-  // Bounded trailing context carried across a piece-cap cut on the same line.
+  // Bounded trailing context carried across a piece-cap cut on the same line
+  // (used when a single construct itself exceeds `maxPieceBytes`).
   let pieceContext = "";
   let emittedContext = "";
   // Prefix already emitted for a cut piece whose continuation opened a lineHold block.
@@ -341,58 +235,11 @@ export const createBytesChannel = (
   };
 
   const consumeSuppressedUrlAuthority = (piece: Uint8Array, isEnd: boolean): Uint8Array => {
-    const mode = urlAuthorityMode;
-    if (mode === undefined) return piece;
-    const combined = mode === "encoded" && encodedCarry.length > 0 ? concatBytes(encodedCarry, piece) : piece;
-    encodedCarry = EMPTY;
-    let authEnd = combined.length;
-    for (let index = 0; index < combined.length; index += 1) {
-      const byte = combined[index] ?? 0;
-      if (isUrlAuthorityHardStopByte(byte)) {
-        authEnd = index;
-        break;
-      }
-      if (mode === "encoded") {
-        if (byte === 38 || byte === 34 || byte === 39) {
-          authEnd = index;
-          break;
-        }
-        if (
-          byte === 37 &&
-          (isEncodedByte(combined, index, 50, 70) || // %2F
-            isEncodedByte(combined, index, 51, 70) || // %3F
-            isEncodedByte(combined, index, 50, 51)) // %23
-        ) {
-          authEnd = index;
-          break;
-        }
-      } else if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(combined[index + 1])) {
-        authEnd = index;
-        break;
-      }
-    }
-    if (authEnd === combined.length && !isEnd) {
-      if (mode === "encoded") encodedCarry = trailingPercentCarry(combined);
-      return EMPTY;
-    }
-    urlAuthorityMode = undefined;
-    let lastAt = -1;
-    if (mode === "encoded") {
-      for (let index = authEnd - 3; index >= 0; index -= 1) {
-        if (isEncodedByte(combined, index, 52, 48)) {
-          lastAt = index;
-          break;
-        }
-      }
-    } else {
-      for (let index = authEnd - 1; index >= 0; index -= 1) {
-        if (combined[index] === 64) {
-          lastAt = index;
-          break;
-        }
-      }
-    }
-    return combined.subarray(lastAt >= 0 ? lastAt : authEnd);
+    if (urlAuthorityMode === undefined) return piece;
+    const step = stepSuppressedUrlAuthority(piece, urlAuthorityMode, encodedCarry, isEnd);
+    urlAuthorityMode = step.nextMode;
+    encodedCarry = step.nextCarry;
+    return step.remainder;
   };
 
   const applyExpiryShadow = (
@@ -411,31 +258,29 @@ export const createBytesChannel = (
     const override =
       complete || isEnd ? expiryGuard.finishLine(redactor) : expiryGuard.evaluateFragment(redactor);
     if (override === undefined) return false;
-    if (lineHold.suppressing()) {
-      // Never bypass an active continuation suppression: consume the line or
-      // fragment through `lineHold` first so suppressed bytes stay dropped, and
-      // fail closed only on any post-closer remainder it releases.
-      const text = decoder.decode(piece, { stream: !isEnd });
-      clearPieceContext();
-      if (complete) {
-        const line = text.endsWith("\n") ? text.slice(0, -1) : text;
-        const released = lineHold.push(line, heldSince === undefined ? undefined : { heldSince });
-        if (released.length > 0) queue.push({ chunk: `${REDACTED}\n`, changed: true });
-      } else {
-        const safe = lineHold.releaseFragment(text);
-        if (safe.length > 0) queue.push({ chunk: REDACTED, changed: true });
-      }
-      if (!lineHold.suppressing() && override.open !== undefined) {
-        lineHold.beginSuppression(override.shadowRedacted, override.open);
-      }
-      return true;
-    }
-    decoder.decode(piece, { stream: !isEnd });
-    releaseLines(lineHold.flush(), true);
-    const safeChunk = stripEmittedPrefix(override.line, emittedContext);
+    const text = decoder.decode(piece, { stream: !isEnd });
+    const prevEmitted = emittedContext;
     clearPieceContext();
-    queue.push({ chunk: complete ? `${safeChunk}\n` : safeChunk, changed: true });
-    if (override.open !== undefined) lineHold.beginSuppression(override.shadowRedacted, override.open);
+    const emitted = applyExpiryOverrideToLineHold(
+      lineHold,
+      override,
+      () => {
+        if (complete) {
+          const line = text.endsWith("\n") ? text.slice(0, -1) : text;
+          return lineHold.push(line, heldSince === undefined ? undefined : { heldSince }).length > 0;
+        }
+        return lineHold.releaseFragment(text, { final: isEnd }).length > 0;
+      },
+      (line) => stripEmittedPrefix(line, prevEmitted),
+    );
+    if (emitted.length === 0) return true;
+    if (complete) {
+      releaseLines(emitted, true);
+    } else {
+      if (emitted.length > 1) releaseLines(emitted.slice(0, -1), true);
+      const last = emitted[emitted.length - 1] ?? "";
+      queue.push({ chunk: last, changed: true });
+    }
     return true;
   };
 
@@ -443,7 +288,7 @@ export const createBytesChannel = (
     releaseLines(lineHold.flush(), true);
     if (lineHold.suppressing()) {
       clearPieceContext();
-      const safe = lineHold.releaseFragment(text);
+      const safe = lineHold.releaseFragment(text, { final: isEnd });
       if (safe.length > 0) queue.push({ chunk: safe, changed: valueLayerChanged || safe !== text });
       return;
     }
@@ -453,7 +298,7 @@ export const createBytesChannel = (
     // The hold owns what a cut piece means: consume a released value's
     // continuation, prefix-redact the rest, and fail closed into a new
     // suppression when the piece itself opens a construct.
-    const safeCombined = lineHold.releaseFragment(combined);
+    const safeCombined = lineHold.releaseFragment(combined, { final: isEnd });
     const safe = stripEmittedPrefix(safeCombined, prevEmitted);
     if (isEnd || lineHold.suppressing()) {
       clearPieceContext();
@@ -461,9 +306,6 @@ export const createBytesChannel = (
       pieceContext = extractPieceContext(combined);
       emittedContext = pieceContext;
     } else {
-      // Extract carry-over context from the redacted output so values longer
-      // than `MAX_SHADOW_CONTEXT` keep their introducer (`DB_PASSWORD=[redacted]`,
-      // `Bearer [redacted]`, `"password": [redacted]`) intact into the next piece.
       emittedContext = extractPieceContext(safeCombined);
       pieceContext = unwrapUnquotedMemberSentinel(combined, emittedContext);
     }
@@ -478,7 +320,7 @@ export const createBytesChannel = (
     }
     if (applyExpiryShadow(activePiece, complete, heldSince, false)) return;
     if (!complete && !lineHold.suppressing()) {
-      const overlong = findOverlongUrlUserinfo(activePiece);
+      const overlong = findOverlongUrlUserinfoBytes(activePiece);
       if (overlong !== undefined) {
         const prefix = decoder.decode(activePiece.subarray(0, overlong.authorityStart), { stream: true });
         releaseLines(lineHold.flush(), true);
@@ -651,6 +493,7 @@ export const createBytesChannel = (
     retainedBytes: () =>
       payload.retainedBytes() +
       pending.length +
+      encodedCarry.byteLength +
       lineHold.retainedBytes() +
       encoder.encode(pieceContext).byteLength +
       encoder.encode(emittedContext).byteLength +

@@ -84,9 +84,11 @@ export interface LineStreamRedactor {
    * Release a producer fragment that is not a complete line. Any active
    * suppression consumes it first; the surviving text is prefix-redacted, and a
    * construct it still opens is masked fail-closed while suppression starts for
-   * the following pieces. The result is one safe chunk.
+   * the following pieces. The result is one safe chunk. Set `final: true` at
+   * end of stream so an open fragment continuation (such as a `Bearer` token
+   * ending at EOF) closes and emits its sentinel.
    */
-  readonly releaseFragment: (text: string) => string;
+  readonly releaseFragment: (text: string, options?: { readonly final?: boolean }) => string;
   /** True while a released value's continuation is still being suppressed. */
   readonly suppressing: () => boolean;
   /** Enter continuation suppression for an externally detected open construct. */
@@ -267,12 +269,12 @@ export const createLineStreamRedactor = (
   };
 
   /** Consume a fragment through an active suppression, or return it unchanged. */
-  const suppressFragment = (text: string): string => {
+  const suppressFragment = (text: string, final: boolean): string => {
     const state = suppression;
     if (state === undefined) return text;
     state.bytes += encoder.encode(text).length;
     if (!state.desynchronized) {
-      const step = continueSecretValue(state.continuation, text, "fragment");
+      const step = continueSecretValue(state.continuation, text, final ? "line" : "fragment");
       state.continuation = step.state;
       if (step.prose) {
         suppression = undefined;
@@ -291,8 +293,8 @@ export const createLineStreamRedactor = (
     return "";
   };
 
-  const releaseFragment = (text: string): string => {
-    const survivor = suppressFragment(text);
+  const releaseFragment: LineStreamRedactor["releaseFragment"] = (text, fragmentOptions) => {
+    const survivor = suppressFragment(text, fragmentOptions?.final === true);
     if (survivor.length === 0) return "";
     const redacted = redactor.redactPrefix(survivor);
     const open = findOpenSecretConstruct(redacted);

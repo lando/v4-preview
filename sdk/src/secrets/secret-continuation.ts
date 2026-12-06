@@ -48,9 +48,11 @@ export interface QuotedContinuation {
   readonly backslashes: number;
 }
 
-/** A released `Bearer` introducer whose token has not arrived yet. */
+/** A released `Bearer` introducer whose token has not arrived or ended yet. */
 export interface BearerContinuation {
   readonly kind: "bearer";
+  /** True once a credential token began in an earlier fragment without closing yet. */
+  readonly inToken?: boolean | undefined;
 }
 
 /** A released YAML block scalar (`|` / `>`) whose indented body is still open. */
@@ -115,13 +117,28 @@ const isSpaceOnly = (content: string): boolean => {
   return true;
 };
 
-/** Read the token a released `Bearer` introducer introduced on this line. */
-const continueBearer = (state: BearerContinuation, content: string): SecretContinuationStep => {
+/** Read the token a released `Bearer` introducer introduced on this line or fragment. */
+const continueBearer = (
+  state: BearerContinuation,
+  content: string,
+  boundary: ContinuationBoundary,
+): SecretContinuationStep => {
+  if (state.inToken === true) {
+    const tokenEnd = bearerTokenEnd(content, 0);
+    if (boundary === "fragment" && tokenEnd === content.length) return openStep(state);
+    return { state: { kind: "bearer" }, closedAt: tokenEnd, replacement: SENTINEL, prose: false };
+  }
   if (isSpaceOnly(content)) return openStep(state);
   let tokenStart = 0;
   while (tokenStart < content.length && isSpaceCode(content.charCodeAt(tokenStart))) tokenStart += 1;
   const tokenEnd = bearerTokenEnd(content, tokenStart);
-  if (tokenEnd === tokenStart || !looksLikeCredential(content.slice(tokenStart, tokenEnd)))
+  if (tokenEnd === tokenStart) return { state, closedAt: -1, replacement: "", prose: true };
+  // A cut fragment ending mid-token cannot yet prove the token is harmless prose
+  // (e.g. `"  abcdef"` followed by `"1234567890"`), so fail closed until its delimiter.
+  if (boundary === "fragment" && tokenEnd === content.length) {
+    return openStep({ kind: "bearer", inToken: true });
+  }
+  if (!looksLikeCredential(content.slice(tokenStart, tokenEnd)))
     return { state, closedAt: -1, replacement: "", prose: true };
   return { state, closedAt: tokenEnd, replacement: SENTINEL, prose: false };
 };
@@ -159,7 +176,7 @@ export const continueSecretValue = (
   boundary: ContinuationBoundary = "line",
 ): SecretContinuationStep => {
   const content = line.endsWith("\r") ? line.slice(0, -1) : line;
-  if (state.kind === "bearer") return continueBearer(state, content);
+  if (state.kind === "bearer") return continueBearer(state, content, boundary);
   if (state.kind === "yaml-block") return continueYamlBlock(state, content, boundary);
   const quote = state.quote.charCodeAt(0);
   let backslashes = state.backslashes;

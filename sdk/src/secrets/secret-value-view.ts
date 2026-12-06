@@ -15,6 +15,7 @@ import {
   type ScanContext,
   type SecretConstruct,
   closesEnclosingQuote,
+  enclosingQuoteAt,
   keptSpan,
   maskedSpan,
   openQuotedConstruct,
@@ -147,7 +148,7 @@ export const signedQuery = (text: string, at: number, context?: ScanContext): Se
   const valueStart = nameEnd + 1;
   const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
   const hasQuoteStart = isQuoteCode(text.charCodeAt(valueQuoteAt));
-  const enclosing = hasQuoteStart ? context?.enclosingQuoteAt(at) : undefined;
+  const enclosing = hasQuoteStart ? enclosingQuoteAt(context, at) : undefined;
   const quoted = hasQuoteStart ? readQuotedWord(text, valueStart, isQueryStop, enclosing) : undefined;
   if (quoted !== undefined) {
     if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;

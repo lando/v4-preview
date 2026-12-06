@@ -358,6 +358,16 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
       prefixLen: 0,
       suffix: `https%3A%2F%2Fdeploy%3A${"a".repeat(65_512)}h%40host%2Fa.tgz\n`,
     },
+    {
+      label: "over-64-KiB URL username before :password straddling the 64 KiB cap",
+      prefixLen: 0,
+      suffix: `https://${"u".repeat(65_528)}:hunter2sekret@host/a.tgz\n`,
+    },
+    {
+      label: "over-64-KiB URL username with 4-digit prefix before rest of password",
+      prefixLen: 0,
+      suffix: `https://${"u".repeat(65_523)}:1234hunter2sekret@host/a.tgz\n`,
+    },
   ])("masks $label across the 64 KiB cap", ({ prefixLen, suffix }) => {
     const redactor = createRedactor("secrets");
     const line = `${"x".repeat(prefixLen)}${suffix}`;
@@ -391,6 +401,39 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
     delivered.push(...drain(channel));
     const output = delivered.join("");
     expect(output).toBe("https://[redacted]");
+  });
+
+  test("released Bearer continuation fails closed on prose-like fragment prefixes and emits [redacted] at EOF", () => {
+    const clock = liveClock();
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets"),
+      payloadValues: () => [],
+      timeBound: clock.timeBound,
+      maxPieceBytes: 32,
+    });
+    channel.feed(encoder.encode("Authorization: Bearer\n"));
+    clock.advance(500);
+    channel.expire();
+    expect(drain(channel)).toEqual(["Authorization: Bearer\n"]);
+    // First fragment after Bearer has spaces + short single-case letters (would look like prose if complete).
+    channel.feed(encoder.encode(`${" ".repeat(26)}abcdef`));
+    channel.feed(encoder.encode("1234567890 done\n"));
+    const out1 = drain(channel).join("");
+    expect(out1).not.toContain("abcdef");
+    expect(out1).not.toContain("1234567890");
+    expect(out1).toBe("[redacted] done\n");
+
+    // Token split across a cap boundary that ends at EOF still emits [redacted].
+    channel.feed(encoder.encode("Authorization: Bearer\n"));
+    clock.advance(500);
+    channel.expire();
+    expect(drain(channel)).toEqual(["Authorization: Bearer\n"]);
+    channel.feed(encoder.encode(`${" ".repeat(10)}${"a".repeat(40)}`));
+    const beforeEnd = drain(channel).join("");
+    channel.end();
+    const atEnd = drain(channel).join("");
+    expect(`${beforeEnd}${atEnd}`).toBe("[redacted]");
   });
 });
 
@@ -516,6 +559,38 @@ describe("live channel payload hold expiry key context (#3011)", () => {
     const combined = out.join("");
     expect(combined).not.toContain("CANARY_INSIDE_QUOTE");
     expect(combined).not.toContain("other-canary");
+    expect(combined).toContain("public\n");
+  });
+
+  test("closing a suppressed quote on a line with an expired key and new open construct never leaks", () => {
+    const clock = liveClock();
+    const values = ["PASS_OTHER"];
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+      timeBound: clock.timeBound,
+    });
+    const out: string[] = [];
+    channel.feed(encoder.encode('password="line1\n'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    expect(out).toEqual(["password=[redacted]\n"]);
+    // Line closes the earlier quote, expires mid-key, then opens a new Bearer introducer.
+    channel.feed(encoder.encode('done" DB_PASS'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    channel.feed(encoder.encode("WORD=CANARY_HOLD_LEAK Bearer\n"));
+    out.push(...drain(channel));
+    channel.feed(encoder.encode("  eyJhbGci.CANARY_BEARER_NEXT\npublic\n"));
+    out.push(...drain(channel));
+    channel.end();
+    out.push(...drain(channel));
+    const combined = out.join("");
+    expect(combined).not.toContain("CANARY_HOLD_LEAK");
+    expect(combined).not.toContain("CANARY_BEARER_NEXT");
     expect(combined).toContain("public\n");
   });
 

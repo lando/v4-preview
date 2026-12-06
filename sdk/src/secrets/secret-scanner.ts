@@ -24,129 +24,15 @@ import {
 import { BEARER_LENGTH, isBearerWord, matchBearer } from "./secret-bearer.ts";
 import type { OpenSecretConstruct, ScanContext, SecretConstruct } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
-import {
-  type EnclosingQuote,
-  countBackslashes,
-  isNameCode,
-  isQuoteCode,
-  isWordCode,
-  nameRunEnd,
-} from "./secret-lexeme.ts";
+import { isNameCode, nameRunEnd } from "./secret-lexeme.ts";
 import { openConstructReplacement } from "./secret-value-mask.ts";
 import { signedQuery } from "./secret-value-view.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo } from "./url-userinfo.ts";
-
-const QUOTE_DOUBLE = 34;
-const QUOTE_SINGLE = 39;
-const BACKSLASH = 92;
-const NEWLINE = 10;
-const CARRIAGE_RETURN = 13;
 
 interface SecretScan {
   readonly spans: readonly SecretSpan[];
   readonly open: OpenSecretConstruct | undefined;
 }
-
-/**
- * Module-scoped non-reentrant scan context reused across `scanSecretText`
- * calls so the hot path allocates zero closures or context objects per line.
- */
-let activeText = "";
-let quoteCursor = 0;
-let quoteOpen: EnclosingQuote | undefined;
-
-const enclosingQuoteAt = (position: number): EnclosingQuote | undefined => {
-  const text = activeText;
-  let cursor = quoteCursor;
-  let open = quoteOpen;
-  if (position < cursor) {
-    // Out-of-order lookahead (e.g. `matchBearer` falling back to an earlier trigger)
-    // resets cleanly to the start of `position`'s line.
-    cursor = text.lastIndexOf("\n", position - 1) + 1;
-    open = undefined;
-  } else if (position > cursor) {
-    const lineStart = text.lastIndexOf("\n", position - 1) + 1;
-    if (lineStart > cursor) {
-      cursor = lineStart;
-      open = undefined;
-    }
-  }
-  while (cursor < position) {
-    const code = text.charCodeAt(cursor);
-    if (code === NEWLINE || code === CARRIAGE_RETURN) {
-      open = undefined;
-      cursor += 1;
-      continue;
-    }
-    if (open === undefined) {
-      if (code === BACKSLASH) {
-        const run = countBackslashes(text, cursor);
-        const next = text.charCodeAt(cursor + run);
-        if (isQuoteCode(next)) {
-          if (
-            next === QUOTE_SINGLE &&
-            cursor > 0 &&
-            isWordCode(text.charCodeAt(cursor - 1)) &&
-            isWordCode(text.charCodeAt(cursor + run + 1))
-          ) {
-            cursor += run + 1;
-            continue;
-          }
-          open = { quote: next, run };
-          cursor += run + 1;
-          continue;
-        }
-        cursor += run;
-        continue;
-      }
-      if (isQuoteCode(code)) {
-        if (
-          code === QUOTE_SINGLE &&
-          cursor > 0 &&
-          isWordCode(text.charCodeAt(cursor - 1)) &&
-          isWordCode(text.charCodeAt(cursor + 1))
-        ) {
-          cursor += 1;
-          continue;
-        }
-        open = { quote: code, run: 0 };
-        cursor += 1;
-        continue;
-      }
-      cursor += 1;
-      continue;
-    }
-    if (open.run === 0) {
-      if (open.quote === QUOTE_DOUBLE && code === BACKSLASH) {
-        cursor += 2;
-        continue;
-      }
-      if (code === open.quote) open = undefined;
-      cursor += 1;
-      continue;
-    }
-    if (code === BACKSLASH) {
-      const run = countBackslashes(text, cursor);
-      if (run === open.run && text.charCodeAt(cursor + run) === open.quote) {
-        open = undefined;
-        cursor += run + 1;
-        continue;
-      }
-      cursor += run;
-      continue;
-    }
-    cursor += 1;
-  }
-  quoteCursor = cursor;
-  quoteOpen = open;
-  return open;
-};
-
-const SHARED_SCAN_CONTEXT: ScanContext = {
-  lastSpanEnd: -1,
-  lastSpanCode: -1,
-  enclosingQuoteAt,
-};
 
 /**
  * Every position that can start a scanner-owned construct. `password` and its
@@ -198,12 +84,13 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
   let cursor = 0;
   let match = TRIGGER.exec(text);
   if (match === null) return { spans, open };
-  activeText = text;
-  quoteCursor = 0;
-  quoteOpen = undefined;
-  SHARED_SCAN_CONTEXT.lastSpanEnd = -1;
-  SHARED_SCAN_CONTEXT.lastSpanCode = -1;
-  const context = SHARED_SCAN_CONTEXT;
+  const context: ScanContext = {
+    text,
+    lastSpanEnd: -1,
+    lastSpanCode: -1,
+    quoteCursor: 0,
+    quoteOpen: undefined,
+  };
   while (match !== null) {
     const index = match.index;
     const trigger = match[0];
@@ -236,7 +123,6 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
     if (cursor > index) TRIGGER.lastIndex = cursor;
     match = TRIGGER.exec(text);
   }
-  activeText = "";
   return { spans, open };
 };
 

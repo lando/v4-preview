@@ -10,14 +10,9 @@
  * pattern layer or the hold sees it.
  */
 import { type FramedLine, makeLineFramer } from "@lando/sdk/log-follow";
-import {
-  REDACTED,
-  type Redactor,
-  type TieredRedactionValues,
-  createPayloadRedactor,
-} from "@lando/sdk/secrets";
+import { type Redactor, type TieredRedactionValues, createPayloadRedactor } from "@lando/sdk/secrets";
 import { type LineStreamRedactorOptions, createLineStreamRedactor } from "./line-hold.ts";
-import { createPayloadExpiryGuard } from "./payload-expiry-guard.ts";
+import { applyExpiryOverrideToLineHold, createPayloadExpiryGuard } from "./payload-expiry-guard.ts";
 
 export * from "./line-hold.ts";
 
@@ -240,18 +235,14 @@ export const createOutputLineRedactor = (
     }
     const framed = framer.feed(safeBytes);
     if (override === undefined || framed.length === 0) return release(framed, heldSince);
-    const out: string[] = [];
-    if (lines.suppressing()) {
-      const first = framed[0];
-      const pushed = first === undefined ? [] : release([first], heldSince);
-      if (pushed.length > 0) out.push(REDACTED);
-      if (!lines.suppressing() && override.open !== undefined) {
-        lines.beginSuppression(override.shadowRedacted, override.open);
-      }
-    } else {
-      out.push(...lines.flush(), override.line);
-      if (override.open !== undefined) lines.beginSuppression(override.shadowRedacted, override.open);
-    }
+    const first = framed[0];
+    const out = [
+      ...applyExpiryOverrideToLineHold(
+        lines,
+        override,
+        () => first !== undefined && release([first], heldSince).length > 0,
+      ),
+    ];
     if (framed.length > 1) out.push(...release(framed.slice(1), heldSince));
     return out;
   };
@@ -303,12 +294,9 @@ export const createOutputLineRedactor = (
       if (remaining.length > 0 && expiryGuard.isActive()) {
         const override = expiryGuard.finishLine(scope.redactor);
         if (override !== undefined) {
-          if (lines.suppressing()) {
-            const pushed = release(remaining);
-            if (pushed.length > 0) released.push(REDACTED);
-          } else {
-            released.push(...lines.flush(), override.line);
-          }
+          released.push(
+            ...applyExpiryOverrideToLineHold(lines, override, () => release(remaining).length > 0),
+          );
         } else {
           released.push(...release(remaining));
         }

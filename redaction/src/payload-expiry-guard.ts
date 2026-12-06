@@ -11,9 +11,10 @@
  * (bounded by `payload.retainedBytes()` — at most the longest registered value)
  * and, ONLY after `payload.expire()` commits bytes, evaluates the pattern layer
  * against the unrewritten line shadow. No raw byte of the shadow is ever
- * emitted: if the shadow reveals a pattern match or open construct touching the
- * post-expiry tail, the line fails closed to `[redacted]` and hands any open
- * multiline construct to the line hold's continuation suppressor.
+ * emitted: if the shadow reveals a pattern match, open construct, or
+ * unterminated URL userinfo touching the post-expiry tail, the line fails
+ * closed to `[redacted]` and hands any open multiline construct to the line
+ * hold's continuation suppressor.
  */
 import {
   type OpenSecretConstruct,
@@ -21,6 +22,8 @@ import {
   type Redactor,
   findOpenSecretConstruct,
 } from "@lando/sdk/secrets";
+import type { LineStreamRedactor } from "./line-hold.ts";
+import { hasUnterminatedUrlUserinfoText } from "./url-authority.ts";
 
 const EMPTY = new Uint8Array(0);
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -84,123 +87,6 @@ export const unwrapUnquotedMemberSentinel = (raw: string, redactedTail: string):
   return redactedTail;
 };
 
-const isSchemeChar = (code: number): boolean =>
-  (code >= 65 && code <= 90) ||
-  (code >= 97 && code <= 122) ||
-  (code >= 48 && code <= 57) ||
-  code === 43 ||
-  code === 45 ||
-  code === 46;
-
-const isUrlHardStop = (code: number): boolean =>
-  code <= 32 ||
-  code === 47 || // /
-  code === 63 || // ?
-  code === 35 || // #
-  code === 60 || // <
-  code === 62 || // >
-  code === 123 || // {
-  code === 125; // }
-
-const isQuoteFollowStop = (code: number): boolean =>
-  !Number.isNaN(code) &&
-  (code <= 32 || code === 44 || code === 58 || code === 125 || code === 93 || code === 41);
-
-const isAsciiHexChar = (code: number, upper: number): boolean =>
-  code === upper || (upper >= 65 && upper <= 70 && code === upper + 32);
-
-const isEncodedChar = (text: string, at: number, hi: number, lo: number): boolean =>
-  at >= 0 &&
-  at + 2 < text.length &&
-  text.charCodeAt(at) === 37 &&
-  isAsciiHexChar(text.charCodeAt(at + 1), hi) &&
-  isAsciiHexChar(text.charCodeAt(at + 2), lo);
-
-const isEncodedSchemeSepStr = (text: string, at: number): boolean =>
-  isEncodedChar(text, at, 51, 65) && // %3A
-  isEncodedChar(text, at + 3, 50, 70) && // %2F
-  isEncodedChar(text, at + 6, 50, 70); // %2F
-
-const isNonPortTail = (text: string, authorityStart: number, colonAt: number, sepLen: number): boolean => {
-  if (colonAt === authorityStart) return true; // password-only form (`scheme://:password`)
-  const afterStart = colonAt + sepLen;
-  const afterLen = text.length - afterStart;
-  if (afterLen === 0) return colonAt - authorityStart >= 256;
-  if (afterLen > 5) return true;
-  for (let index = afterStart; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code < 48 || code > 57) return true;
-  }
-  return false;
-};
-
-/**
- * True when `text` ends inside an unterminated raw (`scheme://user:pass...` or
- * `scheme://:pass...`) or percent-encoded (`scheme%3A%2F%2F...`) URL authority
- * whose post-colon tail cannot be a TCP port, so an overlong password cannot
- * leak before `@`/`%40` arrives in a later fragment.
- */
-const hasUnterminatedUrlUserinfo = (text: string): boolean => {
-  let authorityStart = -1;
-  let encoded = false;
-  let encodedTerminated = false;
-  for (let index = text.length - 1; index >= 0; index -= 1) {
-    const code = text.charCodeAt(index);
-    if (code === 47) {
-      if (index >= 2 && text.charCodeAt(index - 1) === 47 && text.charCodeAt(index - 2) === 58) {
-        let schemeStart = index - 2;
-        while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) schemeStart -= 1;
-        if (schemeStart < index - 2) authorityStart = index + 1;
-      }
-      break;
-    }
-    if (code === 37 && !encodedTerminated) {
-      const encodedSep = isEncodedSchemeSepStr(text, index)
-        ? index
-        : isEncodedSchemeSepStr(text, index - 3)
-          ? index - 3
-          : isEncodedSchemeSepStr(text, index - 6)
-            ? index - 6
-            : -1;
-      if (encodedSep >= 0) {
-        let schemeStart = encodedSep;
-        while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) schemeStart -= 1;
-        if (schemeStart < encodedSep) {
-          authorityStart = encodedSep + 9;
-          encoded = true;
-        }
-        break;
-      }
-      if (
-        isEncodedChar(text, index, 50, 70) || // %2F
-        isEncodedChar(text, index, 51, 70) || // %3F
-        isEncodedChar(text, index, 50, 51) // %23
-      ) {
-        encodedTerminated = true;
-      }
-    }
-    if (isUrlHardStop(code)) break;
-    if (code === 38) encodedTerminated = true;
-    if (code === 34 || code === 39) {
-      encodedTerminated = true;
-      if (isQuoteFollowStop(text.charCodeAt(index + 1))) break;
-    }
-  }
-  if (authorityStart < 0 || authorityStart >= text.length) return false;
-  if (text.charCodeAt(authorityStart) === 91) return false; // IPv6 bracketed host
-  if (!encoded) {
-    const colonAt = text.indexOf(":", authorityStart);
-    return colonAt >= authorityStart && isNonPortTail(text, authorityStart, colonAt, 1);
-  }
-  if (isEncodedChar(text, authorityStart, 53, 66)) return false; // %5B IPv6 host
-  for (let cursor = authorityStart; cursor + 2 < text.length; cursor += 1) {
-    if (isEncodedChar(text, cursor, 51, 65)) {
-      return isNonPortTail(text, authorityStart, cursor, 3);
-    }
-  }
-  return false;
-};
-
 /**
  * Compact an unmatched mid-line shadow to at most `MAX_SHADOW_CONTEXT` chars
  * while preserving key/introducer context across 64 KiB piece-cap cuts.
@@ -244,6 +130,35 @@ export interface ExpiryShadowOverride {
   readonly open: OpenSecretConstruct | undefined;
 }
 
+/**
+ * Apply an expiry-shadow override to an active {@link LineStreamRedactor}
+ * without ever bypassing an active continuation suppression. Used by both
+ * `createOutputLineRedactor` and `createBytesChannel` so both live pipelines
+ * enforce identical suppression and fail-closed handoff semantics.
+ */
+export const applyExpiryOverrideToLineHold = (
+  lineHold: LineStreamRedactor,
+  override: ExpiryShadowOverride,
+  consumeSuppressed: () => boolean,
+  formatOverrideLine: (line: string) => string = (line) => line,
+): readonly string[] => {
+  if (lineHold.suppressing()) {
+    const releasedAny = consumeSuppressed();
+    // If closing the earlier suppression started a new hold in `lineHold` from
+    // post-expiry text whose key was rewritten, flush and discard that unmasked
+    // block fail-closed before arming any new continuation suppression.
+    const newlyHeld = !lineHold.suppressing() ? lineHold.flush().length > 0 : false;
+    if (!lineHold.suppressing() && override.open !== undefined) {
+      lineHold.beginSuppression(override.shadowRedacted, override.open);
+    }
+    return releasedAny || newlyHeld ? [REDACTED] : [];
+  }
+  const flushed = lineHold.flush();
+  const safeLine = formatOverrideLine(override.line);
+  if (override.open !== undefined) lineHold.beginSuppression(override.shadowRedacted, override.open);
+  return [...flushed, safeLine];
+};
+
 export interface PayloadExpiryGuard {
   /** Record raw bytes just fed to `payload.write` and its resulting `retainedBytes()`. */
   readonly recordWrite: (rawBytes: Uint8Array, retainedBytes: number) => void;
@@ -256,9 +171,7 @@ export interface PayloadExpiryGuard {
   /**
    * Evaluate a mid-line fragment (e.g. a 64 KiB piece-cap cut before `\n`)
    * against the unrewritten shadow while keeping a bounded compacted shadow
-   * active for the remainder of the line. Returns `undefined` when the
-   * fragment's post-expiry tail has no hidden pattern match, open construct,
-   * or unterminated URL userinfo; otherwise returns the fail-closed override.
+   * active for the remainder of the line.
    */
   readonly evaluateFragment: (redactor: Pick<Redactor, "redactPrefix">) => ExpiryShadowOverride | undefined;
   /**
@@ -284,7 +197,7 @@ export const createPayloadExpiryGuard = (): PayloadExpiryGuard => {
     const shadow = `${current.beforeExpiry}${current.withheld}${current.afterExpiry}`;
     const shadowRedacted = redactor.redactPrefix(shadow);
     const open = findOpenSecretConstruct(shadowRedacted);
-    const unterminatedUrl = !final && hasUnterminatedUrlUserinfo(shadow);
+    const unterminatedUrl = !final && hasUnterminatedUrlUserinfoText(shadow);
     const tailUnchanged =
       open === undefined &&
       !unterminatedUrl &&
