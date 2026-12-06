@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -8,11 +8,59 @@ import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "../../src/op
 
 const repositoryRoot = resolve(import.meta.dirname, "../../..");
 
+const removeFixture = async (destination: string, links: readonly string[]): Promise<void> => {
+  // Unlink only the directory links created by this fixture before recursive cleanup.
+  // If removing a link fails, leave the fixture alone rather than risk traversing its target.
+  for (const link of links) {
+    await unlink(link).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
+  await rm(destination, { recursive: true, force: true });
+};
+
 describe("plugin scaffold", () => {
+  test("fixture cleanup removes dependency links without deleting their targets", async () => {
+    const root = await mkdtemp(join(tmpdir(), "plugin-scaffold-cleanup-"));
+    const externalTarget = join(root, "disposable-dependency");
+    const destination = join(root, "project");
+    const dependencyLink = join(destination, "node_modules", "fixture-dependency");
+    const sentinel = join(externalTarget, "sentinel.txt");
+    const links: string[] = [];
+    try {
+      await mkdir(externalTarget);
+      await Bun.write(sentinel, "keep this dependency");
+      await mkdir(dirname(dependencyLink), { recursive: true });
+      await symlink(externalTarget, dependencyLink, "junction");
+      links.push(dependencyLink);
+      await removeFixture(destination, links);
+      expect(await Bun.file(sentinel).text()).toBe("keep this dependency");
+      await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await removeFixture(destination, links);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("fixture cleanup stops if a dependency link cannot be removed", async () => {
+    const destination = await mkdtemp(join(tmpdir(), "plugin-scaffold-cleanup-failure-"));
+    const directory = join(destination, "not-a-link");
+    const sentinel = join(directory, "sentinel.txt");
+    try {
+      await mkdir(directory);
+      await Bun.write(sentinel, "do not recurse");
+      await expect(removeFixture(destination, [directory])).rejects.toThrow();
+      expect(await Bun.file(sentinel).text()).toBe("do not recurse");
+    } finally {
+      await rm(destination, { recursive: true, force: true });
+    }
+  });
+
   for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
     test(`generates a compiling Effect4 plugin with passing tests for ${template}`, async () => {
       // Given: an external project with explicit local declaration dependencies, not ancestor workspace resolution.
       const destination = await mkdtemp(join(tmpdir(), "plugin-scaffold-"));
+      const links: string[] = [];
       try {
         // When
         const result = await materializePluginScaffold({
@@ -30,6 +78,7 @@ describe("plugin scaffold", () => {
           const target = join(destination, "node_modules", dependency);
           await mkdir(dirname(target), { recursive: true });
           await symlink(await realpath(join(repositoryRoot, "node_modules", dependency)), target, "junction");
+          links.push(target);
         }
         expect(await Bun.file(join(destination, "tsconfig.json")).json()).toMatchObject({
           compilerOptions: { rootDir: ".", types: ["bun"], noEmit: true },
@@ -96,7 +145,7 @@ describe("plugin scaffold", () => {
         expect({ code: testCode, output: `${testOutput}${testErrors}` }).toMatchObject({ code: 0 });
         expect(`${testOutput}${testErrors}`).toContain("2 pass");
       } finally {
-        await rm(destination, { recursive: true, force: true });
+        await removeFixture(destination, links);
       }
     }, 20_000);
   }
