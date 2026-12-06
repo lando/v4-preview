@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 import { BaselineError, numberField, readBaselineRecord } from "./bench-startup-baseline.ts";
+import { capturePty } from "./pty-capture.ts";
 
 // The explicit renderer flag skips the app-free `version` fast path, so every
 // sample constructs the default renderer.
@@ -62,9 +63,9 @@ const measureOne = async (input: {
   let start = 0;
   let firstOutputMs: number | undefined;
   let lastOutputMs: number | undefined;
-  const markOutput = (data: Uint8Array): void => {
+  const markOutput = (data: Uint8Array, elapsedMs = performance.now() - start): void => {
     if (data.byteLength === 0) return;
-    lastOutputMs = performance.now() - start;
+    lastOutputMs = elapsedMs;
     firstOutputMs ??= lastOutputMs;
   };
   const finish = (durationMs: number): DispatchTiming => {
@@ -78,31 +79,9 @@ const measureOne = async (input: {
     };
   };
   if (input.tty) {
-    const chunks: Uint8Array[] = [];
-    const drained = Promise.withResolvers<void>();
-    start = performance.now();
-    const proc = Bun.spawn({
-      cmd: [...input.cmd],
-      cwd: input.cwd,
-      env: input.env,
-      terminal: {
-        cols: 80,
-        rows: 24,
-        data: (_terminal, data) => {
-          markOutput(data);
-          chunks.push(data);
-        },
-        exit: () => drained.resolve(),
-      },
-    });
-    const exitCode = await proc.exited;
-    const durationMs = performance.now() - start;
-    // On Linux Bun reports PTY EOF as a read error; the child exit code is authoritative.
-    await drained.promise;
-    if (exitCode !== 0) {
-      throw new Error(
-        `TTY overhead command failed with exit code ${exitCode}: ${new TextDecoder().decode(Buffer.concat(chunks))}`,
-      );
+    const { code, durationMs, output } = await capturePty({ ...input, onChunk: markOutput });
+    if (code !== 0) {
+      throw new Error(`TTY overhead command failed with exit code ${code}: ${output}`);
     }
     return finish(durationMs);
   }

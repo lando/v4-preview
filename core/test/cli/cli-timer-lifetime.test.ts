@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { capturePty } from "../../../scripts/pty-capture.ts";
 import corePackage from "../../package.json";
 
 const probe = join(import.meta.dir, "fixtures/cli-timer-probe.ts");
@@ -26,19 +27,8 @@ const run = async (argv: readonly string[], tty = false) => {
   };
   const options = { cmd, env, cwd: root, timeout: 60_000 };
   if (tty) {
-    const chunks: Uint8Array[] = [];
-    const drained = Promise.withResolvers<void>();
-    const child = Bun.spawn({
-      ...options,
-      terminal: {
-        cols: 80,
-        rows: 24,
-        data: (_, chunk) => chunks.push(chunk),
-        exit: () => drained.resolve(),
-      },
-    });
-    const [code] = await Promise.all([child.exited, drained.promise]);
-    return { code, output: Buffer.concat(chunks).toString() };
+    const { code, output } = await capturePty(options);
+    return { code, output };
   }
   const child = Bun.spawn({ ...options, stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([
