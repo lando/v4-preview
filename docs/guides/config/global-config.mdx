@@ -84,6 +84,8 @@ Maps deep-merge across layers. Arrays and scalars replace. `serviceDefaults.envi
 
 Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a JSON object to replace the corresponding map for one invocation. Set `serviceDefaults.env_file` in the Landofile, not in `config.yml`.
 
+The environment sets `commandAliases.custom` and `commandAliases.disabled` only as whole JSON values, such as `LANDO_CONFIG__COMMAND_ALIASES__CUSTOM='{"v4":"meta:version"}'`. A variable that names one entry, such as `LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__V4`, fails config loading with `ConfigError`, naming the variable and the whole-value variable to set instead.
+
 The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then root env var, then config files, then the platform default.
 
 Each command resolves config once, at startup, and keeps that snapshot. Long-lived runtimes such as `lando mcp serve` or an embedding host keep the config they started with until you restart them.
@@ -463,6 +465,9 @@ Other commands keep loading config with such a binding, so removing a plugin doe
         <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
         <Verify command="lando config get logLevel --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} />
         <Verify command="lando hi --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandAliasTargetError\"" } }} />
+      </Step>
+      <Step name="refuse-a-per-entry-alias-variable">
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI: "meta:version" }} expectExit={1} expect={{ stdout: { regex: "set LANDO_CONFIG__COMMAND_ALIASES__CUSTOM to the whole JSON object instead\\.\",\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI\"" } }} />
       </Step>
     </Hidden>
   </Scenario>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { envOverlay } from "../src/overlay.ts";
+import { envOverlay, envOverlayWithVariables } from "../src/overlay.ts";
 
 test("environment overlays cannot supply installation port-helper policy", () => {
   expect(
@@ -34,5 +34,29 @@ describe("envOverlay hostEvents drop", () => {
       LANDO_CONFIG__HOST_EVENTS: '{"pre-start":[{"cmd":"echo host","service":":host"}]}',
     });
     expect(overlay).toEqual({});
+  });
+});
+
+describe("commandAliases whole-value setters", () => {
+  test.each([
+    ["LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI", "meta:version", ["commandAliases", "custom", "hi"]],
+    ["LANDO_CONFIG__COMMAND_ALIASES__DISABLED__0", "version", ["commandAliases", "disabled", "0"]],
+  ])("refuses the per-entry variable %s", (variable, value, path) => {
+    // When
+    const overlay = envOverlayWithVariables({ [variable]: value });
+    // Then the entry never reaches the tree, and the refusal names the variable
+    expect(overlay.tree).toEqual({});
+    expect(overlay.rejected).toEqual([expect.objectContaining({ variable, path })]);
+  });
+
+  test("accepts the whole custom map and disabled list", () => {
+    // When
+    const overlay = envOverlayWithVariables({
+      LANDO_CONFIG__COMMAND_ALIASES__CUSTOM: '{"v4":"meta:version"}',
+      LANDO_CONFIG__COMMAND_ALIASES__DISABLED: '["list"]',
+    });
+    // Then
+    expect(overlay.tree).toEqual({ commandAliases: { custom: { v4: "meta:version" }, disabled: ["list"] } });
+    expect(overlay.rejected).toEqual([]);
   });
 });

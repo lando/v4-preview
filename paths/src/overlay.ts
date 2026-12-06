@@ -67,11 +67,44 @@ const assignDeep = (target: Record<string, unknown>, path: ReadonlyArray<string>
 export const envOverlay = (env: Record<string, string | undefined> = process.env): Record<string, unknown> =>
   envOverlayWithVariables(env).tree;
 
+/** A variable the overlay refuses: it sets one entry of a key only a whole value may set. */
+export interface RejectedEnvSetting {
+  readonly variable: string;
+  readonly path: readonly string[];
+  readonly message: string;
+  readonly suggestion: string;
+}
+
+/** Keys an environment variable sets only whole, as one JSON value, never entry by entry. */
+const WHOLE_VALUE_KEYS = [
+  ["commandAliases", "custom", "object"],
+  ["commandAliases", "disabled", "array"],
+] as const;
+
+const wholeValueRejection = (variable: string, path: readonly string[]): RejectedEnvSetting | undefined => {
+  if (path.length <= 2) return undefined;
+  const key = WHOLE_VALUE_KEYS.find(([head, field]) => path[0] === head && path[1] === field);
+  if (key === undefined) return undefined;
+  const [head, field, shape] = key;
+  const whole = `${ENV_OVERLAY_PREFIX}COMMAND_ALIASES__${field.toUpperCase()}`;
+  return {
+    variable,
+    path,
+    message: `${variable} sets one entry of ${head}.${field}, which the environment sets only as a whole.`,
+    suggestion: `Unset ${variable} and set ${whole} to the whole JSON ${shape} instead.`,
+  };
+};
+
 export const envOverlayWithVariables = (
   env: Record<string, string | undefined>,
-): { readonly tree: Record<string, unknown>; readonly variables: ReadonlyMap<string, string> } => {
+): {
+  readonly tree: Record<string, unknown>;
+  readonly variables: ReadonlyMap<string, string>;
+  readonly rejected: ReadonlyArray<RejectedEnvSetting>;
+} => {
   const overlay: Record<string, unknown> = {};
   const variables = new Map<string, string>();
+  const rejected: RejectedEnvSetting[] = [];
   const assign = (name: string, path: readonly string[], value: unknown): void => {
     if (
       path.length === 1 &&
@@ -103,6 +136,11 @@ export const envOverlayWithVariables = (
     if (path[0] === "hostEvents") continue;
     if (path[0] === "appEnv" || path[0] === "appLabels") continue;
     if (path[0] === "router" && path[1] === "portHelper") continue;
+    const rejection = wholeValueRejection(name, path);
+    if (rejection !== undefined) {
+      rejected.push(rejection);
+      continue;
+    }
     if (
       path[0] === "serviceDefaults" &&
       !(path.length === 2 && (path[1] === "environment" || path[1] === "labels"))
@@ -121,7 +159,7 @@ export const envOverlayWithVariables = (
     if (value === undefined) continue;
     assign(name, path, parseOverlayValue(value, path));
   }
-  return { tree: overlay, variables };
+  return { tree: overlay, variables, rejected };
 };
 
 export const ROOT_ENV_VARIABLES: Readonly<Record<string, string>> = {
