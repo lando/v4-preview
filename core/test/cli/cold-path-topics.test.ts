@@ -46,6 +46,8 @@ const MORE_POINTERS = [
   "lando help plugin",
   "lando help global",
   "lando help recipes",
+  "lando help storage",
+  "lando help agent",
   "lando help --all",
   "lando <command> --help",
 ] as const;

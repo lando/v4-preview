@@ -11,7 +11,7 @@ import {
   cyan as wrapCyan,
   dim as wrapDim,
 } from "./help-style";
-import { moreRows } from "./root-help-topics";
+import { HELP_TOPICS, aliasNamespaceOf, isFixedHelpTopic, moreRows } from "./root-help-topics";
 import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
 import type { ToolingAvailability } from "./tooling-route";
 
@@ -32,11 +32,6 @@ export type ColdHelpStyle = {
   readonly pluginNotice?: string;
   readonly pluginTopics?: readonly { readonly token: string; readonly summary: string }[];
 };
-
-const FIXED_HELP_TOPICS = ["app", "apps", "meta", "plugin", "global", "recipes", "scratch"] as const;
-type FixedHelpTopic = (typeof FIXED_HELP_TOPICS)[number];
-const FIXED_HELP_TOPIC_SET: ReadonlySet<string> = new Set(FIXED_HELP_TOPICS);
-const isFixedHelpTopic = (token: string): token is FixedHelpTopic => FIXED_HELP_TOPIC_SET.has(token);
 
 export const COMMON_COMMAND_IDS = [
   "app:start",
@@ -70,7 +65,7 @@ const AUTHORING_ORDER = [
 const AUTHORING_IDS: ReadonlySet<string> = new Set(AUTHORING_ORDER);
 const AUTHORING_RANK = new Map<string, number>(AUTHORING_ORDER.map((id, index) => [id, index]));
 
-export { MORE_ROWS } from "./root-help-topics";
+export { HELP_TOPICS, MORE_ROWS } from "./root-help-topics";
 
 type ManifestCommand =
   (typeof COMMAND_REGISTRY_MANIFEST.commands)[keyof typeof COMMAND_REGISTRY_MANIFEST.commands];
@@ -124,32 +119,6 @@ const catalogEntries = (): readonly ManifestCommand[] => Object.values(COMMAND_R
 
 const visibleEntries = (): readonly ManifestCommand[] => catalogEntries().filter((entry) => !isHidden(entry));
 
-/**
- * The namespace a built-in command is typed under through its top-level alias, such as `storage`
- * for `app:storage:list`, when that namespace is a registered command topic.
- */
-const aliasNamespaceOf = (entry: ManifestCommand): string | undefined => {
-  const { primary } = toRow(entry);
-  const [namespace, ...rest] = primary.split(":");
-  return namespace !== undefined &&
-    rest.length > 0 &&
-    primary !== entry.spec.id &&
-    Object.hasOwn(COMMAND_TOPICS, namespace)
-    ? namespace
-    : undefined;
-};
-
-const ALIAS_HELP_TOPICS: readonly string[] = [
-  ...new Set(
-    visibleEntries()
-      .filter((entry) => !isDeferred(entry))
-      .flatMap((entry) => aliasNamespaceOf(entry) ?? []),
-  ),
-]
-  .filter((namespace) => !isFixedHelpTopic(namespace))
-  .toSorted();
-
-export const HELP_TOPICS: readonly string[] = [...FIXED_HELP_TOPICS, ...ALIAS_HELP_TOPICS];
 const HELP_TOPIC_SET: ReadonlySet<string> = new Set(HELP_TOPICS);
 
 declare const helpTopicBrand: unique symbol;

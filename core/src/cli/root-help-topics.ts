@@ -3,6 +3,52 @@ import {
   BUNDLED_COMMAND_DESCRIPTORS,
   BUNDLED_PLUGIN_MANIFESTS,
 } from "./generated/bundled-command-descriptors";
+import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
+import { typeableName } from "./help-names";
+
+const fixedTopics = {
+  app: "Config, remotes, share, includes",
+  apps: "Poweroff and scratch apps",
+  meta: "Config, setup, updates, and diagnostics",
+  plugin: "Install and author plugins",
+  global: "Host-level global app",
+  recipes: "Bundled recipes",
+  scratch: COMMAND_TOPICS.scratch.description,
+} as const;
+
+export const isFixedHelpTopic = (topic: string): topic is keyof typeof fixedTopics =>
+  Object.hasOwn(fixedTopics, topic);
+
+type ManifestCommand =
+  (typeof COMMAND_REGISTRY_MANIFEST.commands)[keyof typeof COMMAND_REGISTRY_MANIFEST.commands];
+
+/** The registered namespace a built-in command is typed under through its top-level alias. */
+export const aliasNamespaceOf = (entry: ManifestCommand): string | undefined => {
+  const { primary } = typeableName({
+    canonicalId: entry.spec.id,
+    builtInAliases: entry.aliases,
+    implicitNamespaceStrip: false,
+  });
+  const [namespace, ...rest] = primary.split(":");
+  return namespace !== undefined &&
+    rest.length > 0 &&
+    primary !== entry.spec.id &&
+    Object.hasOwn(COMMAND_TOPICS, namespace)
+    ? namespace
+    : undefined;
+};
+
+const aliasTopics = [
+  ...new Set(
+    Object.values(COMMAND_REGISTRY_MANIFEST.commands)
+      .filter((entry) => !entry.hidden && !("deferred" in entry.spec && entry.spec.deferred !== undefined))
+      .flatMap((entry) => aliasNamespaceOf(entry) ?? []),
+  ),
+]
+  .filter((namespace) => !isFixedHelpTopic(namespace))
+  .toSorted();
+
+export const HELP_TOPICS: readonly string[] = [...Object.keys(fixedTopics), ...aliasTopics];
 
 export const pluginTopicRows = (
   commands: readonly { readonly id: string; readonly pluginName: string; readonly hidden?: boolean }[],
@@ -30,15 +76,14 @@ export const pluginTopicRows = (
     });
 
 const bundledPluginTopics = pluginTopicRows(BUNDLED_COMMAND_DESCRIPTORS, BUNDLED_PLUGIN_MANIFESTS);
+const topics: Readonly<Record<string, { readonly description: string }>> = COMMAND_TOPICS;
 
 export const moreRows = (pluginTopics = bundledPluginTopics) =>
   [
-    { token: "lando help app", summary: "Config, remotes, share, includes" },
-    { token: "lando help apps", summary: "Poweroff and scratch apps" },
-    { token: "lando help meta", summary: "Config, setup, updates, and diagnostics" },
-    { token: "lando help plugin", summary: "Install and author plugins" },
-    { token: "lando help global", summary: "Host-level global app" },
-    { token: "lando help recipes", summary: "Bundled recipes" },
+    ...HELP_TOPICS.map((topic) => ({
+      token: `lando help ${topic}`,
+      summary: isFixedHelpTopic(topic) ? fixedTopics[topic] : (topics[topic]?.description ?? ""),
+    })),
     ...pluginTopics,
     { token: "lando help --all", summary: "Every command and alias" },
     { token: "lando <command> --help", summary: "" },

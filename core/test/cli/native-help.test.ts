@@ -181,6 +181,14 @@ describe("native registry help", () => {
       apiVersion: "v4",
       command: "cli:help",
       ok: true,
+      result: {
+        sections: {
+          more: expect.arrayContaining([
+            expect.objectContaining({ typeable: "lando help storage" }),
+            expect.objectContaining({ typeable: "lando help agent" }),
+          ]),
+        },
+      },
     });
     expect(
       (envelope as { result: { all: ReadonlyArray<{ source: string }> } }).result.all.filter(
