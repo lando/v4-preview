@@ -219,20 +219,27 @@ const appliedFallbackRoot = (selector: NormalizedAppSelector): string | undefine
   }
 };
 
+const selectorSource = (selector: NormalizedAppSelector): ResolvedAppTarget["source"] => {
+  switch (selector.kind) {
+    case "landofile-path":
+      return { kind: "file", name: basename(selector.path) };
+    case "landofile-shape":
+      return { kind: "inline" };
+    case "cwd":
+    case "root":
+    case "id":
+      return undefined;
+  }
+};
+
 const resolveTarget = (
   selector: NormalizedAppSelector,
 ): Effect.Effect<ResolvedAppTarget, AppResolveError, ResolvePlanServices> =>
   resolvePlan(selector).pipe(
-    Effect.map(
-      (resolved): ResolvedAppTarget => ({
-        ...targetFromResolved(resolved),
-        ...(selector.kind === "landofile-path"
-          ? { source: { kind: "file", name: basename(selector.path) } as const }
-          : selector.kind === "landofile-shape"
-            ? { source: { kind: "inline" } as const }
-            : {}),
-      }),
-    ),
+    Effect.map((resolved): ResolvedAppTarget => {
+      const source = selectorSource(selector);
+      return { ...targetFromResolved(resolved), ...(source === undefined ? {} : { source }) };
+    }),
     Effect.catch((desiredError) => {
       if (desiredError.reason !== "not-found") return Effect.fail(desiredError);
       const root = appliedFallbackRoot(selector);

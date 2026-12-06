@@ -120,7 +120,8 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
     candidates,
     (observation) =>
       removeObservedService(provider, observation, {
-        ...execution,
+        app: execution.app,
+        events: execution.events,
         providerId: plan.provider,
         onRemoved: () => removed.push(String(observation.service)),
       }),

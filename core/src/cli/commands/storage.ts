@@ -103,7 +103,6 @@ type HeldBy = Extract<
   { readonly kind: "held" }
 >["heldBy"];
 
-/** How to free a volume held by containers, then prune it (`rerun` when prune already ran). */
 /** Native IDs are shortened the way container runtimes print them; JSON keeps the full ID. */
 export const leftoverContainers = (
   containers: readonly { readonly service: string; readonly container: string }[],
@@ -115,6 +114,7 @@ export const leftoverContainers = (
     )
     .join(", ");
 
+/** How to free a volume held by containers, then prune it (`rerun` when prune already ran). */
 export const heldAdvice = (heldBy: HeldBy, prune: "run" | "rerun"): string => {
   switch (heldBy) {
     case "app":

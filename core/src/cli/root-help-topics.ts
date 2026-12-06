@@ -19,8 +19,11 @@ const fixedTopics = {
 export const isFixedHelpTopic = (topic: string): topic is keyof typeof fixedTopics =>
   Object.hasOwn(fixedTopics, topic);
 
-type ManifestCommand =
+export type ManifestCommand =
   (typeof COMMAND_REGISTRY_MANIFEST.commands)[keyof typeof COMMAND_REGISTRY_MANIFEST.commands];
+
+export const isDeferred = (entry: ManifestCommand): boolean =>
+  "deferred" in entry.spec && entry.spec.deferred !== undefined;
 
 /** The registered namespace a built-in command is typed under through its top-level alias. */
 export const aliasNamespaceOf = (entry: ManifestCommand): string | undefined => {
@@ -41,7 +44,7 @@ export const aliasNamespaceOf = (entry: ManifestCommand): string | undefined => 
 const aliasTopics = [
   ...new Set(
     Object.values(COMMAND_REGISTRY_MANIFEST.commands)
-      .filter((entry) => !entry.hidden && !("deferred" in entry.spec && entry.spec.deferred !== undefined))
+      .filter((entry) => !entry.hidden && !isDeferred(entry))
       .flatMap((entry) => aliasNamespaceOf(entry) ?? []),
   ),
 ]

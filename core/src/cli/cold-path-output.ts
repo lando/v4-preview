@@ -11,7 +11,14 @@ import {
   cyan as wrapCyan,
   dim as wrapDim,
 } from "./help-style";
-import { HELP_TOPICS, aliasNamespaceOf, isFixedHelpTopic, moreRows } from "./root-help-topics";
+import {
+  HELP_TOPICS,
+  type ManifestCommand,
+  aliasNamespaceOf,
+  isDeferred,
+  isFixedHelpTopic,
+  moreRows,
+} from "./root-help-topics";
 import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
 import type { ToolingAvailability } from "./tooling-route";
 
@@ -67,9 +74,6 @@ const AUTHORING_RANK = new Map<string, number>(AUTHORING_ORDER.map((id, index) =
 
 export { HELP_TOPICS, MORE_ROWS } from "./root-help-topics";
 
-type ManifestCommand =
-  (typeof COMMAND_REGISTRY_MANIFEST.commands)[keyof typeof COMMAND_REGISTRY_MANIFEST.commands];
-
 type StyleFns = {
   readonly bold: (text: string) => string;
   readonly cyan: (text: string) => string;
@@ -96,8 +100,6 @@ const resolveStyle = (options?: ColdHelpStyle): StyleFns => {
 };
 
 const isHidden = (entry: ManifestCommand): boolean => entry.hidden;
-const isDeferred = (entry: ManifestCommand): boolean =>
-  "deferred" in entry.spec && entry.spec.deferred !== undefined;
 const isCommon = (entry: ManifestCommand): boolean => COMMON_ID_SET.has(entry.spec.id);
 
 const toRow = (entry: ManifestCommand, aliasPolicy?: HelpAliasPolicy): ThisAppHelpRow => {
