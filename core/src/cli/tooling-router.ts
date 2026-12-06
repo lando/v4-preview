@@ -8,21 +8,18 @@ import {
   type CacheError,
   type CommandAliasConflictError,
   type CommandAliasTargetError,
+  type CommandAliasUnresolvedError,
   type LandofileFormConflictError,
   type NotImplementedError,
   ToolingCommandUnavailableError,
 } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import {
-  type BuiltInCommandEntry,
-  builtInCommandEntries,
-  resolveBuiltInCommand,
-} from "./built-in-command-registry";
-import { commandAliasRegistrationError } from "./command-alias-policy";
-import { type CommandCatalog, type CommandView, buildCommandCatalog, commandView } from "./command-catalog";
+import { listPluginRows, routeByOwnership, routeUnindexedAlias } from "./alias-route";
+import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
+import { type CommandCatalog, buildCommandCatalog, commandView } from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
 import { commandNames } from "./help-names";
-import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
+import type { PluginCommandCatalog } from "./plugin-command-catalog";
 import { toolingCacheRecovery } from "./tooling-cache-status";
 import { readCliAppCommandCache } from "./tooling-command-cache";
 import { type ToolingRoute, bunScriptRoute, normalizedToolingRoute } from "./tooling-route";
@@ -32,9 +29,6 @@ export {
   type ToolingRoute,
   toolingVersionRequested,
 } from "./tooling-route";
-
-const canonicalBuiltIn = (commandId: string): BuiltInCommandEntry | undefined =>
-  builtInCommandEntries.find((entry) => entry.spec.id === commandId);
 
 export interface ResolveToolingRouteOptions {
   readonly cwd?: string;
@@ -52,68 +46,6 @@ export const toolingName = (token: string): string | undefined => {
   return token.includes(":") ? undefined : token;
 };
 
-const listPluginRows = (options: ResolveToolingRouteOptions) =>
-  Effect.promise(() => (options.catalog ?? createPluginCommandCatalog()).list()).pipe(
-    Effect.map((listing) => listing.rows),
-  );
-
-/**
- * Route a token by who owns it under the view's effective alias policy, or undefined when no command
- * owns it. Plugins only take tokens the built-in and tooling claims leave, and only custom targets
- * need plugin ids for validation, so a built-in token routes without acquiring plugin metadata.
- */
-const routeByOwnership = Effect.fnUntraced(function* (
-  token: string,
-  view: CommandView,
-  options: ResolveToolingRouteOptions,
-  routeTooling: (catalog: CommandCatalog, id: string) => ToolingRoute = () => ({ _tag: "not-tooling" }),
-): Effect.fn.Return<ToolingRoute | undefined, CommandAliasConflictError | CommandAliasTargetError> {
-  const local = buildCommandCatalog([], view);
-  const localOwner = local.namespace.lookup(token);
-  const pluginsMatter =
-    Object.keys(view.policy?.custom ?? {}).length > 0 ||
-    localOwner.kind !== "command" ||
-    localOwner.owner.source !== "built-in";
-  const plugins = pluginsMatter ? yield* listPluginRows(options) : [];
-  const catalog = pluginsMatter ? buildCommandCatalog(plugins, view) : local;
-  const policyError = commandAliasRegistrationError({
-    app: view.app,
-    global: view.global,
-    entries: view.entries,
-    pluginIds: plugins.map((entry) => entry.id),
-    token,
-  });
-  if (policyError !== undefined) return yield* Effect.fail(policyError);
-
-  const ownership = catalog.namespace.lookup(token);
-  switch (ownership.kind) {
-    case "command": {
-      const owner = ownership.owner;
-      switch (owner.source) {
-        case "built-in": {
-          const entry = canonicalBuiltIn(owner.id);
-          if (entry === undefined) return { _tag: "not-tooling" } as const;
-          return { _tag: "built-in", commandId: owner.id, entry } as const;
-        }
-        case "plugin":
-          return { _tag: "plugin", commandId: owner.id, token } as const;
-        case "tooling":
-          return routeTooling(catalog, owner.id);
-        default:
-          return owner satisfies never;
-      }
-    }
-    case "alias-disabled":
-      return { _tag: "alias-disabled", token } as const;
-    case "reserved":
-      return { _tag: "not-tooling" } as const;
-    case "unowned":
-      return undefined;
-    default:
-      return ownership satisfies never;
-  }
-});
-
 export const resolveToolingRoute = Effect.fnUntraced(function* (
   token: string | undefined,
   options: ResolveToolingRouteOptions = {},
@@ -126,9 +58,10 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
   | NotImplementedError
+  | CommandAliasUnresolvedError
 > {
   if (token === undefined) return { _tag: "not-tooling" } as const;
-  if (canonicalBuiltIn(token) !== undefined) return { _tag: "not-tooling" } as const;
+  if (builtInCommandEntries.some((entry) => entry.spec.id === token)) return { _tag: "not-tooling" } as const;
   // Flags are never tooling tokens; bail before app-root/cache so enabled:false
   // and disabled lists cannot capture --help/-h/--version/-V/-v.
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
@@ -143,29 +76,35 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
     return routed ?? ({ _tag: "not-tooling" } as const);
   }
 
-  const receipt = yield* readCliAppCommandCache({
-    cwd: appRoot,
-    // A non-fresh index already yields to a built-in alias below; rebuilding first would only run
-    // app compile side effects (include pinning) ahead of a command that owns its own policy.
-    rebuild: options.rebuild !== false && resolveBuiltInCommand(token) === undefined,
-    ...(options.rebuildNotice === undefined ? {} : { rebuildNotice: options.rebuildNotice }),
-    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-  }).pipe(
-    // A built-in owns its Landofile policy (teardown tolerates the conflict, start reports it),
-    // so only a tooling token fails here.
-    Effect.catchTag("LandofileFormConflictError", (error) =>
-      resolveBuiltInCommand(token) === undefined ? Effect.fail(error) : Effect.succeed(null),
-    ),
-  );
+  const builtInAlias = resolveBuiltInCommand(token);
+  const readIndex = (rebuild: boolean) =>
+    readCliAppCommandCache({
+      cwd: appRoot,
+      rebuild: options.rebuild !== false && rebuild,
+      ...(options.rebuildNotice === undefined ? {} : { rebuildNotice: options.rebuildNotice }),
+      ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
+    }).pipe(
+      // A built-in owns its Landofile policy (teardown tolerates the conflict, start reports it),
+      // so only a tooling token fails here.
+      Effect.catchTag("LandofileFormConflictError", (error) =>
+        builtInAlias === undefined ? Effect.fail(error) : Effect.succeed(null),
+      ),
+    );
+  // A built-in alias never rebuilds first: that would run app compile side effects (include pinning)
+  // ahead of a command that owns its own Landofile policy.
+  let receipt = yield* readIndex(builtInAlias === undefined);
+  if (builtInAlias !== undefined && (receipt === null || receipt.status !== "fresh")) {
+    const unindexed = yield* routeUnindexedAlias({
+      token,
+      entry: builtInAlias,
+      appRoot,
+      lastKnown: receipt?.status === "stale" ? receipt.aliasPolicy : undefined,
+      ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
+    });
+    if (unindexed._tag !== "rebuild") return unindexed;
+    receipt = yield* readIndex(true);
+  }
   if (receipt === null || receipt.status !== "fresh") {
-    const registeredAlias = resolveBuiltInCommand(token);
-    if (registeredAlias !== undefined) {
-      return {
-        _tag: "built-in",
-        commandId: registeredAlias.spec.id,
-        entry: registeredAlias,
-      } as const;
-    }
     if (name === undefined) return { _tag: "not-tooling" } as const;
     const commandId = `app:${name}`;
     if (receipt?.status === "rebuild-failed") {

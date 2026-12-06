@@ -141,6 +141,22 @@ commandAliases:
       <Run command="lando config set commandAliases.custom.v4 meta:version" />
       <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
+    <Step name="disable-an-alias-everywhere">
+      <Run command={`lando config set commandAliases.disabled "[version]" --type yaml`} />
+      <UseFixture name="command-aliases" />
+      <Run command="lando start" />
+      <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCommandError\"" } }} />
+    </Step>
+    <Hidden reason="The app keeps its own custom bindings and inherits the global ones">
+      <Step name="merge-custom-bindings">
+        <Verify command="lando hi --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
+        <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="clear-the-list-in-one-app">
+      <Run command={`lando app:config set commandAliases.disabled "[]" --type yaml`} />
+      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
     </Step>

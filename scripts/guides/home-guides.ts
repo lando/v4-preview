@@ -561,6 +561,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/meta/mcp.ts"],
   },
   {
+    feature: "global-command-aliases",
+    guide: "docs/guides/tooling/defaults-and-aliases.mdx",
+    sources: [
+      "core/src/cli/config-cli-globals.ts",
+      "engine/src/commands/alias-policy.ts",
+      "engine/src/commands/global-alias-policy.ts",
+    ],
+  },
+  {
+    feature: "unindexed-alias-routing",
+    guide: "docs/guides/cli/cache-refresh.mdx",
+    sources: ["core/src/cli/alias-route.ts", "core/src/cli/composed-alias-policy.ts"],
+  },
+  {
     feature: "docker-endpoint-selection",
     guide: "docs/guides/setup/provider-selection.mdx",
     sources: [

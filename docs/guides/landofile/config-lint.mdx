@@ -225,7 +225,7 @@ Lando decides who answers a typed name in one order, and lint, help, and the CLI
 The finding's `reason` tells you which fix works:
 
 - `built-in-command-id`: a built-in owns the task's own command id. A task named `logs` gets the id `app:logs`, which is the built-in behind `lando logs`, so neither `lando logs` nor `lando app:logs` reaches the task. Rename it. No `commandAliases` setting gives a command id to a task, so disabling the `logs` alias doesn't clear this finding.
-- `built-in-alias`: a built-in's top-level alias takes the bare name. A task named `version` keeps the id `app:version` and runs as `lando app:version`, but `lando version` prints Lando's version. Rename the task, map the name back to it with `commandAliases.custom`, or list the name under `commandAliases.disabled`. Disabling turns the built-in alias off. Typing a built-in name never rebuilds the app's commands, so the change takes effect after `lando app:cache:refresh`, or the refresh `lando start` runs. From then on, `lando version` fails as an unknown command, and the task still answers to `lando app:version`. `commandAliases.enabled: false` turns every alias off, so it clears the finding too.
+- `built-in-alias`: a built-in's top-level alias takes the bare name. A task named `version` keeps the id `app:version` and runs as `lando app:version`, but `lando version` prints Lando's version. Rename the task, map the name back to it with `commandAliases.custom`, or list the name under `commandAliases.disabled`. Disabling turns the built-in alias off. The change takes effect on the next command, with no refresh: `lando version` then fails as an unknown command, and the task still answers to `lando app:version`. `commandAliases.enabled: false` turns every alias off, so it clears the finding too.
 
 - `built-in-command-name`: the bare name is a built-in command's id. A task named `apps:list` runs as `lando app:apps:list`, but `lando apps:list` lists your Lando apps. Rename the task, or run it by its `app:` id.
 - `reserved-token`: the bare name is `help` or a flag spelling such as `-v`, which Lando reads itself. Rename the task, or run it as `lando app:help`.
@@ -280,7 +280,7 @@ commandAliases:
     version: app:version
 ```
 
-Lint is clean again. Typing a built-in name such as `lando version` never rebuilds the app's commands (see [Commands update themselves](../cli/cache-refresh.mdx#commands-update-themselves)), so run `lando app:cache:refresh` or `lando start` once to pick up the remap. After that, `lando version` runs the task and prints `1.4.0`, and `lando meta:version` still prints Lando's version.
+Lint is clean again, and the remap takes effect on the next command (see [Commands update themselves](../cli/cache-refresh.mdx#commands-update-themselves)): `lando version` runs the task and prints `1.4.0`, and `lando meta:version` still prints Lando's version.
 
 ## Read script findings
 
@@ -753,7 +753,6 @@ expect(violations).toEqual([
     <Step name="rename-and-remap">
       <UseFixture name="config-lint-shadowed-tooling-fixed" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\]" } }} />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
       <Verify command="lando meta:version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
@@ -765,11 +764,7 @@ expect(violations).toEqual([
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"built-in-command-id\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"logs\"\\]", not: { regex: "\"path\":\\s*\\[\"tooling\",\\s*\"version\"\\]" } } }} />
     </Step>
-    <Step name="built-in-name-skips-rebuild">
-      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
-    </Step>
     <Step name="disabled-alias-leaves-canonical-task">
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCommandError\"" } }} />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
     </Step>

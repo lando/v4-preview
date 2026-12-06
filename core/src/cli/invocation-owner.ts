@@ -4,6 +4,7 @@ import type {
   CacheError,
   CommandAliasConflictError,
   CommandAliasTargetError,
+  CommandAliasUnresolvedError,
   LandofileFormConflictError,
   NotImplementedError,
 } from "@lando/sdk/errors";
@@ -39,6 +40,7 @@ export type AliasResolutionFailure =
   | LandofileFormConflictError
   | CommandAliasConflictError
   | CommandAliasTargetError
+  | CommandAliasUnresolvedError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
   | NotImplementedError;
@@ -213,9 +215,10 @@ export const resolveInvocationOwner = async (
   }
 
   // A route that does not claim the token leaves a built-in alias (bun, x, run)
-  // as the owner; a failed route still renders its own diagnostic.
+  // as the owner; a failed route still renders its own diagnostic. A cache miss never falls back to
+  // the built-in: routing only misses on an alias token whose policy remaps it to a task.
   if (route?._tag === "built-in") return { kind: "built-in", entry: route.entry };
-  if (route === undefined || route._tag === "not-tooling" || route._tag === "cache-miss") {
+  if (route === undefined || route._tag === "not-tooling") {
     const alias = resolveBuiltInCommand(token);
     if (alias !== undefined) return { kind: "built-in", entry: alias };
   }
