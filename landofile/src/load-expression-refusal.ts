@@ -19,7 +19,7 @@ import { LOAD_DEFERRED_EXPRESSION_SCOPES } from "./recipe-expressions.ts";
 type ConfigPath = ReadonlyArray<string | number>;
 
 /** What the load walk already knows about a value site before it admits the template. */
-export interface LoadExpressionSite {
+interface LoadExpressionSite {
   readonly path: ConfigPath;
   /** The site binds `${secret:...}` references, directly or by invocation-time lowering. */
   readonly bindsSecrets: boolean;

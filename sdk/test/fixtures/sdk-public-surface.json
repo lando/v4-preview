@@ -1194,6 +1194,7 @@
       "expressionScopeRoots",
       "expressionTouchesOnlyScopes",
       "isEnvironmentBinding",
+      "landofileFragmentPolicy",
       "parseExpression",
       "parseExpressionEither"
     ],

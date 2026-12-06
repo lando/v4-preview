@@ -65,7 +65,7 @@ type ProjectedLeaf = SchemaIssueLeaf & { readonly cause?: string };
 // Competing union members, or a property plus a matching pattern key, that report
 // the same issue at the same path describe one defect. Expression slots name their
 // defect by cause, so arms that word one cause differently still report it once.
-const distinctLeaves = <T extends ProjectedLeaf>(leaves: ReadonlyArray<T>): ReadonlyArray<T> => {
+const distinctLeaves = (leaves: ReadonlyArray<ProjectedLeaf>): ReadonlyArray<ProjectedLeaf> => {
   const seen = new Set<string>();
   return leaves.filter((leaf) => {
     const key = JSON.stringify([

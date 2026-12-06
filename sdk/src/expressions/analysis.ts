@@ -103,7 +103,8 @@ const visitNode = (node: ExpressionNode, into: Accumulator): ExpressionValueKind
   }
 };
 
-const isTemplate = (ast: ExpressionTemplate | ExpressionNode): ast is ExpressionTemplate => "whole" in ast;
+export const isTemplate = (ast: ExpressionTemplate | ExpressionNode): ast is ExpressionTemplate =>
+  "whole" in ast;
 
 export const analyzeExpression = (ast: ExpressionTemplate | ExpressionNode): ExpressionAnalysis => {
   const into: Accumulator = { scopes: new Set(), callees: new Set(), dispatchKnown: true };

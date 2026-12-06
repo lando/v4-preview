@@ -1,4 +1,3 @@
-/** Edits allowed between two names: one when the shorter has at most four characters, else two. */
 const defaultMaxDistance = (left: string, right: string): number =>
   Math.min(left.length, right.length) <= 4 ? 1 : 2;
 

@@ -1,5 +1,5 @@
 import { PUBLIC_ROUTE_FACTS } from "../schema/environment-value.ts";
-import { closestKeys } from "../schema/validation-key-suggestion.ts";
+import { suggestionForUnknownKey } from "../schema/validation-key-suggestion.ts";
 import { type ExpressionCause, LANDOFILE_EXPRESSION_SCOPES } from "./admission.ts";
 import { EXPRESSION_HELPER_NAMES } from "./evaluator.ts";
 
@@ -24,11 +24,8 @@ const plural = (names: ReadonlyArray<string>, one: string, many: string): string
   names.length === 1 ? one : many;
 const article = (kind: string): string => `${kind === "array" || kind === "object" ? "an" : "a"} ${kind}`;
 
-const closest = (name: string | undefined, candidates: Iterable<string>): string | undefined => {
-  if (name === undefined) return undefined;
-  const [match] = closestKeys(name, [...candidates], undefined, 1);
-  return match === undefined ? undefined : `Did you mean "${match}"?`;
-};
+const closest = (name: string | undefined, candidates: Iterable<string>): string | undefined =>
+  name === undefined ? undefined : suggestionForUnknownKey(name, [...candidates]);
 
 const PURE_HELPER_EXAMPLES = "default, lower, upper, join, and replace";
 

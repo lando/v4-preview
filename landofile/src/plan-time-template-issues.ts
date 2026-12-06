@@ -1,12 +1,12 @@
 import {
   type ExpressionCauseText,
-  LANDOFILE_EXPRESSION_SCOPES,
   LANDOFILE_PLAN_TIME_SCOPES,
   admitExpression,
   containsExpressionOpener,
   expressionCauseText,
   expressionInterpolationsTouchOnlyScopes,
   expressionScopeRoots,
+  landofileFragmentPolicy,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import type { SchemaIssueLeaf } from "@lando/sdk/schema";
@@ -41,13 +41,6 @@ export const deferredTemplateCause = (
   if (parsed === undefined || Result.isFailure(parsed)) return undefined;
   const scopes = expressionScopeRoots(parsed.success);
   if (!LANDOFILE_PLAN_TIME_SCOPES.some((scope) => scopes.has(scope))) return undefined;
-  const admission = admitExpression(parsed.success, {
-    knownScopes: LANDOFILE_EXPRESSION_SCOPES,
-    admittedScopes: LANDOFILE_EXPRESSION_SCOPES,
-    helpers: "known",
-    shellParameters: "admit",
-    secretReferences: "admit",
-    value: { kind: "not-text", planTimeScopes: LANDOFILE_PLAN_TIME_SCOPES },
-  });
+  const admission = admitExpression(parsed.success, landofileFragmentPolicy("not-text"));
   return admission._tag === "Rejected" ? expressionCauseText(admission.causes[0]) : undefined;
 };

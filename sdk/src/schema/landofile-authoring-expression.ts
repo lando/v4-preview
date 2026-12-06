@@ -1,11 +1,6 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
-import {
-  type ExpressionAdmissionPolicy,
-  LANDOFILE_EXPRESSION_SCOPES,
-  LANDOFILE_PLAN_TIME_SCOPES,
-  admitExpression,
-} from "../expressions/admission.ts";
+import { admitExpression, landofileFragmentPolicy } from "../expressions/admission.ts";
 import type { ExpressionAnalysis } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
@@ -97,16 +92,6 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
-// ==== A fragment site admits every Landofile scope and helper; the loader narrows them per site.
-const slotPolicy = (expectedType: AuthoringExpressionExpectedType): ExpressionAdmissionPolicy => ({
-  knownScopes: LANDOFILE_EXPRESSION_SCOPES,
-  admittedScopes: LANDOFILE_EXPRESSION_SCOPES,
-  helpers: "known",
-  shellParameters: "admit",
-  secretReferences: "admit",
-  value: { kind: expectedType, planTimeScopes: LANDOFILE_PLAN_TIME_SCOPES },
-});
-
 /** Scope heads the template reads, counting shell parameters as env and secret references as secrets. */
 const templateScopes = (analysis: ExpressionAnalysis): readonly string[] =>
   [
@@ -151,7 +136,7 @@ export const authoringExpressionSlot = (
             const template = parsed.success;
             if (!hasExpression(template))
               return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
-            const admission = admitExpression(template, slotPolicy(expectedType));
+            const admission = admitExpression(template, landofileFragmentPolicy(expectedType));
             if (admission._tag === "Rejected") {
               const [cause] = admission.causes;
               const { message, suggestion } = expressionCauseText(cause);

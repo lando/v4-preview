@@ -1,8 +1,6 @@
-import { type ExpressionAnalysis, analyzeExpression } from "./analysis.ts";
+import { type ExpressionAnalysis, analyzeExpression, isTemplate } from "./analysis.ts";
 import type { ExpressionNode, ExpressionTemplate, PathSegment } from "./ast.ts";
 import { PURE_EXPRESSION_HELPER_NAMES } from "./evaluator.ts";
-
-const isTemplate = (ast: ExpressionTemplate | ExpressionNode): ast is ExpressionTemplate => "whole" in ast;
 
 const readsOnly = (analysis: ExpressionAnalysis, allowed: ReadonlyArray<string>): boolean => {
   if (!analysis.dispatchKnown) return false;

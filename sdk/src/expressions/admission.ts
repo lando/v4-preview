@@ -77,6 +77,18 @@ export interface ExpressionAdmissionPolicy {
   };
 }
 
+/** A fragment expression slot admits every Landofile scope and helper; the loader narrows them per site. */
+export const landofileFragmentPolicy = (
+  kind: ExpressionValueKind | "not-text",
+): ExpressionAdmissionPolicy => ({
+  knownScopes: LANDOFILE_EXPRESSION_SCOPES,
+  admittedScopes: LANDOFILE_EXPRESSION_SCOPES,
+  helpers: "known",
+  shellParameters: "admit",
+  secretReferences: "admit",
+  value: { kind, planTimeScopes: LANDOFILE_PLAN_TIME_SCOPES },
+});
+
 export type ExpressionAdmission =
   | { readonly _tag: "Admitted"; readonly analysis: ExpressionAnalysis }
   | { readonly _tag: "Rejected"; readonly causes: readonly [ExpressionCause, ...ExpressionCause[]] };
