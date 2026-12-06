@@ -77,7 +77,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
     });
   });
 
-  test("persists a normalized policy on a fresh app command cache", async () => {
+  test("persists the app policy as composed, leaving absent fields absent", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       // Given
       const appRoot = await makeAppRoot(cacheRoot, "alias-app");
@@ -110,10 +110,10 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       const payload = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: appRoot, cacheRoot }));
 
       // Then
+      // Absent `enabled` must stay absent so a global `enabled: false` still applies beneath it.
       expect(payload?.aliasPolicy).toEqual({
-        enabled: true,
-        disabled: ["stop"],
-        custom: { hi: "app:known", zed: "app:known" },
+        disabled: ["stop", "stop"],
+        custom: { zed: "app:known", hi: "app:known" },
       });
     });
   });
@@ -149,11 +149,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
 
       // Then
       expect(payload?.generatedAtMs).toBe(41);
-      expect(payload?.aliasPolicy).toEqual({
-        enabled: false,
-        disabled: [],
-        custom: { hi: "app:known" },
-      });
+      expect(payload?.aliasPolicy).toEqual({ enabled: false, custom: { hi: "app:known" } });
     });
   });
 
