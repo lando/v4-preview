@@ -47,6 +47,14 @@ Use the object form when you need `service:`, flags, args, or other task setting
 
 MySQL and Postgres already wait on their own probe. To wait on your app, set `readiness:` on the service; `healthcheck:` configures ongoing native health independently. See [Make start wait for your app](../services/wait-for-your-app.mdx) for defaults, fallback, and disabling either policy.
 
+## Choose mount and storage keys
+
+Use `appMount:` to configure the project mount. See [the app mount guide](../setup/file-sync-excludes.mdx) and the [app mount fields](../../reference/schemas/app-mount-input.mdx).
+
+For additional mounts, `mounts:` supports `bind`, `volume`, and `tmpfs`. The [mount input reference](../../reference/schemas/mount-input.mdx) lists the authored fields. The proposed `copy`, `inline`, `template`, and `disabled` mount types are not available.
+
+Use `storage:` for named data or cache storage. A target path by itself gets a generated service-scoped store name, so two services that use the same target path get separate stores. The object form uses `store` and `target`, not `source` and `destination`. See the [storage input reference](../../reference/schemas/storage-input.mdx). Its scope vocabulary includes `global`, but global data storage is not available.
+
 ## Choose the default service
 
 The primary service is the default for `lando exec`, `lando ssh`, and tooling
