@@ -77,7 +77,6 @@ import {
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
-import { toolingTypeableName } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
@@ -242,10 +241,7 @@ const runCompiledCli = async (
     });
     return;
   }
-  const toolingTaskName =
-    owner.kind === "tooling"
-      ? toolingTypeableName(owner.route.commandId, owner.route.aliasPolicy).primary
-      : undefined;
+  const toolingTaskName = owner.kind === "tooling" ? owner.route.names.primary : undefined;
   let toolingOwnership: { readonly taskName: string } | undefined;
   if (owner.kind === "tooling" && toolingTaskName !== undefined) {
     switch (owner.route.availability._tag) {
@@ -447,7 +443,7 @@ const runCompiledCli = async (
               id: route.commandId,
               ...(route._tag === "bun-script" ? { source: route._tag } : {}),
             },
-            route.aliasPolicy,
+            route.names,
             context,
           );
         return;

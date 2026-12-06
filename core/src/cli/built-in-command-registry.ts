@@ -303,9 +303,6 @@ export const suggestCommandForSuffix = (
   return match === undefined || deferredBuiltInCommandIds.includes(match) ? undefined : match;
 };
 
-export const isReservedNamespaceHead = (head: string | undefined): boolean =>
-  head !== undefined && builtInCommandIndex.namespaceHeads.has(head);
-
 export const notImplementedErrorForCommand = (commandId: string): NotImplementedError => {
   const entry = builtInCommandCatalog[commandId];
   return entry === undefined

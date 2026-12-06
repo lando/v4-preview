@@ -12,11 +12,8 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { closestKeys } from "@lando/sdk/schema";
 import { Effect, Exit, Schema } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
-import {
-  isReservedNamespaceHead,
-  resolveBuiltInCommand,
-  suggestCommandForSuffix,
-} from "./built-in-command-registry";
+import { isBuiltInNamespaceHead } from "./built-in-command-facts";
+import { resolveBuiltInCommand, suggestCommandForSuffix } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-path-output";
 import { type CommandCatalog, type CommandCatalogEntry, buildCommandCatalog } from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
@@ -119,7 +116,7 @@ const namespaceHint = (token: string, catalog: CommandCatalog | undefined): stri
   const head = token.split(":", 1)[0] ?? token;
   if (isHelpTopic(head)) return `Run \`lando help ${head}\` to list commands.`;
   const ids = catalog?.entries.filter((entry) => !entry.hidden).map((entry) => entry.id) ?? [];
-  if (!isReservedNamespaceHead(head) && ids.some((id) => id.startsWith(`${head}:`)))
+  if (!isBuiltInNamespaceHead(head) && ids.some((id) => id.startsWith(`${head}:`)))
     return `Run \`lando help ${head}\` to list commands.`;
   const suggestion = suggestCommandForSuffix(token, ids);
   return suggestion === undefined ? undefined : `Run \`lando ${suggestion}\` instead.`;
@@ -305,7 +302,7 @@ export const createPluginCommandCatalog = (
       return candidate === undefined ? undefined : { ...(await load(candidate)), tokens: entry.tokens };
     },
     async topic(token: string) {
-      if (isHelpTopic(token) || isReservedNamespaceHead(token) || token.includes(":")) return undefined;
+      if (isHelpTopic(token) || isBuiltInNamespaceHead(token) || token.includes(":")) return undefined;
       const result = await graph();
       if (result.status === "unavailable") return undefined;
       const owners = new Set(

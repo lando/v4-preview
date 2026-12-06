@@ -553,13 +553,15 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_TOOLING_SHADOWED: {
     summary:
-      "A built-in command shadows a tooling task: it owns the task's app:<name> id, or one of its top-level aliases takes the task's name.",
+      "A tooling task does not answer to one of its spellings: a built-in owns its app:<name> id, or its bare name is a built-in id or active alias, `help` or a flag, a Lando namespace, a plugin command id, or a commandAliases.custom binding to another command.",
     remediation:
-      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), or, when only a built-in alias shadows it, map or disable that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
+      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), run it by the spelling the warning names, or, when a built-in alias or custom binding takes the name, change that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
     context: {
       path: "Tooling configuration source path.",
       task: "Shadowed task name.",
-      command: "Built-in command that runs instead of the task.",
+      command: "Command id that runs instead of the task, or the Lando token that keeps the name.",
+      reason:
+        "Why the task loses the spelling: built-in-command-id, built-in-alias, built-in-command-name, reserved-token, namespace-head, plugin-command-id, or custom-alias.",
     },
     owner: "@lando/engine",
   },

@@ -180,6 +180,35 @@ test.each([
   },
 );
 
+test.each([
+  { name: "init", owner: "apps:init" },
+  { name: "create", owner: "apps:create" },
+])("rejects a task named $name, which belongs to $owner", async ({ name, owner }) => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-tooling-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      `name: tooling\ntooling:\n  ${name}:\n    cmd: echo authored\n    service: ':host'\n`,
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    expect(result.valid).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: "landofile.tooling",
+        severity: "error",
+        path: ["tooling", name],
+        message: `Tooling task ${name} can't use the name ${name}, which belongs to the built-in ${owner} command.`,
+      }),
+    );
+    expect(result.violations.some((issue) => issue.severity === "warning")).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test.each(["false", "\n    disabled: true"])(
   "overlay %s drops a service type's reserved task",
   async (task) => {

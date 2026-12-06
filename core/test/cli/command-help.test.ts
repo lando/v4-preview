@@ -7,6 +7,10 @@ import { commandStructureExample } from "../../src/cli/compiled-argv.ts";
 import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
+/** Help for a task reached by its own name and its canonical id. */
+const renderTask = (entry: ToolingHelpEntry) =>
+  renderToolingHelp(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } });
+
 const requireBuiltIn = (token: string) => {
   const entry = resolveBuiltInCommand(token);
   if (entry === undefined) throw new Error(`expected built-in command ${token}`);
@@ -324,7 +328,7 @@ describe("renderToolingHelp", () => {
     } satisfies ToolingHelpEntry;
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the page uses the typeable name and names the service
     expect(help).toContain("Echo hello");
@@ -344,29 +348,10 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the service sentence is absent
     expect(help).not.toContain("Runs in service");
-  });
-
-  test("uses a custom alias as the typeable usage name", () => {
-    // Given a tooling id remapped by commandAliases.custom
-    const entry = {
-      id: "app:greet",
-      summary: "Echo hello",
-      availability: { _tag: "Ready" as const, input: rawToolingInput },
-    };
-
-    // When tooling help is rendered with that policy
-    const help = renderToolingHelp(entry, { aliasPolicy: { custom: { hi: "app:greet" } } });
-
-    // Then USAGE shows the custom token and extras keep the other names
-    expect(sectionBody(help, "USAGE")).toContain("lando hi [args...]");
-    const aliases = sectionBody(help, "ALIASES");
-    expect(aliases).toContain("greet");
-    expect(aliases).toContain("app:greet");
-    expect(aliases.split(",").map((token) => token.trim())).not.toContain("hi");
   });
 
   test("renders FLAGS with name, alias, description, default, and choices when input is present", () => {
@@ -397,7 +382,7 @@ describe("renderToolingHelp", () => {
     } satisfies ToolingHelpEntry;
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then FLAGS lists the flag token, alias, description, default, and choices
     const rows = flagRows(help);
@@ -433,7 +418,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the boolean flag token has no value placeholder
     const row = flagRows(help).find((line) => line.startsWith("--verbose"));
@@ -469,7 +454,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the FLAGS row carries the required marker
     const row = flagRows(help).find((line) => line.startsWith("--name"));
@@ -511,7 +496,7 @@ describe("renderToolingHelp", () => {
     } satisfies ToolingHelpEntry;
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then ARGUMENTS lists them in order with choices and the required marker
     const body = sectionBody(help, "ARGUMENTS");
@@ -544,7 +529,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then USAGE names the positionals instead of a generic args placeholder
     expect(sectionBody(help, "USAGE")).toContain("lando deploy [flags] <TARGET> [TAG]");
@@ -559,7 +544,7 @@ describe("renderToolingHelp", () => {
     };
 
     // When tooling help is rendered
-    const help = renderToolingHelp(entry);
+    const help = renderTask(entry);
 
     // Then the page matches today's shape with no FLAGS or ARGUMENTS sections
     expect(help).not.toContain("\nFLAGS\n");
@@ -629,7 +614,7 @@ describe("tooling ownership hints", () => {
     }) satisfies ToolingHelpEntry;
 
   test("a wrapper's hint shows where Lando's flags go and how to reach this page", () => {
-    const help = renderToolingHelp({
+    const help = renderTask({
       id: "app:wrap",
       summary: "Wrap a CLI",
       availability: { _tag: "Ready" as const, input: rawToolingInput, wrapper: true },
@@ -639,12 +624,12 @@ describe("tooling ownership hints", () => {
   });
 
   test("a declared flag Lando also has gets the before-the-name placement", () => {
-    const help = renderToolingHelp(declaring("app:build", [{ name: "verbose", boolean: true }]));
+    const help = renderTask(declaring("app:build", [{ name: "verbose", boolean: true }]));
     expect(help.match(/`[^`]+`/g)).toEqual(["`--verbose`", "`build`", "`lando --verbose build`"]);
   });
 
   test("the placement example gives a value-taking Lando flag a value", () => {
-    const help = renderToolingHelp(
+    const help = renderTask(
       declaring("app:report", [
         { name: "format", boolean: false },
         { name: "jobs", alias: "j", boolean: false },
@@ -659,7 +644,7 @@ describe("tooling ownership hints", () => {
   });
 
   test("a reserved renderer flag and an unrelated flag get no placement hint", () => {
-    const help = renderToolingHelp(
+    const help = renderTask(
       declaring("app:follow", [
         { name: "tail", boolean: true },
         { name: "loud", boolean: true },

@@ -6,13 +6,13 @@ import type { ContainerHelperArtifact, ContainerHelperTarget } from "@lando/sdk/
 import type { Downloader, ProcessRunner } from "@lando/sdk/services";
 import type { Context, Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import type { BuiltInCommandFacts } from "./commands/ownership.ts";
 import type { HostConfigReadPolicy } from "./services/config.ts";
 
 export interface EngineCompositionInputs {
   readonly bundledPluginModules: ReadonlyArray<LandoPluginModule>;
-  readonly builtInCommandIds: ReadonlyArray<string>;
-  /** Each built-in top-level alias with the canonical command id it runs. */
-  readonly builtInCommandAliases: ReadonlyArray<readonly [alias: string, commandId: string]>;
+  /** The host's built-in command ids, top-level aliases, and help topics. */
+  readonly builtInCommands: BuiltInCommandFacts;
   readonly landofileRuntimeInputs: LandofileRuntimeInputs;
   readonly landofileSourcePorts: (
     client: HttpClient.HttpClient | undefined,
@@ -63,10 +63,9 @@ const requireComposition = (): EngineCompositionInputs => {
 export const bundledPluginModules = (): ReadonlyArray<LandoPluginModule> =>
   requireComposition().bundledPluginModules;
 
-export const builtInCommandIds = (): ReadonlyArray<string> => requireComposition().builtInCommandIds;
+export const builtInCommandIds = (): ReadonlyArray<string> => requireComposition().builtInCommands.ids;
 
-export const builtInCommandAliases = (): ReadonlyArray<readonly [alias: string, commandId: string]> =>
-  requireComposition().builtInCommandAliases;
+export const builtInCommandFacts = (): BuiltInCommandFacts => requireComposition().builtInCommands;
 
 export const landofileRuntimeInputs = (): LandofileRuntimeInputs =>
   requireComposition().landofileRuntimeInputs;

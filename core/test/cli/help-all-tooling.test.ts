@@ -14,10 +14,11 @@ const policies = [
   { name: "default aliases", policy: {}, primary: "app:known", extras: [] },
   { name: "custom aliases", policy: { custom: { hi: "app:known" } }, primary: "hi", extras: ["app:known"] },
   {
+    // Dispatch honors a custom binding before the disabled list, so help advertises it.
     name: "disabled custom alias",
     policy: { disabled: ["hi"], custom: { hi: "app:known" } },
-    primary: "app:known",
-    extras: [],
+    primary: "hi",
+    extras: ["app:known"],
   },
   {
     name: "aliases disabled",
@@ -124,7 +125,11 @@ test.each([...policies])(
       const catalog = decodeCatalog(JSON.parse(json)).result;
       const tooling = catalog.all.filter((row) => row.source === "tooling");
       expect([...catalog.sections.thisApp]).toEqual(tooling);
-      expect(tooling.map((row) => row.canonicalId).sort()).toEqual(["app:known", "app:other"]);
+      expect(tooling.map((row) => row.canonicalId).sort()).toEqual(["app:known", "app:other", "app:start"]);
+      // A task whose id a built-in owns is listed as shadowed, since no spelling reaches it.
+      expect(tooling.find((row) => row.canonicalId === "app:start")).toMatchObject({
+        shadowedBy: "app:start",
+      });
       expect(tooling.find((row) => row.canonicalId === "app:known")).toMatchObject({
         typeable: primary,
         extras,
@@ -138,6 +143,7 @@ test.each([...policies])(
       ).toEqual(tooling.map((row) => row.typeable).sort());
       expect(all).not.toContain("app:secret");
       expect(all).not.toContain("Built-in duplicate");
+      expect(thisApp).toContain("[shadowed by the built-in app:start command]");
 
       // The same populated cache must not leak outside the app.
       const outside = await runCli(["help", "--all"], tmpdir(), env);

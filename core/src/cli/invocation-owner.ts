@@ -12,11 +12,8 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Effect, Exit } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { CliInvocation } from "../runtime/invocation-context";
-import {
-  type BuiltInCommandEntry,
-  isReservedNamespaceHead,
-  resolveBuiltInCommand,
-} from "./built-in-command-registry";
+import { builtInCommandNamespace } from "./built-in-command-facts";
+import { type BuiltInCommandEntry, resolveBuiltInCommand } from "./built-in-command-registry";
 import type { OwnerPolicy } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { preCommandOutputMode } from "./failure-output";
@@ -186,7 +183,8 @@ export const resolveInvocationOwner = async (
 ): Promise<InvocationOwner | "handled"> => {
   const token = input.head.commandId;
   if (token === undefined) return { kind: "none" };
-  if (token === "help") return { kind: "help" };
+  const reserved = builtInCommandNamespace().lookup(token);
+  if (reserved.kind === "reserved" && reserved.reason === "help") return { kind: "help" };
 
   const registered = resolveBuiltInCommand(token);
   if (registered !== undefined && registered.spec.id === token) {
@@ -198,8 +196,12 @@ export const resolveInvocationOwner = async (
   if (input.head.headGlobals.length > 0 && (await input.precheckLeadingFlags(input.head.headGlobals)))
     return "handled";
 
+  // Flags and Lando's namespace heads never route as tooling; a reserved tooling name still does,
+  // so the task's own refusal explains it.
+  const dispatcherOwned =
+    reserved.kind === "reserved" && (reserved.reason === "flag" || reserved.reason === "namespace");
   let route: ToolingRoute | undefined;
-  if (!token.startsWith("-") && (registered !== undefined || !isReservedNamespaceHead(token))) {
+  if (!dispatcherOwned) {
     const resolution = await resolveToolingRouteExit(token, input);
     if (resolution._tag === "Failure") return { kind: "route-failure", failure: resolution.failure };
     route = resolution.success;

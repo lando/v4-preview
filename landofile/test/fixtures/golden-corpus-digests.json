@@ -251,6 +251,10 @@
       "digest": "9af58cc2876625db8d252f8d3e0135ff558c57f81bd7bdc5d8189b911f9e3a14"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-reserved-builtins",
+      "digest": "c2089eedcf7a576ef5f485c26c900a192af356fb02703b4b6d2f0ac9c01a82d1"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-scripts",
       "digest": "8915d062ed66e315386002f280dc0ab4abec22ca9c1602ccb1f3bc0c005f8686"
     },
@@ -276,6 +280,10 @@
         "status": "invalid",
         "tag": "LandofileIncludeError"
       }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
+      "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unsupported-scopes",

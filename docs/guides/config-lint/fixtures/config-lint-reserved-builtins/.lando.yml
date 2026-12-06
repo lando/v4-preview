@@ -1,0 +1,8 @@
+name: config-lint-reserved-builtins
+tooling:
+  init:
+    service: ":host"
+    cmd: echo init
+  create:
+    service: ":host"
+    cmd: echo create

@@ -189,10 +189,7 @@ test.each([
       if (route._tag !== "bun-script") throw new Error(`Expected script, got ${route._tag}`);
       const expected = renderToolingHelp(
         { ...route, id: route.commandId, source: "bun-script" },
-        {
-          styled: false,
-          ...(route.aliasPolicy === undefined ? {} : { aliasPolicy: route.aliasPolicy }),
-        },
+        { styled: false, names: route.names },
       );
       // When
       const child = Bun.spawn([process.execPath, cli, ...argv], {
@@ -274,6 +271,7 @@ test.each([
     summary: "Greet",
     hidden: overrides.hidden ?? false,
     appRoot: "/app",
+    names: { primary: "greet", extras: ["app:greet"] },
     availability: {
       _tag: "Ready" as const,
       input: input ?? Result.getOrThrow(normalizeToolingInput("greet", {})),

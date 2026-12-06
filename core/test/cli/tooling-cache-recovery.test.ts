@@ -192,6 +192,7 @@ test.each([
         _tag: "tooling",
         commandId: "app:empty",
         name: "empty",
+        names: { primary: "empty", extras: ["app:empty"] },
         summary: "",
         hidden: false,
         availability: { _tag: "Ready", input, ...(wrapper ? { wrapper: true as const } : {}) },

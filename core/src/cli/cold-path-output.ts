@@ -1,9 +1,10 @@
 import { CORE_VERSION } from "@lando/engine/version";
 import { getRecipeCatalog } from "../recipes/catalog";
 import { renderRecipeCatalog } from "../recipes/catalog-render";
+import { builtInCommandNamespace } from "./built-in-command-facts";
 import { COMMAND_TOPICS } from "./command-topics";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
-import { type HelpAliasPolicy, typeableName } from "./help-names";
+import { type HelpAliasPolicy, commandNames } from "./help-names";
 import {
   helpColorMode,
   shouldStyleHelp,
@@ -21,6 +22,8 @@ export type ThisAppHelpRow = {
   readonly extras: ReadonlyArray<string>;
   readonly summary: string;
   readonly availability?: ToolingAvailability;
+  /** The command that answers this task's canonical id instead; no spelling reaches the task. */
+  readonly shadowedBy?: string;
 };
 
 export type ColdHelpStyle = {
@@ -108,12 +111,8 @@ const isDeferred = (entry: ManifestCommand): boolean =>
 const isCommon = (entry: ManifestCommand): boolean => COMMON_ID_SET.has(entry.spec.id);
 
 const toRow = (entry: ManifestCommand, aliasPolicy?: HelpAliasPolicy): ThisAppHelpRow => {
-  const name = typeableName({
-    canonicalId: entry.spec.id,
-    builtInAliases: entry.aliases,
-    implicitNamespaceStrip: false,
-    ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-  });
+  const spellings = builtInCommandNamespace(aliasPolicy).command("built-in", entry.spec.id)?.spellings ?? [];
+  const name = commandNames(entry.spec.id, spellings, { taskName: false });
   return {
     canonicalId: entry.spec.id,
     primary: name.primary,
@@ -204,6 +203,26 @@ const authoringRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[]
       return leftRank - rightRank;
     });
 
+/** A task row as help prints it: a shadowed or unavailable task points at lint instead of its summary. */
+const thisAppDisplayRow = (row: ThisAppHelpRow): ThisAppHelpRow => {
+  if (row.shadowedBy !== undefined)
+    return {
+      ...row,
+      summary: `[shadowed by the built-in ${row.shadowedBy} command] Run lando app:config:lint.`,
+    };
+  const availability = row.availability;
+  if (availability === undefined) return row;
+  switch (availability._tag) {
+    case "Ready":
+    case "Disabled":
+      return row;
+    case "Unavailable":
+      return { ...row, summary: "[unavailable] Run lando app:config:lint." };
+    default:
+      return availability satisfies never;
+  }
+};
+
 export const renderColdRootHelp = (
   _activeAliases?: ReadonlyArray<readonly [string, string]>,
   options?: ColdHelpStyle,
@@ -219,26 +238,7 @@ export const renderColdRootHelp = (
   const thisAppBlock =
     thisAppRows.length === 0
       ? []
-      : [
-          "",
-          style.bold("THIS APP"),
-          ...formatSection(
-            thisAppRows.map((row) => {
-              const availability = row.availability;
-              if (availability === undefined) return row;
-              switch (availability._tag) {
-                case "Ready":
-                case "Disabled":
-                  return row;
-                case "Unavailable":
-                  return { ...row, summary: "[unavailable] Run lando app:config:lint." };
-                default:
-                  return availability satisfies never;
-              }
-            }),
-            style,
-          ),
-        ];
+      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)];
   return [
     titleLine(style),
     "",
@@ -298,7 +298,9 @@ export const renderColdAllHelp = (options?: ColdHelpStyle): string => {
     "",
     style.bold("ALL"),
     ...formatSection(rows, style),
-    ...(thisAppRows.length === 0 ? [] : ["", style.bold("THIS APP"), ...formatSection(thisAppRows, style)]),
+    ...(thisAppRows.length === 0
+      ? []
+      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)]),
     ...toolingMetadataNotice(options?.toolingMetadata),
     ...(options?.pluginNotice === undefined ? [] : [options.pluginNotice]),
   ].join("\n");

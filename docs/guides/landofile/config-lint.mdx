@@ -209,7 +209,7 @@ When a service type fails to resolve, lint reports that failure and skips the ev
 
 ## Read reserved tooling names
 
-`run`, `scratch`, and every `scratch:*` name belong to scratch apps. A tooling task with one of those names is a `landofile.tooling` finding at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
+`run`, `scratch`, and every `scratch:*` name belong to scratch apps, and `init` and `create` belong to Lando's commands that start new apps. A tooling task with one of those names is a `landofile.tooling` error at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
 
 ```yaml
 tooling:
@@ -218,12 +218,22 @@ tooling:
 
 ## Read shadowed tooling names
 
-A built-in command can own a tooling task's name. The task still loads, but typing that name runs the built-in, so lint reports a `landofile.tooling` warning at `["tooling", "<name>"]` that names the command that runs instead. Warnings leave `valid` true, and lint exits `0`. A name Lando reserves outright, such as `run` or `start`, gets the error in [Read reserved tooling names](#read-reserved-tooling-names) instead.
+Another command, or Lando itself, can own a spelling of a tooling task. The task still loads, but typing that spelling doesn't run it, so lint reports a `landofile.tooling` warning at `["tooling", "<name>"]` that names what runs instead and the spelling that still reaches the task. Warnings leave `valid` true, and lint exits `0`. A name Lando reserves outright, such as `run` or `start`, gets the error in [Read reserved tooling names](#read-reserved-tooling-names) instead.
+
+Lando decides who answers a typed name in one order, and lint, help, and the CLI all follow it: a built-in command's id first, then a task's `app:<name>` id, then a plugin command's id; after ids, built-in aliases and your `commandAliases.custom` bindings, then a task's bare name, then plugin aliases. `help`, flags such as `-v`, and Lando's namespaces such as `global` never run a task.
 
 The finding's `reason` tells you which fix works:
 
 - `built-in-command-id`: a built-in owns the task's own command id. A task named `logs` gets the id `app:logs`, which is the built-in behind `lando logs`, so neither `lando logs` nor `lando app:logs` reaches the task. Rename it. No `commandAliases` setting gives a command id to a task, so disabling the `logs` alias doesn't clear this finding.
 - `built-in-alias`: a built-in's top-level alias takes the bare name. A task named `version` keeps the id `app:version` and runs as `lando app:version`, but `lando version` prints Lando's version. Rename the task, map the name back to it with `commandAliases.custom`, or list the name under `commandAliases.disabled`. Disabling turns the built-in alias off. Typing a built-in name never rebuilds the app's commands, so the change takes effect after `lando app:cache:refresh`, or the refresh `lando start` runs. From then on, `lando version` fails as an unknown command, and the task still answers to `lando app:version`. `commandAliases.enabled: false` turns every alias off, so it clears the finding too.
+
+- `built-in-command-name`: the bare name is a built-in command's id. A task named `apps:list` runs as `lando app:apps:list`, but `lando apps:list` lists your Lando apps. Rename the task, or run it by its `app:` id.
+- `reserved-token`: the bare name is `help` or a flag spelling such as `-v`, which Lando reads itself. Rename the task, or run it as `lando app:help`.
+- `namespace-head`: the bare name is one of Lando's command namespaces or help topics, such as `global` or `sources`, or it starts with `app:`. `lando global` never reaches the task. Rename it, or run it as `lando app:global`.
+- `plugin-command-id`: an installed plugin owns a command with the same id. A task named `db:export` loses `lando db:export` to the bundled SQL plugin's command and still runs as `lando app:db:export`. Rename the task, or use its `app:` id.
+- `custom-alias`: your own `commandAliases.custom` binds the name to another command. Change or remove the binding, or rename the task.
+
+`lando help` lists each task under a name that reaches it. A task no name reaches, such as one named `logs`, is listed as shadowed by the built-in that answers its id, and `lando help --format=json` gives that row a `shadowedBy` field with the built-in's id.
 
 A service type's task points `source` at that service's `type`. To rename it, set `tooling.<name>: false` to drop the service type's task, and define your own task under another name. A `built-in-alias` finding on a service type's task takes the same `commandAliases` fixes as your own task.
 
@@ -252,7 +262,7 @@ lint prints:
     fix: Rename tooling task version, map the name to the task with commandAliases.custom.version: app:version, or add version to commandAliases.disabled so lando version stops running meta:version.
 ```
 
-`lando app:cache:refresh` reports the same tasks as `LANDO_TOOLING_SHADOWED` warnings. Each carries the Landofile in `context.path`, the task in `context.task`, and the built-in in `context.command`. `lando start`, `lando restart`, and `lando rebuild` refresh first, so they print the same warnings.
+`lando app:cache:refresh` reports the same tasks as `LANDO_TOOLING_SHADOWED` warnings. Each carries the Landofile in `context.path`, the task in `context.task`, what runs instead in `context.command`, and the finding's `reason` in `context.reason`. `lando start`, `lando restart`, and `lando rebuild` refresh first, so they print the same warnings.
 
 Rename `logs`, and map `version` back to the task:
 
@@ -726,13 +736,20 @@ expect(violations).toEqual([
     </Step>
     <Step name="refresh-warns-for-shadowed-tasks">
       <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"logs\",\\s*\"command\":\\s*\"app:logs\"\\s*\\}" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"version\",\\s*\"command\":\\s*\"meta:version\"\\s*\\}" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"logs\",\\s*\"command\":\\s*\"app:logs\",\\s*\"reason\":\\s*\"built-in-command-id\"\\s*\\}" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"context\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"version\",\\s*\"command\":\\s*\"meta:version\",\\s*\"reason\":\\s*\"built-in-alias\"\\s*\\}" } }} />
     </Step>
     <Step name="built-in-answers-the-shadowed-name">
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"1\\.4\\.0\\\\n\"" } }} />
     </Step>
+    <Hidden reason="Help names only spellings that reach a task and marks one no spelling reaches">
+      <Step name="help-names-reaching-spellings">
+        <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"shadowedBy\":\\s*\"app:logs\"" } }} />
+        <Verify command="lando help app:version --format=json" expect={{ stdout: { regex: "\"canonicalId\":\\s*\"app:version\",\\s*\"typeable\":\\s*\"app:version\",\\s*\"extras\":\\s*\\[\\]" } }} />
+        <Verify command="lando help" expect={{ stdout: { regex: "app:logs\\s+\\[shadowed by the built-in app:logs command\\]" } }} />
+      </Step>
+    </Hidden>
     <Step name="rename-and-remap">
       <UseFixture name="config-lint-shadowed-tooling-fixed" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true,\\s*\"violations\":\\s*\\[\\]" } }} />
@@ -761,6 +778,41 @@ expect(violations).toEqual([
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_TOOLING_SHADOWED\"[^}]*\"task\":\\s*\"logs\"", not: { regex: "\"task\":\\s*\"version\"" } } }} />
     </Step>
     <Step name="cleanup-alias-policy"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="unreachable-tooling-names" render={false} reason="Each bare-name reason warns, and the task still runs by its app: id">
+    <Step name="lint-unreachable-names">
+      <UseFixture name="config-lint-unreachable-tooling" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"built-in-command-name\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"apps:list\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"reserved-token\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"help\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"namespace-head\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"global\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"plugin-command-id\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"db:export\"\\],\\s*\"message\":\\s*\"[^\"]*@lando/sql[^\"]*\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"custom-alias\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"hello\"\\]" } }} />
+    </Step>
+    <Step name="refresh-reports-each-reason">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"global\",\\s*\"command\":\\s*\"global\",\\s*\"reason\":\\s*\"namespace-head\"" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"task\":\\s*\"db:export\",\\s*\"command\":\\s*\"db:export\",\\s*\"reason\":\\s*\"plugin-command-id\"" } }} />
+    </Step>
+    <Step name="app-ids-still-run-the-tasks">
+      <Verify command="lando app:apps:list --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-apps\\\\n\"" } }} />
+      <Verify command="lando app:help --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-help\\\\n\"" } }} />
+      <Verify command="lando app:global --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-global\\\\n\"" } }} />
+      <Verify command="lando app:db:export --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"my-export\\\\n\"" } }} />
+      <Verify command="lando app:hello --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"hello\\\\n\"" } }} />
+      <Verify command="lando hello --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
+    </Step>
+    <Step name="cleanup-unreachable-names"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reserved-init-and-create" render={false} reason="Tasks named init or create are errors, as run and scratch are">
+    <Step name="lint-reserved-builtins">
+      <UseFixture name="config-lint-reserved-builtins" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"init\"\\],\\s*\"message\":\\s*\"[^\"]*apps:init" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"create\"\\],\\s*\"message\":\\s*\"[^\"]*apps:create" } }} />
+    </Step>
+    <Step name="cleanup-reserved-builtins"><Cleanup /></Step>
   </Scenario>
   <Scenario id="warning-only-marker" render>
     <Step name="lint-literal-argv">

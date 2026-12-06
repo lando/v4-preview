@@ -20,7 +20,6 @@ import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {
   type ToolingRoute,
-  resolveAppCommandHelpAliases,
   resolveToolingRoute,
   toolingName,
   toolingRouteError,
@@ -74,6 +73,7 @@ test.each([
       _tag: "tooling",
       commandId: "app:wipe",
       name: "wipe",
+      names: { primary: "wipe", extras: ["app:wipe"] },
       summary: "Record input",
       hidden: false,
       availability: { _tag: "Ready", input, ...(wrapper ? { wrapper: true } : {}) },
@@ -101,18 +101,6 @@ for (const [token, commandId] of [
     });
   });
 }
-
-test("omits app help aliases when Landofile forms conflict", async () => {
-  await withApp(async (root, cacheRoot) => {
-    // Given
-    await writeFile(join(root, ".lando.yml"), "name: conflict\n");
-    await writeFile(join(root, ".lando.ts"), 'export default { name: "conflict" };\n');
-    // When
-    const aliases = await Effect.runPromise(resolveAppCommandHelpAliases({ cwd: root, cacheRoot }));
-    // Then
-    expect(aliases).toBeUndefined();
-  });
-});
 
 const writeFreshCache = async (
   root: string,
@@ -203,6 +191,7 @@ const declaredInputRoute = (
     _tag: "tooling" as const,
     commandId: "app:greet",
     name: "greet",
+    names: { primary: "greet", extras: ["app:greet"] },
     summary: "Greet a target",
     hidden: false,
     availability: { _tag: "Ready" as const, input: declaredInput },
@@ -270,6 +259,7 @@ test("Given a fresh cached Bun script, when resolving it, then it selects the sc
       _tag: "bun-script",
       commandId: "app:quality",
       name: "quality",
+      names: { primary: "quality", extras: ["app:quality"] },
       hidden: false,
       summary: "Run quality checks",
       appRoot: root,
@@ -682,6 +672,7 @@ test("Given a disabled cached task, when resolving it, then the route retains re
       _tag: "tooling",
       commandId: "app:legacy",
       name: "legacy",
+      names: { primary: "legacy", extras: ["app:legacy"] },
       summary: "Retired task",
       hidden: false,
       availability: { _tag: "Disabled", source: { path: ".lando.yml", task: "legacy" } },
@@ -794,6 +785,7 @@ test("Given mixed route kinds, help is requested only for the raw script", () =>
       _tag: "bun-script",
       commandId: "app:quality",
       name: "quality",
+      names: { primary: "quality", extras: ["app:quality"] },
       summary: "",
       hidden: false,
       appRoot: "/tmp",

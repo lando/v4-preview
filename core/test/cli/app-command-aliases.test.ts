@@ -6,7 +6,7 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { commandAliasRegistrationError } from "../../src/cli/command-alias-policy.ts";
-import { resolveAppCommandHelpAliases, resolveToolingRoute } from "../../src/cli/tooling-router.ts";
+import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 
 const withAliasCache = async <T>(
   commandAliases: {
@@ -125,16 +125,6 @@ test.each(dormantInvalidPolicies)(
     });
   },
 );
-
-test.each(dormantInvalidPolicies)("enabled false ignores dormant %s in root help", async (_case, custom) => {
-  await withAliasCache({ enabled: false, custom }, async ({ root, cacheRoot }) => {
-    // Given / When
-    const aliases = await Effect.runPromise(resolveAppCommandHelpAliases({ cwd: root, cacheRoot }));
-
-    // Then
-    expect(aliases).toEqual([]);
-  });
-});
 
 test.each(dormantInvalidPolicies)(
   "enabled false with dormant %s keeps canonical cached commands available",

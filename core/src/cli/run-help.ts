@@ -92,7 +92,7 @@ export const printAllHelp = async (
     await redactHelpText(
       renderColdAllHelp({
         ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
+        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache, plugins.rows),
         toolingMetadata,
         pluginRows: pluginHelpRows(pluginRowsForCache(plugins.rows, cache)),
         ...(plugins.metadata.status === "unavailable"
@@ -156,7 +156,7 @@ export const printRootHelpPage = async (
     await redactHelpText(
       renderColdRootHelp(undefined, {
         ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
+        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache, plugins.rows),
         toolingMetadata,
         ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
         ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
@@ -233,7 +233,7 @@ export const dispatchHelpTarget = async (
                   id: route.commandId,
                   ...(route._tag === "bun-script" ? { source: route._tag } : {}),
                 },
-                route.aliasPolicy,
+                route.names,
                 catalog.context,
               );
             }

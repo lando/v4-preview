@@ -206,18 +206,43 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, or a `scratch:*` name, which belong to scratch apps, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. A task that a built-in command shadows is a warning naming that command: one whose `app:<name>` id a built-in owns, or whose bare name an active built-in top-level alias takes. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
       {
         id: "built-in-command-id",
         summary:
-          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no `commandAliases` setting reaches the task.",
+          "A built-in command owns the task's `app:<name>` id, so the built-in runs instead and no spelling or `commandAliases` setting reaches the task.",
       },
       {
         id: "built-in-alias",
         summary:
           "An active built-in top-level alias takes the task's bare name; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "built-in-command-name",
+        summary:
+          "The task's bare name is a built-in command id, such as `apps:list`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "reserved-token",
+        summary:
+          "The task's bare name is `help` or a flag spelling, which Lando reads itself; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "namespace-head",
+        summary:
+          "The task's bare name is a Lando command namespace or help topic, such as `global` or `sources`, or starts with `app:`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "plugin-command-id",
+        summary:
+          "An installed plugin's command id equals the task's bare name, such as `db:export`; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "custom-alias",
+        summary:
+          "The app's `commandAliases.custom` binds the task's bare name to another command; the task still runs as `app:<name>`.",
       },
     ],
   },

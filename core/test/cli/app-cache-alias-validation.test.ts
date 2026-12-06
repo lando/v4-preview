@@ -265,7 +265,8 @@ test("valid nested scripts and Landofile precedence survive refresh", async () =
       const result = await Effect.runPromise(refresh);
       const cache = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: root, cacheRoot }));
       const route = await Effect.runPromise(resolveToolingRoute("app:db:seed", { cwd: root, cacheRoot }));
-      const bare = await Effect.runPromise(resolveToolingRoute("db:seed", { cwd: root, cacheRoot }));
+      // A nested script claims no top-level name (bare db:seed is the bundled SQL plugin's id).
+      const bare = await Effect.runPromise(resolveToolingRoute("env:init", { cwd: root, cacheRoot }));
       // Then
       expect(result.commandsCompiled).toBe(4);
       expect(cache?.entries.map(({ id }) => id)).toEqual([

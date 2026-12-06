@@ -5782,5 +5782,16 @@
       }
     ],
     "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed."
+  },
+  {
+    "fingerprint": "sha256:f16afde2e3f65389010d5a8ab564ed8c29bfee04c6dd1cb480987cf3715ad8a4",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased, output only. Help rows and the targeted-help result for a tooling task gain the optional `shadowedBy` string, the command id that answers the task's canonical id when no spelling reaches the task; rows without it are unchanged. The `script.front-matter` and `landofile.tooling` rule descriptions in `ConfigLintRuleId` are reworded for the new reachability reasons and for reserved names that no `commandAliases` entry may remap or disable. No branch, required field, or literal is removed."
   }
 ]
