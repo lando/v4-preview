@@ -128,7 +128,7 @@ export const readTestHistory = async (args: readonly string[]): Promise<string> 
         ? undefined
         : parseBunTestLog(log, { expectedJob: job.jobName, query, maxMatches: remainingMatches });
     if (parsedLog?.recognized === 0) missing.push("no recognizable Bun test results in log");
-    if (parsedLog?.incomplete) missing.push("log contains an incomplete Bun test run");
+    if (parsedLog?.incomplete) missing.push("log contains incomplete or unrecognized Bun test evidence");
     const tests = parsedLog?.tests;
     remainingMatches -= tests?.length ?? 0;
     evidence.push({

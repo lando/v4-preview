@@ -142,16 +142,25 @@ export const parseBunTestLog = (
       session.file = undefined;
       continue;
     }
-    // Bun groups each file when running under GitHub Actions. The runner
-    // translates workflow-command groups to its own log markers.
-    const header = /^(?:::group::|##\[group\])?((?:\.\/)?[\w@./\\-]+\.test\.ts):$/.exec(line);
-    if (header?.[1]) {
-      session.file = normalizeFile(header[1]);
+    // Bun groups each file in Actions logs. Both group starts and file-like
+    // headers are attribution boundaries, even when we cannot parse the path.
+    const group = /^(?:::group::|##\[group\])/.exec(line);
+    const candidate = group === null ? line : line.slice(group[0].length);
+    const result = /^\((pass|fail|skip|todo)\) (.+)$/.exec(line);
+    const fileLike = result === null && /[._](?:test|spec)\.[cm]?[jt]sx?:$/.test(candidate);
+    if (group !== null || fileLike) {
+      // Generated guide tests retain variant pairs, e.g. .php=8-3.db=mysql.
+      const header = /^((?:\.\/)?[\w@./\\=-]+\.test\.ts):$/.exec(candidate);
+      session.file = header?.[1] === undefined ? undefined : normalizeFile(header[1]);
+      if (fileLike && session.file === undefined) incomplete = true;
       continue;
     }
-    const result = /^\((pass|fail|skip|todo)\) (.+)$/.exec(line);
     const file = session.file;
-    if (!file || !result?.[1] || !result[2]) continue;
+    if (!result?.[1] || !result[2]) continue;
+    if (!file) {
+      incomplete = true;
+      continue;
+    }
     const status = result[1] as TestStatus;
     const timing = /^(.*) \[((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)(ms|s)\]$/.exec(result[2]);
     const duration =

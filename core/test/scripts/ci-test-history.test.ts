@@ -81,7 +81,7 @@ test("recognizes Bun Actions file groups and runner-normalized group markers", (
   ];
   expect(parseBunTestLog(grouped.join("\n"))).toEqual({
     tests: expected,
-    incomplete: false,
+    incomplete: true,
     recognized: expected.length,
   });
   expect(
@@ -93,7 +93,56 @@ test("recognizes Bun Actions file groups and runner-normalized group markers", (
         )
         .join("\n"),
     ),
-  ).toEqual({ tests: expected, incomplete: false, recognized: expected.length });
+  ).toEqual({ tests: expected, incomplete: true, recognized: expected.length });
+});
+
+test("recognizes guide variant filenames between ordinary files and clears unsupported headers", () => {
+  const variant = "test/scenarios/generated/guide/scenario.default=alpha.php=8-3.test.ts";
+  const raw = [
+    "bun test v1.4.3",
+    `${file}:`,
+    "(pass) before [1ms]",
+    `${variant}:`,
+    "(pass) variant [2ms]",
+    "unsupported file.test.ts:",
+    "(fail) unknown [3ms]",
+    "other.spec.ts:",
+    "(pass) unsupported extension [1ms]",
+    "other.test.ts:",
+    "(pass) after [4ms]",
+    "Ran 5 tests across 5 files. [11ms]",
+  ].join("\n");
+  const expected = [
+    { file, name: "before", status: "pass", durationMs: 1 },
+    { file: variant, name: "variant", status: "pass", durationMs: 2 },
+    { file: "other.test.ts", name: "after", status: "pass", durationMs: 4 },
+  ] as const;
+  expect(parseBunTestLog(raw)).toEqual({ tests: expected, recognized: 3, incomplete: true });
+  expect(parseBunTestLog(raw, { query: variant, maxMatches: 1 }).tests).toEqual([expected[1]]);
+  for (const group of ["::group::", "##[group]"]) {
+    const grouped = raw
+      .split("\n")
+      .map((line) => (line.endsWith(":") ? group + line : line))
+      .join("\n");
+    expect(parseBunTestLog(grouped)).toEqual({ tests: expected, recognized: 3, incomplete: true });
+  }
+});
+
+test("a new unrecognized group cannot inherit a previous file", () => {
+  const log = [
+    "bun test v1.4.3",
+    `::group::${file}:`,
+    "(pass) before [1ms]",
+    "::group::unrecognized group",
+    "(pass) not attributed [1ms]",
+    "::endgroup::",
+    "Ran 2 tests across 1 file. [2ms]",
+  ].join("\n");
+  expect(parseBunTestLog(log)).toEqual({
+    tests: [{ file, name: "before", status: "pass", durationMs: 1 }],
+    recognized: 1,
+    incomplete: true,
+  });
 });
 
 test("rejects combined or mismatched job logs rather than assigning their rows to the wrong job", () => {
@@ -249,7 +298,9 @@ test("reports exact test and file measures, cohort evidence and absent inputs fr
     );
     expect(named).toContain("Potentially degraded runner `runner-1`");
     expect(named).toContain("Job 101: log unavailable; no timing artifact supplied");
-    expect(named).toContain("Job 102: no timing artifact supplied; log contains an incomplete Bun test run");
+    expect(named).toContain(
+      "Job 102: no timing artifact supplied; log contains incomplete or unrecognized Bun test evidence",
+    );
     expect(named).not.toContain("| file wall time |");
     const byFile = await readTestHistory([file, ...args]);
     expect(byFile).toContain("| file wall time | — | 1200.00 | 200.00 |");
@@ -289,7 +340,10 @@ test("reads real Bun result lines from a benign temporary test run", async () =>
       join(root, "fixture.test.ts"),
       'import { expect, test } from "bun:test"; test("a pass", () => expect(1).toBe(1)); test("a failure", () => expect(1).toBe(2));',
     );
-    const child = Bun.spawn([process.execPath, "test", "fixture.test.ts"], {
+    const variant = "scenario.default=alpha.php=8-3.test.ts";
+    await writeFile(join(root, variant), 'import { test } from "bun:test"; test("variant", () => {});');
+    await writeFile(join(root, "z.test.ts"), 'import { test } from "bun:test"; test("adjacent", () => {});');
+    const child = Bun.spawn([process.execPath, "test", "fixture.test.ts", variant, "z.test.ts"], {
       cwd: root,
       env: { ...process.env, GITHUB_ACTIONS: "true", CI: "true" },
       stdout: "pipe",
@@ -305,10 +359,17 @@ test("reads real Bun result lines from a benign temporary test run", async () =>
     const parsed = parseBunTestLog(stdout + stderr);
     expect(parsed.incomplete).toBe(false);
     const results = parsed.tests;
-    expect(results).toEqual([
-      { file: "fixture.test.ts", name: "a pass", status: "pass", durationMs: expect.any(Number) },
-      { file: "fixture.test.ts", name: "a failure", status: "fail", durationMs: expect.any(Number) },
-    ]);
+    expect(results).toHaveLength(4);
+    // Bun may omit duration for a zero-resolution fast pass. The synthetic
+    // cases above pin numeric durations; this one pins real file attribution.
+    expect(results.map(({ file, name, status }) => ({ file, name, status }))).toEqual(
+      expect.arrayContaining([
+        { file: "fixture.test.ts", name: "a pass", status: "pass" },
+        { file: "fixture.test.ts", name: "a failure", status: "fail" },
+        { file: variant, name: "variant", status: "pass" },
+        { file: "z.test.ts", name: "adjacent", status: "pass" },
+      ]),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
