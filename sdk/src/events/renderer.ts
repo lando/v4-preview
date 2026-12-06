@@ -7,7 +7,7 @@ export const PaintBannerEvent = Schema.TaggedStruct("paint.banner", {
   timestamp: Timestamp,
 }).annotate({
   description:
-    "Records a startup banner already emitted by the tiny pre-renderer so later renderers can account for it without printing it twice.",
+    "Presentation record for banner text and its timestamp, not a request for the renderer to print another banner.",
 });
 export type PaintBannerEvent = typeof PaintBannerEvent.Type;
 
