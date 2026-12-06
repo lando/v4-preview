@@ -787,8 +787,10 @@ A `config.yml` with broken YAML syntax also fails with `ConfigError`, but
 without `error.issues`, because there is no decoded tree to report paths into.
 `error.message` is `Invalid YAML in config file <path>: <detail>`, where the
 detail is a location such as `Unsupported YAML value at line 2, column 13` or
-`Malformed YAML at line 1, column 1`, never the offending text. `--source raw`
-fails with the same message.
+`Malformed YAML at line 1, column 1`, never the offending text. Read the
+one-based `error.line` and `error.column` fields directly. `--source raw`
+fails with the same message and coordinates. A duplicate key points to its
+repeated declaration. Errors without a source location omit both fields.
 
 `lando config set` and `unset` reject a candidate only when it introduces an
 issue (a new path/message pair) or leaves the written key or a descendant

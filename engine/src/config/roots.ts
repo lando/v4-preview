@@ -2,14 +2,15 @@ import { dirname } from "node:path";
 
 import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile } from "@lando/paths/config-sources";
-import { ConfigError } from "@lando/sdk/errors";
+import type { ConfigError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { configFileError } from "./config-file-error.ts";
 
 export const withConfigRootResolution = <A>(resolve: () => A): Effect.Effect<A, ConfigError> =>
   Effect.try({
     try: resolve,
     catch: (error) => {
-      if (error instanceof InvalidConfigFile) return new ConfigError(error);
+      if (error instanceof InvalidConfigFile) return configFileError(error);
       throw error;
     },
   });
