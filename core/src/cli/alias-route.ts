@@ -29,8 +29,9 @@ export const listPluginRows = (options: PluginCatalogOption) =>
 
 /**
  * Route a token by who owns it under the view's effective alias policy, or undefined when no command
- * owns it. Plugins only take tokens the built-in and tooling claims leave, and only custom targets
- * need plugin ids for validation, so a built-in token routes without acquiring plugin metadata.
+ * owns it. A token a built-in owns routes there before plugin metadata is acquired or the rest of the
+ * policy is validated, so a broken unrelated binding never blocks a maintenance command such as
+ * `lando destroy`. Every other route validates the effective policy first.
  */
 export const routeByOwnership = Effect.fnUntraced(function* (
   token: string,
@@ -38,14 +39,16 @@ export const routeByOwnership = Effect.fnUntraced(function* (
   options: PluginCatalogOption,
   routeTooling: (catalog: CommandCatalog, id: string) => ToolingRoute = () => ({ _tag: "not-tooling" }),
 ): Effect.fn.Return<ToolingRoute | undefined, CommandAliasConflictError | CommandAliasTargetError> {
-  const local = buildCommandCatalog([], view);
-  const localOwner = local.namespace.lookup(token);
-  const pluginsMatter =
-    Object.keys(view.policy?.custom ?? {}).length > 0 ||
-    localOwner.kind !== "command" ||
-    localOwner.owner.source !== "built-in";
-  const plugins = pluginsMatter ? yield* listPluginRows(options) : [];
-  const catalog = pluginsMatter ? buildCommandCatalog(plugins, view) : local;
+  // Plugins claim only what built-ins and tooling leave, so a built-in owner needs no plugin metadata.
+  const localOwner = buildCommandCatalog([], view).namespace.lookup(token);
+  if (localOwner.kind === "command" && localOwner.owner.source === "built-in") {
+    const entry = canonicalBuiltIn(localOwner.owner.id);
+    return entry === undefined
+      ? ({ _tag: "not-tooling" } as const)
+      : ({ _tag: "built-in", commandId: entry.spec.id, entry } as const);
+  }
+  const plugins = yield* listPluginRows(options);
+  const catalog = buildCommandCatalog(plugins, view);
   const policyError = commandAliasRegistrationError({
     app: view.app,
     global: view.global,
@@ -84,16 +87,22 @@ export const routeByOwnership = Effect.fnUntraced(function* (
   }
 });
 
-export interface UnindexedAliasInput extends PluginCatalogOption {
+export interface UnindexedTokenInput extends PluginCatalogOption {
   readonly token: string;
-  /** The built-in the alias runs by default. */
-  readonly entry: BuiltInCommandEntry;
+  /** The built-in the token runs by default, when it is a built-in alias. */
+  readonly entry: BuiltInCommandEntry | undefined;
   readonly appRoot: string;
   /** The app policy the last (stale) index recorded; absent when there is no readable index. */
   readonly lastKnown: CommandAliasPolicy | undefined;
 }
 
-/** What a policy makes of an alias token, without plugin metadata: a built-in, disabled, or a binding. */
+/** Rebuild the index, then route; `target` is the command an alias binding selected, if one did. */
+export interface UnindexedRebuild {
+  readonly _tag: "rebuild";
+  readonly target: string | undefined;
+}
+
+/** What a policy makes of a token, without plugin metadata: a built-in, disabled, or a binding. */
 const aliasIntent = (policy: CommandAliasPolicy | undefined, token: string): string => {
   const owner = builtInCommandNamespace(policy).lookup(token);
   switch (owner.kind) {
@@ -109,11 +118,11 @@ const aliasIntent = (policy: CommandAliasPolicy | undefined, token: string): str
   }
 };
 
-/** Route an alias by one policy; `rebuild` when it names a task, script, or unknown target. */
+/** Route a token by one policy; `rebuild` when it names a task, a script, or an unknown target. */
 const routeByPolicy = Effect.fnUntraced(function* (
-  input: UnindexedAliasInput,
+  input: UnindexedTokenInput,
   policy: CommandAliasPolicy | undefined,
-): Effect.fn.Return<ToolingRoute | { readonly _tag: "rebuild" }> {
+): Effect.fn.Return<ToolingRoute | UnindexedRebuild> {
   const { token } = input;
   const owner = builtInCommandNamespace(policy).lookup(token);
   switch (owner.kind) {
@@ -137,18 +146,18 @@ const routeByPolicy = Effect.fnUntraced(function* (
     if (plugins.some((row) => row.id === target))
       return { _tag: "plugin", commandId: target, token: target } as const;
   }
-  return { _tag: "rebuild" } as const;
+  return { _tag: "rebuild", target } as const;
 });
 
 /**
- * Route a built-in alias while the app's command index is missing or stale, so a `commandAliases` edit
- * takes effect on the next command without a rebuild in front of every built-in. The app's fully
- * composed policy is read without include acquisition, pin publication, or planning, and layered over
- * the global one. `rebuild` means the alias now names a task or script: rebuild, then route.
+ * Route a token while the app's command index is missing or stale, so a `commandAliases` edit takes
+ * effect on the next command without a rebuild in front of every built-in. The app's fully composed
+ * policy is read without include acquisition, pin publication, or planning, and layered over the
+ * global one. `rebuild` means the token names a task, a script, or nothing yet: rebuild, then route.
  */
-export const routeUnindexedAlias = Effect.fnUntraced(function* (
-  input: UnindexedAliasInput,
-): Effect.fn.Return<ToolingRoute | { readonly _tag: "rebuild" }, CommandAliasUnresolvedError> {
+export const routeUnindexedToken = Effect.fnUntraced(function* (
+  input: UnindexedTokenInput,
+): Effect.fn.Return<ToolingRoute | UnindexedRebuild, CommandAliasUnresolvedError> {
   const { token, entry, appRoot, catalog } = input;
   const global = catalog?.globalAliasPolicy;
   const { readComposedAliasPolicy } = yield* Effect.promise(() => import("./composed-alias-policy"));
@@ -156,9 +165,12 @@ export const routeUnindexedAlias = Effect.fnUntraced(function* (
   if (composed._tag === "Success")
     return yield* routeByPolicy(input, mergeCommandAliasPolicies(global, composed.success));
   // Without the Landofile, the global policy decides when the app's last known policy left this
-  // alias alone; otherwise the app moved it, and Lando refuses rather than guess where to.
-  if (aliasIntent(mergeCommandAliasPolicies(global, input.lastKnown), token) === aliasIntent(global, token))
+  // token alone; otherwise the app moved it, and Lando refuses rather than guess where to.
+  const lastKnown = mergeCommandAliasPolicies(global, input.lastKnown);
+  if (aliasIntent(lastKnown, token) === aliasIntent(global, token))
     return yield* routeByPolicy(input, global);
+  // A token with no built-in of its own has nothing to fall back to: the rebuild reports the load error.
+  if (entry === undefined) return { _tag: "rebuild", target: lastKnown?.custom?.[token] } as const;
   const error = composed.failure;
   const safeToken = escapeDiagnosticText(token);
   return yield* Effect.fail(

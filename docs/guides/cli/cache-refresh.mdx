@@ -39,10 +39,10 @@ An environment-only correction also clears an unavailable task. For example, if 
 
 Built-in commands such as `lando start` and `lando info` don't trigger that rebuild, and neither do `lando` calls made from inside a container through the host proxy.
 
-A `commandAliases` edit still takes effect on the next command. While the index is out of date, a built-in alias such as `lando version` first reads the app's `commandAliases` from the Landofile and your global config, without fetching includes or planning, and then:
+A `commandAliases` edit still takes effect on the next command. While the index is out of date, any name other than a canonical id, such as the built-in alias `lando version` or a `custom` shortcut you added, first reads the app's `commandAliases` from the Landofile and your global config, without fetching includes or planning, and then:
 
-- runs its built-in when the alias still points there, with no rebuild
-- rebuilds the index and runs the task when you mapped the alias to a task or script
+- runs the built-in when the name points at one, with no rebuild
+- rebuilds the index and runs the task when you mapped the name to a task or script, and fails with the rebuild's own error if that rebuild fails
 - runs the other command when you mapped it to another built-in or a plugin command
 - fails as an unknown command when you disabled it
 
@@ -213,6 +213,30 @@ expect(help.stdout).toMatch(/"canonicalId":\s*"db:export"/);
 // Without the global binding, the built-in runs.
 expect((yield* context.runCli("lando version --format=json")).stdout).toMatch(/"command":\s*"meta:version"/);
 `} displayCode="lando version --help --format=json" />
+    </Step>
+    <Step name="report-a-failed-rebuild-for-a-remapped-colon-alias">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+// The Landofile loads, so the alias reaches the task, but it does not plan, so the rebuild fails.
+const app = yield* context.fixtures.use("cache-refresh-invalid-task");
+yield* Effect.promise(() => fs.writeFile(join(app, ".lando.yml"), [
+  "name: cache-refresh-remapped-colon-alias",
+  "services:",
+  "  web:",
+  "    type: nope:1",
+  "commandAliases:",
+  "  custom:",
+  "    share:list: app:hello",
+  "tooling:",
+  "  hello:",
+  '    service: ":host"',
+  "    cmd: echo hello",
+  "",
+].join(String.fromCharCode(10))));
+const refused = yield* context.runCli("lando share:list --format=json");
+expect(refused.exitCode).toBe(1);
+expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileValidationError");
+`} displayCode="lando share:list --format=json" />
     </Step>
   </Scenario>
   <Scenario id="refresh-with-malformed-task" render>

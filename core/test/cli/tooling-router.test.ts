@@ -866,4 +866,77 @@ test("plugin alias routing reuses the invocation catalog", async () => {
   });
 });
 
+const remappingLandofile = (alias: string, target: string, extra = ""): string =>
+  [
+    "name: router-test",
+    extra,
+    "commandAliases:",
+    "  custom:",
+    `    ${alias}: ${target}`,
+    "tooling:",
+    "  hello:",
+    '    service: ":host"',
+    "    cmd: echo hello",
+    "",
+  ].join("\n");
+
+test("Given a colon-form built-in alias the Landofile remaps to a task, when the index rebuild fails, then the route reports the failure for the task", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given an app that loads but does not plan, with share:list bound to its task and no index
+    await writeFile(
+      join(root, ".lando.yml"),
+      remappingLandofile("share:list", "app:hello", "services:\n  web:\n    type: nope:1"),
+    );
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("share:list", { cwd: root, cacheRoot }));
+    // Then the selected task's rebuild failure answers, never the built-in the alias used to run
+    expect(route).toMatchObject({
+      _tag: "cache-miss",
+      reason: "rebuild-failed",
+      commandId: "app:hello",
+      error: { _tag: "LandofileValidationError" },
+    });
+  });
+});
+
+test("Given a custom shortcut to a built-in and no command index, when resolving it, then it routes to the built-in without rebuilding", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given
+    await writeFile(join(root, ".lando.yml"), remappingLandofile("tunnels", "app:share:list"));
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("tunnels", { cwd: root, cacheRoot }));
+    // Then
+    expect(route).toMatchObject({ _tag: "built-in", commandId: "app:share:list" });
+    expect(await Bun.file(appToolingCompilationCachePath(cacheRoot, root)).exists()).toBe(false);
+  });
+});
+
+test("Given a fresh index whose script an active built-in alias now claims, when routing another built-in alias, then the built-in still runs", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given a version script indexed while the alias was free, which refuses every other route now
+    await writeFreshCache(root, cacheRoot, [
+      {
+        id: "app:version",
+        summary: "Print the app version",
+        _tag: "Ready",
+        sourceKind: "bun-script",
+        visibility: "public",
+        input: emptyToolingInput(),
+      },
+    ]);
+    // When
+    const [destroy, task] = await Promise.all(
+      ["destroy", "app:missing"].map((token) =>
+        Effect.runPromise(Effect.result(resolveToolingRoute(token, { cwd: root, cacheRoot }))),
+      ),
+    );
+    // Then the maintenance built-in routes, while a tooling route still reports the conflict
+    expect(destroy).toMatchObject({
+      _tag: "Success",
+      success: { _tag: "built-in", commandId: "app:destroy" },
+    });
+    expect(task).toMatchObject({ _tag: "Failure", failure: { _tag: "CommandAliasConflictError" } });
+  });
+});
+
 import { emptyToolingInput } from "../_support/tooling-input.ts";

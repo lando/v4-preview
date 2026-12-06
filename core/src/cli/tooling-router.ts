@@ -15,7 +15,7 @@ import {
 } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
-import { listPluginRows, routeByOwnership, routeUnindexedAlias } from "./alias-route";
+import { listPluginRows, routeByOwnership, routeUnindexedToken } from "./alias-route";
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
 import { type CommandCatalog, buildCommandCatalog, commandView } from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
@@ -92,11 +92,17 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
         builtInAlias === undefined ? Effect.fail(error) : Effect.succeed(null),
       ),
     );
-  // A built-in alias never rebuilds first: that would run app compile side effects (include pinning)
-  // ahead of a command that owns its own Landofile policy.
-  let receipt = yield* readIndex(builtInAlias === undefined);
-  if (builtInAlias !== undefined && (receipt === null || receipt.status !== "fresh")) {
-    const unindexed = yield* routeUnindexedAlias({
+  // The command a rebuild failure is reported for: the task a binding selected, else the token's own.
+  let selected = name === undefined ? undefined : `app:${name}`;
+  let receipt = yield* readIndex(false);
+  // Never rebuild in front of a built-in: the rebuild's include pinning would run ahead of a command
+  // that owns its own Landofile policy. The composed alias policy says whether a built-in owns the token.
+  // A host-proxy call never rebuilds and admits only built-ins, so only a built-in alias needs it there.
+  if (
+    (receipt === null || receipt.status !== "fresh") &&
+    (builtInAlias !== undefined || options.rebuild !== false)
+  ) {
+    const unindexed = yield* routeUnindexedToken({
       token,
       entry: builtInAlias,
       appRoot,
@@ -104,19 +110,28 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     });
     if (unindexed._tag !== "rebuild") return unindexed;
+    selected = unindexed.target ?? selected;
     receipt = yield* readIndex(true);
   }
   if (receipt === null || receipt.status !== "fresh") {
-    if (name === undefined) return { _tag: "not-tooling" } as const;
-    const commandId = `app:${name}`;
+    if (selected === undefined) return { _tag: "not-tooling" } as const;
+    const commandId = selected;
+    const selectedName = selected.startsWith("app:") ? selected.slice("app:".length) : selected;
     if (receipt?.status === "rebuild-failed") {
       const { sourcePath, error } = receipt;
-      return { _tag: "cache-miss", reason: "rebuild-failed", commandId, name, sourcePath, error } as const;
+      return {
+        _tag: "cache-miss",
+        reason: "rebuild-failed",
+        commandId,
+        name: selectedName,
+        sourcePath,
+        error,
+      } as const;
     }
     return {
       _tag: "cache-miss",
       commandId,
-      name,
+      name: selectedName,
       ...toolingCacheRecovery(receipt ?? { status: "missing" }),
     } as const;
   }
