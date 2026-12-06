@@ -5782,5 +5782,16 @@
       }
     ],
     "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed."
+  },
+  {
+    "fingerprint": "sha256:16b09e72516a8c74d282824f81ebb6fca8ffbbcb89f841f49b1e1bcdc47b7f26",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf"
+      }
+    ],
+    "justification": "The ConfigError details arm gains optional-in-JSON one-based line and column fields for unparseable YAML. Existing report variants and fields are unchanged, and errors without an authored location omit both fields."
   }
 ]

@@ -13,6 +13,7 @@ import {
 import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
+import { configFileError } from "../config/config-file-error.ts";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
 import { withConfigRootResolution } from "../config/roots.ts";
 import { getAtPath } from "../config-write/dot-path";
@@ -122,7 +123,7 @@ const translateRemediation =
   "`lando config translate` is app-scoped. Use `lando app config translate` inside an app.";
 
 const configReadError = (path: string, cause: unknown): ConfigError => {
-  if (cause instanceof Error) return new ConfigError(new InvalidConfigFile(path, cause));
+  if (cause instanceof Error) return configFileError(new InvalidConfigFile(path, cause));
   return new ConfigError({
     message: `Failed to read global config ${path}: ${String(cause)}`,
     path,
@@ -307,7 +308,7 @@ const metaConfigEdit = Effect.fnUntraced(function* (
         try: () => parseMinimalYaml(content),
         catch: (cause) =>
           cause instanceof DuplicateYamlKeyError
-            ? new ConfigError(new InvalidConfigFile(path, cause))
+            ? configFileError(new InvalidConfigFile(path, cause))
             : new LandofileWriteValidationError({
                 message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
                 file: path,

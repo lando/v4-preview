@@ -2,14 +2,15 @@ import { dirname } from "node:path";
 
 import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, RejectedEnvRoot } from "@lando/paths/config-sources";
-import { ConfigError } from "@lando/sdk/errors";
+import type { ConfigError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { configFileError } from "./config-file-error.ts";
 import { globalConfigIssuesError, rejectedEnvSettingIssue } from "./global-config-errors.ts";
 
 export const configRootFailure = (error: unknown): ConfigError => {
   if (error instanceof RejectedEnvRoot)
     return globalConfigIssuesError(error.rejected.map(rejectedEnvSettingIssue), "");
-  if (error instanceof InvalidConfigFile) return new ConfigError(error);
+  if (error instanceof InvalidConfigFile) return configFileError(error);
   throw error;
 };
 

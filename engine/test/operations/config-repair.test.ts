@@ -226,6 +226,8 @@ test("raw view preserves a YAML ConfigError instead of attempting schema decode"
   expect(result.failure).toMatchObject({
     _tag: "ConfigError",
     path: join(root, "config.yml"),
+    line: 1,
+    column: 9,
     remediation: expect.stringContaining("YAML syntax"),
   });
   expect("issues" in result.failure ? result.failure.issues : undefined).toBeUndefined();
@@ -253,6 +255,31 @@ test.each([
     options.subcommand === "edit" ? "not valid YAML" : "Invalid YAML in config file",
   );
   expect(result.failure.message).toContain("line 3, column 14");
+  expect(result.failure).toMatchObject(
+    options.subcommand === "edit"
+      ? { _tag: "LandofileWriteValidationError" }
+      : { _tag: "ConfigError", line: 3, column: 14 },
+  );
+});
+
+test("an edited document with a repeated key reports both declarations without saving", async () => {
+  const file = join(root, "config.yml");
+  const original = "renderer: plain\n";
+  await writeFile(file, original);
+  const { result } = await run({
+    subcommand: "edit",
+    editorRunner: async () => ({ kind: "edited", content: `${original}renderer: verbose\n` }),
+  });
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isSuccess(result)) return;
+  expect(result.failure).toMatchObject({
+    _tag: "ConfigError",
+    path: file,
+    line: 2,
+    column: 1,
+    cause: { _tag: "DuplicateYamlKeyError", first: { line: 1, column: 1 }, repeated: { line: 2, column: 1 } },
+  });
+  expect(await readFile(file, "utf8")).toBe(original);
 });
 
 test("inferred set reports an invalid external layer once", async () => {

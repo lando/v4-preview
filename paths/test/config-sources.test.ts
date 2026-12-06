@@ -70,6 +70,9 @@ test("captures syntax errors independently without discarding the remaining laye
   expect(
     stack.filter((layer) => "error" in layer).map((layer) => ("file" in layer ? layer.file : "")),
   ).toEqual([join(root, "config.yml"), join(root, "config.d", "10-bad.yml")]);
+  for (const layer of stack) {
+    if ("error" in layer) expect(layer.error).toMatchObject({ line: 1, column: 9 });
+  }
   expect(mergeGlobalConfigSources(stack).tree.renderer).toBe("plain");
 });
 
@@ -244,6 +247,9 @@ test("refuses an unresolved data root when an existing config file cannot be rea
   const file = join(input.rootOverrides?.userConfRoot ?? "", "config.yml");
   mkdirSync(file);
   expect(() => resolveLandoRootsFromSources(readGlobalConfigSources(input), ["userDataRoot"])).toThrow(file);
+  expect(() => resolveLandoRootsFromSources(readGlobalConfigSources(input), ["userDataRoot"])).toThrow(
+    expect.objectContaining({ line: undefined, column: undefined }),
+  );
   const overridden = readGlobalConfigSources({ ...input, env: { LANDO_USER_DATA_ROOT: "/explicit" } });
   expect(resolveLandoRootsFromSources(overridden, ["userDataRoot"]).userDataRoot).toBe("/explicit");
 });
