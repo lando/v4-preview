@@ -1547,6 +1547,10 @@
       "digest": "afda3bc4fa8c194a654244dbf4eaafdddf777bcdc4dbe566c0267429de898d8a"
     },
     {
+      "fixture": "docs/guides/python/fixtures/python-presets",
+      "digest": "2101fbf19c85986ddb9c168fe8e16dc79a8443900342d7123f7fe16369849535"
+    },
+    {
       "fixture": "docs/guides/python/fixtures/python-unsupported-webroot",
       "digest": "66ffb1362f58d5059abe3f95707aa166b5bc794a7ee34901fff04eeebbc671bb"
     },

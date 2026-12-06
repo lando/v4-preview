@@ -66,7 +66,10 @@ The app is stopped, so `lando pip` starts `web` and the services it depends on, 
 Create `config/celery.py`:
 
 ```python
+import os
 from celery import Celery
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 app = Celery("config")
 app.config_from_object("django.conf:settings", namespace="CELERY")
@@ -184,7 +187,7 @@ backups and restore behavior.
 | `worker` (optional) | `python:3.12`, `framework: django`, `command: celery -A config worker --loglevel=info` and `endpoints: []` (no route) with `--answer=celery=true`; shares `python-env`, `DATABASE_URL`, and `REDIS_URL` with `web` |
 | Tooling | `lando django` (`python manage.py`) and `lando pip` (`python -m pip`) on `web` |
 
-The Landofile writes `DJANGO_SETTINGS_MODULE: config.settings` into `environment` on `web` and the optional `worker`. Edit those fields if your project uses a different settings module. Port `8000` is also editable on `web`; keep your server bind in sync.
+Neither the recipe nor `framework: django` exports `DJANGO_SETTINGS_MODULE` in the container environment, so `manage.py`, `pytest.ini` or `pyproject.toml`, and `config/celery.py` choose the settings module. Existing Django checkouts whose settings package is not named `config` work without editing `.lando.yml`, and `pytest-django` honors its configured test settings module. Port `8000` is editable on `web`; keep your server bind in sync.
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They reach Django only after you start its server.
 
@@ -198,7 +201,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They re
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DJANGO_SETTINGS_MODULE\":\\s*\"config.settings\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*DJANGO_SETTINGS_MODULE)[\\s\\S]*$" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"python:3\\.12\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"framework\":\\s*\"django\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
@@ -227,7 +230,7 @@ const init = yield* context.runCli("lando init . --recipe django --name=django-a
 expect(init.exitCode, init.stdout).toBe(0);
 const file = Bun.file(join(context.testDir, ".lando.yml"));
 const scaffold = yield* Effect.promise(() => file.text());
-const anchor = "      DJANGO_SETTINGS_MODULE: config.settings";
+const anchor = "      REDIS_URL: redis://cache:6379";
 expect(scaffold).toContain(anchor);
 yield* Effect.promise(() => Bun.write(file, scaffold.replace(anchor, "      DJANGO_ALLOWED_HOSTS: \"{{ service.hostname }}\"\n" + anchor)));
 const lint = yield* context.runCli("lando app:config:lint --format=json");
@@ -269,6 +272,22 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Run command="lando stop --format=json" />
       <Verify file="celery-project/in-flight.done" expect={{ regex: "done" }} />
       <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Warm shutdown" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="settings-module-isolation" layer="e2e" timeout={600000} render={false} reason="Regression for #3208: non-config Django projects and pytest-django pytest.ini work without DJANGO_SETTINGS_MODULE shadowing">
+    <Step name="verify-non-config-and-pytest">
+      <Run command="lando init --recipe django --name=django-settings-iso --answer=database=sqlite --yes" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec web -- printenv DJANGO_SETTINGS_MODULE" expectExit={1} />
+      <Run command="lando exec web -- uv pip install 'Django>=5,<6' 'pytest-django>=4,<5'" />
+      <Run command="lando exec web -- django-admin startproject mysite ." />
+      <Verify command="lando exec web -- python manage.py check" expect={{ stdout: { regex: "System check identified no issues" } }} />
+      <Run command={`lando exec web -- sh -c 'printf "from .settings import *\\nLANDO_TEST_MARKER = \\"from-test-settings\\"\\n" > /app/mysite/test_settings.py && printf "[pytest]\\nDJANGO_SETTINGS_MODULE = mysite.test_settings\\n" > /app/pytest.ini && printf "from django.conf import settings\\n\\ndef test_uses_test_settings():\\n    assert getattr(settings, \\"LANDO_TEST_MARKER\\", None) == \\"from-test-settings\\"\\n" > /app/test_settings_check.py'`} />
+      <Verify command="lando exec web -- pytest -q" expect={{ stdout: { regex: "1 passed" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
