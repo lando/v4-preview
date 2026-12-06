@@ -127,6 +127,18 @@ describe("resolveCommandNamespace alias policy", () => {
       expected: "tooling:app:greet:custom",
     },
     {
+      label: "a global binding never reaches a task",
+      policy: { custom: { hi: "app:greet" }, globalCustom: ["hi"] },
+      token: "hi",
+      expected: "unowned",
+    },
+    {
+      label: "a global binding reaches a built-in",
+      policy: { custom: { up: "app:start" }, globalCustom: ["up"] },
+      token: "up",
+      expected: "built-in:app:start:custom",
+    },
+    {
       label: "custom wins over disabled",
       policy: { disabled: ["hi"], custom: { hi: "app:greet" } },
       token: "hi",

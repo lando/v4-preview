@@ -25,16 +25,21 @@ export type AliasRegistrationFinding =
     }
   | {
       readonly kind: "custom-alias";
+      readonly layer: AliasBindingLayer;
       readonly alias: string;
       readonly reservedFor: string;
       readonly canonical: boolean;
     }
   | {
       readonly kind: "custom-target";
+      readonly layer: AliasBindingLayer;
       readonly alias: string;
       readonly target: string;
       readonly closeMatches: ReadonlyArray<string>;
     };
+
+/** The config layer a `custom` binding comes from: the app's Landofile or the global config. */
+export type AliasBindingLayer = "app" | "global";
 
 export interface AliasRegistrationInput {
   readonly builtIns: BuiltInCommandFacts;
@@ -113,22 +118,28 @@ export const aliasRegistrationFindings = (
   });
   if (policy?.enabled === false) return findings;
   const canonicalIds = [...builtIns.ids, ...tooling.map((claim) => claim.id), ...pluginIds];
+  // A global binding may run only built-in and plugin commands: app tasks differ from app to app.
+  const globalTargetIds = [...builtIns.ids, ...pluginIds];
+  const globalCustom = new Set(policy?.globalCustom ?? []);
   const heads = commandNamespaceHeads(builtIns);
   const builtInAliases = new Set(builtIns.aliases.map(([alias]) => alias));
   for (const [alias, target] of Object.entries(policy?.custom ?? {})) {
+    const layer: AliasBindingLayer = globalCustom.has(alias) ? "global" : "app";
+    const targetIds = layer === "global" ? globalTargetIds : canonicalIds;
     const head = alias.split(":", 1)[0] ?? alias;
     if (canonicalIds.includes(alias))
-      findings.push({ kind: "custom-alias", alias, reservedFor: alias, canonical: true });
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: alias, canonical: true });
     else if (alias === "help" || alias.startsWith("-"))
-      findings.push({ kind: "custom-alias", alias, reservedFor: alias, canonical: false });
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: alias, canonical: false });
     else if (heads.has(head) && !builtInAliases.has(alias))
-      findings.push({ kind: "custom-alias", alias, reservedFor: head, canonical: false });
-    else if (!canonicalIds.includes(target))
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: head, canonical: false });
+    else if (!targetIds.includes(target))
       findings.push({
         kind: "custom-target",
+        layer,
         alias,
         target,
-        closeMatches: closestKeys(target, canonicalIds, Number.POSITIVE_INFINITY, 3),
+        closeMatches: closestKeys(target, targetIds, Number.POSITIVE_INFINITY, 3),
       });
   }
   return findings;
@@ -152,8 +163,7 @@ export const blockingAliasRegistrationFinding = (
 ): AliasRegistrationFinding | undefined => {
   const { app, global, token, ...claims } = input;
   return aliasRegistrationFindings({ ...claims, policy: mergeCommandAliasPolicies(global, app) }).find(
-    (finding) =>
-      finding.kind === "script" || Object.hasOwn(app?.custom ?? {}, finding.alias) || finding.alias === token,
+    (finding) => finding.kind === "script" || finding.layer === "app" || finding.alias === token,
   );
 };
 
@@ -195,14 +205,30 @@ export const aliasRegistrationError = (
       });
     }
     case "custom-target": {
-      const { alias, target, closeMatches } = finding;
-      return new CommandAliasTargetError({
-        message: `Top-level alias ${escapeText(alias)} targets unknown canonical command ${escapeText(target)}.`,
-        alias,
-        target,
-        closeMatches,
-        remediation: `Choose a registered canonical command${closeMatches.length === 0 ? "" : ` such as ${closeMatches.map(escapeText).join(", ")}`} or add the target.`,
-      });
+      const { alias, target, closeMatches, layer } = finding;
+      const [safeAlias, safeTarget] = [escapeText(alias), escapeText(target)];
+      const suggestion =
+        closeMatches.length === 0 ? "" : ` such as ${closeMatches.map(escapeText).join(", ")}`;
+      switch (layer) {
+        case "app":
+          return new CommandAliasTargetError({
+            message: `Top-level alias ${safeAlias} targets unknown canonical command ${safeTarget}.`,
+            alias,
+            target,
+            closeMatches,
+            remediation: `Choose a registered canonical command${suggestion} or add the target.`,
+          });
+        case "global":
+          return new CommandAliasTargetError({
+            message: `Global alias ${safeAlias} targets ${safeTarget}, which is not a built-in or plugin command.`,
+            alias,
+            target,
+            closeMatches,
+            remediation: `Change commandAliases.custom.${safeAlias} in your global config to a built-in or installed plugin command${suggestion}. A global alias can't run an app's tooling task; bind that alias in the app's Landofile commandAliases instead.`,
+          });
+        default:
+          return layer satisfies never;
+      }
     }
     default:
       return finding satisfies never;

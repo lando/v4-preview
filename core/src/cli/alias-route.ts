@@ -122,7 +122,7 @@ const aliasIntent = (policy: CommandAliasPolicy | undefined, token: string): str
 const routeByPolicy = Effect.fnUntraced(function* (
   input: UnindexedTokenInput,
   policy: CommandAliasPolicy | undefined,
-): Effect.fn.Return<ToolingRoute | UnindexedRebuild> {
+): Effect.fn.Return<ToolingRoute | UnindexedRebuild, CommandAliasConflictError | CommandAliasTargetError> {
   const { token } = input;
   const owner = builtInCommandNamespace(policy).lookup(token);
   switch (owner.kind) {
@@ -141,10 +141,20 @@ const routeByPolicy = Effect.fnUntraced(function* (
       return owner satisfies never;
   }
   const target = policy?.custom?.[token];
-  if (target !== undefined && !target.startsWith("app:")) {
+  const globalBinding = policy?.globalCustom?.includes(token) === true;
+  if (target !== undefined && (globalBinding || !target.startsWith("app:"))) {
     const plugins = yield* listPluginRows(input);
     if (plugins.some((row) => row.id === target))
       return { _tag: "plugin", commandId: target, token: target } as const;
+    // A global binding never selects a task, so one that reaches no command refuses without a rebuild.
+    const policyError = globalBinding
+      ? commandAliasRegistrationError({
+          global: input.catalog?.globalAliasPolicy,
+          pluginIds: plugins.map((row) => row.id),
+          token,
+        })
+      : undefined;
+    if (policyError !== undefined) return yield* Effect.fail(policyError);
   }
   return { _tag: "rebuild", target } as const;
 });
@@ -157,7 +167,10 @@ const routeByPolicy = Effect.fnUntraced(function* (
  */
 export const routeUnindexedToken = Effect.fnUntraced(function* (
   input: UnindexedTokenInput,
-): Effect.fn.Return<ToolingRoute | UnindexedRebuild, CommandAliasUnresolvedError> {
+): Effect.fn.Return<
+  ToolingRoute | UnindexedRebuild,
+  CommandAliasConflictError | CommandAliasTargetError | CommandAliasUnresolvedError
+> {
   const { token, entry, appRoot, catalog } = input;
   const global = catalog?.globalAliasPolicy;
   const { readComposedAliasPolicy } = yield* Effect.promise(() => import("./composed-alias-policy"));
@@ -167,8 +180,9 @@ export const routeUnindexedToken = Effect.fnUntraced(function* (
   // Without the Landofile, the global policy decides when the app's last known policy left this
   // token alone; otherwise the app moved it, and Lando refuses rather than guess where to.
   const lastKnown = mergeCommandAliasPolicies(global, input.lastKnown);
-  if (aliasIntent(lastKnown, token) === aliasIntent(global, token))
-    return yield* routeByPolicy(input, global);
+  const globalOnly = mergeCommandAliasPolicies(global, undefined);
+  if (aliasIntent(lastKnown, token) === aliasIntent(globalOnly, token))
+    return yield* routeByPolicy(input, globalOnly);
   // A token with no built-in of its own has nothing to fall back to: the rebuild reports the load error.
   if (entry === undefined) return { _tag: "rebuild", target: lastKnown?.custom?.[token] } as const;
   const error = composed.failure;

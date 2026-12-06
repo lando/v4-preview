@@ -17,7 +17,7 @@ const check = (layers: { app?: CommandAliasPolicy; global?: CommandAliasPolicy }
     builtIns,
     app: layers.app,
     global: layers.global,
-    tooling: [],
+    tooling: [{ id: "app:greet", sourceKind: "tooling" }],
     pluginIds: [],
     ...(token === undefined ? {} : { token }),
   })?.kind;
@@ -32,6 +32,19 @@ test.each([
     "an app binding that replaces the broken global one is checked as the app's",
     { global: broken, app: { custom: { ship: "meta:version" } } },
     "ship",
+    undefined,
+  ],
+  [
+    "a global binding to an app task refuses its own alias",
+    { global: { custom: { hi: "app:greet" } } },
+    "hi",
+    "custom-target",
+  ],
+  ["an app binding to its own task registers", { app: { custom: { hi: "app:greet" } } }, "hi", undefined],
+  [
+    "a global binding to an app task leaves other commands usable",
+    { global: { custom: { hi: "app:greet" } } },
+    "config",
     undefined,
   ],
 ] as const)("%s", (_label, layers, token, expected) => {

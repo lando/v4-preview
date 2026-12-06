@@ -26,8 +26,16 @@ test.each<[string, CommandAliasPolicy | undefined, CommandAliasPolicy | undefine
     upper === undefined ? {} : { commandAliases: upper },
   ]).commandAliases;
 
-  const merged: unknown = mergeCommandAliasPolicies(lower, upper);
-  expect(merged).toEqual(overlay);
+  const { globalCustom: _origin, ...merged } = mergeCommandAliasPolicies(lower, upper) ?? {};
+  expect(merged).toEqual(overlay ?? {});
+});
+
+test.each<[string, CommandAliasPolicy | undefined, ReadonlyArray<string> | undefined]>([
+  ["no app policy", undefined, ["up", "ver"]],
+  ["an app binding replaces one", { custom: { up: "app:deploy", hi: "app:greet" } }, ["ver"]],
+  ["the app replaces every one", { custom: { up: "app:deploy", ver: "app:greet" } }, undefined],
+])("names the custom aliases the global layer supplies when %s", (_label, app, expected) => {
+  expect(mergeCommandAliasPolicies(global, app)?.globalCustom).toEqual(expected);
 });
 
 test("reads only well-formed fields from an undecoded global config value", () => {

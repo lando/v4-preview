@@ -110,7 +110,7 @@ commandAliases:
 
 ## Set aliases for every app
 
-Put `commandAliases` in your global config to give every app, and every directory outside an app, the same shortcuts. It takes the same `enabled`, `disabled`, and `custom` keys as the Landofile. A global `custom` target must be a built-in or plugin command id, such as `meta:version` or `db:export`, because a tooling task belongs to one app. Bind a task in that app's Landofile instead.
+Put `commandAliases` in your global config to give every app, and every directory outside an app, the same shortcuts. It takes the same `enabled`, `disabled`, and `custom` keys as the Landofile. A global `custom` target must be a built-in or plugin command id, such as `meta:version` or `db:export`, because a tooling task belongs to one app. Bind a task in that app's Landofile instead. A global binding that reaches no built-in or plugin command never runs anything, not even a task with that id: using the alias fails with `CommandAliasTargetError`, help doesn't list it, and every other command keeps working.
 
 Run these from any directory on your host:
 
@@ -151,6 +151,11 @@ commandAliases:
       <Step name="merge-custom-bindings">
         <Verify command="lando hi --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
         <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+      </Step>
+      <Step name="refuse-a-global-binding-to-a-task">
+        <Verify command="lando yo --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandAliasTargetError\"", not: { regex: "\"command\":\\s*\"app:greet\"" } } }} />
+        <Verify command="lando hi --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
+        <Verify command="lando help app:greet --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expect={{ stdout: { regex: "\"hi\"", not: { regex: "\"yo\"" } } }} />
       </Step>
     </Hidden>
     <Step name="clear-the-list-in-one-app">

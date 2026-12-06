@@ -36,6 +36,11 @@ export interface CommandAliasPolicy {
   readonly enabled?: boolean | undefined;
   readonly disabled?: ReadonlyArray<string> | undefined;
   readonly custom?: Readonly<Record<string, string>> | undefined;
+  /**
+   * The `custom` aliases whose binding the global layer supplies. Only built-in and plugin commands
+   * take such a binding; set by `mergeCommandAliasPolicies`, never authored.
+   */
+  readonly globalCustom?: ReadonlyArray<string> | undefined;
 }
 
 export interface CommandNamespaceInput {
@@ -144,6 +149,7 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
   const policyActive = policy?.enabled !== false;
   const custom = policyActive ? (policy?.custom ?? {}) : {};
   const disabled = new Set(policyActive ? (policy?.disabled ?? []) : []);
+  const globalCustom = new Set(policy?.globalCustom ?? []);
   const topics = new Set(builtIns.topics);
   const builtInAliasTokens = new Set(builtIns.aliases.map(([alias]) => alias));
   const builtInIds = new Set(builtIns.ids);
@@ -211,7 +217,9 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     .filter(([token]) => dispatcherReason(token) === undefined)
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   const claimCustoms = (owner: CommandOwner) => {
-    for (const [token, target] of customBindings) if (target === owner.id) claim(owner, token, "custom");
+    for (const [token, target] of customBindings)
+      if (target === owner.id && (owner.source !== "tooling" || !globalCustom.has(token)))
+        claim(owner, token, "custom");
   };
   const aliasAllowed = (token: string, id: string) =>
     policyActive && !disabled.has(token) && !boundElsewhere(token, id);

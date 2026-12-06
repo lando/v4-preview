@@ -4,25 +4,29 @@ import type { CommandAliasPolicy } from "./ownership.ts";
 /**
  * Layer `upper` (an app's `commandAliases`) over `lower` (the global one) with the Landofile layer-merge
  * rules for this key: `enabled` overrides, `custom` merges per alias, and `disabled` replaces the inherited
- * list wholesale, so an app's `disabled: []` clears it. An absent field inherits. Pure and import-free at
- * runtime, because cold routing and help merge here before asking the resolver.
+ * list wholesale, so an app's `disabled: []` clears it. An absent field inherits. The result names the
+ * `custom` aliases the global layer supplies, which may bind only built-in and plugin commands. Pure and
+ * import-free at runtime, because cold routing and help merge here before asking the resolver.
  */
 export const mergeCommandAliasPolicies = (
   lower: CommandAliasPolicy | undefined,
   upper: CommandAliasPolicy | undefined,
 ): CommandAliasPolicy | undefined => {
   if (lower === undefined) return upper;
-  if (upper === undefined) return lower;
-  const enabled = upper.enabled ?? lower.enabled;
-  const disabled = upper.disabled ?? lower.disabled;
+  const enabled = upper?.enabled ?? lower.enabled;
+  const disabled = upper?.disabled ?? lower.disabled;
   const custom =
-    lower.custom === undefined || upper.custom === undefined
-      ? (upper.custom ?? lower.custom)
+    lower.custom === undefined || upper?.custom === undefined
+      ? (upper?.custom ?? lower.custom)
       : { ...lower.custom, ...upper.custom };
+  const globalCustom = Object.keys(lower.custom ?? {}).filter(
+    (alias) => !Object.hasOwn(upper?.custom ?? {}, alias),
+  );
   return {
     ...(enabled === undefined ? {} : { enabled }),
     ...(disabled === undefined ? {} : { disabled }),
     ...(custom === undefined ? {} : { custom }),
+    ...(globalCustom.length === 0 ? {} : { globalCustom }),
   };
 };
 
