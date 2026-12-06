@@ -56,7 +56,6 @@ import { type TerminalCommitter, makeTerminalCommitter } from "./terminal-docume
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
 import { type TraceSelection, activeTrace } from "./trace-selection";
 
-export { type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
 export {
   type RenderContext,
   contextAllowsHyperlinks,
