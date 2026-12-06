@@ -212,6 +212,7 @@ export * from "./sqlite.ts";
 export * from "./storage-reset.ts";
 export * from "./subscriber.ts";
 export * from "./template.ts";
+export * from "./template-steps.ts";
 export * from "./tool-manifest.ts";
 export * from "./tooling-input.ts";
 export * from "./tooling-run-summary.ts";
