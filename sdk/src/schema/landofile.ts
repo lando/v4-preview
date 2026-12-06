@@ -959,7 +959,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
 export const ServiceConfig = Object.assign(
   ServiceConfigWithExtensions.annotate({
     description:
-      "Configuration of one named Landofile service, including its type, artifact, mounts, endpoints, dependencies and supported extension fields.",
+      "Configuration of one named Landofile service, including its type, image and build inputs, mounts, endpoints, dependencies and supported extension fields.",
   }),
   {
     fields: ServiceConfigWithExtensions.schema.fields,

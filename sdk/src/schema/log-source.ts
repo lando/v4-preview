@@ -40,8 +40,7 @@ export type LogSourceId = typeof LogSourceId.Type;
 
 /** Render/exit classification of a source's lines (not container provenance). */
 export const LogSourceStream = Schema.Literals(["stdout", "stderr"]).annotate({
-  description:
-    "Output classification for a log source, used for rendering and exit status rather than describing its container provenance.",
+  description: "Output classification for a log source: standard output or standard error.",
 });
 export type LogSourceStream = typeof LogSourceStream.Type;
 
