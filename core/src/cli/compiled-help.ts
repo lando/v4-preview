@@ -218,8 +218,10 @@ export const printHelpCatalogJson = (
     }).pipe(Effect.provideService(CliInvocation, context)),
   );
 
+/** Print a built-in's help; `names` are the spellings that reach it under the effective alias policy. */
 export const printCommandHelp = (
   entry: BuiltInCommandEntry,
+  names: TypeableName,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
   const format = activeResultFormat();
@@ -227,8 +229,8 @@ export const printCommandHelp = (
     return printMachineHelpTarget(
       {
         canonicalId: entry.spec.id,
-        typeable: entry.spec.id,
-        extras: [],
+        typeable: names.primary,
+        extras: [...names.extras],
         summary: entry.spec.summary,
         source: "built-in",
         advertisedFormats: [...commandResultFormats(entry.spec)],
@@ -241,7 +243,7 @@ export const printCommandHelp = (
     );
   }
   return emitResultLine(
-    renderCommandHelp(entry, {
+    renderCommandHelp(entry, names, {
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
         colorMode: invocationColorMode(context),

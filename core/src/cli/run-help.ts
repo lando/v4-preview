@@ -2,6 +2,7 @@ import { ToolingDisabledError } from "@lando/sdk/errors";
 import { Effect, Exit, Layer } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
+import { printBuiltInHelp } from "./built-in-help-names";
 import {
   type HelpTopic,
   isHelpTopic,
@@ -12,13 +13,7 @@ import {
 import { invocationColorMode } from "./color-selection";
 import { commandView } from "./command-catalog";
 import { splitCommandTokens } from "./command-tokens";
-import {
-  pluginRowsForView,
-  printCommandHelp,
-  printHelpCatalogJson,
-  printToolingHelp,
-  thisAppHelpRows,
-} from "./compiled-help";
+import { pluginRowsForView, printHelpCatalogJson, printToolingHelp, thisAppHelpRows } from "./compiled-help";
 import {
   activeRendererMode,
   activeResultFormat,
@@ -195,7 +190,7 @@ export const dispatchHelpTarget = async (
 ): Promise<void> => {
   if (isHelpTopic(token)) return printTopicHelp(token, catalog);
   const helpCommand = resolveBuiltInCommand(token);
-  if (helpCommand?.spec.id === token) return printCommandHelp(helpCommand, catalog.context);
+  if (helpCommand?.spec.id === token) return printBuiltInHelp(helpCommand, catalog);
   // Honor catalog context when present; otherwise the CliInvocation Reference default
   // (live getters) remains the direct-embedder fallback — never re-read ambient host env here.
   const resolve = interruptOnAbort(Effect.result(resolveToolingRoute(token, { catalog })), signal);
@@ -248,7 +243,7 @@ export const dispatchHelpTarget = async (
           }
         }
         case "built-in":
-          return printCommandHelp(route.entry, catalog.context);
+          return printBuiltInHelp(route.entry, catalog);
         case "plugin":
           await tryPluginCommandHelp(route.token, catalog);
           return;
@@ -271,7 +266,7 @@ export const dispatchHelpTarget = async (
             resultFormat: activeResultFormat(),
           });
         case "not-tooling":
-          if (helpCommand !== undefined) return printCommandHelp(helpCommand, catalog.context);
+          if (helpCommand !== undefined) return printBuiltInHelp(helpCommand, catalog);
           break;
         case "alias-disabled":
           return renderPreCommandFailure({

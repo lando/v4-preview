@@ -151,6 +151,8 @@ commandAliases:
       <Step name="merge-custom-bindings">
         <Verify command="lando hi --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:greet\"" } }} />
         <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+        <Verify command="lando help meta:version --format=json" expect={{ stdout: { regex: "\"typeable\":\"v4\"", not: { regex: "\"extras\":\\[[^\\]]*\"version\"" } } }} />
+        <Verify command="lando help meta:version" expect={{ stdout: { regex: "lando v4" } }} />
       </Step>
       <Step name="refuse-a-global-binding-to-a-task">
         <Verify command="lando yo --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"yo\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandAliasTargetError\"", not: { regex: "\"command\":\\s*\"app:greet\"" } } }} />

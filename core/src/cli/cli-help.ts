@@ -9,10 +9,9 @@ import {
   formatFlagDefsForCommand,
 } from "./format-flag-metadata";
 import { type OptInResultFormat, commandResultFormats } from "./format-flags";
-import { type TypeableName, typeableName } from "./help-names";
+import type { TypeableName } from "./help-names";
 import { bold, cyan, dim } from "./help-style";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";
-import { resolveTopLevelAliases } from "./spec/command-base";
 import type { ToolingAvailability } from "./tooling-route";
 import { toolingRunHelp } from "./tooling-run-help";
 
@@ -47,8 +46,6 @@ export type CommandHelpStatus =
 export type CommandHelpSpec = {
   readonly id: string;
   readonly summary: string;
-  readonly topLevelAlias?: Parameters<typeof resolveTopLevelAliases>[0]["topLevelAlias"];
-  readonly aliases?: Parameters<typeof resolveTopLevelAliases>[0]["aliases"];
   readonly args?: Readonly<
     Record<
       string,
@@ -221,18 +218,15 @@ const exampleLines = (
     ? []
     : ["", style.heading("EXAMPLES"), ...examples.map((example) => `  ${example}`)];
 
-export const renderCommandHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions): string => {
+/** Render a command's help; `names` are the spellings that reach it, from the command namespace. */
+export const renderCommandHelp = (
+  entry: CommandHelpEntry,
+  names: TypeableName,
+  options?: CommandHelpOptions,
+): string => {
   const style = helpStyle(options?.styled === true);
   const policy = specOwnerPolicy(entry.spec, formatFlagDefsForCommand(entry.spec));
   const owned = commandOwnedLandoFlags(policy);
-  const names = typeableName({
-    canonicalId: entry.spec.id,
-    builtInAliases: resolveTopLevelAliases({
-      id: entry.spec.id,
-      ...(entry.spec.topLevelAlias === undefined ? {} : { topLevelAlias: entry.spec.topLevelAlias }),
-      ...(entry.spec.aliases === undefined ? {} : { aliases: entry.spec.aliases }),
-    }),
-  });
   const usage = renderCommandUsage(names.primary, entry.spec);
   const flagLines = renderCommandHelpFlags(entry.spec).map((line) =>
     line === "FLAGS" ? style.heading(line) : line,

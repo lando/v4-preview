@@ -2,10 +2,21 @@ import { describe, expect, test } from "bun:test";
 import { ToolingInputRevision } from "@lando/sdk/schema";
 
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "../../src/cli/cli-help.ts";
+import { builtInCommandNames } from "../../src/cli/built-in-help-names.ts";
+import {
+  type CommandHelpEntry,
+  type CommandHelpOptions,
+  type ToolingHelpEntry,
+  renderCommandHelp,
+  renderToolingHelp,
+} from "../../src/cli/cli-help.ts";
 import { commandStructureExample } from "../../src/cli/compiled-argv.ts";
 import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
+
+/** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
+const renderHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions) =>
+  renderCommandHelp(entry, builtInCommandNames(entry.spec.id), options);
 
 /** Help for a task reached by its own name and its canonical id. */
 const renderTask = (entry: ToolingHelpEntry) =>
@@ -38,7 +49,7 @@ const flagRows = (text: string): ReadonlyArray<string> =>
 
 describe("renderCommandHelp", () => {
   test("renders value syntax, aliases, descriptions, and descriptionless choices from flag metadata", () => {
-    const help = renderCommandHelp({
+    const help = renderHelp({
       spec: {
         id: "app:example",
         summary: "Example command.",
@@ -65,7 +76,7 @@ describe("renderCommandHelp", () => {
   });
 
   test("advertises the registered logs flag types and aliases", () => {
-    const help = renderCommandHelp(requireBuiltIn("logs"));
+    const help = renderHelp(requireBuiltIn("logs"));
     const rows = flagRows(help);
 
     expect(rows).toContain("--follow, -f Stream new log lines until interrupted.");
@@ -77,7 +88,7 @@ describe("renderCommandHelp", () => {
   });
 
   test("advertises the attached bind syntax for scratch", () => {
-    const help = renderCommandHelp(requireBuiltIn("apps:scratch:start"));
+    const help = renderHelp(requireBuiltIn("apps:scratch:start"));
 
     expect(flagRows(help).map((row) => row.split(" ")[0])).toContain("--mount-cwd=<container-path>");
   });
@@ -87,7 +98,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the usage line is a typeable invocation without a shell prompt
     expect(help).toContain("lando start");
@@ -120,7 +131,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("app:start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then USAGE names the alias you type
     expect(sectionBody(help, "USAGE")).toContain("lando start");
@@ -134,7 +145,7 @@ describe("renderCommandHelp", () => {
       const entry = requireBuiltIn(`app:config:${verb}`);
 
       // When
-      const help = renderCommandHelp(entry);
+      const help = renderHelp(entry);
 
       // Then
       expect(sectionBody(help, "USAGE")).toContain(`lando app:config:${verb}`);
@@ -147,7 +158,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then ALIASES does not repeat the USAGE name
     const aliases = sectionBody(help, "ALIASES")
@@ -163,7 +174,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("plugin:add");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then FLAGS lists command flags only
     const rows = flagRows(help);
@@ -181,7 +192,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the locked footer lists every Lando flag and this command's formats.
     // app:start streams, so it advertises ndjson.
@@ -206,7 +217,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("exec");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the footer's example places Lando's flags before the command to run
     expect(help).toContain("lando exec --format=json <command>");
@@ -217,7 +228,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("bun");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then the footer's example places Lando's flags only before the command name
     expect(help).toContain("lando --format=json bun <args...>");
@@ -225,7 +236,7 @@ describe("renderCommandHelp", () => {
 
   test("a reserved spelling a command authors gets no placement line", () => {
     // Given logs, which authors --tail; Lando's own --tail is reserved, not a feature
-    const help = renderCommandHelp(requireBuiltIn("logs"));
+    const help = renderHelp(requireBuiltIn("logs"));
 
     // Then help lists the flag and emits no placement example for a Lando flag
     expect(help).toContain("--tail <integer>");
@@ -234,7 +245,7 @@ describe("renderCommandHelp", () => {
 
   test("the footer omits the shared-spelling line when nothing is shared", () => {
     // Given info, which authors no Lando spelling
-    const help = renderCommandHelp(requireBuiltIn("info"));
+    const help = renderHelp(requireBuiltIn("info"));
 
     // Then no command-owned line appears
     expect(help).not.toContain("as in `lando");
@@ -253,7 +264,7 @@ describe("renderCommandHelp", () => {
     };
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then each example appears under EXAMPLES
     const examples = sectionBody(help, "EXAMPLES");
@@ -266,7 +277,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("exec");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then USAGE and EXAMPLES document positional service plus `--`
     expect(sectionBody(help, "USAGE")).toContain("lando exec [--service SERVICE | SERVICE] -- [COMMAND...]");
@@ -280,7 +291,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("meta:events:follow");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then STATUS carries the deferral summary
     const summary = entry.spec.deferred?.summary;
@@ -293,7 +304,7 @@ describe("renderCommandHelp", () => {
     const entry = requireBuiltIn("start");
 
     // When per-command help is rendered
-    const help = renderCommandHelp(entry);
+    const help = renderHelp(entry);
 
     // Then there is no STATUS heading
     expect(help).not.toContain("\nSTATUS\n");
@@ -559,7 +570,7 @@ describe("command help color", () => {
     const entry = requireBuiltIn("start");
 
     // When the helper renders a styled page
-    const help = renderCommandHelp(entry, { styled: true });
+    const help = renderHelp(entry, { styled: true });
 
     // Then the returned string carries CSI bytes around headings or tokens
     expect(help).toContain("\x1b[");
@@ -571,7 +582,7 @@ describe("command help color", () => {
     const entry = requireBuiltIn("start");
 
     // When the helper renders an unstyled page
-    const help = renderCommandHelp(entry, { styled: false });
+    const help = renderHelp(entry, { styled: false });
 
     // Then the page is plain text
     expect(help).not.toContain("\x1b[");
@@ -586,7 +597,7 @@ describe("command help color", () => {
     });
 
     // When command help uses that decision
-    const help = renderCommandHelp(requireBuiltIn("start"), { styled });
+    const help = renderHelp(requireBuiltIn("start"), { styled });
 
     // Then NO_COLOR suppresses CSI
     expect(styled).toBe(false);
