@@ -196,3 +196,52 @@ test("skips a shadowed script body when a local load failure leaves a diagnostic
     ["landofile.load", ["services", "other", "environment", "FOO"]],
   ]);
 });
+
+const script = "# ---\n# summary: Fixture\n# ---\necho hi\n";
+
+test.each([
+  { file: "info.bun.sh", reason: "built-in-command-id", fixes: false },
+  { file: "doctor.bun.sh", reason: "built-in-alias", fixes: true },
+  { file: "help.bun.sh", reason: "reserved-token", fixes: false },
+])("reports script $file, which an index rebuild refuses, as $reason", async (row) => {
+  // When
+  const { root, result } = await lint({ [row.file]: script }, "name: scripts\n");
+  // Then
+  expect(result.valid).toBe(false);
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "script.front-matter",
+      reason: row.reason,
+      severity: "error",
+      source: { layer: "script", file: join(root, ".lando", "scripts", row.file), path: [] },
+    }),
+  ]);
+  expect(result.violations[0]?.suggestion?.includes("commandAliases.custom")).toBe(row.fixes);
+});
+
+test.each([
+  "commandAliases:\n  disabled: [doctor]\n",
+  "commandAliases:\n  enabled: false\n",
+  "commandAliases:\n  custom:\n    doctor: app:doctor\n",
+])(
+  "accepts a script a built-in alias would take once the app's policy frees the name: %s",
+  async (policy) => {
+    // When
+    const { result } = await lint({ "doctor.bun.sh": script }, `name: scripts\n${policy}`);
+    // Then
+    expect(result).toMatchObject({ valid: true, violations: [] });
+  },
+);
+
+test("reports the registration conflict of a malformed script, which an index rebuild still registers", async () => {
+  // Given a doctor script without front matter: refresh indexes it as an unavailable app:doctor
+  const { root, result } = await lint({ "doctor.bun.sh": "echo hi\n" }, "name: scripts\n");
+  // Then lint reports the conflict that refusal hits, beside the front-matter finding
+  expect(result.violations).toContainEqual(
+    expect.objectContaining({
+      rule: "script.front-matter",
+      reason: "built-in-alias",
+      source: { layer: "script", file: join(root, ".lando", "scripts", "doctor.bun.sh"), path: [] },
+    }),
+  );
+});

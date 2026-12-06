@@ -1,29 +1,29 @@
 import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compiler";
-import { readFreshAppCommandCacheForCwd } from "@lando/engine/cache/command-index-writer";
+import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
+import { mergeCommandAliasPolicies } from "@lando/engine/commands/alias-policy";
+import { reservedToolingNameOwner } from "@lando/engine/commands/ownership";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
-import { resolveLandoRoots } from "@lando/paths";
 import {
   type BunShellScriptEmptyError,
   type BunShellScriptFrontMatterError,
   type CacheError,
   type CommandAliasConflictError,
   type CommandAliasTargetError,
+  type CommandAliasUnresolvedError,
   type LandofileFormConflictError,
   type NotImplementedError,
   ToolingCommandUnavailableError,
 } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
-import {
-  type BuiltInCommandEntry,
-  builtInCommandEntries,
-  resolveBuiltInCommand,
-} from "./built-in-command-registry";
-import { activeCommandAliases, commandAliasPolicyError } from "./command-alias-policy";
-import { buildCommandCatalog } from "./command-catalog";
+import { listPluginRows, routeByOwnership, routeUnindexedToken } from "./alias-route";
+import { builtInCommandNamespace } from "./built-in-command-facts";
+import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
+import { type CommandCatalog, buildCommandCatalog, commandView } from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
-import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
+import { commandNames } from "./help-names";
+import type { PluginCommandCatalog } from "./plugin-command-catalog";
 import { toolingCacheRecovery } from "./tooling-cache-status";
 import { readCliAppCommandCache } from "./tooling-command-cache";
 import { type ToolingRoute, bunScriptRoute, normalizedToolingRoute } from "./tooling-route";
@@ -34,9 +34,6 @@ export {
   toolingVersionRequested,
 } from "./tooling-route";
 
-const canonicalBuiltIn = (commandId: string): BuiltInCommandEntry | undefined =>
-  builtInCommandEntries.find((entry) => entry.spec.id === commandId);
-
 export interface ResolveToolingRouteOptions {
   readonly cwd?: string;
   readonly cacheRoot?: string;
@@ -46,31 +43,6 @@ export interface ResolveToolingRouteOptions {
   /** The invocation's plugin catalog; routing never acquires a second one. */
   readonly catalog?: PluginCommandCatalog;
 }
-
-export const resolveAppCommandHelpAliases = Effect.fnUntraced(function* (
-  options: ResolveToolingRouteOptions = {},
-): Effect.fn.Return<
-  ReadonlyArray<readonly [string, string]> | undefined,
-  CacheError | CommandAliasConflictError | CommandAliasTargetError
-> {
-  const appRoot = yield* findAppRoot(options.cwd);
-  if (appRoot === undefined) return undefined;
-  const env = (yield* CliInvocation).env;
-  const roots = resolveLandoRoots({ env });
-  const cache = yield* readFreshAppCommandCacheForCwd({
-    cwd: appRoot,
-    env,
-    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-    roots,
-  }).pipe(Effect.catchTag("LandofileFormConflictError", () => Effect.succeed(null)));
-  if (cache === null) return undefined;
-  const catalog = options.catalog ?? createPluginCommandCatalog();
-  const plugins = (yield* Effect.promise(() => catalog.list())).rows;
-  const pluginIds = plugins.map((entry) => entry.id);
-  const policyError = commandAliasPolicyError(cache, pluginIds);
-  if (policyError !== undefined) return yield* Effect.fail(policyError);
-  return activeCommandAliases(cache, plugins);
-});
 
 export const toolingName = (token: string): string | undefined => {
   if (token.startsWith("-")) return undefined;
@@ -90,161 +62,158 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
   | NotImplementedError
+  | CommandAliasUnresolvedError
 > {
   if (token === undefined) return { _tag: "not-tooling" } as const;
-  if (canonicalBuiltIn(token) !== undefined) return { _tag: "not-tooling" } as const;
+  if (builtInCommandEntries.some((entry) => entry.spec.id === token)) return { _tag: "not-tooling" } as const;
   // Flags are never tooling tokens; bail before app-root/cache so enabled:false
   // and disabled lists cannot capture --help/-h/--version/-V/-v.
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
+  // A reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`) is its built-in's under
+  // every alias policy, so it routes before any app discovery, index read, or Landofile read.
+  const reserved = reservedToolingNameOwner(token) !== undefined;
+  const reservedBuiltIn = reserved ? resolveBuiltInCommand(token) : undefined;
+  if (reservedBuiltIn !== undefined)
+    return { _tag: "built-in", commandId: reservedBuiltIn.spec.id, entry: reservedBuiltIn } as const;
   const name = toolingName(token);
 
-  const appRoot = yield* findAppRoot(options.cwd);
-  if (appRoot === undefined) return { _tag: "not-tooling" } as const;
+  const globalPolicy = options.catalog?.globalAliasPolicy;
+  // The invocation, not the process, says where the command runs: in-process hosts never chdir.
+  const appRoot = yield* findAppRoot(options.cwd ?? (yield* CliInvocation).cwd);
+  if (appRoot === undefined) {
+    // Outside an app only the global alias policy can move a token off its built-in.
+    if (globalPolicy === undefined) return { _tag: "not-tooling" } as const;
+    const routed = yield* routeByOwnership(token, commandView(null, globalPolicy), options);
+    return routed ?? ({ _tag: "not-tooling" } as const);
+  }
 
-  const receipt = yield* readCliAppCommandCache({
-    cwd: appRoot,
-    // A non-fresh index already yields to a built-in alias below; rebuilding first would only run
-    // app compile side effects (include pinning) ahead of a command that owns its own policy.
-    rebuild: options.rebuild !== false && resolveBuiltInCommand(token) === undefined,
-    ...(options.rebuildNotice === undefined ? {} : { rebuildNotice: options.rebuildNotice }),
-    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-  }).pipe(
-    // A built-in owns its Landofile policy (teardown tolerates the conflict, start reports it),
-    // so only a tooling token fails here.
-    Effect.catchTag("LandofileFormConflictError", (error) =>
-      resolveBuiltInCommand(token) === undefined ? Effect.fail(error) : Effect.succeed(null),
-    ),
-  );
-  if (receipt === null || receipt.status !== "fresh") {
-    const registeredAlias = resolveBuiltInCommand(token);
-    if (registeredAlias !== undefined) {
-      return {
-        _tag: "built-in",
-        commandId: registeredAlias.spec.id,
-        entry: registeredAlias,
-      } as const;
+  const builtInAlias = resolveBuiltInCommand(token);
+  const readIndex = (rebuild: boolean) =>
+    readCliAppCommandCache({
+      cwd: appRoot,
+      rebuild: options.rebuild !== false && rebuild,
+      ...(options.rebuildNotice === undefined ? {} : { rebuildNotice: options.rebuildNotice }),
+      ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
+    }).pipe(
+      // A built-in owns its Landofile policy (teardown tolerates the conflict, start reports it),
+      // so only a tooling token fails here.
+      Effect.catchTag("LandofileFormConflictError", (error) =>
+        builtInAlias === undefined ? Effect.fail(error) : Effect.succeed(null),
+      ),
+    );
+  // The command a rebuild failure is reported for: the task a binding selected, else the token's own.
+  let selected = name === undefined ? undefined : `app:${name}`;
+  let receipt = yield* readIndex(false);
+  const lastKnown = receipt?.status === "stale" ? receipt.aliasPolicy : undefined;
+  // A host-proxy call never rebuilds or reads the Landofile, and admits only built-ins: a built-in
+  // alias routes by the last index's policy, and anything else stays an index miss the proxy denies.
+  if (options.rebuild === false && (receipt === null || receipt.status !== "fresh")) {
+    const known = builtInCommandNamespace(mergeCommandAliasPolicies(globalPolicy, lastKnown)).lookup(token);
+    if (known.kind === "command") {
+      const entry = resolveBuiltInCommand(known.owner.id);
+      if (entry !== undefined) return { _tag: "built-in", commandId: entry.spec.id, entry } as const;
     }
-    if (name === undefined) return { _tag: "not-tooling" } as const;
-    const commandId = `app:${name}`;
+    if (known.kind === "alias-disabled") return { _tag: "alias-disabled", token } as const;
+  }
+  // Never rebuild in front of a built-in: the rebuild's include pinning would run ahead of a command
+  // that owns its own Landofile policy. The composed alias policy says whether a built-in owns the token.
+  if (
+    (receipt === null || receipt.status !== "fresh") &&
+    // No policy moves a reserved name, so only a reserved script or task can be left to answer it.
+    !reserved &&
+    options.rebuild !== false
+  ) {
+    const unindexed = yield* routeUnindexedToken({
+      token,
+      entry: builtInAlias,
+      appRoot,
+      lastKnown,
+      ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
+    });
+    if (unindexed._tag !== "rebuild") return unindexed;
+    selected = unindexed.target ?? selected;
+    receipt = yield* readIndex(true);
+  }
+  if (receipt === null || receipt.status !== "fresh") {
+    if (selected === undefined) return { _tag: "not-tooling" } as const;
+    const commandId = selected;
+    const selectedName = selected.startsWith("app:") ? selected.slice("app:".length) : selected;
     if (receipt?.status === "rebuild-failed") {
       const { sourcePath, error } = receipt;
-      return { _tag: "cache-miss", reason: "rebuild-failed", commandId, name, sourcePath, error } as const;
+      return {
+        _tag: "cache-miss",
+        reason: "rebuild-failed",
+        commandId,
+        name: selectedName,
+        sourcePath,
+        error,
+      } as const;
     }
     return {
       _tag: "cache-miss",
       commandId,
-      name,
+      name: selectedName,
       ...toolingCacheRecovery(receipt ?? { status: "missing" }),
     } as const;
   }
   const cache = receipt.payload;
+  const view = commandView(cache, globalPolicy);
+  const routeFor = (catalog: CommandCatalog, entry: CommandIndexEntry) => {
+    const names = commandNames(entry.id, catalog.namespace.command("tooling", entry.id)?.spellings ?? [], {
+      taskName: true,
+    });
+    return entry.sourceKind === "bun-script"
+      ? bunScriptRoute(entry, appRoot, cache, names)
+      : normalizedToolingRoute(entry, names);
+  };
 
   const canonicalEntry = cache.entries.find((candidate) => candidate.id === token);
-  if (canonicalEntry !== undefined) {
-    if (canonicalEntry.sourceKind === "bun-script") {
-      return bunScriptRoute(canonicalEntry, appRoot, cache);
-    }
-    return normalizedToolingRoute(canonicalEntry, cache.aliasPolicy);
-  }
+  // The task's own name and colon names are the only spellings a plugin id can take from a task.
+  if (canonicalEntry !== undefined)
+    return routeFor(
+      canonicalEntry.id.slice("app:".length).includes(":")
+        ? buildCommandCatalog(yield* listPluginRows(options), view)
+        : buildCommandCatalog([], view),
+      canonicalEntry,
+    );
 
-  const policy = cache.aliasPolicy;
-  const aliasesEnabled = policy?.enabled !== false;
-  // Plugin aliases yield to built-in aliases, and only custom aliases can make plugin ids change
-  // policy validation, so a built-in alias routes without acquiring plugin metadata.
-  const builtInOnly = buildCommandCatalog([], cache);
-  const pluginsMatter =
-    Object.keys(policy?.custom ?? {}).length > 0 || builtInOnly.resolve(token)?.source !== "built-in";
-  const plugins = pluginsMatter
-    ? (yield* Effect.promise(() => (options.catalog ?? createPluginCommandCatalog()).list())).rows
-    : [];
-  const catalog = pluginsMatter ? buildCommandCatalog(plugins, cache) : builtInOnly;
-  const pluginIds = plugins.map((entry) => entry.id);
-  const policyError = commandAliasPolicyError(cache, pluginIds);
-  if (policyError !== undefined) return yield* Effect.fail(policyError);
-
-  const custom =
-    policy?.custom !== undefined && Object.hasOwn(policy.custom, token) ? policy.custom[token] : undefined;
-  if (aliasesEnabled && custom !== undefined) {
-    if (pluginIds.includes(custom)) return { _tag: "plugin", commandId: custom, token } as const;
-    const builtInTarget = canonicalBuiltIn(custom);
-    if (builtInTarget !== undefined) {
-      return {
-        _tag: "built-in",
-        commandId: custom,
-        entry: builtInTarget,
-      } as const;
-    }
-    const customEntry = cache.entries.find((candidate) => candidate.id === custom);
-    const customName = custom.startsWith("app:") ? custom.slice("app:".length) : custom;
-    if (customEntry === undefined)
-      return { _tag: "unknown-tooling", commandId: custom, name: customName } as const;
-    if (customEntry.sourceKind === "bun-script") {
-      return bunScriptRoute(customEntry, appRoot, cache);
-    }
-    return normalizedToolingRoute(customEntry, cache.aliasPolicy);
-  }
-
-  if (aliasesEnabled && policy?.disabled.includes(token)) return { _tag: "alias-disabled", token } as const;
-
-  const catalogEntry = catalog.resolve(token);
-  if (catalogEntry?.source === "plugin" && catalogEntry.id !== token)
-    return { _tag: "plugin", commandId: catalogEntry.id, token } as const;
-  const registeredAlias = catalogEntry?.source === "built-in" ? canonicalBuiltIn(catalogEntry.id) : undefined;
-  const isKnownAlias = custom !== undefined || resolveBuiltInCommand(token) !== undefined;
-  if (aliasesEnabled && registeredAlias !== undefined) {
-    return {
-      _tag: "built-in",
-      commandId: registeredAlias.spec.id,
-      entry: registeredAlias,
-    } as const;
-  }
-
-  if (name === undefined) {
-    if (catalogEntry?.source === "tooling") {
-      // A fresh catalog can own a colon alias for a task, but nested scripts keep their canonical route.
-      const task = cache.entries.find(
-        (candidate) => candidate.id === catalogEntry.id && candidate.sourceKind === "tooling",
-      );
-      if (task !== undefined) return normalizedToolingRoute(task, cache.aliasPolicy);
-    }
-    if (!aliasesEnabled && isKnownAlias) return { _tag: "alias-disabled", token } as const;
-    return { _tag: "not-tooling" } as const;
-  }
+  const routed = yield* routeByOwnership(token, view, options, (catalog, id) => {
+    const entry = cache.entries.find((candidate) => candidate.id === id);
+    return entry === undefined ? ({ _tag: "not-tooling" } as const) : routeFor(catalog, entry);
+  });
+  if (routed !== undefined) return routed;
+  if (name === undefined) return { _tag: "not-tooling" } as const;
   const commandId = `app:${name}`;
-  const entry = cache.entries.find((candidate) => candidate.id === commandId);
-  if (entry === undefined) {
-    if (!aliasesEnabled && isKnownAlias) return { _tag: "alias-disabled", token } as const;
-    const resolved = yield* Effect.result(resolveBunShellScript(appRoot, name));
-    // A script added since the index was built still answers as `app:<name>`, broken or not.
-    if (resolved._tag === "Failure")
-      return bunScriptRoute(
-        {
-          id: commandId,
-          summary: "Unavailable script",
-          _tag: "Unavailable",
-          visibility: "public",
-          sourceKind: "bun-script",
-          diagnostic: {
-            _tag: resolved.failure._tag,
-            message: resolved.failure.message,
-            remediation: resolved.failure.remediation,
-          },
-        },
-        appRoot,
-        cache,
-      );
-    const script = resolved.success;
-    if (script !== undefined) {
-      const entry = yield* Effect.fromResult(compileBunShellScriptCommand(script));
-      return { ...bunScriptRoute(entry, appRoot, cache), relativePath: script.relativePath };
-    }
+  // An indexed task no spelling reaches stays unreachable; only a script added since the index was
+  // built still answers as `app:<name>`, broken or not.
+  if (cache.entries.some((candidate) => candidate.id === commandId))
     return { _tag: "unknown-tooling", commandId, name } as const;
+  const resolved = yield* Effect.result(resolveBunShellScript(appRoot, name));
+  const unindexedNames = { primary: commandId, extras: [] };
+  if (resolved._tag === "Failure")
+    return bunScriptRoute(
+      {
+        id: commandId,
+        summary: "Unavailable script",
+        _tag: "Unavailable",
+        visibility: "public",
+        sourceKind: "bun-script",
+        diagnostic: {
+          _tag: resolved.failure._tag,
+          message: resolved.failure.message,
+          remediation: resolved.failure.remediation,
+        },
+      },
+      appRoot,
+      cache,
+      unindexedNames,
+    );
+  const script = resolved.success;
+  if (script !== undefined) {
+    const entry = yield* Effect.fromResult(compileBunShellScriptCommand(script));
+    return { ...bunScriptRoute(entry, appRoot, cache, unindexedNames), relativePath: script.relativePath };
   }
-
-  if (entry.sourceKind === "bun-script") {
-    return bunScriptRoute(entry, appRoot, cache);
-  }
-  return normalizedToolingRoute(entry, cache.aliasPolicy);
+  return { _tag: "unknown-tooling", commandId, name } as const;
 });
 
 type ToolingCacheMiss = Extract<ToolingRoute, { readonly _tag: "cache-miss" }>;

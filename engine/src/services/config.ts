@@ -71,10 +71,9 @@ export const layerFromSources = Layer.effectContext(
               remediation: "Run `lando config validate` and repair the reported keys, then retry.",
             }),
     });
-    const commandIds = yield* configCommandIds(sources, captured);
     const decoded = decodeGlobalConfigSources(sources, {
       excessKeys: "warn",
-      ...(commandIds === undefined ? {} : { commandIds }),
+      ...(yield* configCommandIds(sources, captured, "warn")),
     });
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
     const { config: loaded, warnings } = decoded.success;

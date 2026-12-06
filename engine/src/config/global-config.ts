@@ -8,6 +8,7 @@ import {
   type LandoCommandWarning,
   RENDERER_MODES,
   type ValidationIssue,
+  closestKeys,
   formatHostEventsIssueMessage,
   formatValidationIssuePath,
   hostEventsSemanticIssues,
@@ -15,9 +16,15 @@ import {
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Result, Schema, type SchemaIssue } from "effect";
+import { reservedToolingNameOwner } from "../commands/ownership.ts";
 import { hostEventsShellIssues } from "../planner/host-shell-issues.ts";
 import { findAgentEnvPatternNames } from "./agent-env.ts";
-import { attributeConfigIssue, globalConfigIssuesError } from "./global-config-errors.ts";
+import {
+  attributeConfigIssue,
+  globalConfigIssuesError,
+  rejectedEnvIssues,
+  reservedCommandAliasConfigIssues,
+} from "./global-config-errors.ts";
 
 const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []): readonly string[] => {
   switch (issue._tag) {
@@ -45,7 +52,13 @@ const sourceContext = (layer: ConfigLayer, path: string) =>
 
 export const decodeGlobalConfigSources = (
   stack: readonly ConfigLayer[],
-  options: { readonly excessKeys: "warn" | "error"; readonly commandIds?: ReadonlySet<string> },
+  options: {
+    readonly excessKeys: "warn" | "error";
+    /** Ids `notify.commands` may name. */
+    readonly commandIds?: ReadonlySet<string>;
+    /** Built-in and plugin ids a global `commandAliases.custom` binding may target. */
+    readonly aliasTargetIds?: ReadonlySet<string>;
+  },
 ): Result.Result<
   { readonly config: GlobalConfig; readonly warnings: readonly LandoCommandWarning[] },
   ConfigError
@@ -167,6 +180,24 @@ export const decodeGlobalConfigSources = (
         });
     });
   }
+  // Authoring check only, like host steps: an alias whose plugin went away must not stop every command
+  // that reads config. Routing refuses that alias with CommandAliasTargetError when it is used.
+  if (options.excessKeys === "error" && Result.isSuccess(decoded))
+    issues.push(...reservedCommandAliasConfigIssues(decoded.success.commandAliases));
+  if (options.excessKeys === "error" && Result.isSuccess(decoded) && options.aliasTargetIds !== undefined) {
+    const targetIds = options.aliasTargetIds;
+    for (const [alias, target] of Object.entries(decoded.success.commandAliases?.custom ?? {})) {
+      if (reservedToolingNameOwner(alias) !== undefined || targetIds.has(target)) continue;
+      const closeMatches = closestKeys(target, [...targetIds], Number.POSITIVE_INFINITY, 3);
+      issues.push({
+        path: ["commandAliases", "custom", alias],
+        message: `Global alias ${alias} targets ${target}, which is not a built-in or plugin command id.`,
+        suggestion: `Choose a built-in or installed plugin command id${
+          closeMatches.length === 0 ? "" : ` such as ${closeMatches.join(", ")}`
+        }. A global alias can't run an app's tooling task; bind that alias in the app's Landofile commandAliases instead.`,
+      });
+    }
+  }
   if (options.excessKeys === "error" && Result.isSuccess(decoded) && decoded.success.agentEnv !== undefined) {
     const agentEnv = decoded.success.agentEnv;
     const patterns = findAgentEnvPatternNames([...(agentEnv.allow ?? []), ...(agentEnv.deny ?? [])]);
@@ -188,10 +219,11 @@ export const decodeGlobalConfigSources = (
       }
     }
   }
-  if (issues.length > 0)
+  const rejected = rejectedEnvIssues(stack);
+  if (issues.length > 0 || rejected.length > 0)
     return Result.fail(
       globalConfigIssuesError(
-        issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+        [...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))), ...rejected],
         path,
         cause,
       ),
@@ -203,7 +235,7 @@ export const decodeGlobalConfigSources = (
 export const decodeGlobalConfigFile = (
   input: unknown,
   file: string,
-  options?: { readonly commandIds?: ReadonlySet<string> },
+  options?: { readonly commandIds?: ReadonlySet<string>; readonly aliasTargetIds?: ReadonlySet<string> },
 ): Result.Result<GlobalConfig, ConfigError> => {
   if (!configRecord(input))
     return Result.fail(

@@ -37,7 +37,10 @@ const registryLayer = Layer.effect(
           name: PluginName.make("@lando/shadowed-tooling-test"),
           version: "1.0.0",
           api: 4,
-          contributes: { serviceTypes: [serviceType.id] },
+          contributes: {
+            serviceTypes: [serviceType.id],
+            commands: [{ id: "fixture:export", summary: "Export fixture data." }],
+          },
         }),
       ]),
       loadServiceType: (id) =>
@@ -66,6 +69,14 @@ test.each([
     policy: "",
     reason: "built-in-command-id",
     command: "app:info",
+    aliasFixes: false,
+  },
+  {
+    label: "a task containing a colon whose name a built-in owns",
+    name: "apps:list",
+    policy: "",
+    reason: "built-in-command-name",
+    command: "apps:list",
     aliasFixes: false,
   },
   {
@@ -153,11 +164,49 @@ test.each([
   },
 );
 
-test("does not warn for a task named after a Lando flag", async () => {
+test.each([
+  { name: "apps:list", reason: "built-in-command-name", policy: "", command: "apps:list" },
+  { name: "help", reason: "reserved-token", policy: "", command: "help" },
+  { name: "-v", reason: "reserved-token", policy: "", command: "meta:version" },
+  { name: "--version", reason: "reserved-token", policy: "", command: "meta:version" },
+  { name: "global", reason: "namespace-head", policy: "", command: "global" },
+  { name: "sources", reason: "namespace-head", policy: "", command: "sources" },
+  { name: "fixture:export", reason: "plugin-command-id", policy: "", command: "fixture:export" },
+  {
+    name: "hello",
+    reason: "custom-alias",
+    policy: "commandAliases:\n  custom:\n    hello: app:other\n",
+    command: "app:other",
+  },
+])("warns that $name loses its bare name ($reason) and still runs as app:$name", async (row) => {
   // When
   const { result } = await lint(
-    `name: shadow\ntooling:\n  "-v":\n    cmd: echo flag\n    service: ':host'\n  "--version":\n    cmd: echo flag\n    service: ':host'\n`,
+    `name: shadow\n${task(JSON.stringify(row.name))}  other:\n    cmd: echo other\n    service: ':host'\n${row.policy}`,
   );
+  // Then
+  expect(result.valid).toBe(true);
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.tooling",
+      reason: row.reason,
+      path: ["tooling", row.name],
+      line: 3,
+      column: 3,
+    }),
+  ]);
+  const [finding] = result.violations;
+  expect(finding?.message).toContain(`lando app:${row.name}`);
+  expect(finding?.message).toContain(row.command);
+  // Only a custom binding is the app's own to change.
+  expect(finding?.suggestion?.includes("commandAliases.custom")).toBe(row.reason === "custom-alias");
+});
+
+test.each([
+  { label: "built-in alias", policy: "  disabled: [version]\n", name: "version" },
+  { label: "task's own name", policy: "  disabled: [lint]\n", name: "lint" },
+])("does not warn when the app disables the $label", async ({ policy, name }) => {
+  // When
+  const { result } = await lint(`name: shadow\n${task(name)}commandAliases:\n${policy}`);
   // Then
   expect(result).toMatchObject({ valid: true, violations: [] });
 });

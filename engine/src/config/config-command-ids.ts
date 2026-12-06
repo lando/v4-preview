@@ -7,6 +7,7 @@ import {
 } from "@lando/paths/config-sources";
 import type { PluginManifest } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { commandAliasPolicyFromConfig } from "../commands/alias-policy.ts";
 import { resolvePluginManifests } from "../plugins/manifest-resolution.ts";
 
 export interface ConfigDecoderInputs extends ConfigSourceInputs {
@@ -20,22 +21,37 @@ export interface ConfigDecoderInputs extends ConfigSourceInputs {
   };
 }
 
+/**
+ * The command ids config values may name: `commandIds` for `notify.commands` (absent while the notify
+ * plugin is disabled) and, when authoring (`excessKeys: "error"`), `aliasTargetIds` for global
+ * `commandAliases.custom` targets, which only authoring validates.
+ */
 export const configCommandIds = Effect.fnUntraced(function* (
   stack: readonly ConfigLayer[],
   inputs: ConfigDecoderInputs,
-) {
-  if (inputs.commandIds === undefined) return undefined;
-  if (inputs.commandPlugins?.disable.includes("@lando/notify-lando")) return undefined;
+  excessKeys: "warn" | "error",
+): Effect.fn.Return<{
+  readonly commandIds?: ReadonlySet<string>;
+  readonly aliasTargetIds?: ReadonlySet<string>;
+}> {
+  if (inputs.commandIds === undefined) return {};
   const ids = new Set(inputs.commandIds);
   const plugins = inputs.commandPlugins;
+  const notifyValidated = plugins?.disable.includes("@lando/notify-lando") !== true;
   const directories: { source: "system" | "user"; path: string }[] = [];
-  const notify = mergeGlobalConfigSources(stack).tree.notify;
+  const { notify, commandAliases } = mergeGlobalConfigSources(stack).tree;
+  // Installed plugins are scanned only when a configured id is not already known.
+  const referenced = [
+    ...(notifyValidated && configRecord(notify) && notify.enabled !== false && Array.isArray(notify.commands)
+      ? notify.commands
+      : []),
+    ...(excessKeys === "error"
+      ? Object.values(commandAliasPolicyFromConfig(commandAliases)?.custom ?? {})
+      : []),
+  ];
   if (
     (plugins?.user === true || plugins?.system === true) &&
-    configRecord(notify) &&
-    notify.enabled !== false &&
-    Array.isArray(notify.commands) &&
-    notify.commands.some((id) => typeof id === "string" && !ids.has(id))
+    referenced.some((id) => typeof id === "string" && !ids.has(id))
   ) {
     const paths = makeLandoPathsFromRoots(
       resolveLandoRootsFromSources(stack),
@@ -51,5 +67,8 @@ export const configCommandIds = Effect.fnUntraced(function* (
     disable: plugins?.disable ?? [],
   });
   for (const command of selected.commands) ids.add(command.id);
-  return ids;
+  return {
+    ...(notifyValidated ? { commandIds: ids } : {}),
+    ...(excessKeys === "error" ? { aliasTargetIds: ids } : {}),
+  };
 });

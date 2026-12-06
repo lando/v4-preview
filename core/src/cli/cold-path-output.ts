@@ -1,9 +1,11 @@
+import type { CommandAliasPolicy } from "@lando/engine/commands/ownership";
 import { CORE_VERSION } from "@lando/engine/version";
 import { getRecipeCatalog } from "../recipes/catalog";
 import { renderRecipeCatalog } from "../recipes/catalog-render";
+import { builtInCommandNamespace } from "./built-in-command-facts";
 import { COMMAND_TOPICS } from "./command-topics";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
-import { type HelpAliasPolicy, typeableName } from "./help-names";
+import { commandNames } from "./help-names";
 import {
   helpColorMode,
   shouldStyleHelp,
@@ -21,12 +23,14 @@ export type ThisAppHelpRow = {
   readonly extras: ReadonlyArray<string>;
   readonly summary: string;
   readonly availability?: ToolingAvailability;
+  /** The command that answers this task's canonical id instead; no spelling reaches the task. */
+  readonly shadowedBy?: string;
 };
 
 export type ColdHelpStyle = {
   readonly style?: boolean;
   readonly thisAppRows?: ReadonlyArray<ThisAppHelpRow>;
-  readonly aliasPolicy?: HelpAliasPolicy;
+  readonly aliasPolicy?: CommandAliasPolicy;
   readonly toolingMetadata?: ToolingMetadataStatus;
   readonly pluginRows?: ReadonlyArray<ThisAppHelpRow>;
   readonly pluginNotice?: string;
@@ -107,13 +111,9 @@ const isDeferred = (entry: ManifestCommand): boolean =>
   "deferred" in entry.spec && entry.spec.deferred !== undefined;
 const isCommon = (entry: ManifestCommand): boolean => COMMON_ID_SET.has(entry.spec.id);
 
-const toRow = (entry: ManifestCommand, aliasPolicy?: HelpAliasPolicy): ThisAppHelpRow => {
-  const name = typeableName({
-    canonicalId: entry.spec.id,
-    builtInAliases: entry.aliases,
-    implicitNamespaceStrip: false,
-    ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-  });
+const toRow = (entry: ManifestCommand, aliasPolicy?: CommandAliasPolicy): ThisAppHelpRow => {
+  const spellings = builtInCommandNamespace(aliasPolicy).command("built-in", entry.spec.id)?.spellings ?? [];
+  const name = commandNames(entry.spec.id, spellings, { taskName: false });
   return {
     canonicalId: entry.spec.id,
     primary: name.primary,
@@ -126,7 +126,7 @@ const catalogEntries = (): readonly ManifestCommand[] => Object.values(COMMAND_R
 
 const visibleEntries = (): readonly ManifestCommand[] => catalogEntries().filter((entry) => !isHidden(entry));
 
-export const visibleHelpRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] =>
+export const visibleHelpRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] =>
   visibleEntries().map((entry) => toRow(entry, aliasPolicy));
 
 const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length));
@@ -153,7 +153,7 @@ const usageBlock = (usage: string, style: StyleFns): readonly string[] => [
 const byPrimary = (left: ThisAppHelpRow, right: ThisAppHelpRow): number =>
   left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId);
 
-export const commonRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] => {
+export const commonRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] => {
   const byId = new Map(visibleEntries().map((entry) => [entry.spec.id, entry] as const));
   return COMMON_COMMAND_IDS.flatMap((id) => {
     const entry = byId.get(id);
@@ -194,7 +194,7 @@ const topicEntries = (topic: HelpTopic): readonly ManifestCommand[] => {
   }
 };
 
-const authoringRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] =>
+const authoringRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] =>
   visibleEntries()
     .filter((entry) => AUTHORING_IDS.has(entry.spec.id) && !isDeferred(entry))
     .map((entry) => toRow(entry, aliasPolicy))
@@ -203,6 +203,26 @@ const authoringRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[]
       const rightRank = AUTHORING_RANK.get(right.canonicalId) ?? Number.MAX_SAFE_INTEGER;
       return leftRank - rightRank;
     });
+
+/** A task row as help prints it: a shadowed or unavailable task points at lint instead of its summary. */
+const thisAppDisplayRow = (row: ThisAppHelpRow): ThisAppHelpRow => {
+  if (row.shadowedBy !== undefined)
+    return {
+      ...row,
+      summary: `[shadowed by the built-in ${row.shadowedBy} command] Run lando app:config:lint.`,
+    };
+  const availability = row.availability;
+  if (availability === undefined) return row;
+  switch (availability._tag) {
+    case "Ready":
+    case "Disabled":
+      return row;
+    case "Unavailable":
+      return { ...row, summary: "[unavailable] Run lando app:config:lint." };
+    default:
+      return availability satisfies never;
+  }
+};
 
 export const renderColdRootHelp = (
   _activeAliases?: ReadonlyArray<readonly [string, string]>,
@@ -219,26 +239,7 @@ export const renderColdRootHelp = (
   const thisAppBlock =
     thisAppRows.length === 0
       ? []
-      : [
-          "",
-          style.bold("THIS APP"),
-          ...formatSection(
-            thisAppRows.map((row) => {
-              const availability = row.availability;
-              if (availability === undefined) return row;
-              switch (availability._tag) {
-                case "Ready":
-                case "Disabled":
-                  return row;
-                case "Unavailable":
-                  return { ...row, summary: "[unavailable] Run lando app:config:lint." };
-                default:
-                  return availability satisfies never;
-              }
-            }),
-            style,
-          ),
-        ];
+      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)];
   return [
     titleLine(style),
     "",
@@ -298,7 +299,9 @@ export const renderColdAllHelp = (options?: ColdHelpStyle): string => {
     "",
     style.bold("ALL"),
     ...formatSection(rows, style),
-    ...(thisAppRows.length === 0 ? [] : ["", style.bold("THIS APP"), ...formatSection(thisAppRows, style)]),
+    ...(thisAppRows.length === 0
+      ? []
+      : ["", style.bold("THIS APP"), ...formatSection(thisAppRows.map(thisAppDisplayRow), style)]),
     ...toolingMetadataNotice(options?.toolingMetadata),
     ...(options?.pluginNotice === undefined ? [] : [options.pluginNotice]),
   ].join("\n");

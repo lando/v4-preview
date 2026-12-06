@@ -5782,5 +5782,27 @@
       }
     ],
     "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed."
+  },
+  {
+    "fingerprint": "sha256:f16afde2e3f65389010d5a8ab564ed8c29bfee04c6dd1cb480987cf3715ad8a4",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased, output only. Help rows and the targeted-help result for a tooling task gain the optional `shadowedBy` string, the command id that answers the task's canonical id when no spelling reaches the task; rows without it are unchanged. The `script.front-matter` and `landofile.tooling` rule descriptions in `ConfigLintRuleId` are reworded for the new reachability reasons and for reserved names that no `commandAliases` entry may remap or disable. No branch, required field, or literal is removed."
+  },
+  {
+    "fingerprint": "sha256:377358d016649f49e8439e9120ee4de0bb271a9268e54ccf0728d1e02deae5c7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:config",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased, output only. The effective configuration view (`GlobalConfigView`) gains the optional `commandAliases` object (`enabled`, `disabled`, `custom`), the new global alias policy; configs without it render unchanged. Existing command branches and fields are unchanged."
   }
 ]

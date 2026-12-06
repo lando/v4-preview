@@ -9,10 +9,9 @@ import {
   formatFlagDefsForCommand,
 } from "./format-flag-metadata";
 import { type OptInResultFormat, commandResultFormats } from "./format-flags";
-import { type HelpAliasPolicy, typeableName } from "./help-names";
+import type { TypeableName } from "./help-names";
 import { bold, cyan, dim } from "./help-style";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";
-import { resolveTopLevelAliases } from "./spec/command-base";
 import type { ToolingAvailability } from "./tooling-route";
 import { toolingRunHelp } from "./tooling-run-help";
 
@@ -47,8 +46,6 @@ export type CommandHelpStatus =
 export type CommandHelpSpec = {
   readonly id: string;
   readonly summary: string;
-  readonly topLevelAlias?: Parameters<typeof resolveTopLevelAliases>[0]["topLevelAlias"];
-  readonly aliases?: Parameters<typeof resolveTopLevelAliases>[0]["aliases"];
   readonly args?: Readonly<
     Record<
       string,
@@ -70,7 +67,6 @@ export type CommandHelpEntry = {
 
 export type CommandHelpOptions = {
   readonly styled?: boolean;
-  readonly aliasPolicy?: HelpAliasPolicy;
 };
 
 export type ToolingHelpInput = ToolingInputDeclaration;
@@ -97,19 +93,6 @@ const plainHelp: HelpStyle = {
 };
 
 const helpStyle = (styled: boolean): HelpStyle => (styled ? styledHelp : plainHelp);
-
-const typeableFor = (
-  canonicalId: string,
-  builtInAliases: ReadonlyArray<string>,
-  aliasPolicy?: HelpAliasPolicy,
-  implicitNamespaceStrip = false,
-) =>
-  typeableName({
-    canonicalId,
-    builtInAliases,
-    implicitNamespaceStrip,
-    ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-  });
 
 const landoFlag = (spelling: string) => LANDO_FLAGS.find((flag) => flag.spelling === spelling);
 
@@ -235,19 +218,15 @@ const exampleLines = (
     ? []
     : ["", style.heading("EXAMPLES"), ...examples.map((example) => `  ${example}`)];
 
-export const renderCommandHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions): string => {
+/** Render a command's help; `names` are the spellings that reach it, from the command namespace. */
+export const renderCommandHelp = (
+  entry: CommandHelpEntry,
+  names: TypeableName,
+  options?: CommandHelpOptions,
+): string => {
   const style = helpStyle(options?.styled === true);
   const policy = specOwnerPolicy(entry.spec, formatFlagDefsForCommand(entry.spec));
   const owned = commandOwnedLandoFlags(policy);
-  const names = typeableFor(
-    entry.spec.id,
-    resolveTopLevelAliases({
-      id: entry.spec.id,
-      ...(entry.spec.topLevelAlias === undefined ? {} : { topLevelAlias: entry.spec.topLevelAlias }),
-      ...(entry.spec.aliases === undefined ? {} : { aliases: entry.spec.aliases }),
-    }),
-    options?.aliasPolicy,
-  );
   const usage = renderCommandUsage(names.primary, entry.spec);
   const flagLines = renderCommandHelpFlags(entry.spec).map((line) =>
     line === "FLAGS" ? style.heading(line) : line,
@@ -298,7 +277,10 @@ const helpItemMeta = (item: HelpItemMeta): string => {
 const helpSection = (title: string, rows: readonly string[], style: HelpStyle): readonly string[] =>
   rows.length === 0 ? [] : ["", style.heading(title), ...rows];
 
-export const renderToolingHelp = (entry: ToolingHelpEntry, options?: CommandHelpOptions): string => {
+export const renderToolingHelp = (
+  entry: ToolingHelpEntry,
+  options: CommandHelpOptions & { readonly names: TypeableName },
+): string => {
   const availability = entry.availability;
   switch (availability._tag) {
     case "Disabled":
@@ -310,8 +292,8 @@ export const renderToolingHelp = (entry: ToolingHelpEntry, options?: CommandHelp
     default:
       return availability satisfies never;
   }
-  const style = helpStyle(options?.styled === true);
-  const names = typeableFor(entry.id, [], options?.aliasPolicy, true);
+  const style = helpStyle(options.styled === true);
+  const names = options.names;
   const input = availability.input;
   const acceptsRawArguments = input.acceptsArguments && input.flags.length + input.args.length === 0;
   const usage = acceptsRawArguments

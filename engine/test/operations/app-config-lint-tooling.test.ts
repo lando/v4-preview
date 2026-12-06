@@ -180,6 +180,60 @@ test.each([
   },
 );
 
+test.each([
+  { name: "init", owner: "apps:init" },
+  { name: "create", owner: "apps:create" },
+])("rejects a task named $name, which belongs to $owner", async ({ name, owner }) => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-tooling-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      `name: tooling\ntooling:\n  ${name}:\n    cmd: echo authored\n    service: ':host'\n`,
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    expect(result.valid).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        rule: "landofile.tooling",
+        severity: "error",
+        path: ["tooling", name],
+        message: `Tooling task ${name} can't use the name ${name}, which belongs to the built-in ${owner} command.`,
+      }),
+    );
+    expect(result.violations.some((issue) => issue.severity === "warning")).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  { policy: "  custom:\n    scratch: app:hi\n", path: ["commandAliases", "custom", "scratch"] },
+  { policy: "  disabled: [version, run]\n", path: ["commandAliases", "disabled", 1] },
+])("rejects commandAliases that remap or disable a reserved name at $path", async ({ policy, path }) => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-reserved-alias-"));
+  try {
+    await writeFile(join(root, ".lando.yml"), `name: tooling\ncommandAliases:\n${policy}`);
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then exactly the reserved entry is an error, never the ordinary alias beside it
+    expect(result.valid).toBe(false);
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        rule: "landofile.tooling",
+        reason: "reserved-alias",
+        severity: "error",
+        path,
+      }),
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test.each(["false", "\n    disabled: true"])(
   "overlay %s drops a service type's reserved task",
   async (task) => {

@@ -2,6 +2,7 @@ import { ToolingDisabledError } from "@lando/sdk/errors";
 import { Effect, Exit, Layer } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
+import { printBuiltInHelp } from "./built-in-help-names";
 import {
   type HelpTopic,
   isHelpTopic,
@@ -10,14 +11,9 @@ import {
   renderColdTopicHelp,
 } from "./cold-path-output";
 import { invocationColorMode } from "./color-selection";
+import { commandView } from "./command-catalog";
 import { splitCommandTokens } from "./command-tokens";
-import {
-  pluginRowsForCache,
-  printCommandHelp,
-  printHelpCatalogJson,
-  printToolingHelp,
-  thisAppHelpRowsFromCache,
-} from "./compiled-help";
+import { pluginRowsForView, printHelpCatalogJson, printToolingHelp, thisAppHelpRows } from "./compiled-help";
 import {
   activeRendererMode,
   activeResultFormat,
@@ -41,7 +37,9 @@ import { resolveToolingRoute, toolingRouteFailure } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { unknownCommandError } from "./unknown-command-error";
 
-const readHelpCache = async (context?: CliInvocationContext) => {
+/** The app's commands (when fresh) under the effective alias policy, which applies outside apps too. */
+const readHelpCache = async (catalog: PluginCommandCatalog) => {
+  const context = catalog.context;
   const operation = Effect.result(readCliAppCommandCache({ includeScriptInventory: true }));
   const exit = await Effect.runPromiseExit(
     context === undefined ? operation : operation.pipe(Effect.provideService(CliInvocation, context)),
@@ -52,11 +50,14 @@ const readHelpCache = async (context?: CliInvocationContext) => {
     case "Failure":
       await renderAliasResolutionFailure(result.failure, context);
       return undefined;
-    case "Success":
+    case "Success": {
+      const cache = result.success.status === "fresh" ? result.success.payload : null;
       return {
-        cache: result.success.status === "fresh" ? result.success.payload : null,
+        app: cache !== null,
+        view: commandView(cache, catalog.globalAliasPolicy),
         toolingMetadata: toolingMetadataStatus(result.success),
       };
+    }
     default:
       return result satisfies never;
   }
@@ -84,17 +85,17 @@ export const printAllHelp = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
   if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
-  const { cache, toolingMetadata } = result;
+  const { app, view, toolingMetadata } = result;
   const plugins = await catalog.list();
   await emitResultLine(
     await redactHelpText(
       renderColdAllHelp({
         ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
+        thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
         toolingMetadata,
-        pluginRows: pluginHelpRows(pluginRowsForCache(plugins.rows, cache)),
+        pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view)),
         ...(plugins.metadata.status === "unavailable"
           ? {
               pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,
@@ -102,7 +103,7 @@ export const printAllHelp = async (
           : (plugins.metadata.diagnostics?.length ?? 0) > 0
             ? { pluginNotice: pluginConflictNotice(plugins.metadata.diagnostics ?? []) }
             : {}),
-        ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
+        ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
       }),
       catalog.context,
     ),
@@ -112,13 +113,13 @@ export const printAllHelp = async (
 
 const printTopicHelp = async (topic: HelpTopic, catalog: PluginCommandCatalog): Promise<void> => {
   if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
-  const { cache } = result;
+  const { view } = result;
   await emitResultLine(
     renderColdTopicHelp(topic, {
       ...coldHelpStyle(catalog),
-      ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
+      ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
     }),
     catalog.context,
   );
@@ -148,18 +149,18 @@ export const printRootHelpPage = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
   if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
-  const { cache, toolingMetadata } = result;
+  const { app, view, toolingMetadata } = result;
   const plugins = await catalog.list();
   await emitResultLine(
     await redactHelpText(
       renderColdRootHelp(undefined, {
         ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
+        thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
         toolingMetadata,
         ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
-        ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
+        ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
       }),
       catalog.context,
     ),
@@ -170,11 +171,11 @@ export const printRootHelpPage = async (
 export const printHelpCatalogPage = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
   const format = activeResultFormat();
   await printHelpCatalogJson(
-    result.cache,
+    result.view,
     isEnvelopeResultFormat(format) ? format : "json",
     result.toolingMetadata,
     await catalog.list(),
@@ -189,7 +190,7 @@ export const dispatchHelpTarget = async (
 ): Promise<void> => {
   if (isHelpTopic(token)) return printTopicHelp(token, catalog);
   const helpCommand = resolveBuiltInCommand(token);
-  if (helpCommand?.spec.id === token) return printCommandHelp(helpCommand, catalog.context);
+  if (helpCommand?.spec.id === token) return printBuiltInHelp(helpCommand, catalog);
   // Honor catalog context when present; otherwise the CliInvocation Reference default
   // (live getters) remains the direct-embedder fallback — never re-read ambient host env here.
   const resolve = interruptOnAbort(Effect.result(resolveToolingRoute(token, { catalog })), signal);
@@ -233,7 +234,7 @@ export const dispatchHelpTarget = async (
                   id: route.commandId,
                   ...(route._tag === "bun-script" ? { source: route._tag } : {}),
                 },
-                route.aliasPolicy,
+                route.names,
                 catalog.context,
               );
             }
@@ -242,7 +243,7 @@ export const dispatchHelpTarget = async (
           }
         }
         case "built-in":
-          return printCommandHelp(route.entry, catalog.context);
+          return printBuiltInHelp(route.entry, catalog);
         case "plugin":
           await tryPluginCommandHelp(route.token, catalog);
           return;
@@ -265,7 +266,7 @@ export const dispatchHelpTarget = async (
             resultFormat: activeResultFormat(),
           });
         case "not-tooling":
-          if (helpCommand !== undefined) return printCommandHelp(helpCommand, catalog.context);
+          if (helpCommand !== undefined) return printBuiltInHelp(helpCommand, catalog);
           break;
         case "alias-disabled":
           return renderPreCommandFailure({

@@ -2,6 +2,7 @@ import {
   type AppCommandCacheReadResult,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
+import type { CommandAliasPolicy } from "@lando/engine/commands/ownership";
 import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
@@ -12,19 +13,25 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { closestKeys } from "@lando/sdk/schema";
 import { Effect, Exit, Schema } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
-import {
-  isReservedNamespaceHead,
-  resolveBuiltInCommand,
-  suggestCommandForSuffix,
-} from "./built-in-command-registry";
+import { isBuiltInNamespaceHead } from "./built-in-command-facts";
+import { resolveBuiltInCommand, suggestCommandForSuffix } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-path-output";
-import { type CommandCatalog, type CommandCatalogEntry, buildCommandCatalog } from "./command-catalog";
+import {
+  type CommandCatalog,
+  type CommandCatalogEntry,
+  buildCommandCatalog,
+  commandView,
+} from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
 import { loadPluginSpec } from "./event-command-target";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";
 import { pluginTopicRows } from "./root-help-topics";
-import { UNKNOWN_COMMAND_FALLBACK, type UnknownCommandGuidance } from "./unknown-command-error";
+import {
+  UNKNOWN_COMMAND_FALLBACK,
+  type UnknownCommandGuidance,
+  commandTypoBudget,
+} from "./unknown-command-error";
 
 export const PluginCommandDiagnostic = Schema.Struct({
   _tag: Schema.String,
@@ -119,7 +126,7 @@ const namespaceHint = (token: string, catalog: CommandCatalog | undefined): stri
   const head = token.split(":", 1)[0] ?? token;
   if (isHelpTopic(head)) return `Run \`lando help ${head}\` to list commands.`;
   const ids = catalog?.entries.filter((entry) => !entry.hidden).map((entry) => entry.id) ?? [];
-  if (!isReservedNamespaceHead(head) && ids.some((id) => id.startsWith(`${head}:`)))
+  if (!isBuiltInNamespaceHead(head) && ids.some((id) => id.startsWith(`${head}:`)))
     return `Run \`lando help ${head}\` to list commands.`;
   const suggestion = suggestCommandForSuffix(token, ids);
   return suggestion === undefined ? undefined : `Run \`lando ${suggestion}\` instead.`;
@@ -127,12 +134,6 @@ const namespaceHint = (token: string, catalog: CommandCatalog | undefined): stri
 
 const suggestable = (entry: CommandCatalogEntry | undefined): entry is CommandCatalogEntry =>
   entry !== undefined && !entry.hidden && entry.deferred === undefined;
-
-// One edit for short words, two for longer ones; a single character is too short to guess from.
-const typoBudget = (token: string): number => {
-  const segment = token.slice(token.lastIndexOf(":") + 1);
-  return segment.length <= 1 ? 0 : segment.length <= 4 ? 1 : 2;
-};
 
 /**
  * Routable spellings nearest to what was typed, best first: space-separated
@@ -155,7 +156,7 @@ const closestCommandSpellings = (
     const entry = catalog.resolve(spelling);
     if (suggestable(entry)) return [{ spelling, entry }];
   }
-  const budget = typoBudget(token);
+  const budget = commandTypoBudget(token);
   if (budget === 0) return [];
   const spellings = catalog.entries
     .filter(suggestable)
@@ -171,11 +172,15 @@ const closestCommandSpellings = (
   return matches;
 };
 
-/** One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. */
+/**
+ * One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. It also
+ * carries the invocation's global alias policy, so routing and help layer each app's policy over it.
+ */
 export const createPluginCommandCatalog = (
   signal?: AbortSignal,
   acquireGraph: () => Effect.Effect<PluginContributionGraphShape, unknown> = acquirePluginCommandMetadata,
   context?: CliInvocationContext,
+  globalAliasPolicy?: CommandAliasPolicy,
 ) => {
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
     const operation =
@@ -223,6 +228,7 @@ export const createPluginCommandCatalog = (
     if (receipt.status === "fresh") freshCache = receipt.payload;
     return freshCache;
   };
+  const appView = async () => commandView(await freshAppCommandCache(), globalAliasPolicy);
   const index = async (result: Extract<Awaited<ReturnType<typeof graph>>, { status: "available" }>) =>
     buildCommandCatalog(
       result.graph.commands.map((candidate) => ({
@@ -232,11 +238,11 @@ export const createPluginCommandCatalog = (
         descriptor: candidate.descriptor,
         summary: candidate.descriptor.summary,
       })),
-      await freshAppCommandCache(),
+      await appView(),
     );
   // Failed plugin discovery still leaves built-ins and this app's tasks to suggest.
   const suggestionCatalog = async (result: Awaited<ReturnType<typeof graph>>) =>
-    result.status === "available" ? index(result) : buildCommandCatalog([], await freshAppCommandCache());
+    result.status === "available" ? index(result) : buildCommandCatalog([], await appView());
   const load = (candidate: GraphCommandCandidate): Promise<PluginCommandRow> => {
     const cached = specs.get(candidate.id);
     if (cached !== undefined) return cached;
@@ -267,6 +273,7 @@ export const createPluginCommandCatalog = (
   };
   return {
     context,
+    globalAliasPolicy,
     async list(namespace?: string): Promise<PluginCommandListing> {
       const result = await graph();
       if (result.status === "unavailable") return { rows: [], metadata: result };
@@ -305,7 +312,7 @@ export const createPluginCommandCatalog = (
       return candidate === undefined ? undefined : { ...(await load(candidate)), tokens: entry.tokens };
     },
     async topic(token: string) {
-      if (isHelpTopic(token) || isReservedNamespaceHead(token) || token.includes(":")) return undefined;
+      if (isHelpTopic(token) || isBuiltInNamespaceHead(token) || token.includes(":")) return undefined;
       const result = await graph();
       if (result.status === "unavailable") return undefined;
       const owners = new Set(

@@ -45,6 +45,8 @@ export interface McpRuntimeConfigShape {
   readonly commandEntries: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "command" }>>;
   readonly toolingEntries?: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "tooling" }>>;
   readonly toolingUnavailable?: readonly McpDiagnostic[];
+  /** Every task id the app's index holds, including internal and disabled ones (see `McpToolingCatalog`). */
+  readonly toolingClaims?: readonly string[];
   readonly toolingCatalog?: (generation: McpAppGeneration) => Effect.Effect<McpToolingCatalog, unknown>;
   readonly defaultAllowlist: ReadonlyArray<string>;
   readonly resources?: ReadonlyArray<McpResourceEntry>;
@@ -79,8 +81,12 @@ const sessionAllowPolicy = (
     deny: options?.deny,
   });
 
-const catalogOf = (entries: ReadonlyArray<McpCommandEntry>, policy: McpAllowPolicy): McpCatalog => ({
-  tools: selectMcpOwners(entries)
+const catalogOf = (
+  entries: ReadonlyArray<McpCommandEntry>,
+  toolingClaims: ReadonlyArray<string>,
+  policy: McpAllowPolicy,
+): McpCatalog => ({
+  tools: selectMcpOwners(entries, toolingClaims)
     .filter((entry) => isMcpEntryAuthorized(policy, entry))
     .map((entry) => toDescriptor(entry.spec))
     .sort((left, right) => left.toolId.localeCompare(right.toolId)),
@@ -131,7 +137,11 @@ export class McpService extends Context.Service<McpService, McpServiceShape>()("
           generationCatalogs.set(generation, cache);
           const hit = cache.get(key);
           if (hit !== undefined) return hit;
-          const value = catalogOf([...entries, ...generationEntries(generation, sessionIds)], policy);
+          const value = catalogOf(
+            [...entries, ...generationEntries(generation, sessionIds)],
+            options.tooling === true ? (config.toolingClaims ?? []) : [],
+            policy,
+          );
           cache.set(key, value);
           return value;
         });
@@ -170,7 +180,11 @@ export class McpService extends Context.Service<McpService, McpServiceShape>()("
           payloadValues,
           handleMemoryPressure: onMemoryPressure,
           deps: {
-            registry: new Map(selectMcpOwners(entries).map((entry) => [entry.spec.id, entry])),
+            registry: new Map(
+              selectMcpOwners(entries, options.tooling === true ? (config.toolingClaims ?? []) : []).map(
+                (entry) => [entry.spec.id, entry],
+              ),
+            ),
             effective: allowlist.ids,
             allowlistSource: options.tooling === true ? `${allowlist.source}+tooling` : allowlist.source,
             redactor,

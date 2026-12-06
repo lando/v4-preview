@@ -22,6 +22,8 @@ export interface McpCommandRegistry {
   readonly toolingEntries?: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "tooling" }>> | undefined;
   readonly diagnostics?: readonly PluginCommandDiagnostic[];
   readonly toolingUnavailable?: readonly McpDiagnostic[];
+  /** Every task id the app's index holds, including internal and disabled ones. */
+  readonly toolingClaims?: readonly string[];
   readonly generation?: McpAppGeneration;
 }
 
@@ -50,7 +52,12 @@ export const mcpRegistryWithToolingEntries = (
   commands: Parameters<typeof toolingCatalogFromCache>[1],
 ): McpCommandRegistry => {
   const catalog = toolingCatalogFromCache("projection", commands);
-  return { ...registry, toolingEntries: catalog.entries, toolingUnavailable: catalog.unavailable };
+  return {
+    ...registry,
+    toolingEntries: catalog.entries,
+    toolingUnavailable: catalog.unavailable,
+    toolingClaims: catalog.claims,
+  };
 };
 
 export const knownIdsOf = (registry: McpCommandRegistry): ReadonlySet<string> =>

@@ -145,6 +145,7 @@ test("attributes unknown notify command ids and suggests the closest registered 
         layer: "env",
         tree: { notify: { commands: ["app:strat"] } },
         variables: new Map([[JSON.stringify(["notify", "commands"]), variable]]),
+        rejected: [],
       },
     ],
     { excessKeys: "error", commandIds: new Set(["app:start", "example:release"]) },
@@ -170,6 +171,40 @@ test("accepts plugin-contributed notify command ids", () => {
   });
   // Then it is valid before subscriber bootstrap.
   expect(result._tag).toBe("Success");
+});
+
+test("authoring validation accepts only built-in and plugin ids as global alias targets", () => {
+  // Given a target catalog of built-in and plugin ids; an app task id is in no global catalog.
+  const aliasTargetIds = new Set(["app:start", "meta:version", "db:export"]);
+  const commandAliases = { custom: { up: "app:start", dump: "db:export", hi: "app:greet" } };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When authoring and runtime decoders read the same policy
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds });
+  const runtime = decodeGlobalConfigSources(stack, { excessKeys: "warn", aliasTargetIds });
+  // Then authoring reports the task target at its alias, and runtime config loading still succeeds.
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([["commandAliases", "custom", "hi"]]);
+  expect(runtime._tag).toBe("Success");
+});
+
+test("authoring validation refuses a global policy that remaps or disables a reserved name", () => {
+  // Given a reserved name under custom (with a valid target) and under disabled, beside ordinary entries
+  const aliasTargetIds = new Set(["app:start", "meta:version"]);
+  const commandAliases = {
+    custom: { up: "app:start", scratch: "meta:version" },
+    disabled: ["version", "init"],
+  };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds });
+  // Then only the reserved entries are issues
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([
+    ["commandAliases", "custom", "scratch"],
+    ["commandAliases", "disabled", 1],
+  ]);
 });
 
 test("strict validation flags hostEvents ${NAME}, which Lando never expands, and :host text Bun Shell can't run", () => {

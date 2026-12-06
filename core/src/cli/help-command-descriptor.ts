@@ -117,6 +117,10 @@ const toolingDescriptor = Schema.Struct({
   runs: Schema.optionalKey(ToolingRunSummary).annotate({
     description: "Bounded summary of what this task runs.",
   }),
+  shadowedBy: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Command id that answers this task's canonical id instead. No spelling reaches the task, and typeable is its unreachable canonical id.",
+  }),
 });
 
 const pluginDescriptor = Schema.Struct({

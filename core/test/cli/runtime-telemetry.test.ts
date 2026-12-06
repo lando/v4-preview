@@ -9,7 +9,7 @@ import {
   resolveEffectiveCliBootstrap,
 } from "@lando/engine/runtime/cli-options";
 import { Context, Effect, Layer } from "effect";
-import { readConfigCliGlobals } from "../../src/cli/renderer-mode-resolution.ts";
+import { readConfigCliGlobals } from "../../src/cli/config-cli-globals.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 const withEnv = async <T>(vars: Record<string, string>, run: (dir: string) => Promise<T>): Promise<T> => {

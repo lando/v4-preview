@@ -1,4 +1,5 @@
 import { suggestionForUnknownKey } from "@lando/sdk/schema";
+import { reservedToolingNameOwner } from "../commands/ownership.ts";
 import { reservedToolingNameConflict } from "../operations/reserved-aliases.ts";
 import { reservedEventCollisions, validEventNames } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
@@ -7,12 +8,54 @@ import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.
 import { enabledToolingEntries } from "./tooling-composition.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
+/**
+ * `commandAliases` entries that name a reserved built-in name (`run`, `scratch`, `scratch:*`, `init`,
+ * `create`): no alias setting remaps or disables one, so the Landofile may not ask to.
+ */
+const reservedCommandAliasIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> => {
+  const { custom, disabled } = resolution.landofile.commandAliases ?? {};
+  const issue = (path: readonly (string | number)[], message: string, suggestion: string) =>
+    attributePlannerIssue(resolution.provenance, {
+      rule: "landofile.tooling",
+      reason: "reserved-alias",
+      path,
+      message,
+      suggestion,
+    });
+  return [
+    ...Object.keys(custom ?? {}).flatMap((alias) => {
+      const owner = reservedToolingNameOwner(alias);
+      return owner === undefined
+        ? []
+        : [
+            issue(
+              ["commandAliases", "custom", alias],
+              `commandAliases.custom.${alias} can't remap ${alias}, which belongs to the built-in ${owner} command.`,
+              `Remove commandAliases.custom.${alias}; no commandAliases setting remaps or disables ${alias}.`,
+            ),
+          ];
+    }),
+    ...(disabled ?? []).flatMap((alias, index) => {
+      const owner = reservedToolingNameOwner(alias);
+      return owner === undefined
+        ? []
+        : [
+            issue(
+              ["commandAliases", "disabled", index],
+              `commandAliases.disabled can't disable ${alias}, which belongs to the built-in ${owner} command.`,
+              `Remove ${alias} from commandAliases.disabled; no commandAliases setting remaps or disables ${alias}.`,
+            ),
+          ];
+    }),
+  ];
+};
+
 export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> => {
   const { landofile } = resolution;
   const { blocked } = resolution;
   const { tasks: effectiveTooling, provenance, internalNames } = resolution.toolingResolution;
   const internal = new Set(internalNames);
-  const issues: PlannerIssue[] = [];
+  const issues: PlannerIssue[] = [...reservedCommandAliasIssues(resolution)];
   for (const [name] of enabledToolingEntries(effectiveTooling)) {
     if (internal.has(name) || pathIsBlocked(blocked, ["tooling", name])) continue;
     const serviceTypeId = provenance[name]?.serviceTypeId;

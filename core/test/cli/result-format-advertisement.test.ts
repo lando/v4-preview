@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { renderCommandHelp } from "../../src/cli/cli-help.ts";
+import { builtInCommandNames } from "../../src/cli/built-in-help-names.ts";
+import { type CommandHelpEntry, type CommandHelpOptions, renderCommandHelp } from "../../src/cli/cli-help.ts";
 import { commandRegistryManifest, flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
 import { universalFormatFlagDefs } from "../../src/cli/format-flag-metadata.ts";
 import {
@@ -10,6 +11,10 @@ import {
   commandResultFormats,
   supportsResultFormat,
 } from "../../src/cli/format-flags.ts";
+
+/** Built-in help as dispatch renders it, with the names the command namespace gives the command. */
+const renderHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions) =>
+  renderCommandHelp(entry, builtInCommandNames(entry.spec.id), options);
 
 /**
  * Commands whose own render produces a table. Write-verb and prose-only
@@ -186,20 +191,20 @@ describe("generated command-registry manifest", () => {
 
 describe("lando help", () => {
   test("names the formats the command supports, not the whole vocabulary", () => {
-    const help = renderCommandHelp({ spec: specForId("meta:version"), status: { kind: "implemented" } });
+    const help = renderHelp({ spec: specForId("meta:version"), status: { kind: "implemented" } });
     expect(help).toContain("--format (text, json, yaml)");
     expect(help).not.toContain("table");
     expect(help).not.toContain("ndjson");
   });
 
   test("names an opt-in format on the command that implements it", () => {
-    expect(renderCommandHelp({ spec: specForId("meta:doctor"), status: { kind: "implemented" } })).toContain(
+    expect(renderHelp({ spec: specForId("meta:doctor"), status: { kind: "implemented" } })).toContain(
       "--format (text, json, yaml, ndjson)",
     );
-    expect(renderCommandHelp({ spec: specForId("apps:list"), status: { kind: "implemented" } })).toContain(
+    expect(renderHelp({ spec: specForId("apps:list"), status: { kind: "implemented" } })).toContain(
       "--format (text, json, yaml, table)",
     );
-    expect(renderCommandHelp({ spec: specForId("app:exec"), status: { kind: "implemented" } })).toContain(
+    expect(renderHelp({ spec: specForId("app:exec"), status: { kind: "implemented" } })).toContain(
       "--format (text, json, yaml, ndjson)",
     );
   });

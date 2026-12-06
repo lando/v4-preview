@@ -33,6 +33,7 @@ export const listMcpCatalog = Effect.fnUntraced(function* (
       ? [
           ...(registry.toolingEntries ?? []).map((entry) => entry.spec.id),
           ...(registry.toolingUnavailable ?? []).map((entry) => entry.commandId),
+          ...(registry.toolingClaims ?? []),
         ]
       : [],
   );

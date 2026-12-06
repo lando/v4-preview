@@ -25,6 +25,7 @@ import {
   runCompiledCommand,
   setActiveCommandId,
 } from "./compiled-runtime";
+import { type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
 import {
   type ToolingSelectionOwnership,
   renderAliasResolutionFailure,
@@ -63,7 +64,6 @@ import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { tryPluginCommandHelp } from "./plugin-command-help";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-import { readConfigCliGlobals } from "./renderer-mode-resolution";
 import { setActiveLogLevel } from "./renderer-mode-state";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { runBuiltInCommand } from "./run-built-in-command";
@@ -77,7 +77,6 @@ import {
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
-import { toolingTypeableName } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
@@ -153,14 +152,20 @@ const routedPayloadStdout = (
   }
 };
 
+interface CompiledInvocation {
+  readonly signal: AbortSignal | undefined;
+  readonly hostProxy: HostProxyLandoCall | undefined;
+  readonly context: CliInvocationContext;
+  /** Global settings the entry already read for this invocation; read here when absent. */
+  readonly configGlobals?: ConfigCliGlobals | undefined;
+}
+
 const runCompiledCli = async (
   rawArgv: ReadonlyArray<string>,
-  signal: AbortSignal | undefined,
-  hostProxy: HostProxyLandoCall | undefined,
-  context: CliInvocationContext,
+  invocation: CompiledInvocation,
 ): Promise<void> => {
+  const { signal, hostProxy, context } = invocation;
   if (signal?.aborted) return;
-  const catalog = createPluginCommandCatalog(signal, undefined, context);
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
     throw hostProxyDenied("cli:internal");
@@ -197,7 +202,9 @@ const runCompiledCli = async (
   }
 
   setActiveTrace(undefined);
-  const configGlobals = await readConfigCliGlobals(context.env);
+  const configGlobals = invocation.configGlobals ?? (await readConfigCliGlobals(context.env));
+  // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
+  const catalog = createPluginCommandCatalog(signal, undefined, context, configGlobals.commandAliases);
   const head = resolveInvocationHead(rawArgv);
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head);
   const owner = await resolveInvocationOwner({
@@ -242,10 +249,7 @@ const runCompiledCli = async (
     });
     return;
   }
-  const toolingTaskName =
-    owner.kind === "tooling"
-      ? toolingTypeableName(owner.route.commandId, owner.route.aliasPolicy).primary
-      : undefined;
+  const toolingTaskName = owner.kind === "tooling" ? owner.route.names.primary : undefined;
   let toolingOwnership: { readonly taskName: string } | undefined;
   if (owner.kind === "tooling" && toolingTaskName !== undefined) {
     switch (owner.route.availability._tag) {
@@ -288,9 +292,7 @@ const runCompiledCli = async (
       const targetIndex = tokens.argv.indexOf(target);
       await runCompiledCli(
         [...split.globals, target, "--help", ...tokens.argv.slice(targetIndex + 1), ...split.controls],
-        signal,
-        hostProxy,
-        context,
+        { ...invocation, configGlobals },
       );
       return;
     }
@@ -447,7 +449,7 @@ const runCompiledCli = async (
               id: route.commandId,
               ...(route._tag === "bun-script" ? { source: route._tag } : {}),
             },
-            route.aliasPolicy,
+            route.names,
             context,
           );
         return;
@@ -559,6 +561,8 @@ export interface RunCliOptions {
   readonly signal?: AbortSignal;
   readonly hostProxy?: HostProxyLandoCall;
   readonly context?: CliInvocationContext;
+  /** Global settings the entry already read for this invocation, so dispatch shares that snapshot. */
+  readonly configGlobals?: ConfigCliGlobals;
 }
 
 export const runCli = (options: RunCliOptions): Promise<void> =>
@@ -578,7 +582,13 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     }
     await runDiscoveryOperation(
       options.discovery ?? { cwd: context.cwd, resolver: makeAppDiscoveryResolver() },
-      () => runCompiledCli(options.argv, options.signal, options.hostProxy, context),
+      () =>
+        runCompiledCli(options.argv, {
+          signal: options.signal,
+          hostProxy: options.hostProxy,
+          context,
+          configGlobals: options.configGlobals,
+        }),
     );
   } catch (error) {
     await renderInvocationFailure({ error, context, argv: options.argv, signal: options.signal });

@@ -1,6 +1,5 @@
 /** Cold-path help adapters avoid loading OCLIF. */
 
-import type { AppCommandIndexPayload } from "@lando/engine/cache/command-index";
 import { CORE_VERSION } from "@lando/engine/version";
 import type { CommandResultEnvelopeFormat } from "@lando/sdk/command-result";
 import { encodeCommandResult } from "@lando/sdk/command-result";
@@ -15,15 +14,14 @@ import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "./cli-help";
 import { type ThisAppHelpRow, commonRows } from "./cold-path-output";
 import { invocationColorMode } from "./color-selection";
-import { buildCommandCatalog } from "./command-catalog";
+import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
 import { formatFlagDefsForCommand } from "./format-flag-metadata";
 import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
-import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { HelpCommandDescriptor, toolingHelpFields } from "./help-command-descriptor";
 import { commandHelpInput } from "./help-command-input";
-import { type HelpAliasPolicy, typeableName } from "./help-names";
+import type { TypeableName } from "./help-names";
 import { publishHelpCatalog } from "./help-publication";
 import { helpRedactor, redactHelpText } from "./help-redaction";
 import { shouldStyleHelp } from "./help-style";
@@ -31,7 +29,7 @@ import { printMachineHelpTarget } from "./help-target";
 import { type PluginCommandListing, PluginMetadata } from "./plugin-command-catalog";
 import { moreRows } from "./root-help-topics";
 import type { ToolingMetadataStatus } from "./tooling-cache-status";
-import { normalizedToolingRoute, toolingTypeableName } from "./tooling-route";
+import type { ToolingAvailability } from "./tooling-route";
 
 export { renderCommandHelp, renderToolingHelp } from "./cli-help";
 
@@ -72,42 +70,57 @@ export const HelpCatalogResult = Schema.Struct({
 export type HelpCatalogResult = typeof HelpCatalogResult.Type;
 type HelpCatalogRow = typeof HelpCatalogRow.Type;
 
-const isBuiltInRegistryId = (id: string): boolean => Object.hasOwn(COMMAND_REGISTRY_MANIFEST.commands, id);
-
-export const thisAppHelpRowsFromCache = (cache: AppCommandIndexPayload): readonly ThisAppHelpRow[] => {
-  const aliasPolicy = cache.aliasPolicy;
-  return cache.entries
-    .filter((entry) => {
-      if (entry.visibility === "internal" || isBuiltInRegistryId(entry.id)) return false;
-      switch (entry._tag) {
-        case "Ready":
-        case "Unavailable":
-          return true;
-        case "Disabled":
-          return false;
-        default:
-          return entry satisfies never;
-      }
-    })
-    .map((entry) => {
-      const name = typeableName({
-        canonicalId: entry.id,
-        builtInAliases: [],
-        ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-      });
-      return {
-        canonicalId: entry.id,
-        primary: name.primary,
-        extras: name.extras,
-        summary: entry.summary,
-        availability: normalizedToolingRoute(entry, aliasPolicy).availability,
-      };
-    })
-    .toSorted(
-      (left, right) =>
-        left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId),
-    );
+const listedAvailability = (availability: ToolingAvailability): boolean => {
+  switch (availability._tag) {
+    case "Ready":
+    case "Unavailable":
+      return true;
+    case "Disabled":
+      return false;
+    default:
+      return availability satisfies never;
+  }
 };
+
+/** Rows for a catalog's own tooling: each by a spelling that reaches it, or marked shadowed. */
+const toolingRows = (catalog: CommandCatalog): readonly ThisAppHelpRow[] => [
+  ...catalog.entries.flatMap((entry): ThisAppHelpRow[] =>
+    entry.source !== "tooling" || entry.hidden || !listedAvailability(entry.availability)
+      ? []
+      : [
+          {
+            canonicalId: entry.id,
+            primary: entry.primary,
+            extras: entry.extras,
+            summary: entry.summary,
+            availability: entry.availability,
+          },
+        ],
+  ),
+  ...catalog.shadowed.flatMap((entry): ThisAppHelpRow[] =>
+    entry.hidden || !listedAvailability(entry.availability)
+      ? []
+      : [
+          {
+            canonicalId: entry.id,
+            primary: entry.id,
+            extras: [],
+            summary: entry.summary,
+            availability: entry.availability,
+            shadowedBy: entry.shadowedBy.id,
+          },
+        ],
+  ),
+];
+
+export const thisAppHelpRows = (
+  view: CommandView,
+  plugins: PluginCommandListing["rows"] = [],
+): readonly ThisAppHelpRow[] =>
+  toolingRows(buildCommandCatalog(plugins, view)).toSorted(
+    (left, right) =>
+      left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId),
+  );
 
 const toCatalogRow = (row: ThisAppHelpRow, source: "built-in" | "tooling"): HelpCatalogRow => ({
   typeable: row.primary,
@@ -116,29 +129,30 @@ const toCatalogRow = (row: ThisAppHelpRow, source: "built-in" | "tooling"): Help
   summary: row.summary,
   source,
   ...(row.availability === undefined ? {} : toolingHelpFields(row.availability)),
+  ...(row.shadowedBy === undefined ? {} : { shadowedBy: row.shadowedBy }),
 });
 
 const byTypeable = (left: HelpCatalogRow, right: HelpCatalogRow): number =>
   left.typeable.localeCompare(right.typeable) || left.canonicalId.localeCompare(right.canonicalId);
 
-export const pluginRowsForCache = (
+export const pluginRowsForView = (
   rows: PluginCommandListing["rows"],
-  cache?: AppCommandIndexPayload | null,
+  view?: CommandView | null,
 ): PluginCommandListing["rows"] => {
-  return buildCommandCatalog(rows, cache).entries.flatMap((entry) =>
+  return buildCommandCatalog(rows, view).entries.flatMap((entry) =>
     entry.plugin === undefined || entry.hidden ? [] : [{ ...entry.plugin, tokens: entry.tokens }],
   );
 };
 
+/** Without `metadata`, a missing `view` reads as outside an app and a present one as a fresh index. */
 export const buildHelpCatalog = (
-  cache?: AppCommandIndexPayload | null,
+  view?: CommandView | null,
   metadata?: ToolingMetadataStatus,
   plugins?: PluginCommandListing,
 ): HelpCatalogResult => {
-  const aliasPolicy = cache?.aliasPolicy;
-  const common = commonRows(aliasPolicy).map((row) => toCatalogRow(row, "built-in"));
-  const thisApp =
-    cache == null ? [] : thisAppHelpRowsFromCache(cache).map((row) => toCatalogRow(row, "tooling"));
+  const common = commonRows(view?.policy).map((row) => toCatalogRow(row, "built-in"));
+  const catalog = buildCommandCatalog(plugins?.rows ?? [], view);
+  const tooling = toolingRows(catalog).map((row) => toCatalogRow(row, "tooling"));
   const more = moreRows(plugins?.topics).map((row) => ({
     typeable: row.token,
     extras: [],
@@ -146,29 +160,16 @@ export const buildHelpCatalog = (
     summary: row.summary,
     source: "built-in" as const,
   }));
-  const catalog = buildCommandCatalog(plugins?.rows ?? [], cache);
   return {
     version: CORE_VERSION,
     platform: process.platform,
     arch: process.arch,
-    toolingMetadata: metadata ?? { status: cache == null ? "not-app" : "fresh" },
+    toolingMetadata: metadata ?? { status: view == null ? "not-app" : "fresh" },
     pluginMetadata: plugins?.metadata ?? { status: "available" },
-    sections: { common, thisApp, more },
-    all: catalog.entries
-      .filter((entry) => {
-        if (entry.hidden) return false;
-        if (entry.source !== "tooling") return true;
-        switch (entry.availability._tag) {
-          case "Ready":
-          case "Unavailable":
-            return true;
-          case "Disabled":
-            return false;
-          default:
-            return entry.availability satisfies never;
-        }
-      })
-      .map((entry): HelpCatalogRow => {
+    sections: { common, thisApp: tooling.toSorted(byTypeable), more },
+    all: [
+      ...catalog.entries.flatMap((entry): HelpCatalogRow[] => {
+        if (entry.hidden || entry.source === "tooling") return [];
         const row = {
           canonicalId: entry.id,
           typeable: entry.primary,
@@ -176,26 +177,25 @@ export const buildHelpCatalog = (
           summary: entry.summary,
         };
         if (entry.plugin !== undefined)
-          return {
-            ...row,
-            source: "plugin",
-            plugin: entry.plugin.pluginName,
-            provenance: entry.plugin.source,
-            implementation: entry.plugin.spec === undefined ? "discovered" : "validated",
-            ...(entry.plugin.loadError === undefined ? {} : { loadError: entry.plugin.loadError }),
-          };
-        return {
-          ...row,
-          source: entry.source === "tooling" ? "tooling" : "built-in",
-          ...(entry.source === "tooling" ? toolingHelpFields(entry.availability) : {}),
-        };
-      })
-      .toSorted(byTypeable),
+          return [
+            {
+              ...row,
+              source: "plugin",
+              plugin: entry.plugin.pluginName,
+              provenance: entry.plugin.source,
+              implementation: entry.plugin.spec === undefined ? "discovered" : "validated",
+              ...(entry.plugin.loadError === undefined ? {} : { loadError: entry.plugin.loadError }),
+            },
+          ];
+        return [{ ...row, source: "built-in" }];
+      }),
+      ...tooling,
+    ].toSorted(byTypeable),
   };
 };
 
 export const printHelpCatalogJson = (
-  cache?: AppCommandIndexPayload | null,
+  view?: CommandView | null,
   format: CommandResultEnvelopeFormat = "json",
   metadata?: ToolingMetadataStatus,
   plugins?: PluginCommandListing,
@@ -209,7 +209,7 @@ export const printHelpCatalogJson = (
         resultSchema: HelpCatalogResult,
         outcome: {
           _tag: "success",
-          value: publishHelpCatalog(buildHelpCatalog(cache, metadata, plugins), redactor),
+          value: publishHelpCatalog(buildHelpCatalog(view, metadata, plugins), redactor),
         },
         redactor,
         format,
@@ -218,8 +218,10 @@ export const printHelpCatalogJson = (
     }).pipe(Effect.provideService(CliInvocation, context)),
   );
 
+/** Print a built-in's help; `names` are the spellings that reach it under the effective alias policy. */
 export const printCommandHelp = (
   entry: BuiltInCommandEntry,
+  names: TypeableName,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
   const format = activeResultFormat();
@@ -227,8 +229,8 @@ export const printCommandHelp = (
     return printMachineHelpTarget(
       {
         canonicalId: entry.spec.id,
-        typeable: entry.spec.id,
-        extras: [],
+        typeable: names.primary,
+        extras: [...names.extras],
         summary: entry.spec.summary,
         source: "built-in",
         advertisedFormats: [...commandResultFormats(entry.spec)],
@@ -241,7 +243,7 @@ export const printCommandHelp = (
     );
   }
   return emitResultLine(
-    renderCommandHelp(entry, {
+    renderCommandHelp(entry, names, {
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
         colorMode: invocationColorMode(context),
@@ -254,7 +256,7 @@ export const printCommandHelp = (
 
 export const printToolingHelp = (
   entry: ToolingHelpEntry,
-  aliasPolicy?: HelpAliasPolicy,
+  names: TypeableName,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
   const availability = entry.availability;
@@ -274,7 +276,6 @@ export const printToolingHelp = (
   }
   const format = activeResultFormat();
   if (isEnvelopeResultFormat(format)) {
-    const names = toolingTypeableName(entry.id, aliasPolicy);
     return printMachineHelpTarget(
       {
         canonicalId: entry.id,
@@ -296,7 +297,7 @@ export const printToolingHelp = (
         colorMode: invocationColorMode(context),
         rendererMode: activeRendererMode(),
       }),
-      ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
+      names,
     }),
     context,
   ).then((text) => emitResultLine(text, context));

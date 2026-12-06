@@ -8,7 +8,7 @@ import { Effect, Layer, Result, Schema } from "effect";
 import { buildMcpListResult } from "../../src/cli/commands/meta/mcp-list";
 import { serviceLayer } from "../../src/mcp-command-executor";
 
-test("catalog, CLI list, stdio list and call select tooling over the built-in app:info owner", async () => {
+test("catalog, CLI list, stdio list and call keep the built-in app:info owner over a same-id task, as dispatch does", async () => {
   const resultSchema = Schema.Struct({ owner: Schema.String });
   const commandEntries = [
     {
@@ -56,7 +56,7 @@ test("catalog, CLI list, stdio list and call select tooling over the built-in ap
         const listing = yield* client.request("tools/list");
         const call = yield* client.request("tools/call", {
           name: "app:info",
-          arguments: { flags: { loud: true } },
+          arguments: {},
         });
         return { catalog, listing, call };
       }),
@@ -71,27 +71,18 @@ test("catalog, CLI list, stdio list and call select tooling over the built-in ap
 
   for (const projection of [observed.catalog, catalog]) {
     expect(projection.tools.map((tool) => [tool.toolId, tool.title])).toEqual([
-      ["app:info", "Landofile info task"],
+      ["app:info", "Built-in info"],
     ]);
-    expect(projection.tools[0]?.inputSchema).toMatchObject({
-      properties: { flags: { properties: { loud: { type: "boolean" } } } },
-    });
   }
-  expect(cli.tools).toEqual([{ id: "app:info", summary: "Landofile info task", source: "default+tooling" }]);
+  expect(cli.tools).toEqual([{ id: "app:info", summary: "Built-in info", source: "default" }]);
   expect(observed.listing.result).toMatchObject({
-    tools: [
-      {
-        name: "app:info",
-        description: "Landofile info task",
-        inputSchema: { properties: { flags: { properties: { loud: { type: "boolean" } } } } },
-      },
-    ],
+    tools: [{ name: "app:info", description: "Built-in info" }],
   });
   const listing = Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Array(Schema.Unknown) }))(
     observed.listing.result,
   );
   expect(listing.tools).toHaveLength(1);
   expect(observed.call.result).toMatchObject({
-    structuredContent: { ok: true, result: { owner: "tooling" } },
+    structuredContent: { ok: true, result: { owner: "built-in" } },
   });
 });

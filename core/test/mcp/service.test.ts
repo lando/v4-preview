@@ -287,7 +287,7 @@ describe("McpService.serve", () => {
     expect(replies[0]).toMatchObject({ ok: true });
   });
 
-  test("a tooling task that shares a built-in id is listed and called as the task", async () => {
+  test("a built-in keeps its id from a same-id tooling task, as in CLI dispatch", async () => {
     const ran: string[] = [];
     const config: McpRuntimeConfigShape = {
       cwd: process.cwd(),
@@ -328,7 +328,7 @@ describe("McpService.serve", () => {
 
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({ ok: true });
-    expect(ran).toEqual(["tooling"]);
+    expect(ran).toEqual(["built-in"]);
   });
 
   test("rejects a denied tooling entry when tooling is enabled", async () => {

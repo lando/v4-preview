@@ -92,6 +92,22 @@ export interface DiscoverBunShellScriptsOptions {
   readonly skipInvalid?: boolean;
 }
 
+/**
+ * Broken scripts an index rebuild still registers, grouped by id: every problem whose id no other
+ * command claims. Each becomes an unavailable entry, so it claims its name like any script.
+ */
+export const brokenScriptClaims = (
+  inspection: BunShellScriptInspection,
+  claimed: ReadonlySet<string>,
+): ReadonlyMap<string, readonly BunShellScriptProblem[]> => {
+  const grouped = new Map<string, BunShellScriptProblem[]>();
+  for (const problem of inspection.problems) {
+    if (problem.io === true || problem.id === undefined || claimed.has(problem.id)) continue;
+    grouped.set(problem.id, [...(grouped.get(problem.id) ?? []), problem]);
+  }
+  return grouped;
+};
+
 export const bunShellScriptPaths = (appRoot: string) => {
   const scriptsDir = join(appRoot, SCRIPTS_DIRNAME);
   return Effect.tryPromise({

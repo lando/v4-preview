@@ -43,6 +43,8 @@ export interface McpToolingCatalog {
   readonly revision: string;
   readonly entries: readonly Extract<McpCommandEntry, { readonly kind: "tooling" }>[];
   readonly unavailable: readonly McpDiagnostic[];
+  /** Every task id the app's index holds, tool or not: each keeps its id from a same-id plugin. */
+  readonly claims: readonly string[];
 }
 
 export const pluginDiagnostics = (

@@ -221,43 +221,32 @@ test("shipping entry aliases honor app disablement before fast paths", async () 
   }
 }, 30_000);
 
-test("registered scratch alias honors an app custom remap while its canonical command remains callable", async () => {
-  const fixture = await makeEntryFixture({ custom: { scratch: "app:greet" } });
-  try {
-    // Given / When
-    const [aliasResult, canonicalResult] = await Promise.all([
-      run([process.execPath, sourceCli, "scratch", "--format=json"], fixture.appRoot, fixture.env),
-      run([process.execPath, sourceCli, "apps:scratch:start", "--help"], fixture.appRoot, fixture.env),
-    ]);
+test.each([
+  { label: "custom remap", policy: { custom: { scratch: "app:greet" } } },
+  { label: "disablement", policy: { disabled: ["scratch"] } },
+])(
+  "reserved scratch alias ignores an app $label and still runs the built-in",
+  async ({ policy }) => {
+    const fixture = await makeEntryFixture(policy);
+    try {
+      // Given / When
+      const [aliasResult, canonicalResult] = await Promise.all([
+        run([process.execPath, sourceCli, "scratch", "--help"], fixture.appRoot, fixture.env),
+        run([process.execPath, sourceCli, "apps:scratch:start", "--help"], fixture.appRoot, fixture.env),
+      ]);
 
-    // Then
-    expect(aliasResult.exitCode).toBe(0);
-    expect(envelope(aliasResult.stdout)).toMatchObject({ command: "app:greet", ok: true });
-    expect(canonicalResult.exitCode).toBe(0);
-    expect(canonicalResult.stdout).toContain("apps:scratch:start");
-  } finally {
-    await fixture.cleanup();
-  }
-}, 30_000);
-
-test("registered scratch alias honors app disablement while its canonical command remains callable", async () => {
-  const fixture = await makeEntryFixture({ disabled: ["scratch"] });
-  try {
-    // Given / When
-    const [aliasResult, canonicalResult] = await Promise.all([
-      run([process.execPath, sourceCli, "scratch"], fixture.appRoot, fixture.env),
-      run([process.execPath, sourceCli, "apps:scratch:start", "--help"], fixture.appRoot, fixture.env),
-    ]);
-
-    // Then
-    expect(aliasResult.exitCode).toBe(2);
-    expect(aliasResult.stderr).toContain("UnknownCommandError");
-    expect(canonicalResult.exitCode).toBe(0);
-    expect(canonicalResult.stdout).toContain("apps:scratch:start");
-  } finally {
-    await fixture.cleanup();
-  }
-}, 30_000);
+      // Then
+      expect(aliasResult.exitCode, aliasResult.stderr).toBe(0);
+      expect(aliasResult.stdout).toContain("apps:scratch:start");
+      expect(aliasResult.stdout).not.toContain("app:greet");
+      expect(canonicalResult.exitCode).toBe(0);
+      expect(canonicalResult.stdout).toContain("apps:scratch:start");
+    } finally {
+      await fixture.cleanup();
+    }
+  },
+  30_000,
+);
 
 test("shipping entry classifies passthrough from the app alias target", async () => {
   const fixture = await makeEntryFixture({

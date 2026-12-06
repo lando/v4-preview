@@ -1,8 +1,15 @@
 import { dirname } from "node:path";
-import { bunShellFrontMatterCoordinates, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
+import {
+  brokenScriptClaims,
+  bunShellFrontMatterCoordinates,
+  inspectBunShellScripts,
+} from "@lando/landofile/bun-sh-discovery";
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { aliasRegistrationError, aliasRegistrationFindings } from "../commands/alias-registration.ts";
+import { effectiveCommandAliasPolicy } from "../commands/global-alias-policy.ts";
+import { builtInCommandFacts } from "../composition.ts";
 import { bunShellScriptIssue } from "../services/bun-shell-dialect.ts";
 import * as BunFileSystem from "../services/file-system.ts";
 
@@ -72,6 +79,36 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
         line: issue.line,
         column: issue.column,
       });
+  }
+  // The same registration check an index rebuild fails on, over the scripts it registers, broken ones
+  // included, reported at each script.
+  const taskIds = Object.keys(landofile?.document.tooling ?? {}).map((name) => `app:${name}`);
+  const files = new Map(
+    inspection.scripts
+      .filter((script) => !taskIds.includes(script.id))
+      .map((script) => [script.id, script.path]),
+  );
+  for (const [id, [problem]] of brokenScriptClaims(inspection, new Set([...taskIds, ...files.keys()])))
+    if (problem !== undefined) files.set(id, problem.file);
+  for (const finding of aliasRegistrationFindings({
+    builtIns: builtInCommandFacts(),
+    policy: yield* effectiveCommandAliasPolicy(landofile?.document.commandAliases),
+    tooling: [...files.keys()].map((id) => ({ id, sourceKind: "bun-script" as const })),
+    pluginIds: [],
+  })) {
+    if (finding.kind !== "script") continue;
+    const file = files.get(finding.scriptId);
+    if (file === undefined) continue;
+    const error = aliasRegistrationError(finding);
+    findings.push({
+      rule: "script.front-matter",
+      reason: finding.reason,
+      severity: "error",
+      path: [],
+      source: { layer: "script", file, path: [] },
+      message: error.message,
+      suggestion: error.remediation,
+    });
   }
   return findings;
 });

@@ -1,11 +1,14 @@
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
 import { readAppCommandCacheForCwdDetailed } from "@lando/engine/cache/command-index-writer";
+import { globalCommandAliasPolicy } from "@lando/engine/commands/global-alias-policy";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import type { McpAppGeneration } from "@lando/mcp/apps";
 import type { McpDiagnostic, McpToolingCatalog } from "@lando/mcp/service";
 import { resolveLandoRoots } from "@lando/paths";
 import { ToolingCommandUnavailableError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
+import { commandAliasRegistrationError } from "../../command-alias-policy";
 import { toolingCacheRecovery } from "../../tooling-cache-status";
 import { toolingSpecFromRegistered } from "./mcp-tooling";
 
@@ -44,7 +47,7 @@ export const toolingCatalogFromCache = (
         return command satisfies never;
     }
   });
-  return { revision, entries, unavailable };
+  return { revision, entries, unavailable, claims: commands.map((command) => command.id) };
 };
 
 export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: McpAppGeneration) {
@@ -77,6 +80,20 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
       );
     }
   }
+  if (receipt.status === "fresh") {
+    const payload = receipt.payload;
+    // The index holds only the app's policy; the global one can change without making it stale.
+    const aliasError = yield* Effect.gen(function* () {
+      const graph = yield* Effect.serviceOption(PluginContributionGraph);
+      return commandAliasRegistrationError({
+        app: payload.aliasPolicy,
+        global: yield* globalCommandAliasPolicy,
+        entries: payload.entries,
+        pluginIds: Option.isSome(graph) ? graph.value.commands.map((command) => command.id) : [],
+      });
+    }).pipe(Effect.provide(generation.context));
+    if (aliasError !== undefined) return yield* Effect.fail(aliasError);
+  }
   return receipt.status === "fresh"
     ? toolingCatalogFromCache(
         JSON.stringify([
@@ -85,5 +102,5 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
         ]),
         receipt.payload.entries,
       )
-    : ({ revision: receipt.status, entries: [], unavailable: [] } satisfies McpToolingCatalog);
+    : ({ revision: receipt.status, entries: [], unavailable: [], claims: [] } satisfies McpToolingCatalog);
 });

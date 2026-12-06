@@ -26,6 +26,7 @@ import {
 } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PathsService, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
+import { effectiveCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { routerEnabledFrom } from "../config/router-config.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { planApp } from "../planner/assemble.ts";
@@ -207,10 +208,11 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   const invocationSites = yield* invocationSitesOf(resolution).pipe(
     Effect.orElseSucceed(() => resolution.pendingSites),
   );
+  const aliasPolicy = yield* effectiveCommandAliasPolicy(resolution.landofile.commandAliases);
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
     ...toolingAndEventIssues(resolution),
-    ...toolingNameShadowIssues(resolution),
+    ...toolingNameShadowIssues(resolution, aliasPolicy),
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),

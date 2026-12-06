@@ -1,4 +1,6 @@
+import { splitMappingEntry } from "@lando/sdk/landofile";
 import type { ConfigLintRuleId, ConfigLintViolation, ValidationIssue } from "@lando/sdk/schema";
+import { YamlScalarSyntaxError } from "@lando/sdk/yaml";
 import { type LandofileProvenance, type SourceDocument, provenanceOf } from "./provenance.ts";
 import { getLandofileValueSource } from "./validation.ts";
 
@@ -33,7 +35,13 @@ export const sourceCoordinates = (
     while (parents.length > 0 && (parents[parents.length - 1]?.indent ?? -1) >= indent) parents.pop();
     const parent = parents[parents.length - 1]?.path ?? [];
     const sequence = /^\s*-\s+/.test(line);
-    const key = /^\s*(?:-\s+)?([A-Za-z0-9_.-]+):(?:\s|$)/.exec(line)?.[1];
+    let key: string | undefined;
+    try {
+      key = splitMappingEntry(line.trimStart().replace(/^-\s+/, ""))?.key;
+    } catch (error) {
+      // Retained text can contain malformed YAML or mapping-like block scalar content.
+      if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    }
     let current = parent;
     if (sequence) {
       const identity = JSON.stringify(parent);

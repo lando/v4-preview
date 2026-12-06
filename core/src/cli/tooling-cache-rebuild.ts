@@ -13,8 +13,8 @@ import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { refreshAppCache } from "./commands/app-cache-refresh";
 import { activeRendererMode, activeResultFormat, emitDiagnosticLine } from "./compiled-session";
+import { readConfigCliGlobals } from "./config-cli-globals";
 import { isMachineResultFormat } from "./format-flags";
-import { readConfigCliGlobals } from "./renderer-mode-resolution";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 import type { ReadCliAppCommandCacheOptions } from "./tooling-command-cache";
 

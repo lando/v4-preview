@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { withDefaultKey } from "./default-key.ts";
 import { BindAddress } from "./endpoint.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
@@ -435,6 +436,10 @@ export const GlobalConfig = Schema.Struct({
   }),
   notify: Schema.optionalKey(NotifyConfig).annotate({
     description: "Global desktop-notification policy (global notify).",
+  }),
+  commandAliases: Schema.optionalKey(CommandAliasesShape).annotate({
+    description:
+      "Top-level command alias policy for every app and outside apps (global commandAliases). A Landofile's commandAliases layers over it: enabled overrides, custom merges per alias, and disabled replaces the inherited list. Custom targets must be built-in or plugin command ids.",
   }),
   events: Schema.optionalKey(
     Schema.Struct({

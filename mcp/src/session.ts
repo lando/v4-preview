@@ -209,6 +209,7 @@ export const serveSession = Effect.fnUntraced(
           policy: session.policy,
           entries: session.entries,
           unavailable: session.options.tooling === true ? (session.config.toolingUnavailable ?? []) : [],
+          toolingClaims: session.options.tooling === true ? (session.config.toolingClaims ?? []) : [],
           handle,
           sessionKey: Exit.isSuccess(sessionGeneration) ? sessionGeneration.value.key : resolve(sessionCwd),
           redactor: session.redactor,
