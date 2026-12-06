@@ -699,7 +699,7 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain("Template expressions");
+      expect(failureMessage(exit)).toContain('Expression helper "which" does not run at this field.');
     });
   });
 
@@ -711,7 +711,7 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain("`nope` scope");
+      expect(failureMessage(exit)).toContain('Expression references unknown scope "nope".');
     });
   });
 
@@ -748,9 +748,7 @@ describe("braced shell forms stay unsupported on the load path", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain(
-        "`${LANDO_FLAVOR}` at services.appserver.type is shell syntax Lando does not expand.",
-      );
+      expect(failureMessage(exit)).toContain("`${LANDO_FLAVOR}` is shell syntax Lando does not expand.");
     });
   });
 

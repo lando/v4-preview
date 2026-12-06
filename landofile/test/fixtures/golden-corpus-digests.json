@@ -367,6 +367,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/short-key-typos",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/two-broken-includes",
       "invalid": {
         "status": "invalid",
@@ -653,6 +660,10 @@
       "digest": "babdc1923cc8b573016e9956b0077dd31231ae7350b269eb6fd1626c7f9f2d62"
     },
     {
+      "fixture": "docs/guides/expressions/fixtures/expressions-plan-time-text-results",
+      "digest": "b1bc7411bbc9d72b31c4f1b9b3bd03fb91789f8410b2ef3f04bc8bdeeaefcea7"
+    },
+    {
       "fixture": "docs/guides/expressions/fixtures/expressions-plan-time-typed-field",
       "invalid": {
         "status": "invalid",
@@ -670,6 +681,13 @@
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url",
       "digest": "186f218664c4b95705419e8ec0e300868ceee0b523e9329d0089e9ac0b9fd828"
+    },
+    {
+      "fixture": "docs/guides/expressions/fixtures/expressions-refused-causes",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileLoadError"
+      }
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-creds",

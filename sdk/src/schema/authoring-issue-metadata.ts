@@ -63,6 +63,11 @@ export const directiveValue = (ast: SchemaAST.Union): SchemaAST.AST | undefined 
 
 export const PLAIN_TEXT_SLOT_REJECTION = "lando/authoring/plain-text-slot-rejection";
 
+/** Identity of the `ExpressionCause` an expression slot refused a template for; diagnostics dedupe on it. */
+export const EXPRESSION_CAUSE = "lando/authoring/expression-cause";
+/** The remediation rendered for that cause. */
+export const EXPRESSION_CAUSE_SUGGESTION = "lando/authoring/expression-cause-suggestion";
+
 const plainTextAlternatives = new WeakSet<SchemaAST.Filter<string>["run"]>();
 
 /** Marks the plain-text check of a string leaf that shares its union with an expression slot. */

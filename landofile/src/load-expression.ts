@@ -7,30 +7,30 @@ import {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import {
+  type ExpressionCause,
+  admitExpression,
+  containsExpressionOpener,
   containsReservedBinding,
   evaluateTemplateEither,
-  expressionInterpolationsTouchOnlyScopes,
-  expressionScopeMembers,
-  expressionScopeRoots,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
-import { isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
-import {
-  INVOCATION_SCOPES,
-  executableExpressionPath,
-  executionSiteAt,
-  servicePortExpression,
-} from "@lando/sdk/landofile/execution-sites";
-import { PUBLIC_ROUTE_FACTS, type ParsedPendingSite } from "@lando/sdk/schema";
+import { eligibleBindingPath, isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
+import { executionSiteAt, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
+import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Predicate, Result } from "effect";
 import { authoredSiteId } from "./compiled-sites.ts";
 import { recordExpressionEnvironment } from "./environment-dependencies.ts";
 import { compileExtraHostParts, deferredExtraHostKey, extraHostListPath } from "./extra-host-sites.ts";
 import { includeEntryPath } from "./include-condition-shape.ts";
-import { decodeImplicitFileRef, makeLandofileLoadHelperOverrides } from "./load-expression-decoders.ts";
+import {
+  LANDOFILE_LOAD_HELPER_NAMES,
+  decodeImplicitFileRef,
+  makeLandofileLoadHelperOverrides,
+} from "./load-expression-decoders.ts";
 import { normalizeLoadExpressionFailure } from "./load-expression-failure.ts";
 import { LandofileFileSession } from "./load-expression-file.ts";
+import { expressionRefusal, loadSitePolicy, unsupportedFormRefusal } from "./load-expression-refusal.ts";
 import {
   type ResolveLandofileLoadExpressionsOptions,
   callDepth,
@@ -43,13 +43,11 @@ import {
 } from "./load-expression-shape.ts";
 import { loadExpressionFailureKind } from "./load-failures.ts";
 import type { LandofileReferencedFile } from "./provenance.ts";
-import { LOAD_DEFERRED_EXPRESSION_SCOPES } from "./recipe-expressions.ts";
 import { routeUrlSiteError } from "./route-url-expression.ts";
-import { eligibleBindingPath, isLoweredSecretReferenceSite } from "./secret-reference.ts";
+import { isLoweredSecretReferenceSite } from "./secret-reference.ts";
 import { servicePortSiteError } from "./service-port-sites.ts";
 import { deferredToolingScopeError } from "./tooling-deferred-scopes.ts";
 import { loweredSecretRefusal } from "./tooling-shell-binding.ts";
-import { shellParameterSuggestion, unknownHelperIssue } from "./unsupported-expression.ts";
 import { unsupportedSecretReferenceError } from "./unsupported-secret-reference.ts";
 
 export type { ResolveLandofileLoadExpressionsOptions } from "./load-expression-shape.ts";
@@ -69,6 +67,10 @@ export type ResolveLandofileLoadExpressionError =
   | LandofileParseError
   | LandofileValidationError;
 
+const loadHelpers: ReadonlySet<string> = new Set(LANDOFILE_LOAD_HELPER_NAMES);
+const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
+  cause._tag === "HelperNotAdmitted" && cause.names.every((name) => loadHelpers.has(name));
+
 export const resolveLandofileLoadExpressions = (
   options: ResolveLandofileLoadExpressionsOptions,
 ): Effect.Effect<ResolvedLandofileLoadExpressions, ResolveLandofileLoadExpressionError> =>
@@ -76,41 +78,8 @@ export const resolveLandofileLoadExpressions = (
     try: () => {
       const session = new LandofileFileSession(options.source, options.policy);
       const pendingSites: ParsedPendingSite[] = [];
-      const reject = (path: ReadonlyArray<string | number>, message: string, suggestion: string): never => {
-        throw new LandofileValidationError({
-          file: options.source.sourcePath,
-          message,
-          remediation: suggestion,
-          issues: [
-            {
-              path,
-              message,
-              rule: "unsupported-expression",
-              suggestion,
-              source: { file: options.source.sourcePath, layer: options.source.layer, path },
-            },
-          ],
-        });
-      };
-      const unsupported = (
-        path: ReadonlyArray<string | number>,
-        description: string,
-        shell?: { readonly name: string; readonly operator: string },
-        scopeRoots: readonly string[] = [],
-      ): never => {
-        const message =
-          shell === undefined
-            ? scopeRoots.length === 0
-              ? `${description} are not supported at ${path.join(".")}.`
-              : `The ${scopeRoots.map((root) => `\`${root}\``).join(", ")} ${scopeRoots.length === 1 ? "scope is" : "scopes are"} not available in Landofile values (${path.join(".")}).`
-            : `\`\${${shell.name}${shell.operator === "plain" ? "" : "..."}}\` at ${path.join(".")} is shell syntax Lando does not expand.`;
-        const suggestion =
-          shell === undefined
-            ? scopeRoots.some((root) => root === "info" || root === "service")
-              ? `Read a public route fact with \`{{ services.<name>.<fact> }}\` (${PUBLIC_ROUTE_FACTS.join(", ")}) in a service's map-form environment, a tooling command, env value, or var, or an event step; \`{{ service.<fact> }}\` works only in a service's map-form environment.`
-              : "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope."
-            : shellParameterSuggestion(path, shell.name);
-        return reject(path, message, suggestion);
+      const unsupported = (path: ReadonlyArray<string | number>, description: string): never => {
+        throw unsupportedFormRefusal(options.source, path, description);
       };
       const visit = (
         value: unknown,
@@ -134,7 +103,7 @@ export const resolveLandofileLoadExpressions = (
         key: string | number | undefined,
       ): unknown => {
         if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
-        if (typeof key === "string" && (key.includes("{{") || key.includes("${"))) {
+        if (typeof key === "string" && containsExpressionOpener(key)) {
           const parsed = parseExpressionEither(key, {
             filePath: options.source.sourcePath,
             bareShellParameters: "preserve",
@@ -151,11 +120,7 @@ export const resolveLandofileLoadExpressions = (
           (value._tag === "SecretRef" || value._tag === "BoundText" || value._tag === "RouteText")
         )
           return unsupported(path, "Reserved binding objects");
-        if (
-          typeof value === "string" &&
-          path[0] !== "recipe" &&
-          (value.includes("{{") || value.includes("${"))
-        ) {
+        if (typeof value === "string" && path[0] !== "recipe" && containsExpressionOpener(value)) {
           session.beginExpression();
           if (keyValueEntryHasExpression(value, path, options.source.sourcePath))
             return unsupported(path, "Key expressions");
@@ -244,19 +209,15 @@ export const resolveLandofileLoadExpressions = (
                 context: refusal.context,
               });
           }
-          const shell = parsed.success.segments.find((segment) => segment.kind === "ShellParamSegment");
-          if (shell !== undefined) return unsupported(path, "Configuration expressions", shell);
-          const secretMembers = expressionScopeMembers(parsed.success, "secrets");
-          const scopes =
-            (bindable || lowered) && secretMembers.analyzable
-              ? [...LOAD_DEFERRED_EXPRESSION_SCOPES, "secrets"]
-              : LOAD_DEFERRED_EXPRESSION_SCOPES;
-          const admittedScopes = [
-            ...scopes,
-            ...(executableExpressionPath(path) ? INVOCATION_SCOPES : []),
-            ...(self === "supported" || self === "route-fact" ? ["service"] : []),
-          ];
-          if (expressionInterpolationsTouchOnlyScopes(parsed.success, admittedScopes)) {
+          const admission = admitExpression(
+            parsed.success,
+            loadSitePolicy(parsed.success, {
+              path,
+              bindsSecrets: bindable || lowered,
+              readsSelf: self === "supported" || self === "route-fact",
+            }),
+          );
+          if (admission._tag === "Admitted") {
             if (
               parsed.success.segments.every(
                 (segment) => segment.kind === "LiteralSegment" || segment.kind === "CommentSegment",
@@ -279,14 +240,15 @@ export const resolveLandofileLoadExpressions = (
             });
             return value;
           }
+          // A template refused only for load helpers still runs as one whole load or import of a literal path.
           const expression = templateExpression(parsed.success);
-          if (expression === undefined || !containsLoad(expression) || containsContextPath(expression)) {
-            const roots = [...expressionScopeRoots(parsed.success)].filter(
-              (root) => !admittedScopes.includes(root),
-            );
-            const helper = roots.length === 0 ? unknownHelperIssue(parsed.success, path) : undefined;
-            if (helper !== undefined) return reject(path, helper.message, helper.suggestion);
-            return unsupported(path, "Template expressions", undefined, roots);
+          if (
+            !admission.causes.every(refusesOnlyLoadHelpers) ||
+            expression === undefined ||
+            !containsLoad(expression) ||
+            containsContextPath(expression)
+          ) {
+            throw expressionRefusal(options.source, path, admission.causes[0]);
           }
           const depth = callDepth(expression);
           if (depth > options.policy.maxRecursionDepth) {

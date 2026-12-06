@@ -6,7 +6,7 @@ import {
   expressionInterpolationsTouchOnlyScopes,
   expressionScopeMembers,
 } from "@lando/sdk/expressions";
-import { type ValueOrigins, isPlainRecord } from "@lando/sdk/landofile";
+import { type ValueOrigins, eligibleBindingPath, isPlainRecord } from "@lando/sdk/landofile";
 import {
   isServiceDotenvValuePath,
   isServiceEnvironmentValuePath,
@@ -25,7 +25,6 @@ import { Effect, Result, Schema } from "effect";
 import { type InvocationProgram, evaluateInvocationSite, siteExpression } from "./invocation-sites.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
 import { ROUTE_URL_SITE_REMEDIATION } from "./route-url-expression.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
 import { readsServiceUrl } from "./service-url-reads.ts";
 
 export * from "./invocation-sites.ts";

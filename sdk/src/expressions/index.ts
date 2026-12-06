@@ -1,5 +1,8 @@
+export * from "./admission.ts";
+export { type ExpressionAnalysis, ExpressionValueKind } from "./analysis.ts";
 export * from "./ast.ts";
 export * from "./bindings.ts";
+export * from "./cause-text.ts";
 export * from "./context.ts";
 export {
   EXPRESSION_HELPER_NAMES,
@@ -14,5 +17,10 @@ export {
   evaluateTemplateEither,
 } from "./evaluator.ts";
 export { encodeExpressionLiteral } from "./literal-escapes.ts";
-export { type ParseExpressionOptions, parseExpression, parseExpressionEither } from "./parser.ts";
+export {
+  type ParseExpressionOptions,
+  containsExpressionOpener,
+  parseExpression,
+  parseExpressionEither,
+} from "./parser.ts";
 export * from "./scopes.ts";

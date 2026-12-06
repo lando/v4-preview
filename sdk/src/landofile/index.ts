@@ -104,3 +104,8 @@ export {
   routeInputObject,
   routeMatchKey,
 } from "./route-input.ts";
+export {
+  SECRET_BINDING_SITES,
+  SECRET_BINDING_SITES_SUGGESTION,
+  eligibleBindingPath,
+} from "./secret-binding-sites.ts";

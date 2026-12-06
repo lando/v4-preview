@@ -48,35 +48,79 @@ test.each([
 });
 
 test.each([
-  ['{{ lowr("X") }}', 'Unknown expression helper "lowr"', 'Did you mean "lower"?'],
+  ['{{ lowr("X") }}', 'Expression calls unknown helper "lowr".', 'Did you mean "lower"?', undefined],
   [
     "prefix-{{ frobnicate(1) }}",
-    'Unknown expression helper "frobnicate"',
+    'Expression calls unknown helper "frobnicate".',
     "Check the helper name. Built-in helpers include default, lower, upper, join, and replace.",
+    undefined,
+  ],
+  [
+    "{{ srvices.db.url }}",
+    'Expression references unknown scope "srvices".',
+    'Did you mean "services"?',
+    undefined,
   ],
   [
     '{{ which("x") }}',
-    "Template expressions are not supported",
-    "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope.",
+    'Expression helper "which" does not run at this field.',
+    "This field runs only pure helpers, such as default, lower, upper, join, and replace.",
+    "unsupported-expression",
   ],
-])("names an unknown helper but not a known one values refuse: %s", async (NOTE, refusal, suggestion) => {
+  [
+    "{{ load(env.CA_FILE) | text }}",
+    'Expression helpers "text", "load" do not run at this field.',
+    "Use load() or import() as the whole value, with a literal path and no scope reads.",
+    "unsupported-expression",
+  ],
+  [
+    '{{ lowr(load("note.txt")) }}',
+    'Expression calls unknown helper "lowr".',
+    'Did you mean "lower"?',
+    undefined,
+  ],
+  [
+    '{{ load("note.txt") | which }}',
+    'Expression helpers "which", "load" do not run at this field.',
+    "Use load() or import() as the whole value, with a literal path and no scope reads.",
+    "unsupported-expression",
+  ],
+  [
+    "{{ host.os }}",
+    'Expression scope "host" is not available at this field.',
+    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+    "unsupported-expression",
+  ],
+] as const)("words a refused value expression by its cause: %s", async (NOTE, message, suggestion, rule) => {
   // Given
   const path = ["services", "web", "environment", "NOTE"];
   // When
   const failure = await Effect.runPromise(
     resolve({ services: { web: { environment: { NOTE } } } }).pipe(Effect.flip),
   );
-  // Then
-  expect(failure).toMatchObject({
-    issues: [
-      {
-        path,
-        message: `${refusal} at services.web.environment.NOTE.`,
-        rule: "unsupported-expression",
-        suggestion,
-      },
-    ],
-  });
+  // Then: unknown names keep the validation rule the fragment decode reports them under.
+  expect(failure).toMatchObject({ issues: [{ path, message, suggestion }] });
+  expect(failure instanceof LandofileValidationError ? failure.issues[0]?.rule : failure).toBe(rule);
+});
+
+test("still evaluates a whole load of a literal path the deferred admission refuses", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-load-admission-"));
+  try {
+    await writeFile(join(root, "note.txt"), "from file");
+    // When
+    const resolved = await Effect.runPromise(
+      resolveLandofileLoadExpressions({
+        value: { services: { web: { environment: { NOTE: "{{ load('note.txt') | text }}" } } } },
+        source: { appRoot: root, sourceRoot: root, sourcePath: join(root, ".lando.yml"), layer: "base" },
+        policy: DEFAULT_LANDOFILE_LOAD_POLICY,
+      }),
+    );
+    // Then
+    expect(resolved.value).toEqual({ services: { web: { environment: { NOTE: "from file" } } } });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test.each([

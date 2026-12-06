@@ -1,13 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import { Result, Schema } from "effect";
+import {
+  type ExpressionCause,
+  LANDOFILE_EXPRESSION_SCOPES,
+  admitExpression,
+} from "../expressions/admission.ts";
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
+import { expressionCauseText } from "../expressions/cause-text.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
-import {
-  expressionScopeMembers,
-  expressionScopeRoots,
-  expressionTouchesOnlyScopes,
-} from "../expressions/scopes.ts";
+import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { mergeValuesWithOrigins } from "../landofile/overlay-merge.ts";
 import { type ValueWithOrigins, valueOriginAt, withValueOrigins } from "../landofile/overlay-origins.ts";
 import { SNAPSHOT_RENDER_BUDGET, collectSnapshotTemplateViolations } from "../recipes/snapshot-template.ts";
@@ -71,6 +73,9 @@ const factorConditional = (
   return factor(consequent, alternate);
 };
 
+// A condition reads only recipe options, but names any Landofile scope so a misplaced read says so.
+const CONDITION_SCOPES: ReadonlyArray<string> = [...LANDOFILE_EXPRESSION_SCOPES, "options"];
+
 export const compileSourceCondition = (
   source: RecipeSource,
   when: string,
@@ -82,17 +87,22 @@ export const compileSourceCondition = (
     filePath: `recipe:${source.id}`,
   });
   if (Result.isFailure(parsed)) return fail(parsed.failure.message);
-  const segment = parsed.success.segments[0];
-  if (
-    !parsed.success.whole ||
-    parsed.success.segments.length !== 1 ||
-    segment?.kind !== "InterpolationSegment"
-  )
-    return fail("Condition must be a single whole expression.");
-  for (const scope of expressionScopeRoots(segment.expression))
-    if (scope !== "options") return fail(`Condition cannot read scope '${scope}'; only options are allowed.`);
-  if (!expressionTouchesOnlyScopes(segment.expression, ["options"]))
-    return fail("Condition must call only statically known pure helpers.");
+  const admission = admitExpression(parsed.success, {
+    knownScopes: CONDITION_SCOPES,
+    admittedScopes: ["options"],
+    helpers: "pure",
+    shellParameters: "reject",
+    secretReferences: "reject",
+    value: { kind: "unknown", planTimeScopes: [] },
+  });
+  const failWith = (cause: ExpressionCause) => {
+    const { message, suggestion } = expressionCauseText(cause, { knownScopes: CONDITION_SCOPES });
+    return fail(message, suggestion);
+  };
+  if (admission._tag === "Rejected") return failWith(admission.causes[0]);
+  // Admission required a whole template, whose one segment is the interpolation.
+  const [segment] = parsed.success.segments;
+  if (segment?.kind !== "InterpolationSegment") return failWith({ _tag: "Composite" });
   const members = expressionScopeMembers(segment.expression, "options");
   if (!members.analyzable) return fail("Condition must select options by static name.");
   for (const name of members.members) {

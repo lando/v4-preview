@@ -1,118 +1,12 @@
-import type { ExpressionNode, ExpressionSegment, ExpressionTemplate, PathSegment } from "./ast.ts";
+import { type ExpressionAnalysis, analyzeExpression, isTemplate } from "./analysis.ts";
+import type { ExpressionNode, ExpressionTemplate, PathSegment } from "./ast.ts";
 import { PURE_EXPRESSION_HELPER_NAMES } from "./evaluator.ts";
 
-const isTemplate = (ast: ExpressionTemplate | ExpressionNode): ast is ExpressionTemplate => "whole" in ast;
-
-/**
- * What a parsed expression reads, split along the two axes that matter.
- *
- * `scopes` are context namespaces (`app`, `env`, `recipe`, ...) named by the
- * head of a path lookup. `callees` are helper names, which is a different
- * question: a helper may be pure (`default`) or may reach the host (`load`,
- * `which`). `analyzable` is false when a construct hides its dependencies from
- * static inspection, in which case the other two sets are incomplete.
- */
-interface ExpressionDependencies {
-  readonly scopes: ReadonlySet<string>;
-  readonly callees: ReadonlySet<string>;
-  readonly analyzable: boolean;
-}
-
-interface DependencyAccumulator {
-  readonly scopes: Set<string>;
-  readonly callees: Set<string>;
-  analyzable: boolean;
-}
-
-/**
- * How to read `${VAR}` and `${secret:...}` template text.
- *
- * `dependency` treats it as a host/secret read the caller must not accept
- * blindly. `inert` treats it as opaque TEXT belonging to whoever consumes the
- * rendered string - a container shell, for instance - so only the `{{ ... }}`
- * interpolations count as reads.
- */
-type ShellTextReading = "dependency" | "inert";
-
-const visitNode = (node: ExpressionNode, into: DependencyAccumulator): void => {
-  switch (node.kind) {
-    case "Literal":
-      return;
-    case "Path":
-      into.scopes.add(node.head);
-      for (const segment of node.segments) visitSegment(segment, into);
-      return;
-    case "Access":
-      visitNode(node.target, into);
-      for (const segment of node.segments) visitSegment(segment, into);
-      return;
-    case "ArrayLiteral":
-      for (const element of node.elements) visitNode(element, into);
-      return;
-    case "ObjectLiteral":
-      for (const entry of node.entries) visitNode(entry.value, into);
-      return;
-    case "Conditional":
-      // Evaluation is lazy, but analysis unions every branch: otherwise the
-      // dependency set would change with runtime values and could hide a
-      // host-reaching helper in the branch that happens not to be taken.
-      visitNode(node.test, into);
-      visitNode(node.consequent, into);
-      visitNode(node.alternate, into);
-      return;
-    case "Call": {
-      into.callees.add(node.callee);
-      for (const argument of node.args) visitNode(argument, into);
-      if (node.callee === "map" || node.callee === "filter") {
-        // These dispatch to the helper named by their second argument, so that
-        // name is a callee too. A computed name cannot be read statically.
-        const target = node.args[1];
-        if (target?.kind === "Literal" && typeof target.value === "string") into.callees.add(target.value);
-        else into.analyzable = false;
-      }
-      return;
-    }
-  }
-};
-
-const visitSegment = (segment: PathSegment, into: DependencyAccumulator): void => {
-  if (segment.type === "dynamic") visitNode(segment.expr, into);
-};
-
-const visitTemplateSegment = (
-  segment: ExpressionSegment,
-  into: DependencyAccumulator,
-  shellText: ShellTextReading,
-): void => {
-  switch (segment.kind) {
-    case "LiteralSegment":
-    case "CommentSegment":
-      return;
-    case "InterpolationSegment":
-      visitNode(segment.expression, into);
-      return;
-    case "ShellParamSegment":
-    case "SecretRefSegment":
-      if (shellText === "dependency") into.analyzable = false;
-      return;
-  }
-};
-
-const analyzeExpressionDependencies = (
-  ast: ExpressionTemplate | ExpressionNode,
-  shellText: ShellTextReading,
-): ExpressionDependencies => {
-  const into: DependencyAccumulator = { scopes: new Set(), callees: new Set(), analyzable: true };
-  if (isTemplate(ast)) for (const segment of ast.segments) visitTemplateSegment(segment, into, shellText);
-  else visitNode(ast, into);
-  return into;
-};
-
-const satisfies = (dependencies: ExpressionDependencies, allowed: ReadonlyArray<string>): boolean => {
-  if (!dependencies.analyzable) return false;
+const readsOnly = (analysis: ExpressionAnalysis, allowed: ReadonlyArray<string>): boolean => {
+  if (!analysis.dispatchKnown) return false;
   const allowedSet = new Set(allowed);
-  for (const scope of dependencies.scopes) if (!allowedSet.has(scope)) return false;
-  for (const callee of dependencies.callees) if (!PURE_EXPRESSION_HELPER_NAMES.has(callee)) return false;
+  for (const scope of analysis.scopes) if (!allowedSet.has(scope)) return false;
+  for (const callee of analysis.callees) if (!PURE_EXPRESSION_HELPER_NAMES.has(callee)) return false;
   return true;
 };
 
@@ -129,7 +23,14 @@ const satisfies = (dependencies: ExpressionDependencies, allowed: ReadonlyArray<
 export const expressionTouchesOnlyScopes = (
   ast: ExpressionTemplate | ExpressionNode,
   allowed: ReadonlyArray<string>,
-): boolean => satisfies(analyzeExpressionDependencies(ast, "dependency"), allowed);
+): boolean => {
+  const analysis = analyzeExpression(ast);
+  return (
+    analysis.shellParameters.length === 0 &&
+    analysis.secretReferences.length === 0 &&
+    readsOnly(analysis, allowed)
+  );
+};
 
 /**
  * True when every `{{ ... }}` interpolation in a template reads only the given
@@ -148,7 +49,7 @@ export const expressionTouchesOnlyScopes = (
 export const expressionInterpolationsTouchOnlyScopes = (
   ast: ExpressionTemplate | ExpressionNode,
   allowed: ReadonlyArray<string>,
-): boolean => satisfies(analyzeExpressionDependencies(ast, "inert"), allowed);
+): boolean => readsOnly(analyzeExpression(ast), allowed);
 
 /**
  * The members a parsed template or expression reads under one scope, e.g. the
@@ -182,11 +83,7 @@ const staticSegment = (segment: PathSegment | undefined): string | undefined => 
 };
 
 export const expressionScopeRoots = (ast: ExpressionTemplate | ExpressionNode): ReadonlySet<string> =>
-  analyzeExpressionDependencies(ast, "inert").scopes;
-
-/** Helper names the `{{ ... }}` interpolations call, including `map`/`filter` targets named literally. */
-export const expressionCallees = (ast: ExpressionTemplate | ExpressionNode): ReadonlySet<string> =>
-  analyzeExpressionDependencies(ast, "inert").callees;
+  analyzeExpression(ast).scopes;
 
 /** Reads of a scope's first two members; an unknown second member is not a URL-only read. */
 export const expressionScopeMemberPaths = (

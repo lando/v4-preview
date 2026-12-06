@@ -161,17 +161,21 @@ Wrong values name the expected shape, not an internal schema name. For example,
 `prefix: 5` reports the prefix's wrong type once, with both scopes. It does not
 report errors for other filter kinds you didn't choose.
 
-A malformed `{{ ... }}` is one finding with both scopes, and its message
-comes from the expression parser. `NOTE: "{{ app.name + }}"` under
+A malformed `{{ ... }}` or `${...}` is one finding with both scopes, and its
+message comes from the expression parser. `NOTE: "{{ app.name + }}"` under
 `services.web.environment` reports `Unexpected token "+" in expression.` at
-`["services", "web", "environment", "NOTE"]`.
+`["services", "web", "environment", "NOTE"]`, and `FALLBACK: "${HOME:=/root}"`
+reports `Unsupported shell parameter operator ":=".` An expression that parses
+but names an unknown helper or scope, or doesn't fit the field, is one finding
+too, with a suggestion; see
+[Find a bad expression](./expressions.mdx#find-a-bad-expression).
 
 A malformed endpoint scalar is an indexed finding. For example,
 `endpoints: [tcp:9000, http:65536]` fails at `["services", "web", "endpoints", 1]`
 with a message that names the accepted `protocol:port` or `name=protocol:port`
 form (and `kind` objects). The `source.path` keeps the authored index.
 
-An unknown key gets a `suggestion` naming the closest allowed key, as long as the typo is within two edits. `imgae` suggests `image`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
+An unknown key gets a `suggestion` naming the closest allowed key when the typo is close: one edit when the unknown name has four characters or fewer, two edits otherwise. `imgae` suggests `image` and `tpye` suggests `type`, but `nope` gets no suggestion, even though it is two edits from `type`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
 
 A removed spelling such as `workingDirectory` or `dockerfileInline` is one `landofile.validation` finding with `reason: "key.renamed"`. The `suggestion` names the canonical key (`working_dir`, `dockerfile_inline`). Match on `reason` rather than the message.
 
@@ -499,6 +503,12 @@ expect(violations).toEqual([
     message: 'Unexpected token ")" after expression.',
     scopes: ["fragment", "effective"],
   }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "FALLBACK"],
+    message: 'Unsupported shell parameter operator ":=".',
+    scopes: ["fragment", "effective"],
+  }),
 ]);
 }`} />
     </Step>
@@ -547,6 +557,23 @@ expect(violations).toEqual([
     </Step>
   </Scenario>
 
+  <Scenario id="short-key-typo-threshold" render={false} reason="A short key gets a closest-key suggestion only one edit away">
+    <Step name="lint-short-key-typos">
+      <UseFixture name="short-key-typos" />
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toEqual([
+  expect.objectContaining({ path: ["services", "web", "tpye"], suggestion: 'Did you mean "type"?' }),
+  expect.objectContaining({
+    path: ["services", "web", "nope"],
+    suggestion: 'Remove the unknown key "nope"; it is not part of the canonical Landofile schema.',
+  }),
+]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="three-problems-three-violations" render>
     <Step name="scaffold-invalid">
       <UseFixture name="config-lint-invalid" />

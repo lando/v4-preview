@@ -13,7 +13,8 @@ test("keeps the authored list index when materialization consumes an earlier res
       issues: [
         {
           path: ["config", "x-values", 1],
-          message: "Expression scope 'args' is not admitted at this field.",
+          message: 'Expression scope "args" is not available at this field.',
+          suggestion: "Scopes this field can read: app, recipe, env, services, proxy.",
         },
       ],
     },
@@ -39,7 +40,7 @@ test.each([
   [
     { variants: [{ when: "{{ options.missing }} or more", config: {} }] },
     ["variants", 0, "when"],
-    "Condition must be a single whole expression.",
+    "This field does not take text, but this template builds text.",
   ],
   [
     { config: { "x-value": "{{ recipe.missing }}" } },
@@ -49,7 +50,27 @@ test.each([
   [
     { config: { "x-value": "{{ args.name }}" } },
     ["config", "x-value"],
-    "Expression scope 'args' is not admitted at this field.",
+    'Expression scope "args" is not available at this field.',
+  ],
+  [
+    { config: { services: { web: { command: "echo ${HOME}" } } } },
+    ["config", "services", "web", "command"],
+    "`${HOME}` is shell syntax Lando does not expand.",
+  ],
+  [
+    { config: { "x-value": "{{ which('php') }}" } },
+    ["config", "x-value"],
+    'Expression helper "which" does not run at this field.',
+  ],
+  [
+    { config: { services: { web: { command: "run ${secret:TOKEN}" } } } },
+    ["config", "services", "web", "command"],
+    "Secret references are not available at this field.",
+  ],
+  [
+    { variants: [{ when: "optons.flavor", config: {} }] },
+    ["variants", 0, "when"],
+    'Expression references unknown scope "optons".',
   ],
 ])("reports the authored path and message for a rejected declaration %#", (extra, path, message) => {
   expect(compileRecipeSource({ ...base, ...extra }, context)).toMatchObject({
@@ -64,7 +85,15 @@ test.each([
 ])("reports the field for a disallowed condition %#", (extra, path) => {
   expect(compileRecipeSource({ ...base, ...extra }, context)).toMatchObject({
     _tag: "Failure",
-    failure: { issues: [{ path, message: "Condition cannot read scope 'env'; only options are allowed." }] },
+    failure: {
+      issues: [
+        {
+          path,
+          message: 'Expression scope "env" is not available at this field.',
+          suggestion: "Scopes this field can read: options.",
+        },
+      ],
+    },
   });
 });
 

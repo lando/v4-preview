@@ -73,9 +73,12 @@ and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `packageCache: "{{ app.name }}"` reports `Plan-time scope "app" can only
 fill text fields.` Helpers with a known return type must match the site, so
 `name: "{{ number(env.PORT) }}"` fails too, with `The expression returns a
-number, which this field does not accept.` A field that accepts several
-types reports each of these once. Unknown keys and reserved map keys fail
-the same as before.
+number, which this field does not accept.` At any field the expression has
+to parse and name helpers and scopes Lando has: `{{ lowr(env.NAME) }}`
+reports `Expression calls unknown helper "lowr".`, and a shell form the
+loader can't read, like `${HOME:=/root}`, reports `Unsupported shell
+parameter operator ":=".` A field that accepts several types reports each
+of these once. Unknown keys and reserved map keys fail the same as before.
 
 A success `value` is the authored shape: a plain field comes back as the
 literal, and an expression field comes back as a parsed
@@ -91,7 +94,8 @@ and accepts typed expressions inside build blocks. See the
 [authored and resolved examples](./json-schema-artifacts.mdx). At a typed field it accepts the
 literal or one whole `{{ ... }}`, with `{{-` / `-}}` trim markers allowed
 inside the braces. Surrounding text is not whole. JSON Schema can't parse the
-expression, so that document doesn't check scopes or helper types. A valid
+expression, so that document doesn't check scopes, helpers, or shell forms
+like `${HOME:=/root}`. A valid
 body that contains a quoted `}}` or adjacent object-closing braces, for
 example `{{ length({a:{b:1}}) }}`, is accepted by the loader and by
 `LandofileStandardSchema`, but the editor pattern can't match it.
@@ -190,5 +194,24 @@ const planner = await LandofileStandardSchema["~standard"].validate({
 // planner.issues[0].message: 'Plan-time scope "app" can only fill text fields.'`}
       />
     </Step>
+    <Hidden reason="Unknown helpers and unreadable shell forms fail once at any field">
+      <Step name="reject-unknown-helper-and-shell-form">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const result = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "{{ lowr(env.STANDARD_DEMO_NAME) }}",
+    services: { web: { type: "node:22", environment: { HOME_DIR: "$" + "{HOME:=/root}" } } },
+  }),
+);
+expect(("issues" in result && result.issues ? result.issues : []).map((issue) => issue.message)).toEqual([
+  'Expression calls unknown helper "lowr".',
+  'Unsupported shell parameter operator ":=".',
+]);`}
+        />
+      </Step>
+    </Hidden>
   </Scenario>
 </Guide>

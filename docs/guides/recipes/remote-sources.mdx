@@ -233,6 +233,12 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\]' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Did you mean' }} />
     </Step>
+    <Step name="invalid-expression-scope-and-shell-text">
+      <Run command="lando meta recipes validate ./wrong-scope --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*Expression scope .{1,2}env.{1,2} is not available at this field[^}]*Scopes this field can read: options' }} />
+      <Run command="lando meta recipes validate ./shell-config --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","command"\\][^}]*.\\$\\{HOME\\}. is shell syntax Lando does not expand' }} />
+    </Step>
   </Scenario>
 
   <Scenario id="git-without-url" render>
@@ -247,7 +253,7 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
 
 ## Add a typed option
 
-Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `options` that Lando evaluates at init time.
+Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `options` that Lando evaluates at init time. A `when` that reads anything else fails validation: `when: env.CI` reports `Expression scope "env" is not available at this field.` at `["variants", 0, "when"]`, and a misspelled option name suggests the declared one.
 
 ```yaml
 id: tool-runner-worker

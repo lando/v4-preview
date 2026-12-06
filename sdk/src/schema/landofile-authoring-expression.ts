@@ -1,21 +1,20 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
+import { admitExpression, landofileFragmentPolicy } from "../expressions/admission.ts";
+import { type ExpressionAnalysis, ExpressionValueKind } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
-import { EXPRESSION_HELPER_NAMES } from "../expressions/evaluator.ts";
-import { parseExpressionEither } from "../expressions/parser.ts";
-import { PLAIN_TEXT_SLOT_REJECTION } from "./authoring-issue-metadata.ts";
+import { expressionCauseText } from "../expressions/cause-text.ts";
+import { containsExpressionOpener, parseExpressionEither } from "../expressions/parser.ts";
+import {
+  EXPRESSION_CAUSE,
+  EXPRESSION_CAUSE_SUGGESTION,
+  PLAIN_TEXT_SLOT_REJECTION,
+} from "./authoring-issue-metadata.ts";
 import { JSON_SCHEMA_FIELD_PROVENANCE_KEY } from "./json-schema-field-provenance.ts";
-import { type AuthoringTemplateAnalysis, analyzeAuthoringTemplate } from "./landofile-authoring-analysis.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
-export const AuthoringExpressionExpectedType = Schema.Literals([
-  "string",
-  "number",
-  "boolean",
-  "array",
-  "object",
-  "unknown",
-]).annotate({
+// The published name for the expression value kinds, as an authoring site requires them.
+export const AuthoringExpressionExpectedType = ExpressionValueKind.annotate({
   identifier: "AuthoringExpressionExpectedType",
   title: "Authoring expression expected type",
   description: "Value kind required by the authoring site, or unknown for unconstrained sites.",
@@ -56,40 +55,10 @@ export const AuthoringExpression = Schema.Struct({
 });
 export type AuthoringExpression = typeof AuthoringExpression.Type;
 
-export const AUTHORING_EXPRESSION_SCOPES: ReadonlyArray<string> = [
-  "host",
-  "env",
-  "paths",
-  "app",
-  "global",
-  "recipe",
-  "vars",
-  "service",
-  "services",
-  "plugin",
-  "info",
-  "secrets",
-  "globalServices",
-  "task",
-  "flags",
-  "args",
-  "raw",
-  "sources",
-  "generates",
-  "checksum",
-  "timestamp",
-  "event",
-  "answers",
-  "destination",
-  "cwd",
-  "proxy",
-  "item",
-  "key",
-];
-const allowedScopes = new Set(AUTHORING_EXPRESSION_SCOPES);
-
 // ==== Classification depends on parsed segments, including literal escapes.
 export type AuthoringSourceClass = "plain" | "expression" | "invalid";
+
+const parseAuthoringSource = (source: string) => parseExpressionEither(source, { filePath: "<authoring>" });
 
 const hasExpression = (template: ExpressionTemplate): boolean =>
   template.segments.some((segment) => {
@@ -106,54 +75,26 @@ const hasExpression = (template: ExpressionTemplate): boolean =>
     }
   });
 
-export const classifyAuthoringSource = (source: string): AuthoringSourceClass => {
-  const parsed = parseExpressionEither(source, { filePath: "<authoring>" });
-  return Result.match(parsed, {
-    onFailure: () => (source.includes("{{") ? "invalid" : "plain"),
+// Bare `$NAME` stays an expression segment, but parsing fails exactly where the loader's
+// preserve-mode parse does, so a malformed `${...}` is invalid here too.
+export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
+  Result.match(parseAuthoringSource(source), {
+    onFailure: () => (containsExpressionOpener(source) ? "invalid" : "plain"),
     onSuccess: (template) => (hasExpression(template) ? "expression" : "plain"),
   });
-};
 
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
-// ==== Site checks: every branch of a multi-kind site words a shared failure alike, so it reports once.
-const PLAN_TIME_SCOPES: ReadonlySet<string> = new Set(["app", "proxy", "service", "services"]);
-
-const named = (noun: string, names: readonly string[]): string =>
-  `${noun}${names.length === 1 ? "" : "s"} ${names.map((name) => `"${name}"`).join(", ")}`;
-
-const unknownNames = (analysis: AuthoringTemplateAnalysis): string | undefined => {
-  const scopes = analysis.scopes.filter((head) => !allowedScopes.has(head));
-  if (scopes.length > 0) return `Expression references unknown ${named("scope", scopes)}.`;
-  const helpers = [...analysis.callees].filter((callee) => !EXPRESSION_HELPER_NAMES.has(callee));
-  return helpers.length > 0 ? `Expression calls unknown ${named("helper", helpers)}.` : undefined;
-};
-
-const withArticle = (kind: AuthoringExpressionExpectedType): string =>
-  `${kind === "array" || kind === "object" ? "an" : "a"} ${kind}`;
-
-// A branch reports a mismatch only when every branch of its site rejects, so the message names no kind.
-const kindMismatch = (
-  template: ExpressionTemplate,
-  analysis: AuthoringTemplateAnalysis,
-  expectedType: AuthoringExpressionExpectedType,
-): string | undefined => {
-  if (!template.whole)
-    return expectedType === "string"
-      ? undefined
-      : "This field does not take text, but this template builds text. Use one {{ }} with nothing around it.";
-  if (expectedType === "unknown") return undefined;
-  const inferred = analysis.inferredType;
-  const planTime = analysis.scopes.filter((head) => PLAN_TIME_SCOPES.has(head));
-  const planTimeText = `Plan-time ${named("scope", planTime)} can only fill text fields`;
-  // No branch fits: a text branch refuses the value and every other branch refuses the scope.
-  if (planTime.length > 0 && inferred !== "unknown" && inferred !== "string")
-    return `${planTimeText}, but the expression returns ${withArticle(inferred)}.`;
-  if (inferred !== "unknown" && inferred !== expectedType)
-    return `The expression returns ${withArticle(inferred)}, which this field does not accept.`;
-  return planTime.length > 0 && expectedType !== "string" ? `${planTimeText}.` : undefined;
-};
+/** Scope heads the template reads, counting shell parameters as env and secret references as secrets. */
+const templateScopes = (analysis: ExpressionAnalysis): readonly string[] =>
+  [
+    ...new Set([
+      ...analysis.scopes,
+      ...(analysis.shellParameters.length > 0 ? ["env"] : []),
+      ...(analysis.secretReferences.length > 0 ? ["secrets"] : []),
+    ]),
+  ].sort();
 
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
 const slots = new Map<AuthoringExpressionExpectedType, Schema.Codec<AuthoringExpression, string>>();
@@ -182,28 +123,29 @@ export const authoringExpressionSlot = (
         Schema.toType(AuthoringExpression),
         SchemaTransformation.transformEffect<AuthoringExpression, string>({
           decode: (source, options) => {
-            const fail = (message: string, plainText = false) =>
-              Effect.fail(
-                new SchemaIssue.InvalidValue(
-                  { message, [PLAIN_TEXT_SLOT_REJECTION]: plainText },
-                  source,
-                  options,
-                ),
-              );
-            const parsed = parseExpressionEither(source, { filePath: "<authoring>" });
-            if (Result.isFailure(parsed)) return fail(parsed.failure.message);
+            const fail = (message: string, annotations: Record<string, unknown>) =>
+              Effect.fail(new SchemaIssue.InvalidValue({ message, ...annotations }, source, options));
+            const parsed = parseAuthoringSource(source);
+            if (Result.isFailure(parsed)) return fail(parsed.failure.message, {});
             const template = parsed.success;
-            if (!hasExpression(template)) return fail("Expected an expression, not plain text.", true);
-            const analysis = analyzeAuthoringTemplate(template);
-            const rejection = unknownNames(analysis) ?? kindMismatch(template, analysis, expectedType);
-            if (rejection !== undefined) return fail(rejection);
+            if (!hasExpression(template))
+              return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
+            const admission = admitExpression(template, landofileFragmentPolicy(expectedType));
+            if (admission._tag === "Rejected") {
+              const [cause] = admission.causes;
+              const { message, suggestion } = expressionCauseText(cause);
+              return fail(message, {
+                [EXPRESSION_CAUSE]: JSON.stringify(cause),
+                [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
+              });
+            }
             return Effect.succeed({
               _tag: "AuthoringExpression" as const,
               form: template.whole ? "whole" : "composite",
               expectedType,
               source,
               template,
-              scopes: analysis.scopes,
+              scopes: templateScopes(admission.analysis),
             });
           },
           encode: (expression) => Effect.succeed(expression.source),

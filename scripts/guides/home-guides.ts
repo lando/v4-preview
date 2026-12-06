@@ -448,6 +448,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "expressions",
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [
+      "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/expressions/admission.ts",
+      "sdk/src/expressions/cause-text.ts",
       "sdk/src/expressions/parser.ts",
       "sdk/src/expressions/string-escape.ts",
       "sdk/src/expressions/tag-scanner.ts",
