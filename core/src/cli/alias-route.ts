@@ -101,37 +101,28 @@ export interface UnindexedAliasInput extends PluginCatalogOption {
  * composed policy is read read-only (no include acquisition, pin publication, or planning) and layered
  * over the global one. `rebuild` means the alias now names a task or script: rebuild, then route.
  */
-export const routeUnindexedAlias = Effect.fnUntraced(function* (
-  input: UnindexedAliasInput,
-): Effect.fn.Return<ToolingRoute | { readonly _tag: "rebuild" }, CommandAliasUnresolvedError> {
-  const { token, entry, appRoot, catalog } = input;
-  const global = catalog?.globalAliasPolicy;
-  const { readComposedAliasPolicy } = yield* Effect.promise(() => import("./composed-alias-policy"));
-  const composed = yield* readComposedAliasPolicy(appRoot);
-  if (composed._tag === "Failure") {
-    // Without the Landofile, trust the last policy Lando saw: run the built-in only if it left the alias alone.
-    const lastKnown = builtInCommandNamespace(mergeCommandAliasPolicies(global, input.lastKnown)).lookup(
-      token,
-    );
-    if (lastKnown.kind === "command" && lastKnown.owner.id === entry.spec.id)
-      return { _tag: "built-in", commandId: entry.spec.id, entry } as const;
-    const error = composed.failure;
-    const safeToken = escapeDiagnosticText(token);
-    return yield* Effect.fail(
-      new CommandAliasUnresolvedError({
-        message: `Lando can't tell what \`lando ${safeToken}\` runs: this app's commandAliases changed it, and the Landofile failed to load. ${escapeDiagnosticText(error.message)}`,
-        alias: token,
-        commandId: entry.spec.id,
-        loadError: {
-          _tag: error._tag,
-          message: error.message,
-          ...(error.remediation === undefined ? {} : { remediation: error.remediation }),
-        },
-        remediation: `${error.remediation === undefined ? "Fix the Landofile error above." : escapeDiagnosticText(error.remediation)} To run the built-in anyway, use \`lando ${entry.spec.id}\`.`,
-      }),
-    );
+/** What a policy makes of an alias token, without plugin metadata: a built-in, disabled, or a binding. */
+const aliasIntent = (policy: CommandAliasPolicy | undefined, token: string): string => {
+  const owner = builtInCommandNamespace(policy).lookup(token);
+  switch (owner.kind) {
+    case "command":
+      return `built-in ${owner.owner.id}`;
+    case "alias-disabled":
+      return "disabled";
+    case "reserved":
+    case "unowned":
+      return `bound ${policy?.custom?.[token] ?? ""}`;
+    default:
+      return owner satisfies never;
   }
-  const policy = mergeCommandAliasPolicies(global, composed.success);
+};
+
+/** Route an alias by one policy; `rebuild` when it names a task, script, or unknown target. */
+const routeByPolicy = Effect.fnUntraced(function* (
+  input: UnindexedAliasInput,
+  policy: CommandAliasPolicy | undefined,
+): Effect.fn.Return<ToolingRoute | { readonly _tag: "rebuild" }> {
+  const { token } = input;
   const owner = builtInCommandNamespace(policy).lookup(token);
   switch (owner.kind) {
     case "command": {
@@ -155,4 +146,34 @@ export const routeUnindexedAlias = Effect.fnUntraced(function* (
       return { _tag: "plugin", commandId: target, token: target } as const;
   }
   return { _tag: "rebuild" } as const;
+});
+
+export const routeUnindexedAlias = Effect.fnUntraced(function* (
+  input: UnindexedAliasInput,
+): Effect.fn.Return<ToolingRoute | { readonly _tag: "rebuild" }, CommandAliasUnresolvedError> {
+  const { token, entry, appRoot, catalog } = input;
+  const global = catalog?.globalAliasPolicy;
+  const { readComposedAliasPolicy } = yield* Effect.promise(() => import("./composed-alias-policy"));
+  const composed = yield* readComposedAliasPolicy(appRoot);
+  if (composed._tag === "Success")
+    return yield* routeByPolicy(input, mergeCommandAliasPolicies(global, composed.success));
+  // Without the Landofile, the global policy decides when the app's last known policy left this
+  // alias alone; otherwise the app moved it, and Lando refuses rather than guess where to.
+  if (aliasIntent(mergeCommandAliasPolicies(global, input.lastKnown), token) === aliasIntent(global, token))
+    return yield* routeByPolicy(input, global);
+  const error = composed.failure;
+  const safeToken = escapeDiagnosticText(token);
+  return yield* Effect.fail(
+    new CommandAliasUnresolvedError({
+      message: `Lando can't tell what \`lando ${safeToken}\` runs: this app's Landofile commandAliases changed it when Lando last read them, and the Landofile now fails to load. ${escapeDiagnosticText(error.message)}`,
+      alias: token,
+      commandId: entry.spec.id,
+      loadError: {
+        _tag: error._tag,
+        message: error.message,
+        ...(error.remediation === undefined ? {} : { remediation: error.remediation }),
+      },
+      remediation: `${error.remediation === undefined ? "Fix the Landofile error above." : escapeDiagnosticText(error.remediation)} To run the built-in anyway, use \`lando ${entry.spec.id}\`.`,
+    }),
+  );
 });

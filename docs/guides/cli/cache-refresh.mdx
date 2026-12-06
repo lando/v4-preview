@@ -53,7 +53,7 @@ lando app:config set commandAliases.custom.version app:hello
 lando version
 ```
 
-When the Landofile won't load, the built-in runs only if the last command index left that alias alone, so `lando destroy` still works on a broken app. Otherwise the command fails with `CommandAliasUnresolvedError` rather than run a built-in you moved. The error carries the Landofile's own error, and its remediation names the canonical id, such as `lando meta:version`, that runs the built-in anyway.
+When the Landofile won't load and the app's last command index left that alias alone, your global `commandAliases` decides, and without one the built-in runs, so `lando destroy` still works on a broken app. If the app's own `commandAliases` had moved the alias, the command fails with `CommandAliasUnresolvedError` rather than guess where it goes now. The error carries the Landofile's own error, and its remediation names the canonical id, such as `lando meta:version`, that runs the built-in anyway.
 
 When the rebuild fails because of broken Landofile YAML, invalid config, an unsupported tooling key or scope, or an include Lando cannot fetch, the command you ran fails with that real error. Fix it and rerun; Lando does not cache the failure. `lando --help` still lists built-in and plugin commands and shows `This app's commands are unavailable:` with the error and its remediation.
 
@@ -193,10 +193,26 @@ expect(JSON.parse(refused.stdout).error).toMatchObject({
   loadError: { _tag: "LandofileParseError" },
 });
 expect(JSON.parse(refused.stdout).error.remediation).toContain("lando meta:version");
+expect(JSON.parse(refused.stdout).error.message).toContain("this app's Landofile commandAliases");
 // The canonical id, and an alias the last index left alone, still run their built-ins.
 expect((yield* context.runCli("lando meta:version --format=json")).exitCode).toBe(0);
 expect((yield* context.runCli("lando list --format=json")).stdout).toMatch(/"command":\s*"apps:list"/);
 `} displayCode="lando version --format=json" />
+    </Step>
+    <Step name="route-a-global-remap-past-a-broken-landofile">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+// A second app with no command index, whose Landofile is broken from the start.
+const app = yield* context.fixtures.use("cache-refresh-repaired-task");
+yield* Effect.promise(() => fs.appendFile(join(app, ".lando.yml"), "broken: [\\n"));
+const env = { LANDO_CONFIG__COMMAND_ALIASES: JSON.stringify({ custom: { version: "db:export" } }) };
+// The app never touched version, so the global binding decides: db:export's help, not a refusal.
+const help = yield* context.runCli("lando version --help --format=json", { env });
+expect(help.exitCode).toBe(0);
+expect(help.stdout).toMatch(/"canonicalId":\s*"db:export"/);
+// Without the global binding, the built-in runs.
+expect((yield* context.runCli("lando version --format=json")).stdout).toMatch(/"command":\s*"meta:version"/);
+`} displayCode="lando version --help --format=json" />
     </Step>
   </Scenario>
   <Scenario id="refresh-with-malformed-task" render>
