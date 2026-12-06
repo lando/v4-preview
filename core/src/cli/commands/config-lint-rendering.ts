@@ -1,5 +1,9 @@
 import { dirname, relative, sep } from "node:path";
-import { type ConfigLintViolation, formatValidationIssuePath } from "@lando/sdk/schema";
+import {
+  type ConfigLintViolation,
+  type ValidationIssueSource,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
 import type { RedactComponent } from "../diagnostic-report";
 import { escapeDiagnosticText } from "../diagnostic-text";
 
@@ -13,6 +17,9 @@ const formatPath = (path: ConfigLintViolation["path"], text: (component: string)
   const formatted = formatValidationIssuePath(path);
   return formatted.length === 0 ? "(root)" : text(formatted);
 };
+
+const sourceLabel = (source: ValidationIssueSource, text: (component: string) => string): string =>
+  source.layer === "recipe" ? `recipe ${text(source.recipe)}` : `${source.layer} layer`;
 
 const renderViolation = (
   violation: ConfigLintViolation,
@@ -38,18 +45,24 @@ const renderViolation = (
       violation.line === undefined || violation.column === undefined ? "" : `:${violation.column}`;
     const authored = formatPath(source.path, text);
     const authoredText = authored === where || source.path.length === 0 ? "" : `, authored as ${authored}`;
-    const details = scopeText.length === 0 ? `${source.layer} layer` : `${source.layer} layer; ${scopeText}`;
+    const details =
+      scopeText.length === 0 ? sourceLabel(source, text) : `${sourceLabel(source, text)}; ${scopeText}`;
     const sourceFile = "file" in source ? source.file : undefined;
     if (sourceFile !== undefined)
       lines.push(`    at ${text(sourceFile)}${line}${column}${authoredText} (${details})`);
+    else if (source.layer === "recipe")
+      lines.push(
+        `    in ${sourceLabel(source, text)}${authoredText}${scopeText.length === 0 ? "" : ` (${scopeText})`}`,
+      );
   } else if (scopeText.length > 0) {
     lines.push(`    scopes: ${scopeText}`);
   }
   for (const related of violation.related ?? []) {
     const relatedSource = related.source;
-    const file =
-      relatedSource !== undefined && "file" in relatedSource ? ` at ${text(relatedSource.file)}` : "";
-    const layer = relatedSource === undefined ? "" : ` (${relatedSource.layer} layer)`;
+    const relatedFile =
+      relatedSource !== undefined && "file" in relatedSource ? relatedSource.file : undefined;
+    const file = relatedFile === undefined ? "" : ` at ${text(relatedFile)}`;
+    const layer = relatedSource === undefined ? "" : ` (${sourceLabel(relatedSource, text)})`;
     lines.push(`    related: ${formatPath(related.path, text)}${file}${layer}`);
   }
   if (violation.suggestion !== undefined) {

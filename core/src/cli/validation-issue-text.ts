@@ -25,10 +25,15 @@ export const formatStructuredIssue = (issue: unknown, redact: RedactComponent): 
     Array.isArray(sourcePath) && sourcePath.every((key) => typeof key === "string" || typeof key === "number")
       ? formatValidationIssuePath(sourcePath)
       : undefined;
+  const recipe =
+    typeof source === "object" && source !== null && Reflect.get(source, "layer") === "recipe"
+      ? Reflect.get(source, "recipe")
+      : undefined;
   const location = typeof sourceFile === "string" ? `${escapeDiagnosticText(redact(sourceFile))}: ` : "";
   const original =
     authored !== undefined && authored.length > 0 && authored !== where
       ? ` (authored ${escapeDiagnosticText(redact(authored))})`
       : "";
-  return `${location}${where.length === 0 ? "" : `${redact(where)}: `}${shownMessage}${hint}${original}`;
+  const declaring = typeof recipe === "string" ? ` (recipe ${escapeDiagnosticText(redact(recipe))})` : "";
+  return `${location}${where.length === 0 ? "" : `${redact(where)}: `}${shownMessage}${hint}${original}${declaring}`;
 };

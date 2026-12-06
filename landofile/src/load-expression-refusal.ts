@@ -4,6 +4,7 @@ import {
   type ExpressionCause,
   type ExpressionTemplate,
   LANDOFILE_EXPRESSION_SCOPES,
+  LANDOFILE_VALUE_SCOPES,
   expressionCauseText,
   expressionScopeMembers,
 } from "@lando/sdk/expressions";
@@ -14,7 +15,6 @@ import {
 } from "@lando/sdk/landofile/execution-sites";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 import type { LandofileLoadSource } from "./load-expression-file.ts";
-import { LOAD_DEFERRED_EXPRESSION_SCOPES } from "./recipe-expressions.ts";
 
 type ConfigPath = ReadonlyArray<string | number>;
 
@@ -34,7 +34,7 @@ export const loadSitePolicy = (
 ): ExpressionAdmissionPolicy => ({
   knownScopes: LANDOFILE_EXPRESSION_SCOPES,
   admittedScopes: [
-    ...LOAD_DEFERRED_EXPRESSION_SCOPES,
+    ...LANDOFILE_VALUE_SCOPES,
     ...(site.bindsSecrets && expressionScopeMembers(template, "secrets").analyzable ? ["secrets"] : []),
     ...(executableExpressionPath(site.path) ? INVOCATION_SCOPES : []),
     ...(site.readsSelf ? ["service"] : []),

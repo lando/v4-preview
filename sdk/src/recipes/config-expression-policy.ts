@@ -1,4 +1,8 @@
-import { type ExpressionAdmissionPolicy, LANDOFILE_EXPRESSION_SCOPES } from "../expressions/admission.ts";
+import {
+  type ExpressionAdmissionPolicy,
+  LANDOFILE_EXPRESSION_SCOPES,
+  LANDOFILE_VALUE_SCOPES,
+} from "../expressions/admission.ts";
 import type { ExpressionTemplate } from "../expressions/ast.ts";
 import {
   INVOCATION_SCOPES,
@@ -8,9 +12,10 @@ import {
 import { eligibleBindingPath } from "../landofile/secret-binding-sites.ts";
 
 /**
- * What an authored recipe config string at Landofile `path` may read: load and plan scopes
- * everywhere, invocation scopes at executable tooling and event positions, the self `service`
- * fact where a service process may read it, and secrets only at binding sites.
+ * What an authored recipe config string at Landofile `path` may read, for both source compilation
+ * and snapshot rendering: load and plan scopes everywhere, invocation scopes at executable tooling
+ * and event positions, the self `service` fact where a service process may read it, and secrets
+ * only at the Landofile's secret binding sites.
  */
 export const recipeConfigExpressionPolicy = (
   template: ExpressionTemplate,
@@ -21,11 +26,7 @@ export const recipeConfigExpressionPolicy = (
   return {
     knownScopes: LANDOFILE_EXPRESSION_SCOPES,
     admittedScopes: [
-      "app",
-      "recipe",
-      "env",
-      "services",
-      "proxy",
+      ...LANDOFILE_VALUE_SCOPES,
       ...(executableExpressionPath(path) ? INVOCATION_SCOPES : []),
       ...(self === "supported" || self === "route-fact" ? ["service"] : []),
       ...(bindingSite ? ["secrets"] : []),

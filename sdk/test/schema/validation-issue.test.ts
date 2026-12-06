@@ -101,10 +101,33 @@ describe("validation issues", () => {
   });
 
   test.each([
+    { layer: "recipe", recipe: "lamp", path: ["variants", 0, "when"] },
+    {
+      layer: "recipe",
+      recipe: "base",
+      file: "/recipes/base/recipe.yml",
+      path: ["options", "php", "default"],
+    },
+  ])("round-trips a recipe declaration source with or without its file %j", (source) => {
+    // Given
+    const issue = {
+      path: source.path,
+      reason: "config-invalid",
+      message: "Expected string",
+      source,
+    } satisfies typeof ValidationIssue.Encoded;
+    // When
+    const decoded = Schema.decodeUnknownSync(ValidationIssue)(issue, authoredDecode);
+    // Then
+    expect(Schema.encodeSync(ValidationIssue)(decoded)).toEqual(issue);
+  });
+
+  test.each([
     { layer: "local", path: [] },
     { file: ".lando.yml", path: [] },
     { file: ".lando.yml", layer: "canonical" },
     { file: ".lando.yml", layer: "unknown", path: [] },
+    { layer: "recipe", file: "/recipes/base/recipe.yml", path: [] },
   ])("rejects an incomplete or unknown source location %j", (source) => {
     // Given / When
     const result = Schema.decodeUnknownResult(ValidationIssue)(
