@@ -74,6 +74,8 @@ A documentation change that works around Lando behavior needs the same proof. Li
 
 Draft pull requests allocate no runners for `ci` or `provider-matrix`. Run `bun run gate:pr` and `bun run test:affected --run` from the repository root, then mark the PR ready with `gh pr ready`. That starts `ci` and, if the PR matches its path filters, `provider-matrix`.
 
+A change to CLI dispatch or routing (`core/src/cli/*router*`, `core/src/cli/invocation-owner.ts`, or `core/bin/lando.ts`) also needs `(cd core && bun run build)`, then `LANDO_TEST_COMPILED_CLI="$PWD/core/dist/lando" bun run test:selection compiled-host-execution` and `bun run scripts/test-reporters/run-guide-scenarios.ts --non-live`. Both suites spawn the CLI, so `test:affected` cannot see that they depend on it.
+
 Ready pull requests select the highest profile needed by their changed paths:
 
 | Profile | Changes | Work |
@@ -204,6 +206,8 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 ```
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
+
+A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries, the selector picks the tests that import a changed, added, or removed subpath, plus tests that import the manifest or name its repository path in a string. A module that imports the manifest but reads only other fields, such as `version`, does not count. A changed subpath pattern (`./*`) still selects every test.
 
 Guide selection is separate from unit selection and has its own count line:
 
