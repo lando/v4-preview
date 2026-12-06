@@ -40,7 +40,10 @@ export const parseFragment = Effect.fnUntraced(function* (
           document: parsed,
           content: fragment.content,
           digest: sha256Hex(fragment.content),
-          ...(fragment.locked ? { origin: "remote" as const } : {}),
+          include: {
+            kind: fragment.kind,
+            location: fragment.locked ? "remote" : fragment.userOwned ? "user" : "app",
+          },
         },
       ]
     : [];

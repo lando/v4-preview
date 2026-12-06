@@ -9,7 +9,6 @@ import { Effect } from "effect";
 import {
   authoredLiteralAt,
   authoredSourceDocument,
-  committedSensitiveLiteralOccurrences,
   committedSensitiveLiterals,
   sensitiveLandofileOccurrences,
 } from "../src/authored-literal.ts";
@@ -165,8 +164,7 @@ test("committed proof walks authored directives and list env without proving unr
       digest: sha256Hex(""),
     }),
   );
-  const committed = committedSensitiveLiterals(prepared.value, prepared.provenance);
-  expect(committed).toEqual(
+  expect(committedSensitiveLiterals(prepared.value, prepared.provenance)).toEqual(
     new Set([
       "wordpress",
       "list-private",
@@ -179,9 +177,6 @@ test("committed proof walks authored directives and list env without proving unr
       "event-private",
     ]),
   );
-  const occurrences = [...committedSensitiveLiteralOccurrences(prepared.value, prepared.provenance)];
-  expect(committed).toEqual(new Set(occurrences.map(({ value }) => value)));
-  expect(occurrences.every(({ path }) => path.length > 0)).toBe(true);
   expect(
     [...sensitiveLandofileOccurrences(prepared.value)].find(({ value }) => value === "list-private")?.path,
   ).toEqual(["services", "db", "environment", 0]);

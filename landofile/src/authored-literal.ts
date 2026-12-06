@@ -9,7 +9,8 @@ import { detectTemplateDirective } from "./template-render.ts";
 // Pure memo of an immutable source document; not provenance, never consulted for attribution.
 const sourceEligibility = new WeakMap<SourceDocument, boolean>();
 
-const eligibleSource = (source: SourceDocument): boolean => {
+/** A YAML source in a committed layer whose bytes are its authored text, not a rendered template. */
+export const isCommittedYamlSource = (source: SourceDocument): boolean => {
   const cached = sourceEligibility.get(source);
   if (cached !== undefined) return cached;
   const eligible =
@@ -66,7 +67,7 @@ export const authoredLiteralAt = (
   }
   const origin = valueOriginAt(cursor, []).source;
   const source = documents.find(({ file, layer }) => file === origin.file && layer === origin.layer);
-  if (source === undefined || !eligibleSource(source)) return undefined;
+  if (source === undefined || !isCommittedYamlSource(source)) return undefined;
   const raw = at(source.document, origin.path);
   if (typeof raw !== "string" && typeof raw !== "number" && typeof raw !== "boolean") return undefined;
   let literal = String(raw);
@@ -126,38 +127,21 @@ export function* sensitiveLandofileOccurrences(
   if (sensitive) yield { path, value: String(document) };
 }
 
-const isCommittedSensitiveLiteralSite = (path: ValidationIssuePath): boolean =>
-  (isEnvMap(path.slice(0, -1)) && !["serviceDefaults", "hostEvents"].includes(String(path[0]))) ||
-  (path[0] === "services" && path.length === 4 && path[2] === "creds");
-
-/** True when `authoredLiteralAt` proves this occurrence is a committed YAML literal. */
-export const isAuthoredSensitiveLiteral = (
-  document: Record<string, unknown>,
-  provenance: LandofileProvenance | undefined,
-  path: ValidationIssuePath,
-  value: string,
-): boolean => {
-  const literal = authoredLiteralAt(document, provenance, path);
-  const key = path.at(-1);
-  return literal === value || (typeof key === "number" && (literal?.endsWith(`=${value}`) ?? false));
-};
-
-export function* committedSensitiveLiteralOccurrences(
-  document: Record<string, unknown>,
-  provenance: LandofileProvenance | undefined,
-): Generator<{ readonly path: ValidationIssuePath; readonly value: string }> {
-  for (const { path, value } of sensitiveLandofileOccurrences(document)) {
-    if (!isCommittedSensitiveLiteralSite(path)) continue;
-    if (isAuthoredSensitiveLiteral(document, provenance, path, value)) yield { path, value };
-  }
-}
-
 export const committedSensitiveLiterals = (
   document: Record<string, unknown>,
   provenance: LandofileProvenance | undefined,
 ): ReadonlySet<string> => {
   const values = new Set<string>();
-  for (const { value } of committedSensitiveLiteralOccurrences(document, provenance)) values.add(value);
+  for (const { path, value } of sensitiveLandofileOccurrences(document)) {
+    if (
+      !(isEnvMap(path.slice(0, -1)) && !["serviceDefaults", "hostEvents"].includes(String(path[0]))) &&
+      !(path[0] === "services" && path.length === 4 && path[2] === "creds")
+    )
+      continue;
+    const literal = authoredLiteralAt(document, provenance, path);
+    const key = path.at(-1);
+    if (literal === value || (typeof key === "number" && literal?.endsWith(`=${value}`))) values.add(value);
+  }
   return values;
 };
 

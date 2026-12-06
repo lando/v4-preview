@@ -173,7 +173,6 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       violations.push(
         ...healthcheckWarnings(merged, unavailable),
         ...routerBindWarnings(merged).filter((finding) => !overlapsUnavailable(finding.path, unavailable)),
-        ...secretLiteralWarnings(merged, unavailable),
       );
     for (const [name, service] of Object.entries(available?.document.services ?? {})) {
       for (const role of ["healthcheck", "readiness"] as const) {
@@ -252,6 +251,10 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       else if (!reportedRejection) violations.push(loadFailureViolation(error, { file, scope, documents }));
     }
   }
+  // Each committed file is read as authored, so a load failure elsewhere does not hide its literals.
+  violations.push(
+    ...secretLiteralWarnings(assembled?.provenance.documents ?? documents, assembled?.value ?? composed),
+  );
   violations.push(
     ...deferredRefusals.map(({ error, source }) =>
       attributeLintIssue(

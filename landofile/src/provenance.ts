@@ -19,8 +19,12 @@ export interface SourceDocument {
   readonly document: unknown;
   readonly content: string;
   readonly digest: string;
-  /** Remote or cached include snapshot the author cannot edit. */
-  readonly origin?: "remote";
+  /** Set on a fragment an `includes:` entry acquired. */
+  readonly include?: {
+    readonly kind: "landofile" | "compose" | "tooling";
+    /** The app tree, the user's includes directory, or a pinned remote snapshot. */
+    readonly location: "app" | "user" | "remote";
+  };
 }
 
 export interface LandofileIncludeSource {

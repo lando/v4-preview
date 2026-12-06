@@ -4636,7 +4636,7 @@
     "justification": "Unreleased. The warning-code catalog gains LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an unreadable or unwritable credential retry record emits the new one."
   },
   {
-    "fingerprint": "sha256:c30ad0b55fe6addc966de96b1a9c6ed9259699df2c66320a4d47429a9aca3199",
+    "fingerprint": "sha256:8f9c83a6f72eaa414caca8458538fd3ee1b4e8982ee10c2f9f075fe22773826f",
     "changeKind": "union-widened",
     "locations": [
       {
@@ -4681,43 +4681,43 @@
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
       },
       {
         "surface": "command:cli:help",
-        "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
       },
       {
         "surface": "command:meta:doctor",
@@ -4838,52 +4838,12 @@
       {
         "surface": "schema:StreamFrame",
         "path": "$.anyOf[1].envelope.error.issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
-      },
-      {
-        "surface": "command:cli:help",
-        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
       }
     ],
-    "justification": "Config lint gains env.committed-secret-literal for secret-named environment values written as literals in committed YAML. Existing rule ids remain valid; consumers that do not switch on unknown ids keep working."
+    "justification": "Unreleased. Config lint gains the warning-only rule env.committed-secret-literal for secret-named environment values written as literals in a committed Landofile file, so every surface that carries a ConfigLintRuleId gains one arm. Existing rule ids remain valid."
   },
   {
-    "fingerprint": "sha256:c1c91eb6dcb37c309201ac41570baba9ba0aadfedcfa0ff92fa39cd2b317f1fa",
+    "fingerprint": "sha256:e12a1c7977104e583d37edd50f8b62bbdef950e7d77b3d5c500cd477e55ba9fb",
     "changeKind": "unsupported-construct",
     "locations": [
       {

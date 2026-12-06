@@ -1,0 +1,20 @@
+name: committed-env-layers
+primary: app
+include:
+  - ./mail/compose.yaml
+services:
+  app:
+    type: "node:22"
+    env_file: app.env
+    environment:
+      GITHUB_TOKEN: committed-token-example
+      STRIPE_PUBLISHABLE_KEY: pk_test_example
+      DB_PASSWORD: app
+      CACHE_PASSWORD: lando
+  db:
+    type: mariadb:11.4
+    creds:
+      user: app
+      password: app
+      database: app
+      rootPassword: root-password-example

@@ -306,9 +306,10 @@ export const CONFIG_LINT_RULES = {
     examplePaths: ["serviceDefaults.env_file[0]", "services.web.env_file[0]"],
   },
   "env.committed-secret-literal": {
-    stages: ["effective"],
+    stages: ["fragment"],
     severities: ["warning"],
-    summary: "A secret-named environment value is written as a literal in a committed Landofile YAML layer.",
+    summary:
+      "A secret-named environment value is written as a literal in a committed Landofile YAML file, even when another layer overrides it.",
     examplePaths: [
       "services.web.environment.STRIPE_SECRET_KEY",
       "tooling.deploy.env.GITHUB_TOKEN",
