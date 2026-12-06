@@ -85,11 +85,11 @@ describe("wordpress-plugin decomposition", () => {
     };
     expect(config).toEqual({
       runtime: 4,
+      primary: "appserver",
       events: { "post-start": [{ task: "wordpress-plugin-sync" }] },
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "wordpress",
           webroot: pluginDir,
           composer: "{{ recipe.composer }}",

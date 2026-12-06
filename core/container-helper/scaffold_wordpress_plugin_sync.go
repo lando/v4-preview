@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
@@ -15,13 +18,17 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 	if err != nil {
 		return err
 	}
+	composerDigest, err := wordpressPluginComposerDigest(o.mountPath())
+	if err != nil {
+		return err
+	}
 	desired := wordpressPluginSyncRecord{
 		Version:        1,
 		WordPress:      o.version,
 		URL:            o.siteURL,
 		Database:       o.desiredDatabase(),
 		Admin:          admin,
-		ComposerDigest: wordpressPluginComposerDigest(o.mountPath()),
+		ComposerDigest: composerDigest,
 	}
 	composerMissing := desired.ComposerDigest != "" && !wordpressPluginComposerInstalled(o.mountPath())
 	if previous.valid() &&
@@ -35,19 +42,25 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 		return err
 	}
 
-	versionChanged := previous.valid() && previous.WordPress != desired.WordPress
-	dbChanged := previous.valid() && !previous.sameDatabase(desired.Database)
-	urlChanged := previous.valid() && previous.URL != desired.URL
 	hasCore := wordpressPluginCorePresent(o.appRoot)
+	hasPrevious := previous.WordPress != "" || previous.URL != "" || previous.Database.Name != ""
+	versionChanged := hasPrevious && previous.WordPress != desired.WordPress
+	dbChanged := hasPrevious && (previous.Database.Name != desired.Database.Name ||
+		previous.Database.User != desired.Database.User ||
+		previous.Database.Password != desired.Database.Password ||
+		previous.Database.Host != desired.Database.Host ||
+		(previous.Database.Identity != "" && previous.Database.Identity != desired.Database.Identity))
+	urlChanged := (hasPrevious && previous.URL != desired.URL) || (!hasPrevious && hasCore)
+	needConfig := !isRegularFile(filepath.Join(o.appRoot, "wp-config.php")) || dbChanged || !hasPrevious
 	needComposer := desired.ComposerDigest != "" && (previous.ComposerDigest != desired.ComposerDigest || composerMissing)
 
 	if !hasCore || versionChanged {
-		if err := o.wpDownload(s, hasCore || versionChanged); err != nil {
+		if err := o.wpDownload(s); err != nil {
 			return err
 		}
 		s.point("wordpress-download")
 	}
-	if !isRegularFile(filepath.Join(o.appRoot, "wp-config.php")) || dbChanged {
+	if needConfig {
 		if err := o.wpConfig(s); err != nil {
 			return err
 		}
@@ -57,7 +70,10 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 		if err := o.composerInstall(s); err != nil {
 			return err
 		}
-		desired.ComposerDigest = wordpressPluginComposerDigest(o.mountPath())
+		desired.ComposerDigest, err = wordpressPluginComposerDigest(o.mountPath())
+		if err != nil {
+			return err
+		}
 		s.point("wordpress-composer")
 	}
 	installed, err := o.wordpressInstalled(s)
@@ -66,7 +82,7 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 	}
 	didInstall := false
 	if !installed {
-		if err := saveWordpressPluginPendingAdmin(s.markerPath, desired.Admin); err != nil {
+		if err := saveWordpressPluginPendingAdmin(s.markerPath, desired); err != nil {
 			return err
 		}
 		s.point("wordpress-admin")
@@ -76,7 +92,7 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 		didInstall = true
 		s.point("wordpress-install")
 	} else if versionChanged {
-		if err := o.runWp(s, "core", "update-db"); err != nil {
+		if err := o.runWpCore(s, "core", "update-db"); err != nil {
 			return fmt.Errorf("WordPress plugin sync: WP-CLI core update-db failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
 		}
 	}
@@ -98,7 +114,7 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 	if didInstall || previous.hasPendingAdmin() {
 		return printWordpressPluginAdmin(s, desired)
 	}
-	if urlChanged && !versionChanged && !dbChanged && !needComposer {
+	if hasPrevious && urlChanged && !versionChanged && !dbChanged && !needComposer {
 		_, err := fmt.Fprintf(s.streams.stdout, "Updated WordPress siteurl and home to %s.\n", o.siteURL)
 		return err
 	}
@@ -122,37 +138,163 @@ func (o wordpressPluginOptions) wordpressInstalled(s *scaffold) (bool, error) {
 	if !isRegularFile(filepath.Join(o.appRoot, "wp-config.php")) {
 		return false, nil
 	}
-	command, err := s.scaffoldCommand(o.appRoot, "wp", o.wpArgs("core", "is-installed")...)
+	command, err := s.scaffoldCommand(o.appRoot, "wp", o.wpCoreArgs("core", "is-installed")...)
 	if err != nil {
 		return false, err
 	}
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
 	err = command.Run()
 	if err == nil {
 		return true, nil
 	}
-	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 && !hasWpCliError(stdout.String()) && !hasWpCliError(stderr.String()) {
 		return false, nil
 	}
+	if stderr.Len() > 0 {
+		_, _ = s.streams.stderr.Write(stderr.Bytes())
+	} else if stdout.Len() > 0 {
+		_, _ = s.streams.stderr.Write(stdout.Bytes())
+	}
 	return false, fmt.Errorf("WordPress plugin sync: WP-CLI core is-installed failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
+}
+
+func hasWpCliError(output string) bool {
+	for _, marker := range []string{"Error:", "Fatal error:", "Parse error:", "Uncaught "} {
+		if strings.Contains(output, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o wordpressPluginOptions) wpArgs(args ...string) []string {
 	return append(args, "--path="+o.appRoot)
 }
 
+func (o wordpressPluginOptions) wpCoreArgs(args ...string) []string {
+	return append(args, "--skip-plugins", "--skip-themes", "--url="+o.siteURL, "--path="+o.appRoot)
+}
+
 func (o wordpressPluginOptions) runWp(s *scaffold, args ...string) error {
 	return s.runCommand(o.appRoot, "wp", o.wpArgs(args...)...)
 }
 
-func (o wordpressPluginOptions) wpDownload(s *scaffold, force bool) error {
-	args := []string{"core", "download", "--version=" + o.version, "--skip-content"}
-	if force {
-		args = append(args, "--force")
+func (o wordpressPluginOptions) runWpCore(s *scaffold, args ...string) error {
+	return s.runCommand(o.appRoot, "wp", o.wpCoreArgs(args...)...)
+}
+
+func (o wordpressPluginOptions) wpDownload(s *scaffold) error {
+	stage := s.stageDir
+	if err := os.RemoveAll(stage); err != nil {
+		return fmt.Errorf("WordPress plugin sync: could not clear staging directory %s: %w", stage, err)
 	}
-	if err := o.runWp(s, args...); err != nil {
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		return fmt.Errorf("WordPress plugin sync: could not create staging directory %s: %w", stage, err)
+	}
+	defer func() {
+		_ = os.RemoveAll(stage)
+		_ = os.Remove(filepath.Dir(stage))
+	}()
+	args := []string{"core", "download", "--version=" + o.version, "--path=" + stage}
+	if err := s.runCommand(stage, "wp", args...); err != nil {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI core download failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
 	}
+	if !wordpressPluginCorePresent(stage) {
+		return fmt.Errorf("WordPress plugin sync: WP-CLI core download did not produce wp-load.php and wp-includes in %s.", stage)
+	}
+	return o.promoteWordpressCore(stage)
+}
+
+func (o wordpressPluginOptions) promoteWordpressCore(stage string) error {
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	backupDir := filepath.Join(stage, ".replace-old")
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || name == "wp-config.php" || name == "wp-content" {
+			continue
+		}
+		src := filepath.Join(stage, name)
+		dst := filepath.Join(o.appRoot, name)
+		if entry.IsDir() {
+			if err := replaceDirectory(src, dst, backupDir); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return err
+		}
+	}
+	return o.promoteWordpressThemes(stage, backupDir)
+}
+
+func (o wordpressPluginOptions) promoteWordpressThemes(stage, backupDir string) error {
+	contentDst := filepath.Join(o.appRoot, "wp-content")
+	themesDst := filepath.Join(contentDst, "themes")
+	if err := os.MkdirAll(themesDst, 0o755); err != nil {
+		return err
+	}
+	contentIndexSrc := filepath.Join(stage, "wp-content", "index.php")
+	contentIndexDst := filepath.Join(contentDst, "index.php")
+	if isRegularFile(contentIndexSrc) && !pathExists(contentIndexDst) {
+		if err := os.Rename(contentIndexSrc, contentIndexDst); err != nil {
+			return err
+		}
+	}
+	themesSrc := filepath.Join(stage, "wp-content", "themes")
+	entries, err := os.ReadDir(themesSrc)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	mount := o.mountPath()
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		src := filepath.Join(themesSrc, name)
+		dst := filepath.Join(themesDst, name)
+		if dst == mount {
+			continue
+		}
+		if entry.IsDir() {
+			if err := replaceDirectory(src, dst, backupDir); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func replaceDirectory(src, dst, backupDir string) error {
+	if err := os.RemoveAll(backupDir); err != nil {
+		return err
+	}
+	hadDst := pathExists(dst)
+	if hadDst {
+		if err := os.Rename(dst, backupDir); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(src, dst); err != nil {
+		if hadDst {
+			_ = os.Rename(backupDir, dst)
+		}
+		return err
+	}
+	return os.RemoveAll(backupDir)
 }
 
 func (o wordpressPluginOptions) wpConfig(s *scaffold) error {
@@ -184,6 +326,8 @@ func (o wordpressPluginOptions) wpInstall(s *scaffold, admin wordpressPluginAdmi
 		"--admin_password=" + admin.Password,
 		"--admin_email=" + admin.Email,
 		"--skip-email",
+		"--skip-plugins",
+		"--skip-themes",
 	}
 	if err := o.runWp(s, args...); err != nil {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI core install failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
@@ -192,10 +336,10 @@ func (o wordpressPluginOptions) wpInstall(s *scaffold, admin wordpressPluginAdmi
 }
 
 func (o wordpressPluginOptions) wpUpdateURL(s *scaffold) error {
-	if err := o.runWp(s, "option", "update", "siteurl", o.siteURL); err != nil {
+	if err := o.runWpCore(s, "option", "update", "siteurl", o.siteURL); err != nil {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI option update siteurl failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
 	}
-	if err := o.runWp(s, "option", "update", "home", o.siteURL); err != nil {
+	if err := o.runWpCore(s, "option", "update", "home", o.siteURL); err != nil {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI option update home failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
 	}
 	return nil
@@ -206,7 +350,7 @@ func (o wordpressPluginOptions) wpActivate(s *scaffold) error {
 	if o.kind == "theme" {
 		subcommand = "theme"
 	}
-	if err := o.runWp(s, subcommand, "activate", o.slug); err != nil {
+	if err := o.runWp(s, subcommand, "activate", o.slug, "--url="+o.siteURL); err != nil {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI %s activate failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", subcommand, err)
 	}
 	return nil

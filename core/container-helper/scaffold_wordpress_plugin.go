@@ -130,18 +130,18 @@ func (o wordpressPluginOptions) checkMount() error {
 	if err != nil {
 		return err
 	}
-	const remediation = " Set recipe.options.%s to %s in .lando.yml, run lando restart, then rerun lando wordpress-plugin-sync."
+	const remediation = " Set recipe.options.slug and recipe.options.type (for example, %s) in .lando.yml, run lando restart, then rerun lando wordpress-plugin-sync."
 	if o.kind == "theme" {
 		style := filepath.Join(mount, "style.css")
 		if !isRegularFile(style) {
-			return fmt.Errorf("Expected style.css with a Theme Name: header at %s."+remediation, mount, "type", "plugin")
+			return fmt.Errorf("Expected style.css with a Theme Name: header at %s."+remediation, mount, "plugin")
 		}
 		data, err := os.ReadFile(style)
 		if err != nil {
 			return err
 		}
 		if !wordpressThemeHeader.Match(headBytes(data)) {
-			return fmt.Errorf("Root style.css at %s must declare a Theme Name: header. Correct the theme header and recipe.options.type in .lando.yml, run lando restart, then rerun lando wordpress-plugin-sync.", style)
+			return fmt.Errorf("Root style.css at %s must declare a Theme Name: header. Correct the theme header or set recipe.options.slug and recipe.options.type in .lando.yml, run lando restart, then rerun lando wordpress-plugin-sync.", style)
 		}
 		return nil
 	}
@@ -150,7 +150,7 @@ func (o wordpressPluginOptions) checkMount() error {
 		return err
 	}
 	if !found {
-		return fmt.Errorf("Expected a root PHP file with a Plugin Name: header at %s."+remediation, mount, "type", "theme")
+		return fmt.Errorf("Expected a root PHP file with a Plugin Name: header at %s."+remediation, mount, "theme")
 	}
 	return nil
 }

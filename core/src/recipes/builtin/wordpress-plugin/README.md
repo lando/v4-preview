@@ -9,7 +9,8 @@ site in a `site` volume at `/app` around the checkout, which Lando mounts at
 ## Host prerequisites
 
 - Lando v4 with provider setup complete and the router enabled; this recipe
-  cannot plan with the router disabled because it needs `services.appserver.url`.
+  cannot plan with the router disabled because it needs the published site URL
+  (`services.appserver.url` with Apache or `services.edge.url` with nginx).
 - Run `lando init` from the plugin or theme root. Set `slug` to the directory
   name WordPress should load. Lando does not detect the slug at init.
 
@@ -17,7 +18,9 @@ site in a `site` volume at `/app` around the checkout, which Lando mounts at
 
 The Landofile's `post-start` event runs the `wordpress-plugin-sync` task, so the
 first start downloads WordPress and every later start, restart, and rebuild
-updates the site only when its inputs changed. WordPress lives in the volume.
+updates the site only when its inputs changed. WordPress core and its bundled
+default themes live in the volume (bundled plugins are skipped, and a theme
+checkout that shares a bundled theme's slug is never overwritten).
 The checkout's `composer.json` is installed in place and is never edited. With
 no `composer.lock`, that install writes `composer.lock` and `vendor/` into the
 checkout. Sync installs those dependencies before it activates the plugin, so a
@@ -26,9 +29,9 @@ fresh checkout with no `vendor/` can `require` `vendor/autoload.php`.
 Run `lando wordpress-plugin-sync` to apply an edit to `recipe.options.wordpress`
 or the published URL without restarting. It reports that the site is up to date
 when nothing changed. It re-downloads WordPress only when the version constraint
-changes, and rewrites `wp-config.php` and reinstalls when database credentials
-or the database type/version (`recipe.options.database`, such as `mariadb:11.4`
-or `mysql:8.0`) change. A URL change alone updates `siteurl` and `home`.
+changes, rewrites `wp-config.php` when database credentials or the database
+type/version (`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`)
+change, and installs WordPress if the target database is empty. A URL change alone updates `siteurl` and `home`.
 
 If the sync reports a missing mount or header, set `recipe.options.slug` and
 `recipe.options.type` in `.lando.yml` to match the checkout, run `lando restart`,

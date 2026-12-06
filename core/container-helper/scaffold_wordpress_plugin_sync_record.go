@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -16,6 +17,7 @@ const wordpressPluginAdminPasswordAlphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJ
 // completion marker holds it, so "complete" always names what was applied.
 type wordpressPluginSyncRecord struct {
 	Version        int                           `json:"version"`
+	Pending        bool                          `json:"pending,omitempty"`
 	WordPress      string                        `json:"wordpress"`
 	URL            string                        `json:"url"`
 	Database       wordpressPluginDatabaseRecord `json:"database"`
@@ -38,7 +40,8 @@ type wordpressPluginAdminRecord struct {
 }
 
 func (record wordpressPluginSyncRecord) valid() bool {
-	return record.Version == 1 &&
+	return !record.Pending &&
+		record.Version == 1 &&
 		record.WordPress != "" &&
 		record.URL != "" &&
 		record.Database.Name != "" &&
@@ -55,14 +58,15 @@ func (record wordpressPluginSyncRecord) sameDatabase(other wordpressPluginDataba
 }
 
 func (record wordpressPluginSyncRecord) hasPendingAdmin() bool {
-	return record.Admin.Password != "" && record.WordPress == ""
+	return record.Admin.Password != "" && (record.Pending || record.WordPress == "")
 }
 
-func saveWordpressPluginPendingAdmin(marker string, admin wordpressPluginAdminRecord) error {
-	// An admin-only record is not valid(), so a kill before or after install
-	// cannot take the up-to-date fast path. Retry reuses this password even
-	// when wp core install never ran.
-	return wordpressPluginSyncRecord{Admin: admin}.save(marker)
+func saveWordpressPluginPendingAdmin(marker string, desired wordpressPluginSyncRecord) error {
+	// A pending record is never valid(), so a kill before or after install
+	// cannot take the up-to-date fast path. Keeping the applied version, URL,
+	// and database inputs lets a retry detect edits made before rerunning.
+	desired.Pending = true
+	return desired.save(marker)
 }
 
 func (o wordpressPluginOptions) desiredDatabase() wordpressPluginDatabaseRecord {
@@ -109,20 +113,25 @@ func generateWordpressPluginAdminPassword(override string) (string, error) {
 	return string(out), nil
 }
 
-func wordpressPluginComposerDigest(mount string) string {
-	var payload []byte
+func wordpressPluginComposerDigest(mount string) (string, error) {
+	if !isRegularFile(filepath.Join(mount, "composer.json")) {
+		return "", nil
+	}
+	hash := sha256.New()
 	for _, name := range []string{"composer.json", "composer.lock"} {
-		data, err := os.ReadFile(filepath.Join(mount, name))
-		if err != nil {
+		path := filepath.Join(mount, name)
+		if !isRegularFile(path) {
 			continue
 		}
-		payload = append(payload, data...)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00", name, len(data))
+		_, _ = hash.Write(data)
+		_, _ = hash.Write([]byte{0})
 	}
-	if len(payload) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func loadWordpressPluginSyncRecord(marker string) wordpressPluginSyncRecord {

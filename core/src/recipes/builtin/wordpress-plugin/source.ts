@@ -108,6 +108,7 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "appserver",
     // Every start, restart, and rebuild brings the site in line; an unchanged one costs no WP-CLI call.
     events: { "post-start": [{ task: "wordpress-plugin-sync" }] },
     services: {
@@ -146,7 +147,7 @@ export const source = {
   postInit: [
     {
       type: "message",
-      text: "Run 'lando start' from the plugin root. The first start downloads WordPress around your plugin, which takes a few minutes. The generated admin password is printed once in that first wordpress-plugin-sync output.",
+      text: "Run 'lando start' from the plugin root. The first start downloads WordPress around your plugin, which takes a few minutes. The generated admin password is printed in the wordpress-plugin-sync output when WordPress is installed.",
     },
   ],
 } as const satisfies RecipeSource;

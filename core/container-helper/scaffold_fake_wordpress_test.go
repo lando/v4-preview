@@ -40,6 +40,10 @@ func runFakeWp(args []string) int {
 	if env["LANDO_TEST_WP_MODE"] == "fail-download" && positional[0] == "core" && len(positional) > 1 && positional[1] == "download" {
 		return 1
 	}
+	if env["LANDO_TEST_WP_MODE"] == "db-error" && positional[0] == "core" && len(positional) > 1 && positional[1] == "is-installed" {
+		fmt.Fprintln(os.Stderr, "Error: Error establishing a database connection.")
+		return 1
+	}
 	switch positional[0] {
 	case "core":
 		if len(positional) < 2 {
@@ -138,14 +142,16 @@ func wpPositionals(args []string) []string {
 }
 
 func fakeWpDownload(path string) int {
-	if err := os.MkdirAll(filepath.Join(path, "wp-includes"), 0o755); err != nil {
-		return 2
-	}
 	for name, body := range map[string]string{
-		"wp-load.php":              "<?php // wp-load\n",
-		"index.php":                "<?php // index\n",
-		"wp-includes/version.php":  "<?php $wp_version = '6.7.1';\n",
-		"wp-content/uploads/.keep": "",
+		"wp-load.php":                              "<?php // wp-load\n",
+		"index.php":                                "<?php // index\n",
+		"wp-admin/index.php":                       "<?php // wp-admin\n",
+		"wp-includes/version.php":                  "<?php $wp_version = '6.7.1';\n",
+		"wp-content/index.php":                     "<?php // silence\n",
+		"wp-content/themes/index.php":              "<?php // silence\n",
+		"wp-content/themes/twentytwentyfive/style.css": "/*\nTheme Name: Twenty Twenty-Five\n*/\n",
+		"wp-content/plugins/akismet/akismet.php":   "<?php\n/* Plugin Name: Akismet */\n",
+		"wp-content/plugins/hello.php":             "<?php\n/* Plugin Name: Hello Dolly */\n",
 	} {
 		target := filepath.Join(path, name)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
