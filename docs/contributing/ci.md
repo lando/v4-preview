@@ -812,7 +812,15 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 `bun run check:public-transcripts` is also a standalone clean-tree gate. When `dist/transcripts/public/guides` is empty after `bun run clean` or on a fresh clone, the command deterministically emits the public transcript corpus before checking its inventory. Existing or partially populated corpora are checked without regeneration, so missing-artifact diagnostics remain actionable. The generated corpus is gitignored and must not be committed.
 
-The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its two shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers, then splits them by alternating sorted paths. It assigns the Drupal CMS docroot case to shard 1 and the Nuxt scaffold case to shard 2 to spread their runtime cost. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. With `--shard=<i>/<n>`, it splits them the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. A scenario with no recorded duration uses the median of the recorded ones. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set; regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+
+Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
+
+```bash
+bun run scripts/update-guide-e2e-timings.ts --runs=30
+```
+
+The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test fails when either leg's recorded total, plus 4.5 minutes of provider setup, leaves less than a tenth of the job's 30-minute limit free; add a shard when that happens.
 
 With an explicit `LANDO_TEST_PODMAN_SOCKET`, guide runs with `LANDO_GUIDE_E2E=1` and test selections that opt into runner-owned Podman roots use one temporary directory for the data, config, cache, and system-plugin roots. An `[e2e]` name filter alone does not enable guide e2e or allocate roots. The runner allocates roots only if none of the four root variables is set and `LANDO_TEST_USE_REAL_ROOTS` is not `1`. Before allocating or purging, it checks that the compiled CLI (`core/dist/lando`, or `LANDO_SCENARIO_E2E_BINARY` when set) exists and is executable. If not, it stops with that path and `(cd core && bun run build)` on POSIX or `bun --cwd=core run build` on Windows, and the `retire` command exits 2 without touching the directory. Before the tests run, it runs `lando setup` in those roots for the Podman provider and the local CA tooling, so routed scenarios can issue certificates. It skips the router helper, shell integration, the file-sync engine, and trust-store changes, which belong to your installation. If that setup fails, the runner skips the tests and still retires the roots. Selections that need an existing managed installation use the job's or caller's roots instead. The runner never retires those roots. A fixture that supplies its own temporary roots retires them itself.
 
@@ -826,7 +834,7 @@ LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directo
 
 Use the same `LANDO_SCENARIO_E2E_BINARY` if the original run did not use `core/dist/lando`. On `SIGINT` or `SIGTERM`, the runner forwards the signal, reaps the child, and attempts retirement before exiting with status 130 or 143, respectively. `SIGKILL` cannot be handled and can prevent cleanup.
 
-Run the whole subset locally, or add `--shard=1/2` to run the first CI shard:
+Run the whole subset locally, or add `--shard=1/3` to run the first CI shard:
 
 ```bash
 LANDO_GUIDE_E2E=1 \
