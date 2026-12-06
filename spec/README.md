@@ -163,7 +163,7 @@ If you are looking for a public surface or policy:
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
 | Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
-| Committed secret-named literal lint (`env.committed-secret-literal`), public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
+| Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
 | Editor naming gate, exact debt ledger, and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |

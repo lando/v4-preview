@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
-import { secretLiteralWarnings } from "../src/lint-secret-literals.ts";
+import { secretLiteralFiles, secretLiteralWarnings } from "../src/lint-secret-literals.ts";
+import type { GitFileState, LandofileRuntimePorts } from "../src/ports.ts";
 import type { SourceDocument } from "../src/provenance.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
@@ -44,10 +45,12 @@ const warningsFor = (input: {
   readonly form?: SourceDocument["form"];
   readonly content?: string;
   readonly include?: SourceDocument["include"];
+  readonly git?: GitFileState | undefined;
 }) => {
   const content = input.content ?? "";
+  const file = input.layer === "local" ? "/app/.lando.local.yml" : "/app/.lando.yml";
   const source: SourceDocument = {
-    file: "/app/.lando.yml",
+    file,
     form: input.form ?? "yaml",
     layer: input.layer ?? "canonical",
     document: input.document,
@@ -55,7 +58,8 @@ const warningsFor = (input: {
     digest: sha256Hex(content),
     ...(input.include === undefined ? {} : { include: input.include }),
   };
-  return secretLiteralWarnings([source], input.document);
+  const states = new Map<string, GitFileState>(input.git === undefined ? [] : [[file, input.git]]);
+  return secretLiteralWarnings(secretLiteralFiles([source], input.document), states, "/app");
 };
 
 test.each([...FIRE_KEYS])("warns for a committed literal under %s without printing it", (key) => {
@@ -202,6 +206,109 @@ test("warns for a list-form entry by its variable name", () => {
   ).toEqual([{ path: ["services", "web", "environment", 0], named: true }]);
 });
 
+test("warns for a URL that carries a password to a host outside the app", () => {
+  const findings = warningsFor({
+    document: serviceEnv({ DATABASE_URL: `postgres://app:${CANARY}@db.example.com:5432/app` }),
+  });
+  expect(findings.map(({ path, reason }) => ({ path, reason }))).toEqual([
+    { path: ["services", "web", "environment", "DATABASE_URL"], reason: "committed-file" },
+  ]);
+  expect(findings[0]?.message).toContain("DATABASE_URL holds a URL with a password");
+  expect(findings[0]?.suggestion).toContain("Replace the password in the URL with a ${secret:...} reference");
+  expect(JSON.stringify(findings)).not.toContain(CANARY);
+});
+
+test.each([
+  ["an app service", `mysql://app:${CANARY}@database/app`],
+  ["a service network alias", `mysql://app:${CANARY}@db.alias/app`],
+  ["localhost", `postgres://app:${CANARY}@localhost:5432/app`],
+  ["a loopback address", `postgres://app:${CANARY}@127.0.0.1/app`],
+  ["a host gateway", `postgres://app:${CANARY}@host.containers.internal/app`],
+  ["the proxy domain", `https://admin:${CANARY}@app.lndo.site/`],
+])("stays quiet for a URL password that only reaches %s", (_label, url) => {
+  const document = {
+    name: "demo",
+    services: {
+      database: { type: "mariadb:11.4", hostnames: ["db.alias"] },
+      web: { environment: { DATABASE_URL: url, DATABASE_SECRET: url } },
+    },
+  };
+  expect(warningsFor({ document })).toEqual([]);
+});
+
+test("stays quiet for a URL without a password or with a published default password", () => {
+  expect(
+    warningsFor({
+      document: serviceEnv({
+        API_URL: "https://api.example.com/v1",
+        MYSQL_URL: "mysql://lando:lando@db.example.com/x",
+      }),
+    }),
+  ).toEqual([]);
+});
+
+test.each(["KC_BOOTSTRAP_ADMIN_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD", "DOCKER_INFLUXDB_INIT_PASSWORD"])(
+  "stays quiet for the container bootstrap credential %s in a service environment",
+  (name) => {
+    expect(warningsFor({ document: serviceEnv({ [name]: CANARY }) })).toEqual([]);
+  },
+);
+
+test("warns for a bootstrap-named credential outside a service environment", () => {
+  const findings = warningsFor({
+    document: { name: "demo", tooling: { seed: { env: { BOOTSTRAP_TOKEN: CANARY } } } },
+  });
+  expect(findings.map(({ path }) => path)).toEqual([["tooling", "seed", "env", "BOOTSTRAP_TOKEN"]]);
+});
+
+describe("git file state", () => {
+  const committed = serviceEnv({ STRIPE_SECRET_KEY: CANARY });
+
+  test("stays quiet for a committed layer git ignores", () => {
+    expect(warningsFor({ document: committed, git: "ignored" })).toEqual([]);
+  });
+
+  test.each([
+    ["git tracks the file", "tracked" as const, true],
+    ["git state is unknown", undefined, true],
+    ["the file has never been added", "untracked" as const, false],
+  ])("asks to rotate a committed credential only when it may be in history: %s", (_label, git, rotate) => {
+    const [finding] = warningsFor({ document: committed, git });
+    expect(finding?.reason).toBe("committed-file");
+    expect(finding?.suggestion?.includes("rotate it")).toBe(rotate);
+  });
+
+  test.each([undefined, "ignored" as const])("stays quiet for a local layer when git state is %s", (git) => {
+    expect(warningsFor({ document: committed, layer: "local", git })).toEqual([]);
+  });
+
+  test("reports a local layer git does not ignore once, naming its credentials", () => {
+    const findings = warningsFor({
+      document: serviceEnv({ STRIPE_SECRET_KEY: CANARY, GITHUB_TOKEN: CANARY, API_TOKEN: CANARY }),
+      layer: "local",
+      git: "untracked",
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      reason: "local-file-not-ignored",
+      path: ["services", "web", "environment", "STRIPE_SECRET_KEY"],
+      message:
+        ".lando.local.yml holds STRIPE_SECRET_KEY and 2 other credentials as literals, and git does not ignore the file.",
+    });
+    expect(findings[0]?.suggestion).toStartWith("Add .lando.local.yml to .gitignore");
+  });
+
+  test("tells how to untrack a local layer git tracks", () => {
+    const [finding, ...rest] = warningsFor({ document: committed, layer: "local", git: "tracked" });
+    expect(rest).toEqual([]);
+    expect(finding?.reason).toBe("local-file-tracked");
+    expect(finding?.suggestion).toStartWith(
+      "Run git rm --cached .lando.local.yml, then add .lando.local.yml to .gitignore.",
+    );
+    expect(finding?.suggestion).toContain("rotate it");
+  });
+});
+
 describe("app config lint", () => {
   let root = "";
   beforeEach(async () => {
@@ -212,12 +319,15 @@ describe("app config lint", () => {
   });
 
   const write = (file: string, body: string) => writeFile(join(root, file), body);
-  const lint = async (userIncludesDir?: string) => {
+  const lint = async (userIncludesDir?: string, gitFileStates?: LandofileRuntimePorts["gitFileStates"]) => {
     const { result } = await Effect.runPromise(
       lintLandofileSnapshot(
         { cwd: root },
         {
-          ports: makeTestLandofilePorts(root, userIncludesDir),
+          ports: {
+            ...makeTestLandofilePorts(root, userIncludesDir),
+            ...(gitFileStates === undefined ? {} : { gitFileStates }),
+          },
           stateStore: makeTestLandofileStateStore(),
           templates: { modules: [] },
         },
@@ -320,6 +430,29 @@ describe("app config lint", () => {
     );
     const { findings } = await lint(profiles);
     expect(findings).toEqual([]);
+  });
+
+  test("asks git only about files that hold a credential, from the app root", async () => {
+    await write(".lando.yml", landofile(`    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n`));
+    await write(".lando.local.yml", `services:\n  web:\n    environment:\n      GITHUB_TOKEN: ${CANARY}\n`);
+    await write(".lando.dist.yml", "services:\n  web:\n    environment:\n      APP_ENV: dev\n");
+    const asked: (readonly [string, readonly string[]])[] = [];
+    const { findings } = await lint(undefined, (gitRoot, files) => {
+      asked.push([gitRoot, [...files].sort()]);
+      return Effect.succeed(new Map<string, GitFileState>(files.map((file) => [file, "tracked"])));
+    });
+    expect(asked).toEqual([[root, [join(root, ".lando.local.yml"), join(root, ".lando.yml")]]]);
+    expect(findings.map(({ reason }) => reason).sort()).toEqual(["committed-file", "local-file-tracked"]);
+  });
+
+  test("does not ask git when no file holds a credential", async () => {
+    await write(".lando.yml", landofile("    environment:\n      APP_ENV: dev\n"));
+    let calls = 0;
+    await lint(undefined, () => {
+      calls += 1;
+      return Effect.succeed(new Map());
+    });
+    expect(calls).toBe(0);
   });
 
   test("stays quiet for an included Docker Compose file", async () => {

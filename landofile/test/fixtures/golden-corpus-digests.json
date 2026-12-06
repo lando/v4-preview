@@ -1680,7 +1680,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env-layers",
-      "digest": "99abe52b90f53f3b35e866a0d94028391b1a8209ea9c81e2ffb8dc33b9cfd25c"
+      "digest": "42189d316920457f32b9a5dee50cc7f8e44f400fc8d34f48530c6b5b9d602bd1"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
@@ -1693,6 +1693,10 @@
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-direct-commands",
       "digest": "4d1e600e52a5916dd4e0c994cc18dc509253639c23f2b5bd3ea4470bd50e3c78"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-git-states",
+      "digest": "9defe54efdcb4dcfb11290c7eff5ebe8905de3cddc6e1ce470ffe07466172ec7"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-refused-position",

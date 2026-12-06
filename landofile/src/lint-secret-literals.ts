@@ -1,3 +1,4 @@
+import { relative, sep } from "node:path";
 import {
   eligibleBindingPath,
   isLandofileOverride,
@@ -6,93 +7,231 @@ import {
 } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
-  hasPublicNameSegment,
   isPublicDefaultCredential,
   isSecretStructuralName,
+  nameSegments,
   parseSecretReference,
 } from "@lando/sdk/secrets";
 import { Result } from "effect";
-import { authoredPublicCredentialValues, isCommittedYamlSource } from "./authored-literal.ts";
+import { authoredPublicCredentialValues } from "./authored-literal.ts";
 import { attributeLintIssue } from "./lint-source.ts";
+import type { GitFileState } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
+import { detectTemplateDirective } from "./template-render.ts";
 
-const SECRET_STORES_GUIDE = `${LANDO_DOCS_URL}guides/config/secret-stores/#keep-secret-named-values-out-of-git`;
+const GUIDE = `${LANDO_DOCS_URL}guides/config/secret-stores/#keep-credentials-out-of-git`;
+const ROTATE =
+  " If you committed a real credential, rotate it: removing it from the file does not remove it from git history.";
+const COMMITTED_LAYERS: ReadonlySet<string> = new Set(["base", "dist", "upstream", "canonical"]);
+// A container reads these on its first start to create its own account, so the value unlocks
+// only that local container.
+const BOOTSTRAP_SEGMENTS: ReadonlySet<string> = new Set(["bootstrap", "init", "initdb"]);
 
-type EnvLiteral = { readonly path: ValidationIssuePath; readonly name: string; readonly value: string };
+type Literal = {
+  readonly path: ValidationIssuePath;
+  readonly name: string;
+  readonly kind: "secret-named" | "url-credential";
+};
+
+/** A Landofile YAML file and the credentials written in it as literals. */
+export interface SecretLiteralFile {
+  readonly source: SourceDocument;
+  /** A file the app shares through git by convention; the `local` and `user` layers are not. */
+  readonly committed: boolean;
+  readonly literals: readonly Literal[];
+}
+
+const unwrap = (value: unknown): unknown => {
+  if (isLandofileReset(value)) return undefined;
+  return isLandofileOverride(value) ? unwrap(value.value) : value;
+};
 
 /** Map entries and `NAME=value` list entries at a `${secret:...}` binding site, as authored. */
-function* bindingSiteLiterals(node: unknown, path: ValidationIssuePath = []): Generator<EnvLiteral> {
-  if (isLandofileReset(node)) return;
-  if (isLandofileOverride(node)) {
-    yield* bindingSiteLiterals(node.value, path);
-    return;
-  }
-  const entries: [string | number, unknown][] = Array.isArray(node)
-    ? [...node.entries()]
-    : isPlainRecord(node)
-      ? Object.entries(node)
+function* bindingSiteLiterals(
+  node: unknown,
+  path: ValidationIssuePath = [],
+): Generator<{ readonly path: ValidationIssuePath; readonly name: string; readonly value: string }> {
+  const value = unwrap(node);
+  const entries: [string | number, unknown][] = Array.isArray(value)
+    ? [...value.entries()]
+    : isPlainRecord(value)
+      ? Object.entries(value)
       : [];
   for (const [key, child] of entries) {
     const childPath = [...path, key];
-    const value = isLandofileOverride(child) ? child.value : child;
+    const leaf = unwrap(child);
     if (!eligibleBindingPath(childPath)) yield* bindingSiteLiterals(child, childPath);
-    else if (typeof key === "string" && (typeof value === "string" || typeof value === "number"))
-      yield { path: childPath, name: key, value: String(value) };
-    else if (typeof key === "number" && typeof value === "string") {
-      const equals = value.indexOf("=");
-      if (equals > 0) yield { path: childPath, name: value.slice(0, equals), value: value.slice(equals + 1) };
+    else if (typeof key === "string" && (typeof leaf === "string" || typeof leaf === "number"))
+      yield { path: childPath, name: key, value: String(leaf) };
+    else if (typeof key === "number" && typeof leaf === "string") {
+      const equals = leaf.indexOf("=");
+      if (equals > 0) yield { path: childPath, name: leaf.slice(0, equals), value: leaf.slice(equals + 1) };
     }
   }
 }
 
-const suggestion = (path: ValidationIssuePath, name: string): string => {
-  const reference = Result.isSuccess(parseSecretReference(name))
-    ? `Set ${name} to \${secret:${name}}`
-    : "Replace the value with a ${secret:...} reference";
-  const elsewhere = path[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
-  return `${reference}, or move the value to ${elsewhere}. See ${SECRET_STORES_GUIDE}.`;
+/** Service names and network aliases of the app, plus loopback and local-only domains. */
+const localHosts = (composed: unknown): ReadonlySet<string> => {
+  const hosts = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
+  const services = isPlainRecord(composed) ? unwrap(composed.services) : undefined;
+  for (const [name, service] of Object.entries(isPlainRecord(services) ? services : {})) {
+    hosts.add(name.toLowerCase());
+    const config = unwrap(service);
+    const aliases = isPlainRecord(config) ? unwrap(config.hostnames) : undefined;
+    for (const alias of Array.isArray(aliases) ? aliases : [])
+      if (typeof alias === "string") hosts.add(alias.toLowerCase());
+  }
+  return hosts;
+};
+
+const isLocalHost = (host: string, hosts: ReadonlySet<string>): boolean =>
+  hosts.has(host) || [".localhost", ".internal", ".lndo.site"].some((suffix) => host.endsWith(suffix));
+
+/** The host and password of a `scheme://user:password@host` value, if it has a password. */
+const urlCredential = (value: string): { readonly host: string; readonly password: string } | undefined => {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//iu.test(value)) return undefined;
+  const url = URL.parse(value);
+  if (url === null || url.password === "") return undefined;
+  let password = url.password;
+  try {
+    password = decodeURIComponent(password);
+  } catch {
+    // A malformed escape is still a password; compare it as written.
+  }
+  return { host: url.hostname.toLowerCase(), password };
+};
+
+const literalKind = (
+  path: ValidationIssuePath,
+  name: string,
+  value: string,
+  publicValues: ReadonlySet<string>,
+  hosts: ReadonlySet<string>,
+): Literal["kind"] | undefined => {
+  if (path[0] === "services" && path[2] === "creds") return undefined;
+  if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return undefined;
+  const url = urlCredential(value);
+  if (url !== undefined)
+    return isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
+      ? undefined
+      : "url-credential";
+  const segments = nameSegments(name);
+  if (!isSecretStructuralName(name)) return undefined;
+  if (segments.some((segment) => segment === "public" || segment === "publishable")) return undefined;
+  if (
+    path[0] === "services" &&
+    path[2] === "environment" &&
+    segments.some((segment) => BOOTSTRAP_SEGMENTS.has(segment))
+  )
+    return undefined;
+  return isPublicDefaultCredential(value) || publicValues.has(value) ? undefined : "secret-named";
 };
 
 /**
- * Secret-named values written as literals in the app's committed Landofile YAML, read file by file
- * as authored: a value another layer overrides is still reported, because git keeps it. Docker
- * Compose files are skipped, since `${secret:...}` would break them for `docker compose`, and so
- * are remote includes, which the app cannot edit.
+ * Credentials written as literals in the app's Landofile YAML, read file by file as authored, so a
+ * value another layer overrides is still found. Docker Compose files are skipped, since
+ * `${secret:...}` would break them for `docker compose`, and so are user-profile and remote
+ * includes, which live outside the app's repository.
  */
-export const secretLiteralWarnings = (
+export const secretLiteralFiles = (
   documents: readonly SourceDocument[],
   composed: unknown,
-): readonly ConfigLintViolation[] => {
-  const committed = documents.filter(
+): readonly SecretLiteralFile[] => {
+  const scanned = documents.filter(
     (source) =>
-      isCommittedYamlSource(source) &&
-      source.include?.location !== "remote" &&
-      source.include?.kind !== "compose",
+      source.form === "yaml" &&
+      (source.include === undefined ||
+        (source.include.location === "app" && source.include.kind !== "compose")) &&
+      detectTemplateDirective(source.content) === undefined,
   );
   const publicValues = new Set(authoredPublicCredentialValues(composed));
-  for (const source of committed) {
+  for (const source of scanned) {
     for (const value of authoredPublicCredentialValues(source.document)) publicValues.add(value);
   }
-  return committed.flatMap((source) =>
-    [...bindingSiteLiterals(source.document)].flatMap(({ path, name, value }) => {
-      if (path[0] === "services" && path[2] === "creds") return [];
-      if (!isSecretStructuralName(name) || hasPublicNameSegment(name)) return [];
-      if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return [];
-      if (isPublicDefaultCredential(value) || publicValues.has(value)) return [];
-      return [
+  const hosts = localHosts(composed);
+  return scanned.flatMap((source) => {
+    const literals = [...bindingSiteLiterals(source.document)].flatMap(({ path, name, value }) => {
+      const kind = literalKind(path, name, value, publicValues, hosts);
+      return kind === undefined ? [] : [{ path, name, kind }];
+    });
+    return literals.length === 0 ? [] : [{ source, committed: COMMITTED_LAYERS.has(source.layer), literals }];
+  });
+};
+
+const committedSuggestion = ({ path, name, kind }: Literal, state: GitFileState | undefined): string => {
+  const reference =
+    kind === "url-credential"
+      ? "Replace the password in the URL with a ${secret:...} reference"
+      : Result.isSuccess(parseSecretReference(name))
+        ? `Set ${name} to \${secret:${name}}`
+        : "Replace the value with a ${secret:...} reference";
+  const elsewhere = path[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
+  return `${reference}, or move the value to ${elsewhere}.${state === "untracked" ? "" : ROTATE} See ${GUIDE}.`;
+};
+
+const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefined) =>
+  state === "ignored"
+    ? []
+    : file.literals.map((literal) =>
         attributeLintIssue(
           {
             rule: "env.committed-secret-literal",
+            reason: "committed-file",
             severity: "warning",
-            path,
-            message: `${name} is a secret-named value written as a literal in a committed Landofile.`,
-            suggestion: suggestion(path, name),
-            source: { file: source.file, layer: source.layer, path },
+            path: literal.path,
+            message:
+              literal.kind === "url-credential"
+                ? `${literal.name} holds a URL with a password, written as a literal in a committed Landofile.`
+                : `${literal.name} is a secret-named value written as a literal in a committed Landofile.`,
+            suggestion: committedSuggestion(literal, state),
+            source: { file: file.source.file, layer: file.source.layer, path: literal.path },
           },
           "fragment",
-          [source],
+          [file.source],
         ),
-      ];
-    }),
-  );
+      );
+
+/** One finding per local file git would keep, since one `.gitignore` line fixes all of its values. */
+const localFileFinding = (file: SecretLiteralFile, state: GitFileState | undefined, appRoot: string) => {
+  const [first] = file.literals;
+  if (first === undefined || (state !== "tracked" && state !== "untracked")) return [];
+  const name = relative(appRoot, file.source.file).split(sep).join("/");
+  const names = [...new Set(file.literals.map((literal) => literal.name))];
+  const others = names.length - 1;
+  const held =
+    others === 0
+      ? `${names[0]} as a literal`
+      : `${names[0]} and ${others} other credential${others === 1 ? "" : "s"} as literals`;
+  return [
+    attributeLintIssue(
+      {
+        rule: "env.committed-secret-literal",
+        reason: state === "tracked" ? "local-file-tracked" : "local-file-not-ignored",
+        severity: "warning",
+        path: first.path,
+        message: `${name} holds ${held}, and git ${state === "tracked" ? "tracks the file" : "does not ignore the file"}.`,
+        suggestion:
+          state === "tracked"
+            ? `Run git rm --cached ${name}, then add ${name} to .gitignore.${ROTATE} See ${GUIDE}.`
+            : `Add ${name} to .gitignore so git never commits it. See ${GUIDE}.`,
+        source: { file: file.source.file, layer: file.source.layer, path: first.path },
+      },
+      "fragment",
+      [file.source],
+    ),
+  ];
 };
+
+/**
+ * Warnings for credentials git keeps or would keep. Without git's answer for a file, the layer
+ * decides: committed layers warn, and the `local` and `user` layers stay quiet.
+ */
+export const secretLiteralWarnings = (
+  files: readonly SecretLiteralFile[],
+  states: ReadonlyMap<string, GitFileState>,
+  appRoot: string,
+): readonly ConfigLintViolation[] =>
+  files.flatMap((file) => {
+    const state = states.get(file.source.file);
+    return file.committed ? committedFindings(file, state) : localFileFinding(file, state, appRoot);
+  });

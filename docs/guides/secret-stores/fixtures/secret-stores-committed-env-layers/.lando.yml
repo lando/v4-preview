@@ -11,6 +11,9 @@ services:
       STRIPE_PUBLISHABLE_KEY: pk_test_example
       DB_PASSWORD: app
       CACHE_PASSWORD: lando
+      DATABASE_URL: postgres://app:external-db-example@db.example.com/app
+      LOCAL_DATABASE_URL: mysql://app:local-db-example@db/app
+      ADMIN_URL: https://admin:proxy-example@app.lndo.site/
   db:
     type: mariadb:11.4
     creds:
@@ -18,3 +21,8 @@ services:
       password: app
       database: app
       rootPassword: root-password-example
+  auth:
+    type: compose
+    image: quay.io/keycloak/keycloak:26.8
+    environment:
+      KC_BOOTSTRAP_ADMIN_PASSWORD: bootstrap-example
