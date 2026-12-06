@@ -17,7 +17,7 @@ const compiledRuntimeAssetModules = [
   "core/src/cli/cli-adapters/app-lifecycle.ts",
   "core/src/cli/cli-adapters/meta-plugin.ts",
   "core/src/cli/generated/command-registry-manifest.ts",
-  "core/src/recipes/bundled.ts",
+  "scaffold/src/bundled-recipes.ts",
   "sdk/src/schema/json-schema.ts",
 ] as const;
 
