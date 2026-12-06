@@ -1,27 +1,33 @@
+/** Edits allowed between two names: one when the shorter has at most four characters, else two. */
+const defaultMaxDistance = (left: string, right: string): number =>
+  Math.min(left.length, right.length) <= 4 ? 1 : 2;
+
 /**
  * Candidates within `maxDistance` Damerau-Levenshtein edits of `unknownKey`,
- * closest first (ties sort lexically), at most `limit` of them.
+ * closest first (ties sort lexically), at most `limit` of them. Without an
+ * explicit `maxDistance`, short names allow one edit and longer names two, so
+ * a short typo never matches an unrelated short name.
  */
 export const closestKeys = (
   unknownKey: string,
   allowedKeys: readonly string[],
-  maxDistance = 2,
+  maxDistance?: number,
   limit = 3,
 ): readonly string[] =>
   allowedKeys
     .filter((key) => key !== unknownKey)
     .map((key) => ({ key, distance: damerauLevenshtein(unknownKey, key) }))
-    .filter(({ distance }) => distance <= maxDistance)
+    .filter(({ key, distance }) => distance <= (maxDistance ?? defaultMaxDistance(unknownKey, key)))
     .sort((left, right) => left.distance - right.distance || left.key.localeCompare(right.key))
     .slice(0, limit)
     .map(({ key }) => key);
 
-/** Closest allowed key within Damerau-Levenshtein distance 2, or undefined. */
+/** The closest allowed key under the default edit allowance, or undefined. */
 export const suggestionForUnknownKey = (
   unknownKey: string,
   allowedKeys: readonly string[],
 ): string | undefined => {
-  const [key] = closestKeys(unknownKey, allowedKeys, 2, 1);
+  const [key] = closestKeys(unknownKey, allowedKeys, undefined, 1);
   return key === undefined ? undefined : `Did you mean "${key}"?`;
 };
 

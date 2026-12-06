@@ -129,9 +129,21 @@ describe("validation issues", () => {
     expect(Result.isFailure(result)).toBe(true);
   });
 
-  test("suggests image for imgae and stays silent past distance 2", () => {
-    expect(suggestionForUnknownKey("imgae", ["image", "type"])).toBe('Did you mean "image"?');
-    expect(suggestionForUnknownKey("zzzzzz", ["image", "type"])).toBeUndefined();
+  // Short names allow one edit and longer names two, so a short typo never names an unrelated short key.
+  test.each([
+    ["imgae", ["image", "type"], "image"],
+    ["lowr", ["lower", "upper"], "lower"],
+    ["enviroment", ["environment", "entrypoint"], "environment"],
+    ["servce", ["service", "services"], "service"],
+    ["tpye", ["type", "image"], "type"],
+    ["webrot", ["webroot", "webserver"], "webroot"],
+    ["nope", ["ne", "not"], undefined],
+    ["ab", ["xy", "cd"], undefined],
+    ["zzzzzz", ["image", "type"], undefined],
+  ])("suggests for %s among %j: %s", (unknown, allowed, expected) => {
+    expect(suggestionForUnknownKey(unknown, allowed)).toBe(
+      expected === undefined ? undefined : `Did you mean "${expected}"?`,
+    );
   });
 
   test("closestKeys ranks candidates within the distance cap, ties lexically", () => {

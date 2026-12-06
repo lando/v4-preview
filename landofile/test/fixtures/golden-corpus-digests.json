@@ -367,6 +367,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/short-key-typos",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/two-broken-includes",
       "invalid": {
         "status": "invalid",
