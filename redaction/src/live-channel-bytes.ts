@@ -106,6 +106,7 @@ const isEncodedSchemeSep = (piece: Uint8Array, at: number): boolean =>
  * byte offset where that construct starts so it stays intact for the next piece.
  */
 const findSafeCapSplit = (piece: Uint8Array): number => {
+  let encodedTerminated = false;
   for (let index = piece.length - 1; index >= 0; index -= 1) {
     const byte = piece[index] ?? 0;
     if (byte === 47) {
@@ -116,7 +117,7 @@ const findSafeCapSplit = (piece: Uint8Array): number => {
       }
       break;
     }
-    if (byte === 37) {
+    if (byte === 37 && !encodedTerminated) {
       const encodedSep = isEncodedSchemeSep(piece, index)
         ? index
         : isEncodedSchemeSep(piece, index - 3)
@@ -135,11 +136,15 @@ const findSafeCapSplit = (piece: Uint8Array): number => {
         isEncodedByte(piece, index, 51, 70) || // %3F
         isEncodedByte(piece, index, 50, 51) // %23
       ) {
-        break;
+        encodedTerminated = true;
       }
     }
     if (isUrlAuthorityHardStopByte(byte)) break;
-    if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(piece[index + 1])) break;
+    if (byte === 38) encodedTerminated = true;
+    if (byte === 34 || byte === 39) {
+      encodedTerminated = true;
+      if (isQuoteFollowStopByte(piece[index + 1])) break;
+    }
   }
   let tokenStart = piece.length;
   while (tokenStart > 0 && isBearerTokenByte(piece[tokenStart - 1] ?? 0)) tokenStart -= 1;
@@ -154,36 +159,88 @@ const findSafeCapSplit = (piece: Uint8Array): number => {
   return piece.length;
 };
 
+type UrlAuthorityMode = "raw" | "encoded";
+
+interface OverlongUrlUserinfo {
+  readonly authorityStart: number;
+  readonly mode: UrlAuthorityMode;
+}
+
+const isNonPortTailBytes = (
+  piece: Uint8Array,
+  authorityStart: number,
+  colonAt: number,
+  sepLen: number,
+): boolean => {
+  if (colonAt === authorityStart) return true; // password-only form (`scheme://:password`)
+  const afterStart = colonAt + sepLen;
+  const afterLen = piece.length - afterStart;
+  if (afterLen === 0) return colonAt - authorityStart >= 256;
+  if (afterLen > 5) return true;
+  for (let cursor = afterStart; cursor < piece.length; cursor += 1) {
+    const byte = piece[cursor] ?? 0;
+    if (byte < 48 || byte > 57) return true;
+  }
+  return false;
+};
+
+const trailingPercentCarry = (piece: Uint8Array): Uint8Array => {
+  if (piece.length >= 1 && piece[piece.length - 1] === 37) return piece.slice(piece.length - 1);
+  if (piece.length >= 2 && piece[piece.length - 2] === 37) return piece.slice(piece.length - 2);
+  return EMPTY;
+};
+
 /**
- * When an entire capped piece starting at byte 0 is a single unterminated
- * `scheme://user:pass...` authority (so `findSafeCapSplit` cannot split before
- * it) and the post-colon tail cannot be a TCP port, return the byte offset
- * right after `://` so the channel fails closed to `scheme://[redacted]`
- * (matching `URL_USERINFO_PATTERN`) before emitting userinfo bytes.
+ * When an entire capped piece starting at byte 0 is a single unterminated raw
+ * (`scheme://user:pass...` or `scheme://:pass...`) or percent-encoded
+ * (`scheme%3A%2F%2F...`) authority (so `findSafeCapSplit` cannot split before
+ * it) and the post-colon tail cannot be a TCP port, return the authority start
+ * and mode so the channel fails closed to `scheme://[redacted]` or
+ * `scheme%3A%2F%2F[redacted]` before emitting userinfo bytes.
  */
-const findOverlongUrlUserinfoStart = (piece: Uint8Array): number => {
+const findOverlongUrlUserinfo = (piece: Uint8Array): OverlongUrlUserinfo | undefined => {
   let index = 0;
   while (index < piece.length && isSchemeByte(piece[index] ?? 0)) index += 1;
-  if (index === 0 || index + 3 >= piece.length) return -1;
-  if (piece[index] !== 58 || piece[index + 1] !== 47 || piece[index + 2] !== 47) return -1;
-  const authorityStart = index + 3;
-  if (piece[authorityStart] === 91) return -1; // IPv6 bracketed host
-  let colonAt = -1;
-  for (let cursor = authorityStart; cursor < piece.length; cursor += 1) {
-    const byte = piece[cursor] ?? 0;
-    if (isUrlAuthorityHardStopByte(byte)) return -1;
-    if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(piece[cursor + 1])) return -1;
-    if (byte === 58 && colonAt < 0) colonAt = cursor;
+  if (index === 0) return undefined;
+  if (index + 3 < piece.length && piece[index] === 58 && piece[index + 1] === 47 && piece[index + 2] === 47) {
+    const authorityStart = index + 3;
+    if (piece[authorityStart] === 91) return undefined; // IPv6 bracketed host
+    let colonAt = -1;
+    for (let cursor = authorityStart; cursor < piece.length; cursor += 1) {
+      const byte = piece[cursor] ?? 0;
+      if (isUrlAuthorityHardStopByte(byte)) return undefined;
+      if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(piece[cursor + 1])) return undefined;
+      if (byte === 58 && colonAt < 0) colonAt = cursor;
+    }
+    if (colonAt < authorityStart) return undefined;
+    return isNonPortTailBytes(piece, authorityStart, colonAt, 1)
+      ? { authorityStart, mode: "raw" }
+      : undefined;
   }
-  if (colonAt <= authorityStart) return -1;
-  const afterLen = piece.length - (colonAt + 1);
-  if (afterLen === 0) return colonAt - authorityStart >= 256 ? authorityStart : -1;
-  if (afterLen > 5) return authorityStart;
-  for (let cursor = colonAt + 1; cursor < piece.length; cursor += 1) {
-    const byte = piece[cursor] ?? 0;
-    if (byte < 48 || byte > 57) return authorityStart;
+  if (index + 9 < piece.length && isEncodedSchemeSep(piece, index)) {
+    const authorityStart = index + 9;
+    if (piece[authorityStart] === 91 || isEncodedByte(piece, authorityStart, 53, 66)) return undefined;
+    let colonAt = -1;
+    for (let cursor = authorityStart; cursor < piece.length; cursor += 1) {
+      const byte = piece[cursor] ?? 0;
+      if (isUrlAuthorityHardStopByte(byte) || byte === 38 || byte === 34 || byte === 39) return undefined;
+      if (byte === 37) {
+        if (
+          isEncodedByte(piece, cursor, 50, 70) || // %2F
+          isEncodedByte(piece, cursor, 51, 70) || // %3F
+          isEncodedByte(piece, cursor, 50, 51) // %23
+        ) {
+          return undefined;
+        }
+        if (colonAt < 0 && isEncodedByte(piece, cursor, 51, 65)) colonAt = cursor; // %3A
+      }
+    }
+    if (colonAt < authorityStart) return undefined;
+    return isNonPortTailBytes(piece, authorityStart, colonAt, 3)
+      ? { authorityStart, mode: "encoded" }
+      : undefined;
   }
-  return -1;
+  return undefined;
 };
 
 const stripEmittedPrefix = (text: string, prefix: string): string => {
@@ -228,9 +285,12 @@ export const createBytesChannel = (
   // Remaining leading bytes of `pending` (and any `[redacted]` straddling a cap cut)
   // that belong to pre-expiry or sentinel bytes rather than post-expiry user text.
   let expirySkipBytes = 0;
-  // True after a single URL authority (`scheme://user:pass...`) exceeded
-  // `maxPieceBytes` without terminating and failed closed to `scheme://user:[redacted]`.
-  let suppressingUrlAuthority = false;
+  // Set after a single URL authority (`scheme://...` or `scheme%3A%2F%2F...`)
+  // exceeded `maxPieceBytes` without terminating and failed closed.
+  let urlAuthorityMode: UrlAuthorityMode | undefined;
+  // 0–2 trailing bytes (`%` or `%x`) carried between pieces while suppressing an
+  // overlong encoded URL authority so `%40`/`%2F`/`%3F`/`%23` straddling a cut match.
+  let encodedCarry: Uint8Array = EMPTY;
   // Bounded trailing context carried across a piece-cap cut on the same line.
   let pieceContext = "";
   let emittedContext = "";
@@ -281,28 +341,58 @@ export const createBytesChannel = (
   };
 
   const consumeSuppressedUrlAuthority = (piece: Uint8Array, isEnd: boolean): Uint8Array => {
-    let authEnd = piece.length;
-    for (let index = 0; index < piece.length; index += 1) {
-      const byte = piece[index] ?? 0;
+    const mode = urlAuthorityMode;
+    if (mode === undefined) return piece;
+    const combined = mode === "encoded" && encodedCarry.length > 0 ? concatBytes(encodedCarry, piece) : piece;
+    encodedCarry = EMPTY;
+    let authEnd = combined.length;
+    for (let index = 0; index < combined.length; index += 1) {
+      const byte = combined[index] ?? 0;
       if (isUrlAuthorityHardStopByte(byte)) {
         authEnd = index;
         break;
       }
-      if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(piece[index + 1])) {
+      if (mode === "encoded") {
+        if (byte === 38 || byte === 34 || byte === 39) {
+          authEnd = index;
+          break;
+        }
+        if (
+          byte === 37 &&
+          (isEncodedByte(combined, index, 50, 70) || // %2F
+            isEncodedByte(combined, index, 51, 70) || // %3F
+            isEncodedByte(combined, index, 50, 51)) // %23
+        ) {
+          authEnd = index;
+          break;
+        }
+      } else if ((byte === 34 || byte === 39) && isQuoteFollowStopByte(combined[index + 1])) {
         authEnd = index;
         break;
       }
     }
-    if (authEnd === piece.length && !isEnd) return EMPTY;
-    suppressingUrlAuthority = false;
+    if (authEnd === combined.length && !isEnd) {
+      if (mode === "encoded") encodedCarry = trailingPercentCarry(combined);
+      return EMPTY;
+    }
+    urlAuthorityMode = undefined;
     let lastAt = -1;
-    for (let index = authEnd - 1; index >= 0; index -= 1) {
-      if (piece[index] === 64) {
-        lastAt = index;
-        break;
+    if (mode === "encoded") {
+      for (let index = authEnd - 3; index >= 0; index -= 1) {
+        if (isEncodedByte(combined, index, 52, 48)) {
+          lastAt = index;
+          break;
+        }
+      }
+    } else {
+      for (let index = authEnd - 1; index >= 0; index -= 1) {
+        if (combined[index] === 64) {
+          lastAt = index;
+          break;
+        }
       }
     }
-    return piece.subarray(lastAt >= 0 ? lastAt : authEnd);
+    return combined.subarray(lastAt >= 0 ? lastAt : authEnd);
   };
 
   const applyExpiryShadow = (
@@ -382,18 +472,19 @@ export const createBytesChannel = (
 
   const deliverPiece = (piece: Uint8Array, complete: boolean, heldSince?: number): void => {
     let activePiece = piece;
-    if (suppressingUrlAuthority) {
+    if (urlAuthorityMode !== undefined) {
       activePiece = consumeSuppressedUrlAuthority(activePiece, false);
       if (activePiece.length === 0) return;
     }
     if (applyExpiryShadow(activePiece, complete, heldSince, false)) return;
     if (!complete && !lineHold.suppressing()) {
-      const authorityStart = findOverlongUrlUserinfoStart(activePiece);
-      if (authorityStart >= 0) {
-        const prefix = decoder.decode(activePiece.subarray(0, authorityStart), { stream: true });
+      const overlong = findOverlongUrlUserinfo(activePiece);
+      if (overlong !== undefined) {
+        const prefix = decoder.decode(activePiece.subarray(0, overlong.authorityStart), { stream: true });
         releaseLines(lineHold.flush(), true);
         clearPieceContext();
-        suppressingUrlAuthority = true;
+        urlAuthorityMode = overlong.mode;
+        encodedCarry = overlong.mode === "encoded" ? trailingPercentCarry(activePiece) : EMPTY;
         queue.push({ chunk: `${prefix}${REDACTED}`, changed: true });
         return;
       }
@@ -434,7 +525,12 @@ export const createBytesChannel = (
       offset = end;
       if (pending.length === maxPieceBytes || pending.at(-1) === 10) {
         const complete = pending.at(-1) === 10;
-        if (!complete && !lineHold.suppressing() && !expiryGuard.isActive() && !suppressingUrlAuthority) {
+        if (
+          !complete &&
+          !lineHold.suppressing() &&
+          !expiryGuard.isActive() &&
+          urlAuthorityMode === undefined
+        ) {
           const splitAt = findSafeCapSplit(pending);
           if (splitAt < pending.length) {
             const head = pending.subarray(0, splitAt);
@@ -454,7 +550,7 @@ export const createBytesChannel = (
     if (pending.length === 0) return;
     let piece = pending;
     pending = EMPTY;
-    if (suppressingUrlAuthority) {
+    if (urlAuthorityMode !== undefined) {
       piece = consumeSuppressedUrlAuthority(piece, false);
       if (piece.length === 0) return;
     }
@@ -533,7 +629,7 @@ export const createBytesChannel = (
       );
       let piece = pending;
       pending = EMPTY;
-      if (suppressingUrlAuthority) {
+      if (urlAuthorityMode !== undefined) {
         piece = consumeSuppressedUrlAuthority(piece, true);
       }
       if (!applyExpiryShadow(piece, false, payloadHoldStart, true)) {
@@ -543,7 +639,8 @@ export const createBytesChannel = (
       }
       expiryGuard.reset();
       expirySkipBytes = 0;
-      suppressingUrlAuthority = false;
+      urlAuthorityMode = undefined;
+      encodedCarry = EMPTY;
       clearPieceContext();
       heldStripPrefix = "";
       payloadHoldStart = undefined;

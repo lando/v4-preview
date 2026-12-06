@@ -106,34 +106,97 @@ const isQuoteFollowStop = (code: number): boolean =>
   !Number.isNaN(code) &&
   (code <= 32 || code === 44 || code === 58 || code === 125 || code === 93 || code === 41);
 
+const isAsciiHexChar = (code: number, upper: number): boolean =>
+  code === upper || (upper >= 65 && upper <= 70 && code === upper + 32);
+
+const isEncodedChar = (text: string, at: number, hi: number, lo: number): boolean =>
+  at >= 0 &&
+  at + 2 < text.length &&
+  text.charCodeAt(at) === 37 &&
+  isAsciiHexChar(text.charCodeAt(at + 1), hi) &&
+  isAsciiHexChar(text.charCodeAt(at + 2), lo);
+
+const isEncodedSchemeSepStr = (text: string, at: number): boolean =>
+  isEncodedChar(text, at, 51, 65) && // %3A
+  isEncodedChar(text, at + 3, 50, 70) && // %2F
+  isEncodedChar(text, at + 6, 50, 70); // %2F
+
+const isNonPortTail = (text: string, authorityStart: number, colonAt: number, sepLen: number): boolean => {
+  if (colonAt === authorityStart) return true; // password-only form (`scheme://:password`)
+  const afterStart = colonAt + sepLen;
+  const afterLen = text.length - afterStart;
+  if (afterLen === 0) return colonAt - authorityStart >= 256;
+  if (afterLen > 5) return true;
+  for (let index = afterStart; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 48 || code > 57) return true;
+  }
+  return false;
+};
+
 /**
- * True when `text` ends inside an unterminated `scheme://user:pass...` URL
- * authority whose post-colon tail cannot be a TCP port, so a >64 KiB password
- * cannot leak before `@` arrives in a later fragment.
+ * True when `text` ends inside an unterminated raw (`scheme://user:pass...` or
+ * `scheme://:pass...`) or percent-encoded (`scheme%3A%2F%2F...`) URL authority
+ * whose post-colon tail cannot be a TCP port, so an overlong password cannot
+ * leak before `@`/`%40` arrives in a later fragment.
  */
 const hasUnterminatedUrlUserinfo = (text: string): boolean => {
   let authorityStart = -1;
+  let encoded = false;
+  let encodedTerminated = false;
   for (let index = text.length - 1; index >= 0; index -= 1) {
     const code = text.charCodeAt(index);
-    if (code === 47 && index >= 2 && text.charCodeAt(index - 1) === 47 && text.charCodeAt(index - 2) === 58) {
-      let schemeStart = index - 2;
-      while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) schemeStart -= 1;
-      if (schemeStart < index - 2) authorityStart = index + 1;
+    if (code === 47) {
+      if (index >= 2 && text.charCodeAt(index - 1) === 47 && text.charCodeAt(index - 2) === 58) {
+        let schemeStart = index - 2;
+        while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) schemeStart -= 1;
+        if (schemeStart < index - 2) authorityStart = index + 1;
+      }
       break;
     }
+    if (code === 37 && !encodedTerminated) {
+      const encodedSep = isEncodedSchemeSepStr(text, index)
+        ? index
+        : isEncodedSchemeSepStr(text, index - 3)
+          ? index - 3
+          : isEncodedSchemeSepStr(text, index - 6)
+            ? index - 6
+            : -1;
+      if (encodedSep >= 0) {
+        let schemeStart = encodedSep;
+        while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) schemeStart -= 1;
+        if (schemeStart < encodedSep) {
+          authorityStart = encodedSep + 9;
+          encoded = true;
+        }
+        break;
+      }
+      if (
+        isEncodedChar(text, index, 50, 70) || // %2F
+        isEncodedChar(text, index, 51, 70) || // %3F
+        isEncodedChar(text, index, 50, 51) // %23
+      ) {
+        encodedTerminated = true;
+      }
+    }
     if (isUrlHardStop(code)) break;
-    if ((code === 34 || code === 39) && isQuoteFollowStop(text.charCodeAt(index + 1))) break;
+    if (code === 38) encodedTerminated = true;
+    if (code === 34 || code === 39) {
+      encodedTerminated = true;
+      if (isQuoteFollowStop(text.charCodeAt(index + 1))) break;
+    }
   }
   if (authorityStart < 0 || authorityStart >= text.length) return false;
   if (text.charCodeAt(authorityStart) === 91) return false; // IPv6 bracketed host
-  const colonAt = text.indexOf(":", authorityStart);
-  if (colonAt <= authorityStart) return false;
-  const afterLen = text.length - (colonAt + 1);
-  if (afterLen === 0) return colonAt - authorityStart >= 256;
-  if (afterLen > 5) return true;
-  for (let index = colonAt + 1; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code < 48 || code > 57) return true;
+  if (!encoded) {
+    const colonAt = text.indexOf(":", authorityStart);
+    return colonAt >= authorityStart && isNonPortTail(text, authorityStart, colonAt, 1);
+  }
+  if (isEncodedChar(text, authorityStart, 53, 66)) return false; // %5B IPv6 host
+  for (let cursor = authorityStart; cursor + 2 < text.length; cursor += 1) {
+    if (isEncodedChar(text, cursor, 51, 65)) {
+      return isNonPortTail(text, authorityStart, cursor, 3);
+    }
   }
   return false;
 };

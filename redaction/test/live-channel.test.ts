@@ -338,6 +338,26 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
       prefixLen: 0,
       suffix: `https://deploy:${"a".repeat(70_000)}@mid${"b".repeat(70_000)}hunter2sekret@host/a.tgz\n`,
     },
+    {
+      label: "over-64-KiB password-only URL exceeding maxPieceBytes",
+      prefixLen: 0,
+      suffix: `redis://:${"a".repeat(70_000)}hunter2sekret@host/0\n`,
+    },
+    {
+      label: "over-64-KiB percent-encoded URL password exceeding maxPieceBytes",
+      prefixLen: 0,
+      suffix: `https%3A%2F%2Fdeploy%3A${"a".repeat(70_000)}hunter2sekret%40host%2Fa.tgz\n`,
+    },
+    {
+      label: "over-64-KiB password-only percent-encoded URL exceeding maxPieceBytes",
+      prefixLen: 0,
+      suffix: `redis%3A%2F%2F%3A${"a".repeat(70_000)}hunter2sekret%40host%2F0\n`,
+    },
+    {
+      label: "over-64-KiB percent-encoded URL with %40 straddling the 64 KiB cap",
+      prefixLen: 0,
+      suffix: `https%3A%2F%2Fdeploy%3A${"a".repeat(65_512)}h%40host%2Fa.tgz\n`,
+    },
   ])("masks $label across the 64 KiB cap", ({ prefixLen, suffix }) => {
     const redactor = createRedactor("secrets");
     const line = `${"x".repeat(prefixLen)}${suffix}`;
@@ -529,6 +549,24 @@ describe("live channel payload hold expiry key context (#3011)", () => {
       values: ["sec_other"],
       first: "https://user:sec",
       second: `${"p".repeat(65_530)}hunter2-canary@host/path\nnext-public\n`,
+    },
+    {
+      label: "password-only URL spanning a 64 KiB cap cut after expired prefix",
+      values: ["sec_other"],
+      first: "redis://:sec",
+      second: `${"p".repeat(65_530)}hunter2-canary@host/0\nnext-public\n`,
+    },
+    {
+      label: "percent-encoded URL password spanning a 64 KiB cap cut after expired prefix",
+      values: ["sec_other"],
+      first: "https%3A%2F%2Fuser%3Asec",
+      second: `${"p".repeat(65_530)}hunter2-canary%40host%2Fpath\nnext-public\n`,
+    },
+    {
+      label: "password-only percent-encoded URL spanning a 64 KiB cap cut after expired prefix",
+      values: ["sec_other"],
+      first: "redis%3A%2F%2F%3Asec",
+      second: `${"p".repeat(65_530)}hunter2-canary%40host%2F0\nnext-public\n`,
     },
     {
       label: "[redacted] sentinel straddling a 64 KiB cap cut on expire",
