@@ -258,35 +258,25 @@ try {
 yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
 const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
 const appRoot = join(context.testDir, "sinatra-preset");
-const previousCwd = process.cwd();
-process.chdir(appRoot);
-try {
-  const layer = LandoCore.makeLandoRuntime({
-    bootstrap: "app",
-    plugins: { policy: "bundled-only" },
+const plan = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
     cwd: appRoot,
+    plugins: { policy: "bundled-only" },
     config: {
       userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
       userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
       systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
     },
   });
-  const plan = yield* Effect.gen(function* () {
-    const landofile = yield* Effect.flatMap(LandoCore.LandofileService, (service) => service.discover);
-    const registry = yield* LandoCore.RuntimeProviderRegistry;
-    const capabilities = yield* registry.capabilities;
-    const planner = yield* LandoCore.AppPlanner;
-    return yield* planner.plan(landofile, capabilities);
-  }).pipe(Effect.provide(layer));
-  const web = plan.services[ServiceName.make("web")];
-  const custom = plan.services[ServiceName.make("custom")];
-  expect(web?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 4567, primary: true }));
-  expect(web?.environment.PORT).toBe("4567");
-  expect(custom?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 8081, primary: true }));
-  expect(custom?.environment.PORT).toBe("8081");
-} finally {
-  process.chdir(previousCwd);
-}
+  const app = yield* runtime.app();
+  return yield* app.plan;
+}));
+const web = plan.services[ServiceName.make("web")];
+const custom = plan.services[ServiceName.make("custom")];
+expect(web?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 4567, primary: true }));
+expect(web?.environment.PORT).toBe("4567");
+expect(custom?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 8081, primary: true }));
+expect(custom?.environment.PORT).toBe("8081");
 }`} displayCode={`# Planned Sinatra endpoints and PORT values follow the default and explicit port.`} />
     </Step>
     <Step name="cleanup">
