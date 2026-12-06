@@ -133,7 +133,7 @@ A `files` step (§23.7) writes a file set: a directory in the template, `files/`
 
 **Refused outputs.** A file set MUST NOT write a Landofile basename, a `.lando/scripts/` path, or anything under `.git/`. These fail with `TemplatePolicyError` at planning.
 
-**Merges.** `merges` declares additions to files that may already exist: `{ path, format, set }` for `json`, `yaml`, and `env`, and `{ path, format: text, block }` for a fenced managed block (§10.13) marked with the template and instance. A structured merge adds keys and appends array items that are not present. A merge that would change an existing value is a conflict. YAML merges preserve comments and formatting through source-offset splices (§8.2.1). A merge target that does not exist is created.
+**Merges.** `merges` declares additions to files that may already exist: `{ path, format, set }` for `json`, `yaml`, and `env`, and `{ path, format: text, block }` for a fenced managed block (§10.13) marked with the template and instance. A structured merge adds keys and appends array items that are not present. A merge that would change an existing value is a conflict. YAML merges preserve comments and formatting through source-offset splices (§8.2.1). A merge target that does not exist is created. A merge MAY declare `step`, the id of an explicit `files` step. After inheritance and implicit step insertion, a merge without `step` belongs to the sole files step; zero or multiple files steps make that assignment invalid. A named assignment must resolve to exactly one files step, regardless of its condition. An implicit files step has no id and accepts only unassigned merges. Invalid or ambiguous assignments fail compilation with `TemplateManifestError`.
 
 **Secret files.** A file or merge marked `secret: true` MAY render secret answers. Lando writes it owner-only and refuses it with `TemplatePolicyError` when the path is not git-ignored in the destination.
 
@@ -155,6 +155,25 @@ Recipe support files use the same renderer (§8.8.2).
 | `gitInit` | Create a repository in the destination |
 | `message` | Emit expression text and record it in the result |
 | `uses` | Run a plugin step kind (§23.14) |
+
+- A `files` step carries an object with an optional nonempty `directory` string; `files: {}` selects `files/`. A `message` step carries scalar expression text. For example:
+
+  ```yaml
+  steps:
+    - id: base
+      files: {}
+    - id: extras
+      group: project
+      when: answers.extra
+      files:
+        directory: extras
+    - message: 'Welcome {{ answers.name }}'
+  merges:
+    - path: package.json
+      format: json
+      set: { private: true }
+      step: extras
+  ```
 
 - A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended.
 - When the template has a Lando part and no `lando` step, one is inserted before the first `command`, `exec`, or `task` step, else appended before trailing `message` steps.
@@ -205,7 +224,7 @@ Rules:
 
 ### 23.10 Composition
 
-**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
+**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. The source composition layer consumes `before` and `after` placement metadata before ordinary step compilation. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
 
 **Applying another template.** A `template` step names a locator, maps its questions through `answers`, and MAY set `path` and `instance`. The nested template's unmapped questions are asked under the step's id. Its steps run inside the parent's run, journal, and rollback.
 

@@ -205,6 +205,8 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
   RecipeSourceOption: "sdk/test/recipes/source-options.test.ts",
   RecipeSourcePrompt: "sdk/test/recipes/source-options.test.ts",
+  TemplateFileStepDeclaration: "sdk/test/schema/template-steps.test.ts",
+  TemplateMessageStepDeclaration: "sdk/test/schema/template-steps.test.ts",
   RecipeConfigLayer: "sdk/test/recipes/source-compiler.test.ts",
   RecipeSourceCompileContext: "sdk/test/recipes/source-compiler.test.ts",
   UpdateChannel: "sdk/test/schema/update-manifest.test.ts",
