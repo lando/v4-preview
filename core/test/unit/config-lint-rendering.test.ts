@@ -73,9 +73,17 @@ test.each([
     "    at /recipes/base/recipe.yml:3:5, authored as config.services.appserver (recipe base; fragment)",
   ],
 ] as const)("names the declaring recipe of a recipe-sourced finding %#", (source, line) => {
-  expect(renderConfigLintViolations([excessKey({ scopes: ["fragment"], source })])).toEqual([
+  expect(renderConfigLintViolations([excessKey({ scopes: ["fragment"], source })], unredacted)).toEqual([
     expect.stringContaining(line),
   ]);
+});
+
+test("redacts the declaring recipe id like every other component", () => {
+  const source = { layer: "recipe", recipe: "acme-secret", path: ["config"] } as const;
+  const redact = (component: string) => component.replaceAll("acme-secret", "[redacted]");
+  const [finding] = renderConfigLintViolations([excessKey({ scopes: ["fragment"], source })], redact);
+  expect(finding).toContain("in recipe [redacted]");
+  expect(finding).not.toContain("acme-secret");
 });
 
 test("config lint text visibly escapes terminal controls", () => {
