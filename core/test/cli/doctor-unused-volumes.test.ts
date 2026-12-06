@@ -22,9 +22,12 @@ import { Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
 import { withCwd } from "../_support/temp-cwd";
 
-const unusedVolumesOf = async (overrides: Partial<RuntimeProviderShape>) => {
+const unusedVolumesOf = async (
+  overrides: Partial<RuntimeProviderShape>,
+  landofile = "name: unused-volumes\nservices:\n  cache:\n    type: redis\n",
+) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-unused-volumes-")));
-  await writeFile(join(root, ".lando.yml"), "name: unused-volumes\nservices:\n  cache:\n    type: redis\n");
+  await writeFile(join(root, ".lando.yml"), landofile);
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     removeVolume: () => Effect.die("doctor must not remove volumes"),
@@ -108,4 +111,16 @@ test("an incomplete inventory is a redacted skip, never a pass", async () => {
     { section: "unused-volumes", reason: expect.stringContaining("incomplete volume list") },
   ]);
   expect(JSON.stringify(result)).not.toContain("hunter2-unused-volumes");
+});
+
+test("a cold remote include skips the check with the command to populate its cache", async () => {
+  const result = await unusedVolumesOf(
+    { getStatus: Effect.succeed({ state: "running" }) },
+    "name: unused-volumes\nincludes:\n  - source: github:acme/fragments\n    path: fragment.yml\n",
+  );
+  expect(result.checks).toEqual([]);
+  expect(result.skipped).toEqual([
+    { section: "unused-volumes", reason: expect.stringContaining("lando app:includes:update") },
+  ]);
+  expect(result.skipped[0]?.reason).not.toContain("--no-network");
 });

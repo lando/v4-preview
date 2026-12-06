@@ -10,11 +10,15 @@ import { isolateDoctorSection } from "./doctor-self";
 const skippedSection = (reason: string): DoctorSectionResult => ({ checks: [], skipped: [{ reason }] });
 
 const sectionFor = (
-  listed: Result.Result<StorageListResult, { readonly message: string }>,
+  listed: Result.Result<StorageListResult, { readonly message: string; readonly remediation?: string }>,
   redact: (value: string) => string,
 ): DoctorSectionResult => {
-  if (Result.isFailure(listed))
-    return skippedSection(redact(`Lando could not read this app's storage: ${listed.failure.message}`));
+  if (Result.isFailure(listed)) {
+    const { message, remediation } = listed.failure;
+    return skippedSection(
+      `Lando could not read this app's storage: ${redact(message)}${remediation ? ` ${redact(remediation)}` : ""}`,
+    );
+  }
   const { app, unused } = listed.success;
   if (!unused.observed)
     return skippedSection(
@@ -34,7 +38,7 @@ const sectionFor = (
           {
             kind: "manual",
             description:
-              "No service in the Landofile mounts these volumes. Review them with `lando storage:list`, then delete them with `lando storage:prune`, which asks first and keeps any volume a container still holds.",
+              "No service in the Landofile mounts these volumes. Review them with `lando storage:list`, then delete them with `lando storage:prune`. Prune asks before deleting anything, also removes leftover containers of services the Landofile no longer defines, and keeps any volume another container still holds.",
             command: "lando storage:prune",
           },
         ],
