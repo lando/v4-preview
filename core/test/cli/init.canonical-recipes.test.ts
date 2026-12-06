@@ -146,6 +146,15 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     ],
   },
   {
+    recipe: "wordpress-plugin",
+    answers: { name: "wordpress-plugin-app", php: "8.3", database: "mariadb:11.4", slug: "example" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["wp", "composer", "wordpress-plugin-sync", "phpunit"],
+  },
+  {
     recipe: "node-api",
     answers: { name: "node-api-app", node: "lts", framework: "fastify", database: "postgres" },
     expectedServices: [
@@ -285,6 +294,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "drupal",
       "drupal-cms",
       "drupal-contrib",
+      "wordpress-plugin",
       "fastapi",
       "rails",
       "jekyll",

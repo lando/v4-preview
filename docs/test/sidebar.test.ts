@@ -30,6 +30,7 @@ const RECIPE_IDS = [
   "sveltekit",
   "symfony",
   "wordpress",
+  "wordpress-plugin",
 ] as const;
 const CONTRIBUTING_SLUGS = [
   "contributing/repository",

@@ -207,6 +207,7 @@ export const sidebar = [
       { label: "SvelteKit", slug: "recipes/sveltekit" },
       { label: "Symfony", slug: "recipes/symfony" },
       { label: "WordPress", slug: "recipes/wordpress" },
+      { label: "WordPress plugin", slug: "recipes/wordpress-plugin" },
     ],
   },
   {
