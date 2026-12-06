@@ -637,6 +637,34 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="numeric-environment-text" render={false} reason="Regression for #3171: numbers retain plain decimal spelling in resolved environment values.">
+    <Step name="resolve-numeric-environment">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: decimal-env",
+  "services:",
+  "  web:",
+  "    image: nginx:alpine",
+  "    environment:",
+  "      RATIO: 0.0000001",
+  "      BIG: 1000000000000000000000",
+  "      ZERO: -0",
+  "      HALF: 1.5",
+  '      TEXT: "1e-7"',
+  "",
+].join("\n")));
+const result = yield* context.runCli("lando app:config get services.web.environment --format=json");
+expect(result.exitCode, result.stdout).toBe(0);
+expect(JSON.parse(result.stdout).result.value).toEqual({
+  RATIO: "0.0000001",
+  BIG: "1000000000000000000000",
+  ZERO: "0",
+  HALF: "1.5",
+  TEXT: "1e-7",
+});
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="scalar-rules-rejections" render={false} reason="Regressions for #3024, #3025 and #3026: untyped spellings, unknown escapes, and ambiguous plain values fail with a location and a fix.">
     <Step name="inspect-scalar-rules">
       <Run runtime="library" displayCode="lando app:config --source merged --format=json" code={`{

@@ -31,6 +31,7 @@ describe("@lando/sdk package exports", () => {
       "decodeYamlSingleQuoted",
       "emitYamlDocument",
       "isYamlPlainSafe",
+      "numberText",
       "plainYamlScalarProblem",
       "quoteYamlScalar",
       "resolveYamlPlainScalar",

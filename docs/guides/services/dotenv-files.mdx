@@ -162,6 +162,36 @@ Lando writes service dotenv files only for user apps. A scratch app and a global
 Lando quotes a value when it needs to: a value with spaces, `#`, or `"` is written in single quotes, and one that contains `'` is written in double quotes with `"`, `$`, and `\` escaped. With phpdotenv 5, your app reads back the text you wrote in the Landofile, with no `$` interpolation. Another loader may parse quotes differently, so check a value with special characters there.
 
 <Guide>
+  <Scenario id="decimal-values" render={false} reason="Regression for #3171: the written dotenv file uses decimal text for numeric values.">
+    <Step name="write-numeric-values">
+      <Run runtime="library" displayCode="lando start" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: decimal-dotenv",
+  "services:",
+  "  web:",
+  '    type: "php:8.4"',
+  "    dotenv:",
+  "      values:",
+  "        RATIO: 0.0000001",
+  "        BIG: 1000000000000000000000",
+  "        ZERO: -0",
+  "        HALF: 1.5",
+  '        TEXT: "1e-7"',
+  "",
+].join("\n")));
+const result = yield* context.runCli("lando start --format=json");
+expect(result.exitCode, result.stdout).toBe(0);
+const dotenv = yield* Effect.promise(() => Bun.file(join(context.testDir, ".env")).text());
+expect(dotenv.split("\n").filter(line => !line.startsWith("#") && line !== "")).toEqual([
+  "BIG=1000000000000000000000",
+  "HALF=1.5",
+  "RATIO=0.0000001",
+  "TEXT=1e-7",
+  "ZERO=0",
+]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="seeded-file" timeout={120000} render>
     <Step name="start">
       <UseFixture name="dotenv-seed" />

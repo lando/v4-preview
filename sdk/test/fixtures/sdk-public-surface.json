@@ -2581,6 +2581,7 @@
       "decodeYamlSingleQuoted",
       "emitYamlDocument",
       "isYamlPlainSafe",
+      "numberText",
       "plainYamlScalarProblem",
       "quoteYamlScalar",
       "resolveYamlPlainScalar",

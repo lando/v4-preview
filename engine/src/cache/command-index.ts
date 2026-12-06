@@ -19,7 +19,7 @@ import type { CommandScriptFingerprint } from "./command-script-freshness.ts";
 
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
-export const COMMAND_INDEX_SCHEMA_VERSION = 17n;
+export const COMMAND_INDEX_SCHEMA_VERSION = 18n;
 
 export const APP_COMMAND_MAGIC = new Uint8Array([0x4c, 0x43, 0x41, 0x43]);
 

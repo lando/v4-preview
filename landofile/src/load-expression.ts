@@ -22,6 +22,7 @@ import {
   servicePortExpression,
 } from "@lando/sdk/landofile/execution-sites";
 import { PUBLIC_ROUTE_FACTS, type ParsedPendingSite } from "@lando/sdk/schema";
+import { numberText } from "@lando/sdk/yaml";
 import { Effect, Predicate, Result } from "effect";
 import { authoredSiteId } from "./compiled-sites.ts";
 import { recordExpressionEnvironment } from "./environment-dependencies.ts";
@@ -353,7 +354,9 @@ export const resolveLandofileLoadExpressions = (
               remediation: "Use load() for plain values or move import() under service security.ca.",
             });
           }
-          return text === value ? result : `${value.slice(0, value.indexOf("=") + 1)}${String(result)}`;
+          return text === value
+            ? result
+            : `${value.slice(0, value.indexOf("=") + 1)}${typeof result === "number" ? numberText(result) : String(result)}`;
         }
         if (!Predicate.isObjectOrArray(value)) return value;
         if (isLandofileReset(value)) return value;

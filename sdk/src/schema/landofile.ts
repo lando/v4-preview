@@ -1,5 +1,6 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import validRange from "semver/ranges/valid.js";
+import { numberText } from "../yaml/index.ts";
 
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
@@ -269,7 +270,10 @@ const ComposeLabelsInput = Schema.Union([ComposeScalarMapInput, Schema.Array(Sch
           if (!Array.isArray(input)) {
             return Effect.succeed(
               Object.fromEntries(
-                Object.entries(input).map(([key, value]) => [key, value === null ? "" : String(value)]),
+                Object.entries(input).map(([key, value]) => [
+                  key,
+                  value === null ? "" : typeof value === "number" ? numberText(value) : String(value),
+                ]),
               ),
             );
           }

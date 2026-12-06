@@ -5,6 +5,7 @@ import {
   decodeYamlDoubleQuoted,
   decodeYamlQuotedScalar,
   decodeYamlSingleQuoted,
+  numberText,
   plainYamlScalarProblem,
   quoteYamlScalar,
   resolveYamlPlainScalar,
@@ -76,6 +77,15 @@ test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 +
     expect(Object.is(resolveYamlPlainScalar(text), value)).toBe(true);
   },
 );
+
+test.each([
+  [1e-7, "0.0000001"],
+  [1e21, "1000000000000000000000"],
+  [-0, "0"],
+  [1.5, "1.5"],
+] as const)("renders runtime number %s as decimal text", (value, expected) => {
+  expect(numberText(value)).toBe(expected);
+});
 
 test.each<{ text: string; context: "block" | "flow"; offset: number; message: string }>([
   { text: "b: c", context: "block", offset: 1, message: "nested mapping" },

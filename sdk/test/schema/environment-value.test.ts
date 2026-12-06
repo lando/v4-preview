@@ -31,6 +31,16 @@ test.each([
 });
 
 describe("environment values", () => {
+  test("renders numeric environment values as decimal text", () => {
+    const environment = { SMALL: 1e-7, BIG: 1e21, ZERO: -0, HALF: 1.5, TEXT: "1e-7" };
+    expect(Schema.decodeUnknownSync(ServiceConfig)({ environment }).environment).toEqual({
+      SMALL: "0.0000001",
+      BIG: "1000000000000000000000",
+      ZERO: "0",
+      HALF: "1.5",
+      TEXT: "1e-7",
+    });
+  });
   test("normalizes event and tooling environments through the same descriptor codec", () => {
     // Given
     const input = { TOKEN: { _tag: "SecretRef", reference: "TOKEN" }, PORT: 5544, ENABLED: false };

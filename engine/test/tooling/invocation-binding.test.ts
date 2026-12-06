@@ -21,6 +21,33 @@ const argv = async (command: string) => {
   return [JSON.parse(bun.text()), JSON.parse(output)];
 };
 
+test("renders numeric invocation argv and environment as decimal text", async () => {
+  const task = {
+    cmd: [
+      "echo",
+      "{{ number(flags.small) }}",
+      "{{ number(flags.big) }}",
+      "{{ number(flags.zero) }}",
+      "{{ number(flags.half) }}",
+    ],
+    env: {
+      SMALL: "{{ number(flags.small) }}",
+      BIG: "{{ number(flags.big) }}",
+      ZERO: "{{ number(flags.zero) }}",
+      HALF: "{{ number(flags.half) }}",
+    },
+  };
+  const { task: resolved } = await Effect.runPromise(
+    resolveToolingTaskShape(
+      task,
+      { flags: { small: "0.0000001", big: "1000000000000000000000", zero: "-0", half: "1.5" } },
+      authoredInvocationSites(task, "binding.yml"),
+    ),
+  );
+  expect(resolved.cmd).toEqual(["echo", "0.0000001", "1000000000000000000000", "0", "1.5"]);
+  expect(resolved.env).toEqual({ SMALL: "0.0000001", BIG: "1000000000000000000000", ZERO: "0", HALF: "1.5" });
+});
+
 test.each(["{{ flags.value }}", '"{{ flags.value }}"', "'{{ flags.value }}'"])(
   "binds input as exactly one argv in %s",
   async (site) => {
@@ -30,6 +57,12 @@ test.each(["{{ flags.value }}", '"{{ flags.value }}"', "'{{ flags.value }}'"])(
     if (typeof resolved.cmd === "string") expect(await argv(resolved.cmd)).toEqual([[value], [value]]);
   },
 );
+
+test("binds a numeric shell interpolation as decimal text", async () => {
+  const resolved = await resolve(`${program} {{ number(flags.value) }}`, { flags: { value: "1e-7" } });
+  if (typeof resolved.cmd !== "string") throw new Error("expected command text");
+  expect(await argv(resolved.cmd)).toEqual([["0.0000001"], ["0.0000001"]]);
+});
 
 test("caller overrides and transitive literal vars retain data provenance", async () => {
   const value = "safe; echo INJECTED";
