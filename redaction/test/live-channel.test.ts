@@ -298,6 +298,46 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
       prefixLen: 65_516,
       suffix: " https://deploy:hun'ter2sekret@host/a.tgz\n",
     },
+    {
+      label: "JWT-sized (>512 B) URL password straddling the 64 KiB cap",
+      prefixLen: 64_500,
+      suffix: ` https://deploy:${"a".repeat(1_200)}hunter2sekret@host/a.tgz\n`,
+    },
+    {
+      label: "JWT-sized (>512 B) percent-encoded URL password straddling the 64 KiB cap",
+      prefixLen: 64_500,
+      suffix: ` https%3A%2F%2Fdeploy%3A${"a".repeat(1_200)}hunter2sekret%40host%2Fa.tgz\n`,
+    },
+    {
+      label: "JWT-sized (>512 B) Bearer token straddling the 64 KiB cap",
+      prefixLen: 64_500,
+      suffix: ` Bearer eyJhbGci.${"a".repeat(1_200)}hunter2sekret done\n`,
+    },
+    {
+      label: "long (>512 B) unquoted assignment straddling the 64 KiB cap",
+      prefixLen: 64_500,
+      suffix: ` DB_PASSWORD=${"a".repeat(1_200)}hunter2sekret done\n`,
+    },
+    {
+      label: "long (>512 B) unquoted JSON member straddling the 64 KiB cap",
+      prefixLen: 64_500,
+      suffix: `,"password": ${"1".repeat(1_200)}99999}\n`,
+    },
+    {
+      label: "over-64-KiB Bearer token exceeding maxPieceBytes",
+      prefixLen: 0,
+      suffix: `Bearer eyJhbGci.${"a".repeat(70_000)}hunter2sekret done\n`,
+    },
+    {
+      label: "over-64-KiB URL password exceeding maxPieceBytes",
+      prefixLen: 0,
+      suffix: `https://deploy:${"a".repeat(70_000)}hunter2sekret@host/a.tgz\n`,
+    },
+    {
+      label: "over-64-KiB URL password with embedded @ exceeding maxPieceBytes",
+      prefixLen: 0,
+      suffix: `https://deploy:${"a".repeat(70_000)}@mid${"b".repeat(70_000)}hunter2sekret@host/a.tgz\n`,
+    },
   ])("masks $label across the 64 KiB cap", ({ prefixLen, suffix }) => {
     const redactor = createRedactor("secrets");
     const line = `${"x".repeat(prefixLen)}${suffix}`;
@@ -314,8 +354,23 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
     expect(output).not.toContain("hunter2");
     expect(output).not.toContain("ter2sekret");
     expect(output).not.toContain("sekret");
+    expect(output).not.toContain("99999");
     expect(output).toContain("[redacted]");
     expect(output).toBe(redactor.redactString(line));
+  });
+
+  test("over-64-KiB unterminated URL password fails closed at end of stream", () => {
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets"),
+      payloadValues: () => [],
+    });
+    channel.feed(encoder.encode(`https://deploy:${"p".repeat(70_000)}hunter2sekret`));
+    const delivered = drain(channel);
+    channel.end();
+    delivered.push(...drain(channel));
+    const output = delivered.join("");
+    expect(output).toBe("https://[redacted]");
   });
 });
 
@@ -442,5 +497,52 @@ describe("live channel payload hold expiry key context (#3011)", () => {
     expect(combined).not.toContain("CANARY_INSIDE_QUOTE");
     expect(combined).not.toContain("other-canary");
     expect(combined).toContain("public\n");
+  });
+
+  test.each([
+    {
+      label: "unquoted assignment split across a 64 KiB cap cut",
+      values: ["SECRET_KEY_OTHER"],
+      first: "API_SECRET_KEY",
+      second: `=${"s".repeat(65_530)}hunter2-canary done\nnext-public\n`,
+    },
+    {
+      label: "unquoted assignment spanning two 64 KiB cap cuts",
+      values: ["SECRET_KEY_OTHER"],
+      first: "API_SECRET_KEY",
+      second: `=${"s".repeat(140_000)}hunter2-canary done\nnext-public\n`,
+    },
+    {
+      label: "blanks spanning a 64 KiB cap cut between expired key and =",
+      values: ["SECRET_KEY_OTHER"],
+      first: "API_SECRET_KEY",
+      second: `${" ".repeat(65_530)}=hunter2-canary done\nnext-public\n`,
+    },
+    {
+      label: "overlong name run spanning a 64 KiB cap cut after expired key",
+      values: ["SECRET_KEY_OTHER"],
+      first: "API_SECRET_KEY",
+      second: `${"x".repeat(65_530)}=hunter2-canary done\nnext-public\n`,
+    },
+    {
+      label: "URL password spanning a 64 KiB cap cut after expired prefix",
+      values: ["sec_other"],
+      first: "https://user:sec",
+      second: `${"p".repeat(65_530)}hunter2-canary@host/path\nnext-public\n`,
+    },
+    {
+      label: "[redacted] sentinel straddling a 64 KiB cap cut on expire",
+      values: ["SECRET_KEY_OTHER"],
+      first: `${"x".repeat(65_526)}API_SECRET_KEY`,
+      second: "=hunter2-canary done\nnext-public\n",
+    },
+  ])("keeps expiry shadow active across mid-line cap cuts for $label", ({ values, first, second }) => {
+    for (const mode of ["explicit-expire", "write-after-deadline"] as const) {
+      const output = runScenario(values, first, second, mode);
+      expect(output, `${mode}`).not.toContain("hunter2-canary");
+      expect(output, `${mode}`).not.toContain("pppppppp");
+      expect(output, `${mode}`).toContain("[redacted]");
+      expect(output, `${mode}`).toContain("next-public\n");
+    }
   });
 });
