@@ -16,9 +16,17 @@ Run `lando storage:list` from your app directory before choosing what to reset. 
 lando storage:list
 ```
 
-The list doesn't start the runtime. If Lando can't inspect a volume, it reports its presence as `unknown`. The **Unused volumes** section lists app-owned data volumes no longer in the plan. A stopped container can still hold one. An unavailable inventory isn't the same as an empty one.
+The list doesn't start the runtime. If Lando can't inspect a volume, it reports its presence as `unknown`. The **Unused volumes** section lists app-owned data volumes no longer in the plan, and says what holds each one. A stopped container can still hold a volume. An unavailable inventory isn't the same as an empty one.
 
-Use `lando storage:list --format=json` for scripts. Read the planned volumes from `result.stores`. Check `result.unused.observed` before reading `result.unused.volumes`.
+Use `lando storage:list --format=json` for scripts. Read the planned volumes from `result.stores`. Check `result.unused.observed` before reading `result.unused.volumes`. Each unused volume has a `usage.kind`:
+
+| `usage.kind` | What holds the volume |
+| --- | --- |
+| `unheld` | Nothing. |
+| `removed-service` | Only containers left over from services the Landofile no longer defines, listed in `containers` as `{ service, container }`. [Prune](#remove-volumes-your-landofile-no-longer-uses) removes them with the volume. |
+| `helpers` | Only Lando data helpers, named in `holders`. |
+| `held` | A container prune can't remove, named in `holders`. `heldBy` is `app` or `other`; see [When prune keeps a volume](#when-prune-keeps-a-volume). |
+| `unproven` | Unknown. Lando couldn't verify the volume's identity, so it didn't look for holders. |
 
   <Scenario id="list-app-storage" render>
     <Step name="start">
@@ -37,36 +45,140 @@ Use `lando storage:list --format=json` for scripts. Read the planned volumes fro
 
 ## Remove volumes your Landofile no longer uses
 
-Removing or commenting out a service makes its volumes unused if nothing else in the Landofile still mounts them. Run `lando storage:list` first to see what you would lose. If a leftover container still holds a volume, even when stopped, run `lando start` to reconcile the app before pruning.
+Removing or commenting out a service makes its volumes unused if nothing else in the Landofile still mounts them. `lando storage:prune` deletes those volumes. If the removed service's container is still there, even stopped, prune removes it along with the volumes, so you don't need to run `lando start` first.
 
-**Prune deletes the approved volumes without taking a snapshot.** Export anything you want to keep before removing the service from the Landofile. Then run this from the app directory:
+**Prune deletes the approved volumes without taking a snapshot.** Export anything you want to keep before you remove the service from the Landofile. Then, from the app directory, review what you would lose and prune:
 
 ```sh
+lando storage:list
 lando storage:prune
 ```
 
-The prompt lists the volumes proposed for deletion and their creation dates when known. It also shows which volumes are kept and which containers hold them. If nothing is unused, there's no prompt and nothing changes. Use `--yes` only if you intend to skip the prompt.
+The prompt lists each volume it will delete, with its creation date when known, and the containers of removed services it will remove with it. It also shows the unused volumes it keeps and why. If there's nothing to delete, there's no prompt and nothing changes. Use `--yes` only if you intend to skip the prompt.
+
+For example, take the [disposable app](#reset-a-services-volumes) from the next section and comment out its `db` service:
+
+```yaml
+name: app-lifecycle-reset
+primary: web
+services:
+  web:
+    type: "node:22"
+  # db:
+  #   type: mysql
+  cache:
+    type: redis
+```
+
+The steps below start the app, make that edit, and prune. They pass `--yes` because the run that checks this page has no terminal to answer the prompt. At your own terminal, leave it off and read the prompt.
+
+  <Scenario id="prune-removed-service" timeout={120000} render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="lando start" code={`{
+const run = yield* context.runCli("lando start");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+}`} />
+    </Step>
+    <Hidden reason="With every volume still planned, prune asks nothing and removes nothing">
+      <Step name="nothing-to-prune">
+        <Run runtime="library" displayCode="lando storage:prune" code={`{
+const run = yield* context.runCli("lando storage:prune");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+expect(run.stdout).toContain("No unused volumes to prune.");
+const json = yield* context.runCli("lando storage:prune --format=json");
+expect(JSON.parse(json.stdout).result).toMatchObject({ containersRemoved: [], removed: [], skipped: [] });
+}`} />
+      </Step>
+    </Hidden>
+    <Step name="comment-out-db">
+      <Run runtime="library" displayCode={`  # db:
+  #   type: mysql`} code={`{
+const file = join(context.testDir, "storage-reset", ".lando.yml");
+const original = yield* Effect.promise(() => Bun.file(file).text());
+const commented = original.replace("  db:", "  # db:").replace("    type: mysql", "  #   type: mysql");
+expect(commented).not.toBe(original);
+yield* Effect.promise(() => Bun.write(file, commented));
+}`} />
+    </Step>
+    <Step name="list-unused">
+      <Run runtime="library" displayCode="lando storage:list" code={`{
+const run = yield* context.runCli("lando storage:list");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+const { StorageListResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const json = yield* context.runCli("lando storage:list --format=json");
+const { unused } = (yield* Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+)(json.stdout)).result;
+if (!unused.observed) throw new TypeError("Expected an observed unused-volume inventory.");
+expect(unused.volumes.map(({ store }) => store).sort()).toEqual([
+  expect.stringMatching(/--db--home--/u),
+  expect.stringMatching(/--db--mysql-data$/u),
+]);
+for (const { store, usage } of unused.volumes) {
+  expect(usage).toEqual({ kind: "removed-service", containers: [{ service: "db", container: expect.any(String) }] });
+  expect(run.stdout).toContain(store);
+}
+}`} />
+    </Step>
+    <Step name="prune">
+      <Run runtime="library" displayCode="lando storage:prune --yes" code={`{
+const run = yield* context.runCli("lando storage:prune --yes");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+}`} />
+    </Step>
+    <Step name="list-again">
+      <Run runtime="library" displayCode="lando storage:list" code={`{
+const run = yield* context.runCli("lando storage:list");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+const { StorageListResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const json = yield* context.runCli("lando storage:list --format=json");
+const { stores, unused } = (yield* Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+)(json.stdout)).result;
+expect(unused).toEqual({ observed: true, volumes: [] });
+expect(stores.map(({ store }) => store).filter((store) => store.includes("--db--"))).toEqual([]);
+expect(stores.find(({ store }) => store.endsWith("--cache--redis-data"))?.presence).toBe("present");
+}`} />
+    </Step>
+  </Scenario>
+
+After the edit, `lando storage:list` names two volumes under **Unused volumes**: the MySQL data volume and `db`'s home directory. Each line says the volume is held only by the leftover container of the removed service `db`, and that prune removes both. Prune then reports the container it removed and each volume it deleted. Container IDs in this output are shortened to 12 characters; `--format=json` has the full IDs. The second list has no unused volumes left, and the `cache` volume is still present.
+
+### When prune keeps a volume
+
+Lando checks each volume again just before deleting it. A volume that changed since you confirmed, or that a container prune can't remove now uses, is kept. Rerun prune to review it.
+
+Prune removes only containers left over from services the Landofile no longer defines. When any other container mounts an unused volume, prune keeps the volume and tells you which of two cases applies:
+
+- A container of this app that isn't such a leftover. Its service is still in the Landofile and the container predates a change to that service's storage, or the container belongs to the app as it was before a change such as a rename. Run `lando start` to apply the Landofile, then rerun prune.
+- A container Lando doesn't manage for this app. Remove it with your container runtime, then rerun prune.
+
+A volume held only by Lando data helpers, the short-lived containers Lando runs for data operations such as exports, is still offered. The prompt marks it "held only by Lando data helpers". Before deleting it, Lando removes the helpers it can prove are left over. If a helper may still be working, Lando keeps the volume: wait for that data operation to finish and rerun prune, or run `lando doctor` if it keeps blocking.
 
 Prune needs a complete volume inventory. When the app has been started before, prune starts the runtime that holds its containers if it's stopped, so it can read a complete inventory, but only when it can ask you or you passed `--yes`. A run that can't ask you, such as one without a terminal or from an MCP client without elicitation, doesn't start it and fails with remediation to start the runtime first. `lando storage:list` and `lando doctor` never start it. If Lando can't read a complete inventory, prune fails instead of reporting nothing to remove.
 
-A volume held only by Lando data helpers, the short-lived containers Lando runs for data operations such as exports, is still offered; the prompt marks it "held only by Lando data helpers". Before deleting it, Lando removes the helpers it can prove are left over. If a helper may still be working, Lando keeps the volume: wait for that data operation to finish and rerun prune, or run `lando doctor` if it keeps blocking.
+Without a terminal and without `--yes`, prune refuses with `CommandConfirmationError` whenever it has something to delete, and deletes nothing.
 
-Lando checks each volume again just before deleting it. A volume that a container now uses, or that changed since you confirmed, is kept. For scripts, `--format=json` reports deleted volumes in `result.removed` and the rest in `result.skipped`, each with a `reason`: `held`, `helpers`, `unproven`, `not-approved`, or `gone` (something else removed it first). A `held` entry's `heldBy` is `app` when only this app's containers, and possibly Lando data helpers, hold the volume: run `lando start`, which removes the containers of services the Landofile no longer defines, then rerun prune. `other` means a container Lando doesn't manage for this app holds it; remove that container with your container runtime.
+### Read the prune result in a script
 
-  <Scenario id="prune-nothing-unused" render>
-    <Step name="start">
-      <UseFixture name="storage-reset" />
-      <Run command="lando start" />
-    </Step>
-    <Step name="prune">
-      <Run command="lando storage:prune" />
-    </Step>
-    <Hidden reason="With every volume still planned, prune asks nothing and removes nothing">
-      <Step name="prune-json">
-        <Verify command="lando storage:prune --format=json" expect={{ stdout: { regex: "\"removed\":\\s*\\[\\],\\s*\"skipped\":\\s*\\[\\]" } }} />
-      </Step>
-    </Hidden>
-  </Scenario>
+`lando storage:prune --yes --format=json` reports three lists under `result`:
+
+| Field | What it holds |
+| --- | --- |
+| `containersRemoved` | The removed-service containers prune deleted, each as `{ service, container }`. |
+| `removed` | The volumes it deleted. |
+| `skipped` | The unused volumes it kept, each with a `reason`. |
+
+| `reason` | Why the volume was kept |
+| --- | --- |
+| `held` | A container prune can't remove mounts it. `holders` names the containers. `heldBy` is `app` for this app's own containers (run `lando start`, then rerun prune) or `other` for a container Lando doesn't manage for this app (remove it with your container runtime). |
+| `helpers` | A Lando data helper that may still be working uses it. |
+| `unproven` | Lando couldn't prove it created this exact volume. `detail` says what was missing. |
+| `not-approved` | The volume or its containers changed after you confirmed, or you didn't approve it. |
+| `gone` | Something else removed it first. |
+
+A `held` entry can lack `heldBy` and have an empty `holders` list. That happens when the container engine refused the delete without telling Lando what uses the volume. Nothing identifies a container to remove, so run `lando storage:list` to see what holds the volume now.
 
 ## Reset a service's volumes
 
@@ -102,16 +214,20 @@ services:
     type: redis
 ```
 
-  <Scenario id="prune-unused-storage" render={false} reason="Exercise prune against only the guide's disposable storage">
+  <Scenario id="prune-unused-storage" timeout={120000} render={false} reason="Exercise prune against only the guide's disposable storage">
     <Step name="prune-after-removing-a-service">
       <UseFixture name="storage-reset" />
       <Run runtime="library" displayCode="" code={`const { StorageListResult, StoragePruneResult } = yield* Effect.promise(() => import("@lando/core/schema"));
 const decode = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ result: StoragePruneResult })),
 );
+const decodeList = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+);
+const noop = { containersRemoved: [], removed: [], skipped: [] };
 const empty = yield* context.runCli("lando storage:prune --format=json");
 expect(empty.exitCode).toBe(0);
-expect((yield* decode(empty.stdout)).result).toMatchObject({ removed: [], skipped: [] });
+expect((yield* decode(empty.stdout)).result).toMatchObject(noop);
 expect((yield* context.runCli("lando start --format=json")).exitCode).toBe(0);
 const file = join(context.testDir, "storage-reset", ".lando.yml");
 const original = yield* Effect.promise(() => Bun.file(file).text());
@@ -119,17 +235,13 @@ const original = yield* Effect.promise(() => Bun.file(file).text());
 const commented = original.replace("  db:", "  # db:").replace("    type: mysql", "  #   type: mysql");
 expect(commented).not.toBe(original);
 yield* Effect.promise(() => Bun.write(file, commented));
-// Until \`lando start\` removes the old db container, it holds both volumes, so prune keeps them.
-const heldByApp = yield* context.runCli("lando storage:prune --yes --format=json");
-expect(heldByApp.exitCode).toBe(0);
-expect((yield* decode(heldByApp.stdout)).result).toMatchObject({
-  removed: [],
-  skipped: [
-    { reason: "held", heldBy: "app" },
-    { reason: "held", heldBy: "app" },
-  ],
-});
-expect((yield* context.runCli("lando start --format=json")).exitCode).toBe(0);
+// The leftover db container is the only holder of both volumes, so the list offers it to prune.
+const dbVolumes = [expect.stringMatching(/--db--home--/u), expect.stringMatching(/--db--mysql-data$/u)];
+const leftover = (yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result.unused;
+if (!leftover.observed) throw new TypeError("Expected an observed unused-volume inventory.");
+expect(leftover.volumes.map(({ store }) => store).sort()).toEqual(dbVolumes);
+for (const { usage } of leftover.volumes)
+  expect(usage).toEqual({ kind: "removed-service", containers: [{ service: "db", container: expect.any(String) }] });
 // Without a terminal or --yes, prune refuses and deletes nothing.
 const refused = yield* context.runCli("lando storage:prune --format=json");
 expect(refused.exitCode).toBe(1);
@@ -137,23 +249,20 @@ expect(JSON.parse(refused.stdout)).toMatchObject({
   ok: false,
   error: { _tag: "CommandConfirmationError", reason: "non-interactive" },
 });
+expect((yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result.unused).toEqual(leftover);
+// No \`lando start\` in between: prune removes the db container, then both volumes it held.
 const prune = yield* context.runCli("lando storage:prune --yes --format=json");
 expect(prune.exitCode).toBe(0);
 const { result } = yield* decode(prune.stdout);
-expect(result.removed.map(({ store }) => store).sort()).toEqual([
-  expect.stringMatching(/--db--home--/u),
-  expect.stringMatching(/--db--mysql-data$/u),
-]);
+expect(result.containersRemoved).toEqual([{ service: "db", container: expect.any(String) }]);
+expect(result.removed.map(({ store }) => store).sort()).toEqual(dbVolumes);
 expect(result.skipped).toEqual([]);
-const list = yield* context.runCli("lando storage:list --format=json");
-const listed = (yield* Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
-)(list.stdout)).result;
+const listed = (yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result;
 expect(listed.unused).toEqual({ observed: true, volumes: [] });
 expect(listed.stores.find(({ store }) => store.endsWith("--cache--redis-data"))?.presence).toBe("present");
 const again = yield* context.runCli("lando storage:prune --format=json");
 expect(again.exitCode).toBe(0);
-expect((yield* decode(again.stdout)).result).toMatchObject({ removed: [], skipped: [] });`} />
+expect((yield* decode(again.stdout)).result).toMatchObject(noop);`} />
     </Step>
   </Scenario>
 
@@ -174,7 +283,12 @@ const runtime = yield* LandoCore.openLandoRuntime({
   ] },
 });
 const app = yield* runtime.app();
-expect(yield* app.storage.prune()).toEqual({ app: "app-lifecycle-reset", removed: [], skipped: [] });`} />
+expect(yield* app.storage.prune()).toEqual({
+  app: "app-lifecycle-reset",
+  containersRemoved: [],
+  removed: [],
+  skipped: [],
+});`} />
     </Step>
   </Scenario>
 

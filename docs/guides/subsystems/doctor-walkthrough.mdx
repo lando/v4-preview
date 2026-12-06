@@ -44,7 +44,7 @@ To run specific sections, repeat `--section`:
 lando doctor --section mcp --section filesystem-watch --format=json
 ```
 
-Sections run in report order. Selecting `app-config`, `app-listeners`, `unused-volumes`,
+Sections run in report order. Selecting `app-config`, `app-listeners`, `database-credentials`, `unused-volumes`,
 `app-version-constraints`, or `deprecations` enables it without `--app` or
 `--deprecations`. Unselected sections have no progress row, finding, or skipped
 entry. Doctor always checks global config and includes it in structured output.
@@ -499,7 +499,7 @@ The finding's `subject` is `<app>/<service>:<login>`. Its context names the fami
 lando doctor --app --section unused-volumes
 ```
 
-Doctor reads the same volume inventory as [`lando storage:list`](../cli/storage.mdx) and warns when this app owns a volume that no service in the Landofile mounts, for example after you remove or comment out a service. The `unused-volumes` finding lists each volume's name in `context.volumes`. Doctor never deletes them, even with `--fix`: review them with `lando storage:list`, then run `lando storage:prune`, which asks before deleting anything. The check passes only after doctor reads a complete inventory. When the runtime is idle or unavailable, or the inventory is incomplete, the section appears in `result.skipped` with the reason instead. Doctor doesn't start the runtime for this check.
+Doctor reads the same volume inventory as [`lando storage:list`](../cli/storage.mdx) and warns when this app owns a volume that no service in the Landofile mounts, for example after you remove or comment out a service. The `unused-volumes` finding lists each volume's name in `context.volumes`. Doctor never deletes them, even with `--fix`: review them with `lando storage:list`, then run `lando storage:prune`. Prune asks before deleting anything. It also removes leftover containers of services the Landofile no longer defines, and keeps any volume another container still holds. The check passes only after doctor reads a complete inventory. When the runtime is idle or unavailable, or the inventory is incomplete, the section appears in `result.skipped` with the reason instead. Doctor doesn't start the runtime for this check.
 
 ## Machine-readable output
 
@@ -524,7 +524,7 @@ Each check has a `section`, a `name`, a `status` (`pass`, `warn`, or `fail`), a 
 
 Repeatable findings have a `subject`, such as an app root, journal path, or container name. Grouped text rows show up to three subjects and the number remaining, falling back to finding names when subjects are absent. Text shows the first three items of each context array unless you use `--all`, `--status`, or `--limit`, which print every record in full; it never splits scalar strings at commas. JSON and YAML preserve full arrays.
 
-The `section` is one of `global-config`, `provider`, `app-listeners`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
+The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
 
 ```sh
 lando doctor --format=json | jq '.result.checks[] | select(.section == "subsystems")'

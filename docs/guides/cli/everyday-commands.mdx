@@ -30,7 +30,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | `lando rebuild` | Force an image pull, cache refresh, and app-build rerun, then recreate containers. Asks first. Alias of `app:rebuild`. |
 | `lando storage:list` | Show each service's volumes, what a reset would replace, and the app's volumes the Landofile no longer uses. Read-only; never starts the runtime. Alias of `app:storage:list`. |
 | `lando storage:reset -s <service>` | Delete the selected service's resettable volumes without a snapshot and start it on fresh storage. Asks first. Use `--path` to target a container mount path. Alias of `app:storage:reset`. |
-| `lando storage:prune` | Delete this app's volumes that no service in the Landofile mounts, without a snapshot. Asks first and keeps any volume a container still holds. Alias of `app:storage:prune`. |
+| `lando storage:prune` | Delete this app's volumes that no service in the Landofile mounts, without a snapshot. Asks before deleting anything, removes leftover containers of services the Landofile no longer defines, and keeps any volume another container still holds. See [Remove volumes your Landofile no longer uses](./storage.mdx#remove-volumes-your-landofile-no-longer-uses). Alias of `app:storage:prune`. |
 | `lando destroy -y` | Remove this app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`. Alias of `app:destroy`. |
 | `lando doctor` | Report setup, provider, proxy, and cert health. Alias of `meta:doctor`. |
 | `lando poweroff -y` | Stop every Lando app on this host. Alias of `apps:poweroff`. |

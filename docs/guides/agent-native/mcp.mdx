@@ -383,14 +383,16 @@ allowlist is still unknown to the session.
 
 `app:storage:list` is read-only and exposed by default. `app:storage:reset` and
 `app:storage:prune` are destructive and aren't exposed by default. Add them to
-`mcp.allow` to expose them. An entry in `mcp.deny` still wins. Both use the same
-confirmation rules. For a reset, the elicitation message lists the volumes by
+`mcp.allow` to expose them. An entry in `mcp.deny` still wins. Both follow the
+confirmation rules above, with one difference: a reset always asks, and a prune
+asks only when it found a volume it can delete. A prune with nothing to delete
+returns its result without a question. For a reset, the elicitation message lists the volumes by
 service and path, the containers Lando may remove, the services it will start,
 and how to export database data first. It warns that Lando takes no snapshot and
 that removing containers can discard their anonymous volumes. For a prune, it
-lists the unused volumes Lando would delete with their creation dates, and the
-unused volumes it keeps with the containers that hold them. It also warns that
-Lando takes no snapshot.
+lists the unused volumes Lando would delete with their creation dates, the
+leftover containers of removed services it would remove with them, and the
+unused volumes it keeps and why. It also warns that Lando takes no snapshot.
 
 Send this request only if you intend to recreate the app's containers:
 
