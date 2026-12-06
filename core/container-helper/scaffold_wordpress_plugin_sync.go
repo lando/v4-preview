@@ -123,7 +123,24 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 }
 
 func wordpressPluginCorePresent(root string) bool {
-	return isRegularFile(filepath.Join(root, "wp-load.php")) && isDirectory(filepath.Join(root, "wp-includes"))
+	return isRegularFile(filepath.Join(root, "index.php")) &&
+		isRegularFile(filepath.Join(root, "wp-load.php")) &&
+		isDirectory(filepath.Join(root, "wp-admin")) &&
+		isDirectory(filepath.Join(root, "wp-includes")) &&
+		wordpressPluginHasTheme(root)
+}
+
+func wordpressPluginHasTheme(root string) bool {
+	entries, err := os.ReadDir(filepath.Join(root, "wp-content", "themes"))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func wordpressPluginComplete(root string) bool {
@@ -202,7 +219,7 @@ func (o wordpressPluginOptions) wpDownload(s *scaffold) error {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI core download failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
 	}
 	if !wordpressPluginCorePresent(stage) {
-		return fmt.Errorf("WordPress plugin sync: WP-CLI core download did not produce wp-load.php and wp-includes in %s.", stage)
+		return fmt.Errorf("WordPress plugin sync: WP-CLI core download did not produce WordPress core files in %s.", stage)
 	}
 	return o.promoteWordpressCore(stage)
 }
@@ -213,9 +230,18 @@ func (o wordpressPluginOptions) promoteWordpressCore(stage string) error {
 		return err
 	}
 	backupDir := filepath.Join(stage, ".replace-old")
+	// Clear wp-load.php before mutating /app and rename the staged wp-load.php
+	// last so any interruption during promote leaves hasCore false and resumes.
+	loadPath := filepath.Join(o.appRoot, "wp-load.php")
+	if err := os.Remove(loadPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := o.promoteWordpressThemes(stage, backupDir); err != nil {
+		return err
+	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") || name == "wp-config.php" || name == "wp-content" {
+		if strings.HasPrefix(name, ".") || name == "wp-config.php" || name == "wp-content" || name == "wp-load.php" {
 			continue
 		}
 		src := filepath.Join(stage, name)
@@ -230,7 +256,7 @@ func (o wordpressPluginOptions) promoteWordpressCore(stage string) error {
 			return err
 		}
 	}
-	return o.promoteWordpressThemes(stage, backupDir)
+	return os.Rename(filepath.Join(stage, "wp-load.php"), loadPath)
 }
 
 func (o wordpressPluginOptions) promoteWordpressThemes(stage, backupDir string) error {

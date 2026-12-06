@@ -13,7 +13,7 @@ import (
 )
 
 const wordpressPluginSyncCommand = "wordpress-plugin-sync"
-const wordpressPluginOutputs = "wp-config.php, wp-load.php, and wp-includes"
+const wordpressPluginOutputs = "wp-config.php, index.php, wp-load.php, wp-admin, and wp-includes"
 const wordpressPluginAdminUser = "admin"
 
 var (

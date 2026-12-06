@@ -684,3 +684,38 @@ func TestWordpressPluginSyncAppliesChangedInputsAfterInterruptedInstall(t *testi
 		}
 	})
 }
+
+func TestWordpressPluginSyncRebuildsWhenCoreOrThemesAreIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove string
+	}{
+		{"missing wp-admin", "wp-admin"},
+		{"missing index.php", "index.php"},
+		{"missing bundled themes", filepath.Join("wp-content", "themes", "twentytwentyfive")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWordpressPluginFixture(t)
+			wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
+			if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+				t.Fatalf("initial sync exited %d: %s", code, f.stderr.String())
+			}
+			if err := os.RemoveAll(filepath.Join(f.appRoot, tc.remove)); err != nil {
+				t.Fatal(err)
+			}
+			clearWordpressPluginCalls(t, f)
+			if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+				t.Fatalf("repair sync exited %d: %s", code, f.stderr.String())
+			}
+			if !pathExists(filepath.Join(f.appRoot, tc.remove)) {
+				t.Fatalf("sync did not restore %s", tc.remove)
+			}
+			path := "--path=" + f.appRoot
+			assertWordpressPluginCalls(t, f,
+				[]string{"core", "download", "--version=latest", "--path=" + wordpressPluginStagePath(f.appRoot)},
+				wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "core", "is-installed"),
+				[]string{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
+			)
+		})
+	}
+}
