@@ -124,6 +124,15 @@ lando init --recipe=./ --name=demo-app --yes
     </Step>
   </Scenario>
 
+  <Scenario id="parent-decode-failure-has-no-source" render={false} reason="A parent that fails to decode is reported before compilation, without a recipe source.">
+    <Step name="validate-child-of-undecodable-parent">
+      <UseFixture name="local-parent-unreadable" />
+      <Run command="lando meta recipes validate ./child --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["title"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="rejects-missing-parent" render={false} reason="Missing parent is RecipeExtendsError">
     <Step name="validate-missing-parent">
       <UseFixture name="missing-parent" />
@@ -137,7 +146,7 @@ The generated `.lando.yml` has `lamp`'s appserver, database, and tooling with th
 
 ## Find the recipe behind a validation error
 
-A child inherits its parent's declarations, so a validation error can come from the parent. Every issue in `error.issues` about a declaration carries a `source` that names the recipe declaring it. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
+A child inherits its parent's declarations, so a validation error can come from the parent. Once every recipe in the chain reads as a recipe, Lando compiles them together, and each issue compilation reports carries a `source` that names the recipe declaring the failing option, config, or file. A parent that fails to read, such as one missing a required field, reports its fields without a `source`. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
 
 ```yaml fixture="lamp-drop-php/recipe.yml"
 id: lamp-drop-php

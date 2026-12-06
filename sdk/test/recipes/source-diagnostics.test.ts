@@ -304,3 +304,17 @@ test("reports every independent secret declaration failure at its authored path"
     },
   });
 });
+
+test("keeps a schema producer's reason on its issue while the error reason follows the compile check", () => {
+  // Given an empty environment name, which the shared schema projection gives its own reason, beside a type error
+  const source = { ...base, config: { services: { web: { environment: { "": "x" }, webroot: false } } } };
+  // When / Then both failed the config check, so the error keeps that one reason
+  expect(issueCoordinates(source)).toEqual({
+    reason: "config-invalid",
+    message: "Recipe source is invalid (2 issues).",
+    issues: [
+      { path: ["config", "services", "web", "environment", ""], reason: "environment.empty-name" },
+      { path: ["config", "services", "web", "webroot"], reason: "config-invalid" },
+    ],
+  });
+});

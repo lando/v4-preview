@@ -76,9 +76,9 @@ lando meta recipes validate ./tool-runner --format=json
 
 `historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
 
-A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe, explains what is wrong, and carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
+A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe and explains what is wrong. Once the file reads as a recipe, Lando compiles it, and each issue compilation reports also carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. A problem found before compiling, such as a missing `config:` or an `id` that doesn't match the directory name, reports the field without a `source`. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
 
-One run reports every mistake it can check independently, so an invalid field in `config` and a misspelled option in a `when` come back together as two issues. Each issue's `reason` names the check that failed, such as `config-invalid` or `condition-invalid`. A check that depends on another waits for it: Lando skips the expression checks in a `config` block whose structure is invalid until you fix that structure.
+One run reports every mistake it can check independently, so an invalid field in `config` and a misspelled option in a `when` come back together as two issues. Each issue carries a machine-readable `reason`, such as `config-invalid` for a `config` value or `condition-invalid` for a `when`. A check that depends on another waits for it: Lando skips the expression checks in a `config` block whose structure is invalid until you fix that structure.
 
 ## Init from a local directory
 
@@ -213,6 +213,7 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
       <UseFixture name="broken-recipe" />
       <Run command="lando meta recipes validate ./broken --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "config" }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
     </Step>
   </Scenario>
 
@@ -232,6 +233,7 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
     <Step name="invalid-recipe-metadata-and-option">
       <Run command="lando meta recipes validate ./misnamed --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["id"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
       <Run command="lando meta recipes validate ./typo-option --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\]' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Did you mean' }} />

@@ -22,10 +22,11 @@ export class RecipeSourceCompileError extends Schema.TaggedError<RecipeSourceCom
   {
     recipeId: Schema.String,
     issues: Schema.NonEmptyArray(ValidationIssue).annotate({
-      description: "Every independent failure, in authored declaration order; each carries its own reason.",
+      description:
+        "Every independent failure, in authored declaration order. Each reason is the schema producer's when it set one, otherwise the compile check's.",
     }),
     reason: Schema.Literals([...RECIPE_COMPILE_REASONS, "multiple"]).annotate({
-      description: "The reason every issue shares, or multiple when the issues carry different reasons.",
+      description: "The compile check every issue failed, or multiple when they failed different checks.",
     }),
     message: Schema.String,
     remediation: Schema.String,
@@ -33,8 +34,11 @@ export class RecipeSourceCompileError extends Schema.TaggedError<RecipeSourceCom
 ) {}
 
 type RecipeCompileReason = (typeof RECIPE_COMPILE_REASONS)[number];
-/** One compile finding; `reason` names the check that produced it. */
-export type RecipeCompileIssue = ValidationIssue & { readonly reason: RecipeCompileReason };
+/**
+ * One compile finding. `compileReason` names the check that produced it and decides the error's
+ * own reason; the issue's `reason` keeps a schema producer's reason and falls back to that check.
+ */
+export type RecipeCompileIssue = ValidationIssue & { readonly compileReason: RecipeCompileReason };
 export type RecipeCompileIssues = readonly [RecipeCompileIssue, ...RecipeCompileIssue[]];
 
 /** The collected issues of one or more checks, or undefined when they all passed. */
@@ -48,7 +52,13 @@ export const recipeIssue = (
   path: ValidationIssuePath,
   message: string,
   suggestion?: string,
-): RecipeCompileIssue => ({ reason, path, message, ...(suggestion === undefined ? {} : { suggestion }) });
+): RecipeCompileIssue => ({
+  compileReason: reason,
+  reason,
+  path,
+  message,
+  ...(suggestion === undefined ? {} : { suggestion }),
+});
 
 export const recipeSchemaIssues = (
   reason: RecipeCompileReason,
@@ -58,7 +68,12 @@ export const recipeSchemaIssues = (
   fallback: string,
 ): RecipeCompileIssues => {
   const [first, ...rest] = validationIssuesFromSchemaIssue(issue, { input }).map(
-    (entry): RecipeCompileIssue => ({ ...entry, reason, path: authoredPath(entry.path) }),
+    (entry): RecipeCompileIssue => ({
+      ...entry,
+      compileReason: reason,
+      reason: entry.reason ?? reason,
+      path: authoredPath(entry.path),
+    }),
   );
   return first === undefined ? [recipeIssue(reason, authoredPath([]), fallback)] : [first, ...rest];
 };
@@ -95,13 +110,16 @@ const authoredOrder = (
 };
 
 export const recipeCompileError = (source: RecipeSource | undefined, collected: RecipeCompileIssues) => {
-  const issues = authoredOrder(source, collected);
-  const [first] = issues;
+  const [first, ...rest] = authoredOrder(source, collected);
+  const published = ({ compileReason: _compileReason, ...issue }: RecipeCompileIssue): ValidationIssue =>
+    issue;
   return new RecipeSourceCompileError({
     recipeId: source?.id ?? "",
-    reason: issues.every(({ reason }) => reason === first.reason) ? first.reason : "multiple",
-    issues,
-    message: issues.length === 1 ? first.message : `Recipe source is invalid (${issues.length} issues).`,
+    reason: rest.every(({ compileReason }) => compileReason === first.compileReason)
+      ? first.compileReason
+      : "multiple",
+    issues: [published(first), ...rest.map(published)],
+    message: rest.length === 0 ? first.message : `Recipe source is invalid (${rest.length + 1} issues).`,
     remediation:
       "Correct the indicated source declarations using supported typed options, authored config and pure conditions.",
   });
