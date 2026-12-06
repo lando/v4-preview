@@ -128,8 +128,9 @@ keep their original bytes.
   - mixed: `╰─ {succeeded} ok · {failed} failed{duration}`
 - **Expanded**: `╭─ {task.label}`, one glyph row, `╰─ tail`.
 - **Accessibility**: glyph plus word; 40-col wrap; no color-only state.
+- A live region clears its paint timers on disposal. Background paints never hold the CLI open.
 - **Motion**: braille spinner on the focused running row only. No decorative motion.
-- **Layout**: open-right left rail. First paint is title, pending rows, footer, emitted together after the declared children are known; opening a session does not paint an empty tree.
+- **Layout**: open-right left rail. First paint is title, pending rows, footer, emitted together after the declared children are known. Start, restart, and rebuild may show the command title alone before their first tree. The tree replaces that title in place. If no tree starts, the title is erased on completion, failure, or renderer shutdown, not left as scrollback. Prompt-first and nested commands do not open a provisional title.
 
 ### Information and warning messages
 

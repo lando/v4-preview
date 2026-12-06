@@ -1,0 +1,22 @@
+language js
+
+or {
+  `globalThis.setTimeout`,
+  `globalThis.setInterval`,
+  `globalThis["setTimeout"]`,
+  `globalThis["setInterval"]`,
+  `globalThis?.setTimeout`,
+  `globalThis?.setInterval`,
+  `globalThis?.["setTimeout"]`,
+  `globalThis?.["setInterval"]`,
+  `global.setTimeout`,
+  `global.setInterval`,
+  `global["setTimeout"]`,
+  `global["setInterval"]`,
+  `global?.setTimeout`,
+  `global?.setInterval`,
+  `global?.["setTimeout"]`,
+  `global?.["setInterval"]`
+} as $timer where {
+  register_diagnostic(span=$timer, message="Use scoped Effect timing or an unreferenced paint timer.")
+}
