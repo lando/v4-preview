@@ -1,11 +1,10 @@
-import { Result } from "effect";
 import { optionValueMatchesDescriptor } from "../recipes/option-types.ts";
 import type { PromptValidate } from "./prompt.ts";
 import type { RecipePrompt } from "./recipe.ts";
 import type { RecipeOptionValue } from "./recipe-identity.ts";
 import type { RecipeOptionType } from "./recipe-snapshot.ts";
 import type { RecipeSource, RecipeSourcePrompt } from "./recipe-source.ts";
-import { type RecipeSourceCompileError, recipeSourceFailure } from "./recipe-source-error.ts";
+import { type RecipeCompileIssue, recipeIssue } from "./recipe-source-error.ts";
 
 const descriptorIssue = (type: RecipeOptionType): string | undefined => {
   switch (type.kind) {
@@ -122,31 +121,32 @@ const presentationMatches = (presentation: RecipeSourcePrompt, descriptor: Recip
   );
 };
 
+/** Compile each option independently; an invalid descriptor skips that option's default and prompt checks. */
 export const compileSourceOptions = (
   source: RecipeSource,
-): Result.Result<
-  {
-    readonly optionTypes: Record<string, RecipeOptionType>;
-    readonly defaults: Record<string, RecipeOptionValue>;
-    readonly prompts: RecipePrompt[];
-  },
-  RecipeSourceCompileError
-> => {
+): {
+  readonly optionTypes: Record<string, RecipeOptionType>;
+  readonly defaults: Record<string, RecipeOptionValue>;
+  readonly prompts: RecipePrompt[];
+  readonly issues: readonly RecipeCompileIssue[];
+} => {
   const optionTypes: Record<string, RecipeOptionType> = {};
   const defaults: Record<string, RecipeOptionValue> = {};
   const prompts: RecipePrompt[] = [];
+  const issues: RecipeCompileIssue[] = [];
   for (const [name, option] of Object.entries(source.options ?? {})) {
     if ("drop" in option) continue;
     if ("disposition" in option) {
-      if (option.prompt?.type !== undefined && option.prompt.type !== "secret")
-        return Result.fail(
-          recipeSourceFailure(
-            source.id,
+      if (option.prompt?.type !== undefined && option.prompt.type !== "secret") {
+        issues.push(
+          recipeIssue(
             "secret-invalid",
             ["options", name, "prompt", "type"],
             "Secret options require a secret prompt.",
           ),
         );
+        continue;
+      }
       prompts.push({
         ...(option.prompt?.deprecated === undefined ? {} : { deprecated: option.prompt.deprecated }),
         name,
@@ -157,32 +157,34 @@ export const compileSourceOptions = (
       continue;
     }
     const invalid = descriptorIssue(option.type);
-    if (invalid !== undefined)
-      return Result.fail(
-        recipeSourceFailure(source.id, "option-descriptor", ["options", name, "type"], invalid),
-      );
-    if (option.default !== undefined && !optionValueMatchesDescriptor(option.type, option.default))
-      return Result.fail(
-        recipeSourceFailure(
-          source.id,
+    if (invalid !== undefined) {
+      issues.push(recipeIssue("option-descriptor", ["options", name, "type"], invalid));
+      continue;
+    }
+    const defaultMatches =
+      option.default === undefined || optionValueMatchesDescriptor(option.type, option.default);
+    if (!defaultMatches)
+      issues.push(
+        recipeIssue(
           "option-default",
           ["options", name, "default"],
           "Default does not match the option type and constraints.",
         ),
       );
-    Object.defineProperty(optionTypes, name, { value: option.type, enumerable: true });
-    if (option.default !== undefined)
-      Object.defineProperty(defaults, name, { value: option.default, enumerable: true });
-    if (option.prompt === undefined) continue;
-    if (!presentationMatches(option.prompt, option.type))
-      return Result.fail(
-        recipeSourceFailure(
-          source.id,
+    const presentationValid = option.prompt === undefined || presentationMatches(option.prompt, option.type);
+    if (!presentationValid)
+      issues.push(
+        recipeIssue(
           "option-descriptor",
           ["options", name, "prompt"],
           "Prompt presentation does not match the option type or choices.",
         ),
       );
+    if (!defaultMatches || !presentationValid) continue;
+    Object.defineProperty(optionTypes, name, { value: option.type, enumerable: true });
+    if (option.default !== undefined)
+      Object.defineProperty(defaults, name, { value: option.default, enumerable: true });
+    if (option.prompt === undefined) continue;
     const choices = option.prompt.choices ?? promptChoices(option.type);
     const { validationMessage, ...presentation } = option.prompt;
     prompts.push({
@@ -198,5 +200,5 @@ export const compileSourceOptions = (
       },
     });
   }
-  return Result.succeed({ optionTypes, defaults, prompts });
+  return { optionTypes, defaults, prompts, issues };
 };

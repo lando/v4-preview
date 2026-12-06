@@ -44,7 +44,12 @@ export const diagnosticUnavailableSites = (
   visit(assembled.provenance.origins, []);
   const unavailable: LoadUnavailableSite[] = [];
   for (const entry of failures) {
-    if (entry.kind !== "local" || !("file" in entry.source) || !Schema.is(LandofileLayer)(entry.source.layer))
+    if (
+      entry.kind !== "local" ||
+      !("file" in entry.source) ||
+      entry.source.layer === "recipe" ||
+      !Schema.is(LandofileLayer)(entry.source.layer)
+    )
       return Result.fail(entry);
     const paths = destinations.get(authoredSiteId(entry.normalizedContainer ?? entry.source));
     if (paths === undefined) {

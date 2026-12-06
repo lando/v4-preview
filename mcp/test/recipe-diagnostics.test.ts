@@ -6,10 +6,12 @@ import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 test("keeps authored recipe diagnostics in the bounded MCP failure envelope", async () => {
+  const path = ["variants", 0, "config", "services", "web", "webroot"];
   const issue = {
-    path: ["variants", 0, "config", "services", "web", "webroot"],
+    path,
     kind: "type" as const,
     message: "Expected string",
+    source: { layer: "recipe" as const, recipe: "parent", file: "/recipes/parent/recipe.yml", path },
   };
   const error = new RecipeManifestValidationError({
     source: "example",

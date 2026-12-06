@@ -117,6 +117,31 @@ test("renders a project-file issue source ahead of its Landofile path", () => {
   expect(output).not.toContain("(authored )");
 });
 
+test.each([
+  [
+    { layer: "recipe", recipe: "lamp", path: ["variants", 0, "when"] },
+    "variants[0].when: Condition reads undeclared option 'php'. (recipe lamp)",
+  ],
+  [
+    { layer: "recipe", recipe: "parent", file: "/recipes/parent/recipe.yml", path: ["variants", 0, "when"] },
+    "/recipes/parent/recipe.yml: variants[0].when: Condition reads undeclared option 'php'. (recipe parent)",
+  ],
+] as const)("names the declaring recipe of a recipe issue %#", (source, line) => {
+  const report = buildBugReport({
+    error: {
+      _tag: "RecipeManifestValidationError",
+      message: "Condition reads undeclared option 'php'.",
+      source: "child",
+      remediation: "Correct the indicated source declaration.",
+      issues: [
+        { path: ["variants", 0, "when"], message: "Condition reads undeclared option 'php'.", source },
+      ],
+    },
+    context: { commandId: "meta:recipes:validate", cacheRoot: "/tmp/lando-cache" },
+  });
+  expect(renderPlainBugReport(report)).toContain(line);
+});
+
 test("renders a project-file field path next to the Landofile issue path", () => {
   const report = buildBugReport({
     error: {
