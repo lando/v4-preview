@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 import rootManifest from "../../../package.json";
 import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "../../src/operations/plugin-scaffold";
@@ -10,10 +11,8 @@ const repositoryRoot = resolve(import.meta.dirname, "../../..");
 describe("plugin scaffold", () => {
   for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
     test(`generates a compiling Effect4 plugin with passing tests for ${template}`, async () => {
-      // Given: repo-local ignored fixtures resolve the installed SDK and Effect without installing or running Lando.
-      const fixtureParent = join(repositoryRoot, "engine/test/.tmp");
-      await mkdir(fixtureParent, { recursive: true });
-      const destination = await mkdtemp(join(fixtureParent, "plugin-scaffold-"));
+      // Given: an external project with explicit local declaration dependencies, not ancestor workspace resolution.
+      const destination = await mkdtemp(join(tmpdir(), "plugin-scaffold-"));
       try {
         // When
         const result = await materializePluginScaffold({
@@ -26,6 +25,16 @@ describe("plugin scaffold", () => {
 
         // Then: compile and execute the generated plugin, not a source-text approximation.
         const packageJson = await Bun.file(join(destination, "package.json")).json();
+        expect(packageJson.devDependencies["@types/bun"]).toBeDefined();
+        for (const dependency of ["@lando/sdk", "effect", "@types/bun"]) {
+          const target = join(destination, "node_modules", dependency);
+          await mkdir(dirname(target), { recursive: true });
+          await symlink(await realpath(join(repositoryRoot, "node_modules", dependency)), target, "junction");
+        }
+        expect(await Bun.file(join(destination, "tsconfig.json")).json()).toMatchObject({
+          compilerOptions: { rootDir: ".", types: ["bun"], noEmit: true },
+          include: ["./src/**/*.ts", "./test/**/*.ts"],
+        });
         expect(packageJson.dependencies.effect).toBe(rootManifest.workspaces.catalog.effect);
         const sources = (
           await Promise.all(
@@ -59,7 +68,7 @@ describe("plugin scaffold", () => {
           [
             process.execPath,
             join(repositoryRoot, "node_modules/@typescript/native/bin/tsc"),
-            "-p",
+            "-b",
             "tsconfig.json",
           ],
           { cwd: destination, stdout: "pipe", stderr: "pipe" },
