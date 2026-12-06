@@ -939,6 +939,32 @@ test("Given a fresh index whose script an active built-in alias now claims, when
   });
 });
 
+test("Given no command index and an app binding to a plugin beside an invalid binding, when routing the plugin alias, then the rebuild refuses it", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given dump bound to the bundled db:export, and ship bound to a command no one provides
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: router-test",
+        "commandAliases:",
+        "  custom:",
+        "    dump: db:export",
+        "    ship: nope:thing",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const route = await Effect.runPromise(
+      Effect.result(resolveToolingRoute("dump", { cwd: root, cacheRoot })),
+    );
+    // Then the app's broken binding refuses the plugin route, as it does once the index is fresh
+    expect(route).toMatchObject({
+      _tag: "Success",
+      success: { _tag: "cache-miss", reason: "rebuild-failed", error: { _tag: "CommandAliasTargetError" } },
+    });
+  });
+});
+
 test.each(["scratch", "run", "scratch:list"])(
   "Given an app that remaps %s, when routing it, then its built-in answers without evaluating the app",
   async (token) => {

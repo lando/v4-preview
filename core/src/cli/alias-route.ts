@@ -118,10 +118,15 @@ const aliasIntent = (policy: CommandAliasPolicy | undefined, token: string): str
   }
 };
 
-/** Route a token by one policy; `rebuild` when it names a task, a script, or an unknown target. */
+/**
+ * Route a token by one policy; `rebuild` when anything but a built-in answers it. Only the global policy
+ * alone, standing in for a Landofile that won't load, routes a plugin binding without the rebuild: with
+ * the app's policy, the rebuilt index routes it, after validating every app binding.
+ */
 const routeByPolicy = Effect.fnUntraced(function* (
   input: UnindexedTokenInput,
   policy: CommandAliasPolicy | undefined,
+  layers: "app-and-global" | "global-only",
 ): Effect.fn.Return<ToolingRoute | UnindexedRebuild, CommandAliasConflictError | CommandAliasTargetError> {
   const { token } = input;
   const owner = builtInCommandNamespace(policy).lookup(token);
@@ -142,20 +147,20 @@ const routeByPolicy = Effect.fnUntraced(function* (
   }
   const target = policy?.custom?.[token];
   const globalBinding = policy?.globalCustom?.includes(token) === true;
-  if (target !== undefined && (globalBinding || !target.startsWith("app:"))) {
-    const plugins = yield* listPluginRows(input);
-    if (plugins.some((row) => row.id === target))
-      return { _tag: "plugin", commandId: target, token: target } as const;
-    // A global binding never selects a task, so one that reaches no command refuses without a rebuild.
-    const policyError = globalBinding
-      ? commandAliasRegistrationError({
-          global: input.catalog?.globalAliasPolicy,
-          pluginIds: plugins.map((row) => row.id),
-          token,
-        })
-      : undefined;
-    if (policyError !== undefined) return yield* Effect.fail(policyError);
-  }
+  if (target === undefined || !(globalBinding || (layers === "global-only" && !target.startsWith("app:"))))
+    return { _tag: "rebuild", target } as const;
+  const plugins = yield* listPluginRows(input);
+  if (layers === "global-only" && plugins.some((row) => row.id === target))
+    return { _tag: "plugin", commandId: target, token: target } as const;
+  // A global binding never selects a task, so one that reaches no command refuses without a rebuild.
+  const policyError = globalBinding
+    ? commandAliasRegistrationError({
+        global: input.catalog?.globalAliasPolicy,
+        pluginIds: plugins.map((row) => row.id),
+        token,
+      })
+    : undefined;
+  if (policyError !== undefined) return yield* Effect.fail(policyError);
   return { _tag: "rebuild", target } as const;
 });
 
@@ -176,13 +181,13 @@ export const routeUnindexedToken = Effect.fnUntraced(function* (
   const { readComposedAliasPolicy } = yield* Effect.promise(() => import("./composed-alias-policy"));
   const composed = yield* readComposedAliasPolicy(appRoot);
   if (composed._tag === "Success")
-    return yield* routeByPolicy(input, mergeCommandAliasPolicies(global, composed.success));
+    return yield* routeByPolicy(input, mergeCommandAliasPolicies(global, composed.success), "app-and-global");
   // Without the Landofile, the global policy decides when the app's last known policy left this
   // token alone; otherwise the app moved it, and Lando refuses rather than guess where to.
   const lastKnown = mergeCommandAliasPolicies(global, input.lastKnown);
   const globalOnly = mergeCommandAliasPolicies(global, undefined);
   if (aliasIntent(lastKnown, token) === aliasIntent(globalOnly, token))
-    return yield* routeByPolicy(input, globalOnly);
+    return yield* routeByPolicy(input, globalOnly, "global-only");
   // A token with no built-in of its own has nothing to fall back to: the rebuild reports the load error.
   if (entry === undefined) return { _tag: "rebuild", target: lastKnown?.custom?.[token] } as const;
   const error = composed.failure;
