@@ -1,5 +1,5 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import rootManifest from "../../../../package.json";
 
 export interface DevGuidesWorkspace {
@@ -23,17 +23,23 @@ export const makeDevGuidesWorkspace = async (repository: string): Promise<DevGui
     }
     await rm(root, { recursive: true, force: true });
   };
-  const copy = (path: string) =>
-    cp(resolve(repository, path), resolve(root, path), {
+  const copy = (path: string, workspace = false) => {
+    const sourceRoot = resolve(repository, path);
+    return cp(sourceRoot, resolve(root, path), {
       recursive: true,
       dereference: true,
-      filter: (source) =>
-        !["node_modules", ".tmp", ".cache"].includes(basename(source)) &&
-        !source.endsWith(".tsbuildinfo") &&
-        !["lando", "lando.exe", "lando.map", "lando.exe.map"].some(
-          (name) => source === resolve(repository, "core/dist", name),
-        ),
+      filter: (source) => {
+        // The source guide pipeline consumes package sources, metadata and generated source
+        // assets, not workspace test trees or built packages. Keep nested source directories
+        // such as sdk/src/test, which is a public export.
+        const topLevel = relative(sourceRoot, source).split(sep)[0];
+        if (workspace && (topLevel === "test" || topLevel === "dist")) return false;
+        return (
+          !["node_modules", ".tmp", ".cache"].includes(basename(source)) && !source.endsWith(".tsbuildinfo")
+        );
+      },
     });
+  };
   try {
     // The CLI and generator anchor discovery to their own script locations. Copy
     // the scripts and configuration so the real pipeline sees only fixture guides.
@@ -46,7 +52,7 @@ export const makeDevGuidesWorkspace = async (repository: string): Promise<DevGui
       for await (const manifest of new Bun.Glob(`${pattern}/package.json`).scan({ cwd: repository })) {
         const directory = dirname(manifest);
         if (directory === "docs") continue;
-        await copy(directory);
+        await copy(directory, true);
         const { name }: { name: string } = await Bun.file(resolve(repository, manifest)).json();
         const link = resolve(root, "node_modules", name);
         await mkdir(dirname(link), { recursive: true });

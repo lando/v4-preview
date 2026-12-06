@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, relative, resolve } from "node:path";
@@ -12,13 +12,12 @@ import { computeAffectedGuides, parseDevGuidesArgs } from "../../../scripts/guid
 import { type DevGuidesWorkspace, makeDevGuidesWorkspace } from "./fixtures/dev-guides-workspace.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-let workspace: DevGuidesWorkspace;
-let generatedRoot: string;
-beforeAll(async () => {
-  workspace = await makeDevGuidesWorkspace(repoRoot);
-  generatedRoot = resolve(workspace.root, "test/scenarios/generated/guides");
-}, 60_000);
+let workspacePromise: Promise<DevGuidesWorkspace> | undefined;
+const fixtureWorkspace = (): Promise<DevGuidesWorkspace> =>
+  (workspacePromise ??= makeDevGuidesWorkspace(repoRoot));
+const generatedRoot = (root: string) => resolve(root, "test/scenarios/generated/guides");
 afterAll(async () => {
+  const workspace = await workspacePromise?.catch(() => undefined);
   await workspace?.dispose();
 });
 
@@ -46,16 +45,19 @@ const guideContent = (guideId: string, run = '<Run command="version" />'): strin
   ].join("\n");
 
 const writeGuide = async (guideId: string, content: string): Promise<string> => {
-  const guidePath = resolve(workspace.root, "docs/guides", `${guideId}.mdx`);
+  const { root } = await fixtureWorkspace();
+  const guidePath = resolve(root, "docs/guides", `${guideId}.mdx`);
   await mkdir(dirname(guidePath), { recursive: true });
   await Bun.write(guidePath, content);
   return `docs/guides/${guideId}.mdx`;
 };
 
 const removeGuide = async (guideId: string): Promise<void> => {
+  const workspace = await workspacePromise?.catch(() => undefined);
+  if (workspace === undefined) return;
   await rm(resolve(workspace.root, "docs/guides", `${guideId}.mdx`), { force: true });
   await rm(resolve(workspace.root, "docs/guides", guideId), { force: true, recursive: true });
-  await rm(resolve(generatedRoot, guideId), { force: true, recursive: true });
+  await rm(resolve(generatedRoot(workspace.root), guideId), { force: true, recursive: true });
 };
 
 interface SpawnResult {
@@ -75,6 +77,7 @@ const runDevGuides = async (
   args: ReadonlyArray<string>,
   options: RunDevGuidesOptions = {},
 ): Promise<SpawnResult> => {
+  const workspace = await fixtureWorkspace();
   const isolatedParent = resolve(workspace.root, "node_modules/.cache");
   await mkdir(isolatedParent, { recursive: true });
   const isolatedGeneratedRoot = await mkdtemp(resolve(isolatedParent, "lando-dev-guides-generated-"));
@@ -213,10 +216,11 @@ describe("missingGeneratedGuideIds", () => {
 
 describe("pruneOrphanGeneratedGuides", () => {
   test("removes generated dirs without a matching guide id and keeps valid ones", async () => {
+    const workspace = await fixtureWorkspace();
     const orphanId = "dev-guides-orphan-prune";
     const keepId = "dev-guides-keep-prune";
-    const orphanDir = resolve(generatedRoot, orphanId);
-    const keepDir = resolve(generatedRoot, keepId);
+    const orphanDir = resolve(generatedRoot(workspace.root), orphanId);
+    const keepDir = resolve(generatedRoot(workspace.root), keepId);
     try {
       await mkdir(orphanDir, { recursive: true });
       await mkdir(keepDir, { recursive: true });
@@ -245,7 +249,7 @@ describe("pruneOrphanGeneratedGuides", () => {
       await rm(orphanDir, { force: true, recursive: true });
       await rm(keepDir, { force: true, recursive: true });
     }
-  });
+  }, 60000);
 });
 
 describe.serial("dev:guides one-shot pipeline", () => {
@@ -253,6 +257,7 @@ describe.serial("dev:guides one-shot pipeline", () => {
     const guideId = "dev-guides-isolation";
     try {
       const path = await writeGuide(guideId, guideContent(guideId));
+      const workspace = await fixtureWorkspace();
       expect(await discoverGuideMdxFiles(workspace.root)).toContain(path);
       const checkoutPaths = await discoverGuideMdxFiles(repoRoot);
       expect(checkoutPaths).not.toContain(path);
@@ -271,7 +276,7 @@ describe.serial("dev:guides one-shot pipeline", () => {
     } finally {
       await removeGuide(guideId);
     }
-  });
+  }, 60000);
 
   test("runs a green guide and reports a pass", async () => {
     const guideId = "dev-guides-green";
@@ -329,7 +334,8 @@ describe.serial("dev:guides one-shot pipeline", () => {
     try {
       const targetPath = await writeGuide(targetId, guideContent(targetId));
       await writeGuide(otherId, guideContent(otherId));
-      await rm(resolve(generatedRoot, otherId), { force: true, recursive: true });
+      const workspace = await fixtureWorkspace();
+      await rm(resolve(generatedRoot(workspace.root), otherId), { force: true, recursive: true });
 
       const result = await runDevGuides(["--once", targetPath]);
 
@@ -348,6 +354,7 @@ describe.serial("dev:guides one-shot pipeline", () => {
     const guideId = "dev-guides-sigint-early";
     try {
       const path = await writeGuide(guideId, guideContent(guideId));
+      const workspace = await fixtureWorkspace();
       const proc = Bun.spawn({
         cmd: [process.execPath, "run", "scripts/dev-guides.ts", path],
         cwd: workspace.root,
@@ -371,6 +378,7 @@ describe.serial("dev:guides one-shot pipeline", () => {
     const guideId = "dev-guides-sigint";
     try {
       const path = await writeGuide(guideId, guideContent(guideId));
+      const workspace = await fixtureWorkspace();
       const proc = Bun.spawn({
         cmd: [process.execPath, "run", "scripts/dev-guides.ts", path],
         cwd: workspace.root,
