@@ -277,6 +277,19 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service receiving the exec request." },
     owner: "@lando/container-runtime",
   },
+  LANDO_FRAMEWORK_ENV_SHADOWED: {
+    summary:
+      "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",
+    remediation:
+      "Remove the variable from services.<name>.environment so the framework or test runner selects its own configuration, or configure a Symfony test database URL under when@test in config/packages/doctrine.yaml.",
+    context: {
+      service: "Service whose container environment shadows project or test defaults.",
+      issue: "Specific framework environment shadowing hazard detected.",
+      name: "Environment variable name involved.",
+      file: "Project file that conflicts with the container environment, when applicable.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_GLOBAL_VOLUMES_RETAINED: {
     summary: "A global mount changed; its replacement store does not inherit the old volume's data.",
     remediation:
@@ -662,6 +675,7 @@ type ContextVariants = {
     | (OptionalKeys<ContextFor<"LANDO_SSH_AGENT_UNAVAILABLE">, "reason"> & { readonly phase: "setup" });
   LANDO_DATABASE_MISSING: LoginContext;
   LANDO_DATABASE_CREDENTIALS_REJECTED: LoginContext;
+  LANDO_FRAMEWORK_ENV_SHADOWED: OptionalKeys<ContextFor<"LANDO_FRAMEWORK_ENV_SHADOWED">, "file">;
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
