@@ -114,7 +114,7 @@ test("generated Landofile defects have plain messages and unchanged-scope parity
         issue.message.includes("Expected never") ||
         issue.message.includes("RegExp") ||
         issue.message.includes("<filter>") ||
-        issue.message.includes("authoring site: Expected an expression, not plain text") ||
+        issue.message.includes("Expected an expression, not plain text") ||
         [...identifiers].some((id) => issue.message.includes(id))
       ) {
         failures.push({ path: sample.path, issue });

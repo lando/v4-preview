@@ -631,7 +631,7 @@ describe("LandofileService layer — reserved section rejection (US-014)", () =>
         {
           path: ["services", "web", "environment", "APP_HOST"],
           source: expect.objectContaining({ path: ["services", "web", "environment", "APP_HOST"] }),
-          message: expect.stringContaining('Unsupported shell parameter operator ".HOST"'),
+          message: expect.stringContaining('Unsupported shell parameter operator "."'),
         },
       ],
     });

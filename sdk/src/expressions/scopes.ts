@@ -184,6 +184,10 @@ const staticSegment = (segment: PathSegment | undefined): string | undefined => 
 export const expressionScopeRoots = (ast: ExpressionTemplate | ExpressionNode): ReadonlySet<string> =>
   analyzeExpressionDependencies(ast, "inert").scopes;
 
+/** Helper names the `{{ ... }}` interpolations call, including `map`/`filter` targets named literally. */
+export const expressionCallees = (ast: ExpressionTemplate | ExpressionNode): ReadonlySet<string> =>
+  analyzeExpressionDependencies(ast, "inert").callees;
+
 /** Reads of a scope's first two members; an unknown second member is not a URL-only read. */
 export const expressionScopeMemberPaths = (
   ast: ExpressionTemplate | ExpressionNode,

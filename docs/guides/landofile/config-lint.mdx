@@ -161,6 +161,11 @@ Wrong values name the expected shape, not an internal schema name. For example,
 `prefix: 5` reports the prefix's wrong type once, with both scopes. It does not
 report errors for other filter kinds you didn't choose.
 
+A malformed `{{ ... }}` is one finding with both scopes, and its message
+comes from the expression parser. `NOTE: "{{ app.name + }}"` under
+`services.web.environment` reports `Unexpected token "+" in expression.` at
+`["services", "web", "environment", "NOTE"]`.
+
 A malformed endpoint scalar is an indexed finding. For example,
 `endpoints: [tcp:9000, http:65536]` fails at `["services", "web", "endpoints", 1]`
 with a message that names the accepted `protocol:port` or `name=protocol:port`
@@ -467,6 +472,30 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\"rule\":[\\s\\S]*\"rule\":|Symbol\\(|AuthoringFragment|AuthoringShape|authoring site" } } }} />
     </Step>
     <Step name="cleanup-wrong-type"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="malformed-expression-reported-once" render={false} reason="Issue 3170: each malformed expression is one finding with both scopes">
+    <Step name="lint-malformed-expressions">
+      <UseFixture name="malformed-expressions" />
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "NOTE"],
+    message: 'Unexpected token "+" in expression.',
+    scopes: ["fragment", "effective"],
+  }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "GREETING"],
+    message: 'Unexpected token ")" after expression.',
+    scopes: ["fragment", "effective"],
+  }),
+]);
+}`} />
+    </Step>
   </Scenario>
   <Scenario id="reject-missing-http-binding" render>
     <Step name="lint-missing-http">

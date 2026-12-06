@@ -1,7 +1,7 @@
 import type { RecipeFile, RecipeSource } from "@lando/sdk/schema";
 import type {
   ResolvedAuthoredSource,
-  ResolvedRecipeDeclaration,
+  ResolvedRecipeEntry,
   ResolvedRecipeSource,
 } from "../resolved-source-types";
 
@@ -12,25 +12,26 @@ export const composeRecipeSources = (
 ): ResolvedRecipeSource => {
   const ordered = [...sources, child];
   const options = new Map<string, NonNullable<RecipeSource["options"]>[string]>();
-  const files = new Map<string, ResolvedRecipeDeclaration<RecipeFile>>();
+  const files = new Map<string, ResolvedRecipeEntry<RecipeFile>>();
   for (const declaration of ordered) {
     for (const [name, option] of Object.entries(declaration.value.options ?? {})) {
       if ("drop" in option) options.delete(name);
       else options.set(name, option);
     }
-    for (const file of declaration.value.files ?? []) {
+    for (const [index, file] of (declaration.value.files ?? []).entries()) {
       if ("drop" in file) files.delete(file.dest);
-      else
-        files.set(file.dest, {
-          value: file,
-          origin: declaration.origin,
-          evidence: declaration.evidence,
-          evaluation: declaration.evaluation,
-        });
+      else files.set(file.dest, { ...declaration, value: file, declaration, prefix: ["files", index] });
     }
   }
-  const postInit = ordered.flatMap(({ value, origin, evidence, evaluation }) =>
-    (value.postInit ?? []).map((action) => ({ value: action, origin, evidence, evaluation })),
+  const postInit = ordered.flatMap((declaration) =>
+    (declaration.value.postInit ?? []).map(
+      (action, index): ResolvedRecipeEntry<typeof action> => ({
+        ...declaration,
+        value: action,
+        declaration,
+        prefix: ["postInit", index],
+      }),
+    ),
   );
   const { extends: _extends, ...metadata } = child.value;
   return {
@@ -43,9 +44,13 @@ export const composeRecipeSources = (
     },
     files: [...files.values()],
     postInit,
-    configLayers: ordered.flatMap(({ value }) => [
-      ...(value.config === undefined ? [] : [{ config: value.config }]),
-      ...(value.variants ?? []),
+    configLayers: ordered.flatMap((declaration) => [
+      { value: { config: declaration.value.config }, declaration, prefix: [] },
+      ...(declaration.value.variants ?? []).map((variant, index) => ({
+        value: variant,
+        declaration,
+        prefix: ["variants", index],
+      })),
     ]),
     historyEligible: ordered.every(({ evaluation }) => evaluation === "declarative"),
   };

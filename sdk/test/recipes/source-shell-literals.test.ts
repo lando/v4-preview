@@ -50,7 +50,7 @@ test("rejects an invocation read outside an executable tooling or event position
     failure: {
       _tag: "RecipeSourceCompileError",
       reason: "config-invalid",
-      path: ["tooling", "replace", "description"],
+      issues: [{ path: ["config", "tooling", "replace", "description"] }],
     },
   });
 });
@@ -65,7 +65,7 @@ test.each([
     failure: {
       _tag: "RecipeSourceCompileError",
       reason: "config-invalid",
-      path: ["services", "cache", ...path],
+      issues: [{ path: ["config", "services", "cache", ...path] }],
     },
   });
 });
@@ -83,7 +83,7 @@ test.each(["${HOME}", "${HOME:-fallback}", "${HOME-fallback}", "${HOME:?required
       failure: {
         _tag: "RecipeSourceCompileError",
         reason: "config-invalid",
-        path: ["services", "app", "command"],
+        issues: [{ path: ["config", "services", "app", "command"] }],
       },
     });
   },
@@ -106,7 +106,7 @@ test("rejects active shell syntax even in an unselected binding-site variant", (
     failure: {
       _tag: "RecipeSourceCompileError",
       reason: "config-invalid",
-      path: ["services", "app", "environment", "HOME"],
+      issues: [{ path: ["variants", 0, "config", "services", "app", "environment", "HOME"] }],
     },
   });
 });

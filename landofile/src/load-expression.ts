@@ -49,6 +49,7 @@ import { eligibleBindingPath, isLoweredSecretReferenceSite } from "./secret-refe
 import { servicePortSiteError } from "./service-port-sites.ts";
 import { deferredToolingScopeError } from "./tooling-deferred-scopes.ts";
 import { loweredSecretRefusal } from "./tooling-shell-binding.ts";
+import { shellParameterSuggestion, unknownHelperIssue } from "./unsupported-expression.ts";
 import { unsupportedSecretReferenceError } from "./unsupported-secret-reference.ts";
 
 export type { ResolveLandofileLoadExpressionsOptions } from "./load-expression-shape.ts";
@@ -68,36 +69,6 @@ export type ResolveLandofileLoadExpressionError =
   | LandofileParseError
   | LandofileValidationError;
 
-/** Which shell, if any, reads a command written at `path`. */
-const commandShell = (path: ReadonlyArray<string | number>): "host-or-service" | "service" | undefined => {
-  const [root, name, field, index, leaf] = path;
-  if (typeof name !== "string") return undefined;
-  if (root === "tooling")
-    return (field === "cmd" && index === undefined) ||
-      (field === "cmds" && typeof index === "number" && (leaf === undefined || leaf === "cmd"))
-      ? "host-or-service"
-      : undefined;
-  if (root === "events" && typeof field === "number")
-    return index === undefined || index === "cmd" || index === "defer" ? "host-or-service" : undefined;
-  if (root !== "services") return undefined;
-  if ((field === "readiness" || field === "healthcheck") && index === "command" && leaf === undefined)
-    return "host-or-service";
-  return (field === "command" || field === "readiness" || field === "healthcheck") && index === undefined
-    ? "service"
-    : undefined;
-};
-
-const shellParameterSuggestion = (path: ReadonlyArray<string | number>, name: string): string => {
-  switch (commandShell(path)) {
-    case "host-or-service":
-      return `Write $\${${name}} to pass it to a container shell, $${name} in a service: ":host" command, or {{ env.${name} }} for your host's value.`;
-    case "service":
-      return `Write $\${${name}} to pass it to the service's shell, or {{ env.${name} }} for your host's value.`;
-    case undefined:
-      return `Write {{ env.${name} }} for your host's value, or $\${${name}} to keep the text as written.`;
-  }
-};
-
 export const resolveLandofileLoadExpressions = (
   options: ResolveLandofileLoadExpressionsOptions,
 ): Effect.Effect<ResolvedLandofileLoadExpressions, ResolveLandofileLoadExpressionError> =>
@@ -105,6 +76,22 @@ export const resolveLandofileLoadExpressions = (
     try: () => {
       const session = new LandofileFileSession(options.source, options.policy);
       const pendingSites: ParsedPendingSite[] = [];
+      const reject = (path: ReadonlyArray<string | number>, message: string, suggestion: string): never => {
+        throw new LandofileValidationError({
+          file: options.source.sourcePath,
+          message,
+          remediation: suggestion,
+          issues: [
+            {
+              path,
+              message,
+              rule: "unsupported-expression",
+              suggestion,
+              source: { file: options.source.sourcePath, layer: options.source.layer, path },
+            },
+          ],
+        });
+      };
       const unsupported = (
         path: ReadonlyArray<string | number>,
         description: string,
@@ -123,20 +110,7 @@ export const resolveLandofileLoadExpressions = (
               ? `Read a public route fact with \`{{ services.<name>.<fact> }}\` (${PUBLIC_ROUTE_FACTS.join(", ")}) in a service's map-form environment, a tooling command, env value, or var, or an event step; \`{{ service.<fact> }}\` works only in a service's map-form environment.`
               : "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope."
             : shellParameterSuggestion(path, shell.name);
-        throw new LandofileValidationError({
-          file: options.source.sourcePath,
-          message,
-          remediation: suggestion,
-          issues: [
-            {
-              path,
-              message,
-              rule: "unsupported-expression",
-              suggestion,
-              source: { file: options.source.sourcePath, layer: options.source.layer, path },
-            },
-          ],
-        });
+        return reject(path, message, suggestion);
       };
       const visit = (
         value: unknown,
@@ -307,12 +281,12 @@ export const resolveLandofileLoadExpressions = (
           }
           const expression = templateExpression(parsed.success);
           if (expression === undefined || !containsLoad(expression) || containsContextPath(expression)) {
-            return unsupported(
-              path,
-              "Template expressions",
-              undefined,
-              [...expressionScopeRoots(parsed.success)].filter((root) => !admittedScopes.includes(root)),
+            const roots = [...expressionScopeRoots(parsed.success)].filter(
+              (root) => !admittedScopes.includes(root),
             );
+            const helper = roots.length === 0 ? unknownHelperIssue(parsed.success, path) : undefined;
+            if (helper !== undefined) return reject(path, helper.message, helper.suggestion);
+            return unsupported(path, "Template expressions", undefined, roots);
           }
           const depth = callDepth(expression);
           if (depth > options.policy.maxRecursionDepth) {

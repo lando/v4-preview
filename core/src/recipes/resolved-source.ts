@@ -28,12 +28,13 @@ export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
           jailRoot: resolved.acquisitionRoot,
         }),
   });
-  for (const { value, origin } of resolution.files) {
-    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, value.src);
+  for (const { value, origin, prefix } of resolution.files) {
+    if (origin.kind === "directory")
+      yield* resolveRecipeDeclarationPath(origin, value.src, [...prefix, "src"]);
   }
-  for (const { value, origin } of resolution.postInit) {
+  for (const { value, origin, prefix } of resolution.postInit) {
     if (origin.kind === "directory" && value.type === "bun" && value.verb === "script")
-      yield* resolveRecipeDeclarationPath(origin, value.script);
+      yield* resolveRecipeDeclarationPath(origin, value.script, [...prefix, "script"]);
   }
   return resolution;
 });

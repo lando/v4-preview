@@ -444,6 +444,8 @@ lando app:config:lint --format=json
 
 That returns `valid: false` and a violation whose `path` walks to the bad site, for example `["tooling", "probe", "cmds", 0]`. An unescaped `${HOME}` lints the same way, with its `path` at the value, for example `["services", "app", "environment", "GREETING"]`.
 
+A malformed expression is one violation at its path too. The message names what the parser hit, not the text you quoted: `GREETING: "{{ app.name 'keep-this-private' }}"` reports `Unexpected string literal after expression.`
+
 <Guide>
   <Scenario id="public-service-url-live" layer="e2e" render={false} reason="Verify injected URL and warm container reuse">
     <Step name="scaffold-public-url-live"><UseFixture name="expressions-public-url-live" /></Step>
@@ -767,6 +769,29 @@ for (const escape of ["q", "x41", "a", "u12"]) {
   expect(JSON.parse(lint.stdout).result.valid).toBe(false);
 }
 }`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="malformed-expression-hides-literal" render={false} reason="Lint names a stray string literal without repeating its text">
+    <Step name="scaffold-malformed-literal">
+      <UseFixture name="expressions-malformed-string-literal" />
+    </Step>
+    <Step name="lint-malformed-literal">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+expect(run.stdout).not.toContain("keep-this-private");
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toEqual([
+  expect.objectContaining({
+    path: ["services", "app", "environment", "GREETING"],
+    message: "Unexpected string literal after expression.",
+  }),
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-malformed-literal">
+      <Cleanup />
     </Step>
   </Scenario>
 

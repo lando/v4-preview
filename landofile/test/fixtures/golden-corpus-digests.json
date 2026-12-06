@@ -334,6 +334,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/malformed-expressions",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileLoadError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/marker-warning",
       "digest": "8243d238dba13dd7175234aea03cbdbc7a953c2b5568aa9618c133b83c709102"
     },
@@ -614,6 +621,13 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-info-scope",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/expressions/fixtures/expressions-malformed-string-literal",
       "invalid": {
         "status": "invalid",
         "tag": "LandofileValidationError"

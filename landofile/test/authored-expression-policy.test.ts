@@ -48,6 +48,38 @@ test.each([
 });
 
 test.each([
+  ['{{ lowr("X") }}', 'Unknown expression helper "lowr"', 'Did you mean "lower"?'],
+  [
+    "prefix-{{ frobnicate(1) }}",
+    'Unknown expression helper "frobnicate"',
+    "Check the helper name. Built-in helpers include default, lower, upper, join, and replace.",
+  ],
+  [
+    '{{ which("x") }}',
+    "Template expressions are not supported",
+    "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope.",
+  ],
+])("names an unknown helper but not a known one values refuse: %s", async (NOTE, refusal, suggestion) => {
+  // Given
+  const path = ["services", "web", "environment", "NOTE"];
+  // When
+  const failure = await Effect.runPromise(
+    resolve({ services: { web: { environment: { NOTE } } } }).pipe(Effect.flip),
+  );
+  // Then
+  expect(failure).toMatchObject({
+    issues: [
+      {
+        path,
+        message: `${refusal} at services.web.environment.NOTE.`,
+        rule: "unsupported-expression",
+        suggestion,
+      },
+    ],
+  });
+});
+
+test.each([
   [{ services: { app: { build: { args: { TOKEN: "${secret:TOKEN}" } } } } }, "TOKEN"],
   [{ services: { app: { build: { args: ["TOKEN=prefix-${secret:TOKEN}"] } } } }, 0],
 ] as const)("rejects a build argument secret with image-history guidance: %j", async (value, key) => {

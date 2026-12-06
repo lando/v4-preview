@@ -144,6 +144,14 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
     "Clock-aligned @every steps and five-field cron are decoder filters the editor schema cannot express.",
   ],
   [
+    "docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml",
+    "Expression syntax errors require the parser; the editor pattern checks only the {{ }} delimiters.",
+  ],
+  [
+    "docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml",
+    "Expression syntax errors require the parser; the editor pattern checks only the {{ }} delimiters.",
+  ],
+  [
     "docs/guides/expressions/fixtures/expressions-plan-time-typed-field/.lando.yml",
     "Planner-scope rejection requires parsed scope analysis.",
   ],
@@ -325,6 +333,9 @@ const structuralFixtureOverrides = new Map([
   ["docs/guides/config-views/fixtures/layered/.lando.yml", true],
   // Structurally valid; load-time public URL admission refuses it.
   ["docs/guides/expressions/fixtures/expressions-url-tooling-refused/.lando.yml", true],
+  // Malformed expressions are still strings at text sites; parsing them refuses them.
+  ["docs/guides/config-lint/fixtures/malformed-expressions/.lando.yml", true],
+  ["docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml", true],
 ]);
 
 async function loadCorpus() {

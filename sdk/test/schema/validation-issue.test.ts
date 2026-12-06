@@ -361,23 +361,75 @@ describe("schema issue traversal", () => {
     expect(messages).toEqual([{ path: ["enabled"], message: "Expected boolean", kind: "type" }]);
   });
 
-  test.each([
-    ["{{ env.FLAG", "Invalid expression syntax."],
-    ["{{ unknown.flag }}", "Expression references an unknown scope."],
-    ["{{ frobnicate(env.FLAG) }}", "Expression calls an unknown helper."],
-    ["{{ length(env.FLAG) }}", "Expression has static type number."],
-  ])("keeps a legitimate expression diagnostic for %s", (allowOverride, detail) => {
+  // Issue #3170: a site with several value kinds must not repeat one expression defect per kind.
+  const expressionSites = {
+    "an environment value": {
+      path: ["environment", "NOTE"],
+      at: (value: string) => ({ environment: { NOTE: value } }),
+    },
+    "a boolean field": { path: ["allowOverride"], at: (value: string) => ({ allowOverride: value }) },
+  } as const;
+  test.each(
+    (
+      [
+        ["{{ env.FLAG +}}", 'Unexpected token "+" in expression.'],
+        ["x {{ unknown.flag }}", 'Expression references unknown scope "unknown".'],
+        ["{{ frobnicate(app.name) }}", 'Expression calls unknown helper "frobnicate".'],
+      ] as const
+    ).flatMap(([source, message]) =>
+      (["an environment value", "a boolean field"] as const).flatMap((site) =>
+        [true, false].map((withInput) => [source, site, withInput, message] as const),
+      ),
+    ),
+  )("reports %s once at %s (input given: %p)", (source, site, withInput, message) => {
     // Given
-    const issue = issuesFor(LandofileAuthoringFragmentNative, { services: { api: { allowOverride } } });
+    const input = { services: { api: expressionSites[site].at(source) } };
+    const issue = issuesFor(LandofileAuthoringFragmentNative, input);
     // When
-    const messages = validationIssuesFromSchemaIssue(issue);
+    const messages = validationIssuesFromSchemaIssue(issue, withInput ? { input } : undefined);
     // Then
-    expect(messages).toEqual([
-      {
-        path: ["services", "api", "allowOverride"],
-        message: `boolean authoring site: ${detail}`,
-        kind: "value",
-      },
+    expect(messages.map(({ path, message }) => ({ path, message }))).toEqual([
+      { path: ["services", "api", ...expressionSites[site].path], message },
+    ]);
+  });
+
+  const composite =
+    "This field does not take text, but this template builds text. Use one {{ }} with nothing around it.";
+  test.each([
+    [
+      "environment",
+      '{{ split(env.FLAG, ",") }}',
+      "The expression returns an array, which this field does not accept.",
+    ],
+    [
+      "environment",
+      "{{ length(app.name) }}",
+      'Plan-time scope "app" can only fill text fields, but the expression returns a number.',
+    ],
+    ["mailFrom", "x {{ env.FLAG }}", composite],
+    ["mailFrom", "{{ app.name }}", 'Plan-time scope "app" can only fill text fields.'],
+    [
+      "mailFrom",
+      "{{ lower(env.FLAG) }}",
+      "The expression returns a string, which this field does not accept.",
+    ],
+    ["allowOverride", "x {{ env.FLAG }}", composite],
+    ["allowOverride", "{{ app.name }}", 'Plan-time scope "app" can only fill text fields.'],
+    [
+      "allowOverride",
+      "{{ length(env.FLAG) }}",
+      "The expression returns a number, which this field does not accept.",
+    ],
+  ] as const)("reports a %s value kind mismatch once for %s", (field, value, message) => {
+    // Given: environment and mailFrom accept several value kinds; allowOverride accepts one.
+    const service = field === "environment" ? { environment: { NOTE: value } } : { [field]: value };
+    const input = { services: { api: service } };
+    const issue = issuesFor(LandofileAuthoringFragmentNative, input);
+    // When
+    const messages = validationIssuesFromSchemaIssue(issue, { input });
+    // Then
+    expect(messages.map(({ path, message }) => ({ path, message }))).toEqual([
+      { path: ["services", "api", field, ...(field === "environment" ? ["NOTE"] : [])], message },
     ]);
   });
 });
