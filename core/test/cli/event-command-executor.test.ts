@@ -343,6 +343,35 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
   });
 
+  test("composes a diagnostic report with result tokens and does not rescan it (#3191)", async () => {
+    // Given a report line whose path ends in a secret-named key and whose message holds a result token.
+    const harness = makeHarness();
+    const spec = {
+      ...testSpec(() => Effect.succeed("done")),
+      redactionTokens: () => ["result-secret"],
+      render: () => ({
+        _tag: "DiagnosticReport",
+        compose: (redact) => `  services.web.environment.API_TOKEN: ${redact("Rejected result-secret.")}`,
+      }),
+    } satisfies LandoCommandSpec;
+
+    // When
+    await Effect.runPromise(
+      executorFor(entryFor(spec), harness).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: "/workspace/demo",
+      }),
+    );
+
+    // Then
+    expect(harness.presentation).toEqual([
+      "stdout:  services.web.environment.API_TOKEN: Rejected [redacted].\n",
+    ]);
+  });
+
   test("redacts supplied tokens from canonical host shell lifecycle events", async () => {
     // Given
     const harness = makeHarness();

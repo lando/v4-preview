@@ -1,22 +1,21 @@
 /** `lando app:config:lint` result rendering. */
 import { type ConfigLintResult, formatValidationIssuePath } from "@lando/sdk/schema";
 
-import { renderConfigLintViolations } from "./config-lint-rendering";
+import type { RedactComponent } from "../diagnostic-report";
+import { lintComponent, renderConfigLintViolations } from "./config-lint-rendering";
 
-export type AppConfigLintFormat = "text" | "json";
-
-export const renderConfigLintResult = (
-  result: ConfigLintResult,
-  _format: AppConfigLintFormat = "text",
-): string => {
-  const findings = renderConfigLintViolations(result.violations, result.file);
+/** Text lint report; `redact` masks each component before it joins the report's labels. */
+export const renderConfigLintResult = (result: ConfigLintResult, redact: RedactComponent): string => {
+  const text = lintComponent(redact);
+  const findings = renderConfigLintViolations(result.violations, result.file, redact);
+  const file = text(result.file);
   const header =
     findings.length === 0
-      ? `${result.file}: no config lint findings.`
-      : `${result.file}: ${findings.length} config lint finding${findings.length === 1 ? "" : "s"}.`;
+      ? `${file}: no config lint findings.`
+      : `${file}: ${findings.length} config lint finding${findings.length === 1 ? "" : "s"}.`;
   const skips = (result.skipped ?? []).map(
     ({ stage, path, message }) =>
-      `  ${stage}${path === undefined ? "" : ` [${formatValidationIssuePath(path)}]`}: ${message}`,
+      `  ${stage}${path === undefined ? "" : ` [${text(formatValidationIssuePath(path))}]`}: ${text(message)}`,
   );
   return [header, ...findings, ...(skips.length === 0 ? [] : ["", "Not checked:", ...skips])].join("\n");
 };

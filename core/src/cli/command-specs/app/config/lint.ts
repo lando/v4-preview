@@ -18,5 +18,8 @@ export const appConfigLintSpec: LandoCommandSpec<
   bootstrap: "plugins",
   run: () => appConfigLint(),
   completion: (result) => ({ ok: true, exitCode: result.valid ? 0 : 1 }),
-  render: (result) => renderConfigLintResult(result, "text"),
+  render: (result) => ({
+    _tag: "DiagnosticReport",
+    compose: (redact) => renderConfigLintResult(result, redact),
+  }),
 };
