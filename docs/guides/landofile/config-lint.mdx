@@ -286,7 +286,7 @@ Lint is clean again. Typing a built-in name such as `lando version` never rebuil
 
 Lint also checks every `.lando/scripts/**/*.bun.sh` script in the app, and it does so even when the Landofile itself fails to load, so one pass shows you every script Lando can't turn into a command. Two rules cover scripts:
 
-- [`script.front-matter`](../../reference/config-lint-rules.mdx#script-front-matter): a missing or malformed `# ---` block (with the YAML line and column), an unknown or unsupported key at its key path, `wrapper`, an empty file, a file name that cannot become a command, two scripts that produce the same command id, an `env` value that is not literal text or a literal service route fact, or a `service` other than `:host`.
+- [`script.front-matter`](../../reference/config-lint-rules.mdx#script-front-matter): a missing or malformed `# ---` block (with the YAML line and column), an unknown or unsupported key at its key path, `wrapper`, an empty file, a file name that cannot become a command, two scripts that produce the same command id, an `env` value that is not literal text or a literal service route fact, or a `service` other than `:host`. It also reports a script name Lando keeps, which stops every app command from loading until you fix it: `reason` `built-in-command-id` for a script whose `app:<name>` id a built-in owns, `built-in-alias` for one named after an active built-in alias such as `doctor`, and `reserved-token` for one named `help` or after a flag.
 - [`script.host-shell`](../../reference/config-lint-rules.mdx#script-host-shell): a body form Bun Shell rejects, such as `${HOME}`, with its line and column. Lint checks the body only for enabled scripts that no Landofile task of the same name shadows.
 
 With a script that has no front matter, one that sets `wrapper: true`, and one whose body uses `${HOME}`, lint prints:
@@ -813,6 +813,16 @@ expect(violations).toEqual([
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"create\"\\],\\s*\"message\":\\s*\"[^\"]*apps:create" } }} />
     </Step>
     <Step name="cleanup-reserved-builtins"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="script-name-lando-keeps" render={false} reason="Lint reports the script name an index rebuild refuses">
+    <Step name="lint-script-name">
+      <UseFixture name="config-lint-script-names" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\",\\s*\"reason\":\\s*\"built-in-alias\"[^}]*meta:doctor" } }} />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="CommandAliasConflictError" expect={{ regex: "app:doctor" }} />
+    </Step>
+    <Step name="cleanup-script-name"><Cleanup /></Step>
   </Scenario>
   <Scenario id="warning-only-marker" render>
     <Step name="lint-literal-argv">

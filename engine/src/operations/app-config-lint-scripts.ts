@@ -3,6 +3,8 @@ import { bunShellFrontMatterCoordinates, inspectBunShellScripts } from "@lando/l
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { aliasRegistrationError, aliasRegistrationFindings } from "../commands/alias-registration.ts";
+import { builtInCommandFacts } from "../composition.ts";
 import { bunShellScriptIssue } from "../services/bun-shell-dialect.ts";
 import * as BunFileSystem from "../services/file-system.ts";
 
@@ -72,6 +74,31 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
         line: issue.line,
         column: issue.column,
       });
+  }
+  // The same registration check an index rebuild fails on, reported at each script.
+  const scripts = inspection.scripts.filter(
+    (script) => landofile === undefined || !Object.hasOwn(landofile.document.tooling ?? {}, script.name),
+  );
+  const files = new Map(scripts.map((script) => [script.id, script.path]));
+  for (const finding of aliasRegistrationFindings({
+    builtIns: builtInCommandFacts(),
+    policy: landofile?.document.commandAliases,
+    tooling: scripts.map((script) => ({ id: script.id, sourceKind: "bun-script" as const })),
+    pluginIds: [],
+  })) {
+    if (finding.kind !== "script") continue;
+    const file = files.get(finding.scriptId);
+    if (file === undefined) continue;
+    const error = aliasRegistrationError(finding);
+    findings.push({
+      rule: "script.front-matter",
+      reason: finding.reason,
+      severity: "error",
+      path: [],
+      source: { layer: "script", file, path: [] },
+      message: error.message,
+      suggestion: error.remediation,
+    });
   }
   return findings;
 });

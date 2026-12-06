@@ -44,8 +44,24 @@ export const CONFIG_LINT_RULES = {
     stages: ["script"],
     severities: ["error"],
     summary:
-      "Script read failures, empty files, missing or invalid front matter, unsupported metadata or service targets, conflicting inputs, and duplicate canonical ids.",
+      "Script read failures, empty files, missing or invalid front matter, unsupported metadata or service targets, conflicting inputs, duplicate canonical ids, and script names Lando keeps, which fail the app's command index.",
     examplePaths: [".lando/scripts/deploy.bun.sh", ".lando/scripts/deploy.bun.sh:flags.verbose"],
+    reasons: [
+      {
+        id: "built-in-command-id",
+        summary: "A built-in command owns the script's `app:<name>` id. Only renaming the script fixes it.",
+      },
+      {
+        id: "built-in-alias",
+        summary:
+          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.disabled`.",
+      },
+      {
+        id: "reserved-token",
+        summary:
+          "The script's name is `help` or a flag spelling, which Lando reads itself. Only renaming fixes it.",
+      },
+    ],
   },
   "script.host-shell": {
     stages: ["script"],
