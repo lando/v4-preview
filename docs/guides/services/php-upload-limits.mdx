@@ -1,0 +1,171 @@
+---
+id: php-upload-limits
+provider: test
+timeout: 120000
+tags: [docs, php, service, nginx, wordpress, uploads]
+---
+
+# Raise upload size limits
+
+Mount a PHP drop-in that sets `upload_max_filesize` and `post_max_size` to accept bigger uploads. If nginx sits in front of PHP-FPM, also give nginx a `client_max_body_size`.
+
+Stock PHP services keep PHP's own defaults: 2M per file and 8M per request. The nginx service keeps nginx's 1M request body limit, so on the LEMP recipe a 1.5 MB upload gets nginx's `413 Request Entity Too Large` before PHP sees it. Run the commands from the app directory on your host. The examples use the WordPress and LEMP recipes, where PHP runs on `appserver` and nginx (LEMP only) runs on `web`.
+
+## Check the current limits
+
+```sh
+lando exec appserver -- php -r 'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), PHP_EOL;'
+```
+
+A stock PHP service prints `2M 8M`. On a WordPress app, ask WordPress for the number its media uploader shows:
+
+```sh
+lando wp eval 'echo size_format( wp_max_upload_size() ), PHP_EOL;'
+```
+
+That prints `2 MB` until you raise PHP's limits.
+
+## Raise PHP's limits
+
+Save this as `.lando/php/uploads.ini` in the app root, creating the `.lando/php` folder if it's missing:
+
+```ini fixture="upload-limits/.lando/php/uploads.ini"
+upload_max_filesize = 64M
+post_max_size = 72M
+```
+
+`post_max_size` caps the whole request, the file plus every other form field, so keep it above `upload_max_filesize`. Mount the file into `appserver`, then restart:
+
+```sh
+lando app:config:set services.appserver.mounts '[{"source":"./.lando/php/uploads.ini","target":"/usr/local/etc/php/conf.d/zz-uploads.ini","readOnly":true}]' --type json
+lando restart
+```
+
+That command replaces the service's `mounts:` list. The WordPress and LEMP recipes don't set one; if your `appserver` already has mounts, add this entry to the list in `.lando.yml` instead. The `zz-` name sorts after Lando's own drop-ins, including the `50-lando-wordpress.ini` that `framework: wordpress` writes, so your values win. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
+
+Run the checks again. PHP prints `64M 72M`, and WordPress prints `64 MB`.
+
+With Apache serving PHP, as on the WordPress and LAMP recipes, PHP's limits are the only ones to raise. A 20 MB form upload reaches PHP once this drop-in is in place.
+
+## Fix a 413 from nginx
+
+On the LEMP recipe, or any `type: nginx` service with a PHP-FPM `backend:`, raise nginx's limit as well. Save this as `.lando/nginx/uploads.conf`, creating the folder if it's missing:
+
+```nginx fixture="upload-limits/.lando/nginx/uploads.conf"
+client_max_body_size 72M;
+```
+
+Match it to `post_max_size`. Lando's generated nginx configuration includes `/etc/nginx/conf.d/*.conf` inside its `http` block, so the directive applies to the server Lando generates. Mount it into `web`, then restart:
+
+```sh
+lando app:config:set services.web.mounts '[{"source":"./.lando/nginx/uploads.conf","target":"/etc/nginx/conf.d/uploads.conf","readOnly":true}]' --type json
+lando restart
+```
+
+To test the whole path without your app's UI, save `upload-probe.php` in the app root:
+
+```php fixture="upload-limits/upload-probe.php.txt"
+<?php
+$file = $_FILES['file'] ?? null;
+echo $file === null ? 'no file' : 'error=' . $file['error'] . ' size=' . $file['size'], PHP_EOL;
+```
+
+Then post a 20 MB file to it from inside `appserver`, through nginx:
+
+```sh
+lando exec appserver -- sh -c 'head -c 20000000 /dev/urandom > /tmp/upload-20m.bin && curl -s -F file=@/tmp/upload-20m.bin http://web/upload-probe.php'
+```
+
+It prints `error=0 size=20000000`. A `413` page means nginx still has its 1M limit, so check the `web` mount. `error=1` means the file is over `upload_max_filesize`, and `no file` means the whole request is over `post_max_size`; either way, check the `appserver` mount. Delete `upload-probe.php` when you're done, because it answers anyone who can reach the site.
+
+<Guide>
+  <Scenario id="upload-limits-config" render={false} reason="Both mounts land in the planned Landofile on the LEMP recipe">
+    <Step name="plan">
+      <UseFixture name="upload-limits" />
+      <Run command="lando init . --recipe lemp --name=upload-limits-config --yes" />
+      <Run command={`lando app:config:set services.appserver.mounts '[{"source":"./.lando/php/uploads.ini","target":"/usr/local/etc/php/conf.d/zz-uploads.ini","readOnly":true}]' --type json`} />
+      <Run command={`lando app:config:set services.web.mounts '[{"source":"./.lando/nginx/uploads.conf","target":"/etc/nginx/conf.d/uploads.conf","readOnly":true}]' --type json`} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-uploads\\.ini\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/etc/nginx/conf\\.d/uploads\\.conf\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="lemp-upload-limits" layer="e2e" timeout={600000} tags={["@smoke"]} render={false} reason="On LEMP, nginx rejects a 1.5 MB upload until client_max_body_size is raised, and PHP takes a 20 MB upload once both drop-ins are mounted">
+    <Step name="app">
+      <UseFixture name="upload-limits" />
+      <Run command="lando init . --recipe lemp --name=php-upload-limits --yes" />
+      <Run command="lando start" />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)2M 8M\\r?\\n" } }} />
+    </Step>
+    <Hidden reason="Install the page's upload probe from the fixture copy">
+      <Step name="probe">
+        <Run command="lando exec appserver -- cp upload-probe.php.txt upload-probe.php" />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #3252: generated nginx config keeps the 1M client_max_body_size default">
+      <Step name="nginx-default-413">
+        <Verify command={`lando exec appserver -- sh -c 'head -c 1500000 /dev/urandom > /tmp/upload-1m.bin && curl -s -o /dev/null -w "%{http_code}" -F file=@/tmp/upload-1m.bin http://web/upload-probe.php'`} expect={{ stdout: { regex: "413" } }} />
+      </Step>
+    </Hidden>
+    <Step name="raise-limits">
+      <Run command={`lando app:config:set services.appserver.mounts '[{"source":"./.lando/php/uploads.ini","target":"/usr/local/etc/php/conf.d/zz-uploads.ini","readOnly":true}]' --type json`} />
+      <Run command={`lando app:config:set services.web.mounts '[{"source":"./.lando/nginx/uploads.conf","target":"/etc/nginx/conf.d/uploads.conf","readOnly":true}]' --type json`} />
+      <Run command="lando restart" />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)64M 72M\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- sh -c 'head -c 20000000 /dev/urandom > /tmp/upload-20m.bin && curl -s -F file=@/tmp/upload-20m.bin http://web/upload-probe.php'`} expect={{ stdout: { regex: "error=0 size=20000000" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="wordpress-upload-limits" layer="e2e" timeout={600000} tags={["@smoke"]} render={false} reason="WordPress reports a 2 MB upload limit until the PHP drop-in is mounted, then 64 MB, and Apache passes a 20 MB upload to PHP">
+    <Step name="app">
+      <UseFixture name="upload-limits" />
+      <Run command="lando init . --recipe wordpress --name=php-upload-limits-wp --yes" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Install WordPress the way the WordPress recipe guide does, and the upload probe">
+      <Step name="install">
+        <Run command="lando wp core download --locale=en_US" />
+        <Run command="lando wp config create --dbname=php-upload-limits-wp --dbuser=lando --dbpass=lando --dbhost=database" />
+        <Run command="lando wp core install --url=http://localhost --title=Uploads --admin_user=admin --admin_email=admin@example.com --skip-email" />
+        <Run command="lando exec appserver -- cp upload-probe.php.txt upload-probe.php" />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #3253: framework wordpress leaves PHP's 2M upload default">
+      <Step name="wordpress-default">
+        <Verify command={`lando wp eval 'echo size_format( wp_max_upload_size() ), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)2 MB\\r?\\n" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="With PHP defaults, the probe reports error=1 for a file over upload_max_filesize and no file for a request over post_max_size">
+      <Step name="probe-before">
+        <Verify command={`lando exec appserver -- sh -c 'head -c 5000000 /dev/urandom > /tmp/upload-5m.bin && curl -s -F file=@/tmp/upload-5m.bin http://localhost/upload-probe.php'`} expect={{ stdout: { regex: "error=1 size=0" } }} />
+        <Verify command={`lando exec appserver -- sh -c 'head -c 20000000 /dev/urandom > /tmp/upload-20m.bin && curl -s -F file=@/tmp/upload-20m.bin http://localhost/upload-probe.php'`} expect={{ stdout: { regex: "no file" } }} />
+      </Step>
+    </Hidden>
+    <Step name="raise-limits">
+      <Run command={`lando app:config:set services.appserver.mounts '[{"source":"./.lando/php/uploads.ini","target":"/usr/local/etc/php/conf.d/zz-uploads.ini","readOnly":true}]' --type json`} />
+      <Run command="lando restart" />
+      <Verify command={`lando wp eval 'echo size_format( wp_max_upload_size() ), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)64 MB\\r?\\n" } }} />
+    </Step>
+    <Hidden reason="Apache passes a 20 MB multipart upload to PHP once PHP's limits are raised">
+      <Step name="apache-upload">
+        <Verify command={`lando exec appserver -- sh -c 'head -c 20000000 /dev/urandom > /tmp/upload-20m.bin && curl -s -F file=@/tmp/upload-20m.bin http://localhost/upload-probe.php'`} expect={{ stdout: { regex: "error=0 size=20000000" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Customize PHP](./php-customization.mdx)
+- [Add nginx](./nginx.mdx)
+- [Run the WordPress recipe](../recipes/wordpress-workflow.mdx)
+- [Run the LEMP recipe](../recipes/lemp-workflow.mdx)
