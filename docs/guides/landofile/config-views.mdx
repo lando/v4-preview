@@ -102,6 +102,8 @@ lando app:config validate --format=json
 
 `set` and `unset` reject a write with `LandofileWriteValidationError` only if
 it introduces a problem or leaves the written key or a descendant invalid.
+The error headline gives the issue count, with details under `issues:` in
+text output or `error.issues` in JSON.
 Problems already present elsewhere, identified by the same path and message,
 don't block the write. The command reports the remaining issues and their fixes
 once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in the

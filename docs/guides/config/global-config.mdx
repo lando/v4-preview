@@ -530,7 +530,7 @@ lando config get router --source raw --format=json
 
 Every command that needs global config fails the same way when any layer doesn't decode: one `ConfigError` at exit `1`, raised before the command runs. That covers `lando info`, `lando start`, `lando app:config:lint`, and the resolved `lando config` views. Nothing deletes or rewrites a file for you.
 
-Each issue names where the bad value came from and the exact fix. With `httpPort: 99999` in `config.yml`, `lando config` prints:
+The headline gives the issue count. Each line under `issues:` names where the bad value came from and the exact fix. With `httpPort: 99999` in `config.yml`, `lando config` prints:
 
 ```
 Invalid config file /home/user/.config/lando/config.yml: 1 validation issue.

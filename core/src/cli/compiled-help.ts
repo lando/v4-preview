@@ -5,6 +5,7 @@ import { CORE_VERSION } from "@lando/engine/version";
 import type { CommandResultEnvelopeFormat } from "@lando/sdk/command-result";
 import { encodeCommandResult } from "@lando/sdk/command-result";
 import { ToolingCommandUnavailableError } from "@lando/sdk/errors";
+import { ValidationIssue } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import {
   CliInvocation,
@@ -39,6 +40,12 @@ const HELP_CATALOG_COMMAND = "cli:help" as const;
 
 export const HelpCatalogRow = HelpCommandDescriptor;
 
+const RebuildFailureSummary = Schema.Struct({
+  _tag: Schema.String,
+  message: Schema.String,
+  issues: Schema.optionalKey(Schema.Array(ValidationIssue)),
+});
+
 export const HelpCatalogResult = Schema.Struct({
   version: Schema.String,
   platform: Schema.String,
@@ -58,7 +65,10 @@ export const HelpCatalogResult = Schema.Struct({
       reason: Schema.Literal("rebuild-failed"),
       sourcePath: Schema.optional(Schema.String),
       remediation: Schema.String,
-      error: Schema.Struct({ _tag: Schema.String, message: Schema.String }),
+      error: Schema.Struct({
+        ...RebuildFailureSummary.fields,
+        failures: Schema.optionalKey(Schema.Array(RebuildFailureSummary)),
+      }),
     }),
   ]),
   sections: Schema.Struct({

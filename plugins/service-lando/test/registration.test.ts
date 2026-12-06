@@ -3,6 +3,9 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { LandofileValidationError } from "@lando/sdk/errors";
+import { describeFailure } from "@lando/sdk/renderer";
 import {
   AppPlan,
   LandofileShape,
@@ -546,13 +549,23 @@ describe("@lando/service-lando registration", () => {
   });
 
   test("AppPlanner rejects unsupported python versions with Python-family remediation", async () => {
-    await expect(
-      plan({
-        name: "py-bad",
-        runtime: 4,
-        services: { [ServiceName.make("web")]: { type: "python:3.11" } },
-      }),
-    ).rejects.toThrow(/Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/);
+    const pending = plan({
+      name: "py-bad",
+      runtime: 4,
+      services: { [ServiceName.make("web")]: { type: "python:3.11" } },
+    });
+    const failure = await pending.catch((error: unknown) => {
+      if (!(error instanceof LandofileValidationError)) throw error;
+      return error;
+    });
+    if (!(failure instanceof LandofileValidationError)) throw new Error("Expected validation failure");
+    expect(failure.issues[0]?.path).toEqual(["services", "web", "type"]);
+    expect(failure.issues[0]?.message).toMatch(
+      /Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/,
+    );
+    expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toMatch(
+      /services\.web\.type:.*Supported alternatives:.*python:3\.12/,
+    );
   });
 
   test.each(["8.0", "9.0"])(
@@ -564,11 +577,19 @@ describe("@lando/service-lando registration", () => {
           runtime: 4,
           services: { [ServiceName.make("web")]: { type: `php:${version}` } },
         }),
-      ).rejects.toThrow(
-        new RegExp(
-          `Unsupported service type php:${version.replace(".", "\\.")}.*Supported alternatives:.*php:8\\.1.*php:8\\.5`,
-        ),
-      );
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({
+            path: ["services", "web", "type"],
+            message: expect.stringMatching(
+              new RegExp(
+                `Unsupported service type php:${version.replace(".", "\\.")}.*Supported alternatives:.*php:8\\.1.*php:8\\.5`,
+              ),
+            ),
+          }),
+        ],
+      });
     },
   );
 
@@ -607,7 +628,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "ruby:3.2" } },
       }),
-    ).rejects.toThrow(/Unsupported service type ruby:3\.2.*Supported alternatives:.*ruby:3\.3/);
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type ruby:3\.2.*Supported alternatives:.*ruby:3\.3/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner resolves go:1.22 and go:1.23 through PluginRegistry with framework=none defaults", async () => {
@@ -645,7 +676,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "go:1.21" } },
       }),
-    ).rejects.toThrow(/Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/);
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner resolves explicit static:nginx through PluginRegistry as static:nginx alias", async () => {
@@ -668,9 +709,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "totally-fake-type" } },
       }),
-    ).rejects.toThrow(
-      /Unsupported service type totally-fake-type.*Registered service types:.*node:22.*node:lts.*php:8\.1.*php:8\.4.*postgres.*python:3\.12.*ruby:3\.3/,
-    );
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type totally-fake-type.*Registered service types:.*node:22.*node:lts.*php:8\.1.*php:8\.4.*postgres.*python:3\.12.*ruby:3\.3/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner composes Tomcat and Varnish through PluginRegistry", async () => {

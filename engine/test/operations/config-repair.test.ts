@@ -137,7 +137,7 @@ test.each([
   expect(warnings).toMatchObject([
     {
       code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
-      remediation: expect.stringContaining(variable),
+      issues: [{ reason: "env-conflict", suggestion: expect.stringContaining(variable) }],
     },
   ]);
 });

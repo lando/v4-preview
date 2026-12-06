@@ -93,7 +93,6 @@ export const printAllHelp = async (
       renderColdAllHelp({
         ...coldHelpStyle(catalog),
         thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
-        toolingMetadata,
         pluginRows: pluginHelpRows(pluginRowsForCache(plugins.rows, cache)),
         ...(plugins.metadata.status === "unavailable"
           ? {
@@ -105,6 +104,7 @@ export const printAllHelp = async (
         ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
       }),
       catalog.context,
+      toolingMetadata,
     ),
     catalog.context,
   );
@@ -157,11 +157,11 @@ export const printRootHelpPage = async (
       renderColdRootHelp(undefined, {
         ...coldHelpStyle(catalog),
         thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
-        toolingMetadata,
         ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
         ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
       }),
       catalog.context,
+      toolingMetadata,
     ),
     catalog.context,
   );

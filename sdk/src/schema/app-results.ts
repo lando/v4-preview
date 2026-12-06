@@ -8,6 +8,7 @@ import { CheckResult } from "./networking.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";
+import { ValidationIssue } from "./validation-issue.ts";
 
 // ==== Lifecycle results
 // Outcomes returned when an App handle changes its services or resources.
@@ -43,6 +44,9 @@ export const LandofileEventsOutcome = Schema.Union([
       _tag: Schema.String.annotate({ description: "Machine-readable error tag for the failed step." }),
       message: Schema.String.annotate({ description: "Redacted explanation of why the step failed." }),
       remediation: Schema.String.annotate({ description: "Suggested action to address the step failure." }),
+      issues: Schema.optionalKey(Schema.Array(ValidationIssue)).annotate({
+        description: "Located validation issues for a step refused before execution.",
+      }),
     }).annotate({ description: "The tagged diagnostic for the failed step." }),
   }),
 ]).annotate({

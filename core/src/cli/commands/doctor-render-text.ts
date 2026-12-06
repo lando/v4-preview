@@ -7,7 +7,8 @@ import {
   type SummaryTone,
   formatRailSummary,
 } from "@lando/renderer/summary";
-import { formatStructuredIssue } from "@lando/sdk/renderer";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { describeFailure } from "@lando/sdk/renderer";
 import type { RenderContext } from "../renderer-boundary";
 import { isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
 import type { DoctorCheck, DoctorReport, DoctorSolution } from "./doctor-contract";
@@ -103,10 +104,8 @@ const groupFields = (
   for (const check of group) {
     const details = check.details;
     if (details === undefined || !("_tag" in details) || details._tag !== "ConfigError") continue;
-    for (const issue of details.issues ?? []) {
-      const line = formatStructuredIssue(issue);
-      if (line !== undefined) fields.push({ label: "issue", value: line });
-    }
+    for (const line of describeFailure(taggedErrorJson(details)).issueLines)
+      fields.push({ label: "issue", value: line });
   }
   return fields;
 };

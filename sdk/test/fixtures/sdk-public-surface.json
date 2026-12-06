@@ -1359,6 +1359,7 @@
       "StyledSpan",
       "StyledSpanTone",
       "decodeKeymapConfig",
+      "describeFailure",
       "escapeDiagnosticText",
       "formatDurationSuffix",
       "formatLockHolder",

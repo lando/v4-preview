@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { describeFailure } from "@lando/sdk/renderer";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option } from "effect";
 
@@ -92,6 +94,10 @@ describe("Landofile validation issues", () => {
     // Then
     expect(result.message).toBe("Landofile has invalid values (2 issues).");
     expect(result.issues).toEqual(issues);
+    expect(describeFailure(taggedErrorJson(result)).issueLines).toEqual([
+      "a: Bad value.",
+      'imgae: Unknown key. Did you mean "image"?',
+    ]);
   });
   test("reports three independent problems with paths and an image suggestion", async () => {
     const appRoot = await mkdtemp(join(tmpdir(), "lando-validation-issues-"));

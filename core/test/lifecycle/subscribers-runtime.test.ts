@@ -7,8 +7,10 @@ import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando
 import { makeStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { ConfigError } from "@lando/sdk/errors";
 import { CliCommandRunEvent } from "@lando/sdk/events";
+import { describeFailure } from "@lando/sdk/renderer";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService, PluginRegistry } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Fiber, Layer, Schema, Stdio } from "effect";
@@ -281,7 +283,10 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
+          expect(describeFailure(taggedErrorJson(failure.value)).issueLines.join("\n")).toContain(
+            "install and enable the plugin",
+          );
         }
       }
     }
@@ -324,7 +329,7 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -430,7 +435,7 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -524,7 +529,7 @@ describe("subscriber runtime integration", () => {
         if (value instanceof ConfigError) {
           expect(value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(value.message).toContain("install and enable the plugin");
+          expect(value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }
@@ -561,7 +566,7 @@ describe("subscriber runtime integration", () => {
         if (failure.value instanceof ConfigError) {
           expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 0]);
           expect(failure.value.issues?.[0]?.source?.layer).toBe("config-file");
-          expect(failure.value.message).toContain("install and enable the plugin");
+          expect(failure.value.issues?.[0]?.suggestion).toContain("install and enable the plugin");
         }
       }
     }

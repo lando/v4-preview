@@ -727,8 +727,9 @@ and `kind` classifies a schema problem as `type`, `value`, `missing`, or
 contract.
 
 Three independent mistakes produce three issues in one run. Branch on
-`error._tag`, then loop `error.issues`; do not parse `error.message`, which
-is the human rendering of the same list. `lando app:config:lint
+`error._tag`, then loop `error.issues`. The `error.message` headline gives
+the issue count; text output lists the individual problems under `issues:`.
+`lando app:config:lint
 --format=json` reports the same issues as `violations` inside an `ok: true`
 result with `valid: false`, which suits editors that want the list without a
 failing exit. Lint and planning run one shared validation stage, so a

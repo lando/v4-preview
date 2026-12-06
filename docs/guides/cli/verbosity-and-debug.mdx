@@ -239,7 +239,7 @@ Lando doesn't pass `always`, `FORCE_COLOR`, or `CLICOLOR_FORCE` into a container
     </Step>
     <Step name="invalid-config-is-ignored">
       <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "sometimes" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
-      <Verify command="lando config validate --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "sometimes" }} expectExit={1} expect={{ stdout: { regex: "color: Expected one of auto, always, never\\." } }} />
+      <Verify command="lando config validate --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "sometimes" }} expectExit={1} expect={{ stdout: { regex: "\"issues\":\\s*\\[\\s*\\{[^}]*\"path\":\\s*\\[\\s*\"color\"\\s*\\][^}]*\"message\":\\s*\"Expected one of auto, always, never\\." } }} />
     </Step>
   </Scenario>
 

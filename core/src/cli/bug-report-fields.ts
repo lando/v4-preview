@@ -1,8 +1,8 @@
-import { formatStructuredIssue } from "@lando/sdk/renderer";
+import { describeFailure } from "@lando/sdk/renderer";
 import type { TaggedErrorJson } from "@lando/sdk/schema";
 import { ListenerObservation } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { formatDiagnosticFailures, formatDiagnosticPath } from "./diagnostic-failures";
+import { formatDiagnosticPath } from "./diagnostic-failures";
 import type { RedactComponent } from "./diagnostic-report";
 
 const consumed = new Set([
@@ -75,6 +75,7 @@ export const diagnosticFields = (
   redact: RedactComponent,
 ): ReadonlyArray<readonly [string, string]> => {
   const out: Array<readonly [string, string]> = [];
+  const description = describeFailure(error, redact);
   const push = (key: string, text: string): void => {
     out.push([key, redact(text)]);
   };
@@ -87,17 +88,11 @@ export const diagnosticFields = (
     }
     const path = key === "path" ? formatDiagnosticPath(value) : undefined;
     if (key === "failures") {
-      const text = formatDiagnosticFailures(value, redact);
-      if (text !== undefined) out.push([key, text]);
+      if (description.failureLines.length > 0) out.push([key, description.failureLines.join("\n")]);
     } else if (path !== undefined) {
       push(key, path);
     } else if (key === "issues") {
-      const text = error.issues
-        ?.flatMap((issue) => {
-          const line = formatStructuredIssue(issue, redact);
-          return line === undefined ? [] : [line];
-        })
-        .join("\n");
+      const text = description.ownIssueLines.join("\n");
       if (text) out.push([key, `\n${text}`]);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
       const ports = [...new Set(value.listening.map((binding) => binding.port))];

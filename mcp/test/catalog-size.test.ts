@@ -96,9 +96,10 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // Every tool advertises the per-call appPath selector
   // (about 130 bytes each) and repeats the shared result-envelope output schema (about 2.8 KB each),
   // start and restart results list the services removed from the Landofile (about 220 bytes each),
-  // stop --service lists servicesKeptRunning, and the default app:check tool returns the same URL
-  // check rows start does (about 4.2 KB).
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(97_000);
+  // stop --service lists servicesKeptRunning, the default app:check tool returns the same URL
+  // check rows start does (about 4.2 KB), and each envelope's warnings carry structured issues
+  // (about 130 bytes each).
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(100_000);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

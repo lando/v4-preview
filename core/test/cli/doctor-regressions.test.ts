@@ -176,7 +176,9 @@ describe("doctor regressions", () => {
       formatError: ({ error }) => String(error),
       setExitCode: () => undefined,
     });
-    expect(io.stdout()).toContain("serviceDefaults.labels.API_TOKEN: Expected string, not [redacted].");
+    expect(
+      io.stdout().split("serviceDefaults.labels.API_TOKEN: Expected string, not [redacted]."),
+    ).toHaveLength(2);
     expect(io.stdout()).not.toContain(secret);
   });
 

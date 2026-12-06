@@ -1,0 +1,89 @@
+import { expect, test } from "bun:test";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { describeFailure } from "@lando/sdk/renderer";
+import { createRedactor } from "@lando/sdk/secrets";
+
+test("describes the headline and all issues, but only the first issue in the summary", () => {
+  const diagnostic = taggedErrorJson({
+    _tag: "ConfigError",
+    message: "Invalid config (2 issues).",
+    remediation: "Fix config.",
+    issues: [
+      { path: ["color"], message: "Expected a color mode." },
+      { path: ["provider"], message: "Expected a provider." },
+    ],
+  });
+
+  const description = describeFailure(diagnostic);
+
+  expect(description.headline).toBe("Invalid config (2 issues).");
+  expect(description.issueLines).toEqual(["color: Expected a color mode.", "provider: Expected a provider."]);
+  expect(description.summary).toBe("Invalid config (2 issues). color: Expected a color mode.");
+});
+
+test("finds issues recursively even when an earlier failure has no issues", () => {
+  const diagnostic = taggedErrorJson({
+    _tag: "LandofileLoadError",
+    message: "Load failed.",
+    remediation: "Fix the Landofile.",
+    failures: [
+      { _tag: "ParseError", message: "Malformed YAML.", remediation: "Fix YAML." },
+      {
+        _tag: "LoadError",
+        message: "Layer failed.",
+        remediation: "Fix layer.",
+        failures: [
+          {
+            _tag: "ConfigError",
+            message: "Invalid config (1 issue).",
+            remediation: "Fix config.",
+            issues: [{ path: ["services", "web"], message: "Expected a service type." }],
+          },
+        ],
+      },
+    ],
+  });
+
+  const description = describeFailure(diagnostic);
+
+  expect(description.issueLines).toEqual(["services.web: Expected a service type."]);
+  expect(description.summary).toBe("Load failed. services.web: Expected a service type.");
+});
+
+test("keeps the headline alone when no structured issues exist", () => {
+  const diagnostic = taggedErrorJson({
+    _tag: "LoadError",
+    message: "Load failed.",
+    remediation: "Fix the Landofile.",
+    failures: [{ _tag: "ParseError", message: "Malformed YAML.", remediation: "Fix YAML." }],
+  });
+
+  const description = describeFailure(diagnostic);
+
+  expect(description.issueLines).toEqual([]);
+  expect(description.summary).toBe("Load failed.");
+});
+
+test("redacts the secret value without hiding the message at a secret-named path", () => {
+  const diagnostic = taggedErrorJson({
+    _tag: "ConfigError",
+    message: "Invalid config (1 issue).",
+    remediation: "Fix config.",
+    issues: [
+      {
+        path: ["services", "web", "environment", "API_TOKEN"],
+        message: "Unexpected value planted-secret.",
+      },
+    ],
+  });
+
+  const description = describeFailure(
+    diagnostic,
+    createRedactor("secrets", { values: ["planted-secret"] }).redactString,
+  );
+
+  expect(description.issueLines).toEqual([
+    "services.web.environment.API_TOKEN: Unexpected value [redacted].",
+  ]);
+  expect(description.summary).not.toContain("planted-secret");
+});
