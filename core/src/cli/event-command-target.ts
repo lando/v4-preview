@@ -21,12 +21,14 @@ import {
   type CommandContribution,
   CommandStreamingMode,
   type ToolingTaskShape,
+  closestKeys,
 } from "@lando/sdk/schema";
 import { Context, Effect, Option, Schema } from "effect";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { eventCommandOwner } from "./event-command-owner";
 import { resolveEventScriptTarget } from "./event-script-target";
 import type { LandoCommandSpec } from "./spec/command-spec";
+import { commandTypoBudget } from "./unknown-command-error";
 
 export { destructiveCommandVerbs } from "@lando/mcp/allowlist";
 
@@ -231,21 +233,6 @@ const toolingSpec = (
     ),
 });
 
-const distance = (left: string, right: string): number => {
-  const row = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
-    let diagonal = row[0] ?? 0;
-    row[0] = leftIndex;
-    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
-      const above = row[rightIndex] ?? 0;
-      const cost = left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
-      row[rightIndex] = Math.min((row[rightIndex - 1] ?? 0) + 1, above + 1, diagonal + cost);
-      diagonal = above;
-    }
-  }
-  return row[right.length] ?? left.length;
-};
-
 type BuiltInEventCommandTarget = {
   readonly kind: "built-in";
   readonly spec: LandoCommandSpec;
@@ -276,15 +263,13 @@ const lookupFailure = (input: {
   readonly graph: Option.Option<{ readonly commands: ReadonlyArray<{ readonly id: string }> }>;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>> | undefined;
 }): ToolingCommandLookupError => {
-  const close = [
+  const candidates = [
     ...input.builtIns.map((entry) => entry.spec.id),
     ...(Option.isSome(input.graph) ? input.graph.value.commands.map((candidate) => candidate.id) : []),
     ...Object.keys(input.tooling ?? {}).map((name) => `app:${name}`),
-  ]
-    .filter((id) => canonicalCommandIdPattern.test(id))
-    .filter((id) => id !== input.command)
-    .filter((id) => distance(input.command, id) <= 3)
-    .slice(0, 3);
+  ].filter((id) => canonicalCommandIdPattern.test(id));
+  const budget = commandTypoBudget(input.command);
+  const close = budget === 0 ? [] : closestKeys(input.command, [...new Set(candidates)], budget);
   return new ToolingCommandLookupError({
     message: `Unknown canonical command ${input.command}.`,
     target: input.command,
