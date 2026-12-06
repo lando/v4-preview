@@ -119,6 +119,9 @@ export const DataStorePlan = Schema.Struct({
   /** Driver (provider-specific; `null` = default). */
   driver: Schema.optionalKey(Schema.String),
   driverOpts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}).annotate({
+  description:
+    "Named persistent storage in an application plan, including its ownership scope and whether it holds application data or a shared dependency cache.",
 });
 export type DataStorePlan = typeof DataStorePlan.Type;
 
