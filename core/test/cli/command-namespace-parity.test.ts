@@ -14,7 +14,7 @@ import type {
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Context, Effect, Schema } from "effect";
-import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
+import { buildCommandCatalog, commandView } from "../../src/cli/command-catalog.ts";
 import { buildHelpCatalog } from "../../src/cli/compiled-help.ts";
 import { resolveInvocationHead } from "../../src/cli/invocation.ts";
 import { type InvocationOwner, resolveInvocationOwner } from "../../src/cli/invocation-owner.ts";
@@ -156,7 +156,7 @@ const dispatched = async (token: string): Promise<Verdict> => {
 };
 
 const resolved = (token: string): Verdict => {
-  const ownership = buildCommandCatalog([pluginRow], cache).namespace.lookup(token);
+  const ownership = buildCommandCatalog([pluginRow], commandView(cache, undefined)).namespace.lookup(token);
   switch (ownership.kind) {
     case "command":
       // A flag spelling is the dispatcher's before it is any command's.
@@ -200,7 +200,7 @@ test.each([
 });
 
 test("every spelling help advertises for a task reaches that task, or help marks the task shadowed", async () => {
-  const help = buildHelpCatalog(cache, undefined, {
+  const help = buildHelpCatalog(commandView(cache, undefined), undefined, {
     rows: [pluginRow],
     metadata: { status: "available" },
   });

@@ -1,5 +1,7 @@
-import type { AppCommandIndexPayload } from "@lando/engine/cache/command-index";
+import type { AppCommandIndexPayload, CommandIndexEntry } from "@lando/engine/cache/command-index";
+import { mergeCommandAliasPolicies } from "@lando/engine/commands/alias-policy";
 import {
+  type CommandAliasPolicy,
   type CommandNamespace,
   type CommandOwner,
   type ResolvedCommand,
@@ -74,12 +76,35 @@ const builtIns: Readonly<
   >
 > = COMMAND_REGISTRY_MANIFEST.commands;
 
+/**
+ * An app's indexed commands with the effective alias policy: the index holds only the app's own
+ * policy, so every reader layers it over the invocation's global policy here, never by hand.
+ */
+export interface CommandView {
+  readonly entries: ReadonlyArray<CommandIndexEntry>;
+  /** The app's own policy and the global one, kept apart because only app findings refuse every route. */
+  readonly app: CommandAliasPolicy | undefined;
+  readonly global: CommandAliasPolicy | undefined;
+  /** `app` layered over `global`. */
+  readonly policy: CommandAliasPolicy | undefined;
+}
+
+export const commandView = (
+  cache: Pick<AppCommandIndexPayload, "entries" | "aliasPolicy"> | null | undefined,
+  globalPolicy: CommandAliasPolicy | undefined,
+): CommandView => ({
+  entries: cache?.entries ?? [],
+  app: cache?.aliasPolicy,
+  global: globalPolicy,
+  policy: mergeCommandAliasPolicies(globalPolicy, cache?.aliasPolicy),
+});
+
 /** Summaries, availability, and help names projected onto the one command namespace. */
 export const buildCommandCatalog = (
   plugins: readonly PluginCommandRow[] = [],
-  cache?: Pick<AppCommandIndexPayload, "entries" | "aliasPolicy"> | null,
+  view?: CommandView | null,
 ): CommandCatalog => {
-  const tooling = new Map((cache?.entries ?? []).map((entry) => [entry.id, entry]));
+  const tooling = new Map((view?.entries ?? []).map((entry) => [entry.id, entry]));
   const pluginRows = new Map(plugins.map((row) => [row.id, row]));
   const namespace = resolveCommandNamespace({
     builtIns: BUILT_IN_COMMAND_FACTS,
@@ -90,7 +115,7 @@ export const buildCommandCatalog = (
       provenance: row.source,
       aliases: commandDescriptorAliases(row.descriptor),
     })),
-    policy: cache?.aliasPolicy,
+    policy: view?.policy,
   });
   const project = (command: ResolvedCommand): CommandCatalogEntry | undefined => {
     const { owner, spellings } = command;

@@ -10,13 +10,14 @@ import {
   renderColdTopicHelp,
 } from "./cold-path-output";
 import { invocationColorMode } from "./color-selection";
+import { commandView } from "./command-catalog";
 import { splitCommandTokens } from "./command-tokens";
 import {
-  pluginRowsForCache,
+  pluginRowsForView,
   printCommandHelp,
   printHelpCatalogJson,
   printToolingHelp,
-  thisAppHelpRowsFromCache,
+  thisAppHelpRows,
 } from "./compiled-help";
 import {
   activeRendererMode,
@@ -41,7 +42,9 @@ import { resolveToolingRoute, toolingRouteFailure } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { unknownCommandError } from "./unknown-command-error";
 
-const readHelpCache = async (context?: CliInvocationContext) => {
+/** The app's commands (when fresh) under the effective alias policy, which applies outside apps too. */
+const readHelpCache = async (catalog: PluginCommandCatalog) => {
+  const context = catalog.context;
   const operation = Effect.result(readCliAppCommandCache({ includeScriptInventory: true }));
   const exit = await Effect.runPromiseExit(
     context === undefined ? operation : operation.pipe(Effect.provideService(CliInvocation, context)),
@@ -52,11 +55,14 @@ const readHelpCache = async (context?: CliInvocationContext) => {
     case "Failure":
       await renderAliasResolutionFailure(result.failure, context);
       return undefined;
-    case "Success":
+    case "Success": {
+      const cache = result.success.status === "fresh" ? result.success.payload : null;
       return {
-        cache: result.success.status === "fresh" ? result.success.payload : null,
+        app: cache !== null,
+        view: commandView(cache, catalog.globalAliasPolicy),
         toolingMetadata: toolingMetadataStatus(result.success),
       };
+    }
     default:
       return result satisfies never;
   }
@@ -84,17 +90,17 @@ export const printAllHelp = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
   if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
-  const { cache, toolingMetadata } = result;
+  const { app, view, toolingMetadata } = result;
   const plugins = await catalog.list();
   await emitResultLine(
     await redactHelpText(
       renderColdAllHelp({
         ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache, plugins.rows),
+        thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
         toolingMetadata,
-        pluginRows: pluginHelpRows(pluginRowsForCache(plugins.rows, cache)),
+        pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view)),
         ...(plugins.metadata.status === "unavailable"
           ? {
               pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,
@@ -102,7 +108,7 @@ export const printAllHelp = async (
           : (plugins.metadata.diagnostics?.length ?? 0) > 0
             ? { pluginNotice: pluginConflictNotice(plugins.metadata.diagnostics ?? []) }
             : {}),
-        ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
+        ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
       }),
       catalog.context,
     ),
@@ -112,13 +118,13 @@ export const printAllHelp = async (
 
 const printTopicHelp = async (topic: HelpTopic, catalog: PluginCommandCatalog): Promise<void> => {
   if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
-  const { cache } = result;
+  const { view } = result;
   await emitResultLine(
     renderColdTopicHelp(topic, {
       ...coldHelpStyle(catalog),
-      ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
+      ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
     }),
     catalog.context,
   );
@@ -148,18 +154,18 @@ export const printRootHelpPage = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
   if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
-  const { cache, toolingMetadata } = result;
+  const { app, view, toolingMetadata } = result;
   const plugins = await catalog.list();
   await emitResultLine(
     await redactHelpText(
       renderColdRootHelp(undefined, {
         ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache, plugins.rows),
+        thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
         toolingMetadata,
         ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
-        ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
+        ...(view.policy === undefined ? {} : { aliasPolicy: view.policy }),
       }),
       catalog.context,
     ),
@@ -170,11 +176,11 @@ export const printRootHelpPage = async (
 export const printHelpCatalogPage = async (
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
 ): Promise<void> => {
-  const result = await readHelpCache(catalog.context);
+  const result = await readHelpCache(catalog);
   if (result === undefined) return;
   const format = activeResultFormat();
   await printHelpCatalogJson(
-    result.cache,
+    result.view,
     isEnvelopeResultFormat(format) ? format : "json",
     result.toolingMetadata,
     await catalog.list(),

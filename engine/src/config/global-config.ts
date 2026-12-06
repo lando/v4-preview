@@ -45,7 +45,13 @@ const sourceContext = (layer: ConfigLayer, path: string) =>
 
 export const decodeGlobalConfigSources = (
   stack: readonly ConfigLayer[],
-  options: { readonly excessKeys: "warn" | "error"; readonly commandIds?: ReadonlySet<string> },
+  options: {
+    readonly excessKeys: "warn" | "error";
+    /** Ids `notify.commands` may name. */
+    readonly commandIds?: ReadonlySet<string>;
+    /** Built-in and plugin ids a global `commandAliases.custom` binding may target. */
+    readonly aliasTargetIds?: ReadonlySet<string>;
+  },
 ): Result.Result<
   { readonly config: GlobalConfig; readonly warnings: readonly LandoCommandWarning[] },
   ConfigError
@@ -167,6 +173,20 @@ export const decodeGlobalConfigSources = (
         });
     });
   }
+  // Authoring check only, like host steps: an alias whose plugin went away must not stop every command
+  // that reads config. Routing refuses that alias with CommandAliasTargetError when it is used.
+  if (options.excessKeys === "error" && Result.isSuccess(decoded) && options.aliasTargetIds !== undefined) {
+    const targetIds = options.aliasTargetIds;
+    for (const [alias, target] of Object.entries(decoded.success.commandAliases?.custom ?? {}))
+      if (!targetIds.has(target))
+        issues.push({
+          path: ["commandAliases", "custom", alias],
+          message: "Unknown canonical command id.",
+          suggestion:
+            suggestionForUnknownKey(target, [...targetIds]) ??
+            "Choose a built-in or plugin command id. Bind an alias to an app's tooling task in that app's Landofile instead.",
+        });
+  }
   if (options.excessKeys === "error" && Result.isSuccess(decoded) && decoded.success.agentEnv !== undefined) {
     const agentEnv = decoded.success.agentEnv;
     const patterns = findAgentEnvPatternNames([...(agentEnv.allow ?? []), ...(agentEnv.deny ?? [])]);
@@ -203,7 +223,7 @@ export const decodeGlobalConfigSources = (
 export const decodeGlobalConfigFile = (
   input: unknown,
   file: string,
-  options?: { readonly commandIds?: ReadonlySet<string> },
+  options?: { readonly commandIds?: ReadonlySet<string>; readonly aliasTargetIds?: ReadonlySet<string> },
 ): Result.Result<GlobalConfig, ConfigError> => {
   if (!configRecord(input))
     return Result.fail(

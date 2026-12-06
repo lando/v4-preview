@@ -1,11 +1,6 @@
-import type {
-  AppPlan,
-  CommandAliasesShape,
-  LandoCommandWarning,
-  PluginManifest,
-  ValidationIssueSource,
-} from "@lando/sdk/schema";
+import type { AppPlan, LandoCommandWarning, PluginManifest, ValidationIssueSource } from "@lando/sdk/schema";
 import {
+  type CommandAliasPolicy,
   type CommandNamespace,
   type CommandOwner,
   pluginCommandClaims,
@@ -128,7 +123,7 @@ const describe = (
  */
 const toolingNameShadows = (
   tooling: ToolingTaskSet,
-  policy: CommandAliasesShape | undefined,
+  policy: CommandAliasPolicy | undefined,
   manifests: ReadonlyArray<PluginManifest>,
 ): ReadonlyArray<ToolingNameShadow> => {
   const namespace = resolveCommandNamespace({
@@ -175,12 +170,9 @@ const toolingNameShadows = (
  */
 export const toolingNameShadowIssues = (
   resolution: ResolvedLandofile,
+  policy: CommandAliasPolicy | undefined,
 ): ReadonlyArray<PlannerIssue & { readonly severity: "warning" }> =>
-  toolingNameShadows(
-    resolution.toolingResolution,
-    resolution.landofile.commandAliases,
-    resolution.manifests,
-  ).map((shadow) => ({
+  toolingNameShadows(resolution.toolingResolution, policy, resolution.manifests).map((shadow) => ({
     rule: "landofile.tooling",
     reason: shadow.reason,
     severity: "warning",
@@ -190,10 +182,10 @@ export const toolingNameShadowIssues = (
     ...(shadow.source === undefined ? {} : { source: shadow.source }),
   }));
 
-/** Cache refresh warnings for shadowed tasks in a plan. */
+/** Cache refresh warnings for shadowed tasks in a plan, under the effective alias policy. */
 export const toolingNameShadowWarnings = (
   plan: AppPlan,
-  policy: CommandAliasesShape | undefined,
+  policy: CommandAliasPolicy | undefined,
   manifests: ReadonlyArray<PluginManifest>,
 ): ReadonlyArray<LandoCommandWarning> =>
   toolingNameShadows(toolingTaskSetForPlan(plan), policy, manifests).map((shadow) => ({

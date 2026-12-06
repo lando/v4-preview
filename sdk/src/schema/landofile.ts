@@ -4,6 +4,7 @@ import { numberText } from "../yaml/index.ts";
 
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -24,6 +25,7 @@ import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { LandofileEvents } from "./landofile-events.ts";
 import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 
+export { CommandAliasesShape } from "./command-aliases.ts";
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 
 import { StringImportRef } from "./landofile-reference.ts";
@@ -1254,19 +1256,6 @@ const ComposeConfigConfig = Schema.Struct({
   }),
 });
 
-export const CommandAliasesShape = Schema.Struct({
-  enabled: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Whether top-level command aliases are enabled for this app. Defaults to true.",
-  }),
-  disabled: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Top-level alias tokens disabled for this app; canonical command ids remain callable.",
-  }),
-  custom: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
-    description: "App-specific top-level alias tokens mapped to canonical command ids.",
-  }),
-}).annotate({ identifier: "CommandAliasesShape", title: "Command Aliases" });
-export type CommandAliasesShape = typeof CommandAliasesShape.Type;
-
 const primaryServiceDescription =
   "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
 
@@ -1313,7 +1302,8 @@ const LandofileShapeBase = Schema.Struct({
       "Installed tooling engine id used to run this app's tasks when a task does not select its own engine.",
   }),
   commandAliases: Schema.optionalKey(CommandAliasesShape).annotate({
-    description: "Per-app top-level command alias remapping and disablement policy.",
+    description:
+      "Per-app top-level command alias remapping and disablement policy, layered over the global commandAliases.",
   }),
   agentEnv: Schema.optionalKey(Schema.Boolean).annotateKey({
     description:

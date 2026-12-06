@@ -1,5 +1,6 @@
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
 import { closestKeys } from "@lando/sdk/schema";
+import { mergeCommandAliasPolicies } from "./alias-policy.ts";
 import {
   type BuiltInCommandFacts,
   type CommandAliasPolicy,
@@ -131,6 +132,29 @@ export const aliasRegistrationFindings = (
       });
   }
   return findings;
+};
+
+export interface LayeredAliasRegistrationInput extends Omit<AliasRegistrationInput, "policy"> {
+  /** The app's own `commandAliases`, layered over `global`. */
+  readonly app: CommandAliasPolicy | undefined;
+  readonly global: CommandAliasPolicy | undefined;
+  /** The token being routed: a global binding of that very alias refuses it. */
+  readonly token?: string;
+}
+
+/**
+ * The first finding that refuses, under the effective policy. App findings refuse every alias route and
+ * every index rebuild. A global binding that no longer resolves (say its plugin was removed) refuses
+ * only its own alias, so `lando config` and every other command stay usable to repair it.
+ */
+export const blockingAliasRegistrationFinding = (
+  input: LayeredAliasRegistrationInput,
+): AliasRegistrationFinding | undefined => {
+  const { app, global, token, ...claims } = input;
+  return aliasRegistrationFindings({ ...claims, policy: mergeCommandAliasPolicies(global, app) }).find(
+    (finding) =>
+      finding.kind === "script" || Object.hasOwn(app?.custom ?? {}, finding.alias) || finding.alias === token,
+  );
 };
 
 /** The tagged error a failed index rebuild reports for one finding. */

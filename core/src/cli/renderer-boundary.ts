@@ -56,6 +56,7 @@ import { type TerminalCommitter, makeTerminalCommitter } from "./terminal-docume
 import { planTerminalFailure, recordCliDefect } from "./terminal-failure";
 import { type TraceSelection, activeTrace } from "./trace-selection";
 
+export { type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
 export {
   type RenderContext,
   contextAllowsHyperlinks,
@@ -68,12 +69,7 @@ export {
   resolveCliDeprecationWarnings,
 } from "./renderer-deprecations";
 export type { StreamOutputFrame } from "./renderer-machine-output";
-export {
-  type ConfigCliGlobals,
-  type ResolveCliRendererModeOptions,
-  readConfigCliGlobals,
-  resolveCliRendererMode,
-} from "./renderer-mode-resolution";
+export { type ResolveCliRendererModeOptions, resolveCliRendererMode } from "./renderer-mode-resolution";
 
 export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>;

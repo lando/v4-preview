@@ -108,6 +108,44 @@ commandAliases:
     </Step>
   </Scenario>
 
+## Set aliases for every app
+
+Put `commandAliases` in your global config to give every app, and every directory outside an app, the same shortcuts. It takes the same `enabled`, `disabled`, and `custom` keys as the Landofile. A global `custom` target must be a built-in or plugin command id, such as `meta:version` or `db:export`, because a tooling task belongs to one app. Bind a task in that app's Landofile instead.
+
+Run these from any directory on your host:
+
+```sh
+lando config set commandAliases.custom.v4 meta:version
+lando v4
+```
+
+`lando config set` and `lando config validate` reject a global `custom` target that isn't a built-in or plugin command id; see [Check global command aliases](../config/global-config.mdx#check-global-command-aliases).
+
+An app's `commandAliases` layers over the global one, key by key:
+
+| Key | When the app's Landofile sets it |
+| --- | --- |
+| `enabled` | The app's value wins. |
+| `custom` | Bindings merge alias by alias. The app's binding wins for the same alias. |
+| `disabled` | The app's list replaces the global list. `disabled: []` clears it for that app. |
+
+A key the Landofile leaves out keeps the global value. So with `disabled: [version]` in global config, `lando version` is an unknown command everywhere until an app opts back in:
+
+```yaml
+commandAliases:
+  disabled: []
+```
+
+  <Scenario id="global-command-aliases" render>
+    <Step name="alias-outside-an-app">
+      <Run command="lando config set commandAliases.custom.v4 meta:version" />
+      <Verify command="lando v4 --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Plugin aliases
 
 A plugin can ship its own shortcuts in its manifest: colon-form `aliases` such as `db:dump`, or a `topLevelAlias` such as `export`. Both route to the plugin command without any Landofile change. A plugin alias loses to anything Lando already owns: a built-in command or alias, a core help topic such as `recipes`, a reserved token, or a tooling task in the current app. Lando drops the colliding alias, keeps the command reachable by its id, and lists the conflict in `lando help --format=json` under `result.pluginMetadata.diagnostics`; `lando help --all` lists the conflicts under `Plugin command conflicts`. When two plugins claim the same alias, the one found first in discovery precedence wins. A plugin can't shadow a built-in command, and installing one never makes `lando app:cache:refresh` fail. Inside an app, a bare plugin alias resolves against the current command index, because a tooling task you just added could own the same name. Right after a Landofile edit, Lando rebuilds the index first and then resolves the alias, so `lando export` works on the next call; a tooling task you added with the same name still wins.

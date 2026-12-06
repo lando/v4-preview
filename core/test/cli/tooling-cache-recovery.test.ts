@@ -11,6 +11,7 @@ import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
+import { commandView } from "../../src/cli/command-catalog.ts";
 import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/compiled-help.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
@@ -320,7 +321,7 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const metadata = toolingMetadataStatus(receipt);
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
-    const catalog = buildHelpCatalog(cache, metadata);
+    const catalog = buildHelpCatalog(commandView(cache, undefined), metadata);
     const root = renderColdRootHelp(undefined, { style: false, toolingMetadata: metadata });
     const all = renderColdAllHelp({ style: false, toolingMetadata: metadata });
     // Then

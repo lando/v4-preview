@@ -262,6 +262,38 @@ describe("exhaustive level-none fast paths", () => {
     }
   });
 
+  test("outside an app, the global alias policy decides the alias tokens the fast path intercepts", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], { LANDO_USER_CONF_ROOT: confRoot });
+    try {
+      await Bun.write(
+        join(confRoot, "config.yml"),
+        "commandAliases:\n  disabled:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
+      );
+      const [version, recipes, shellenv, control, canonical] = await Promise.all([
+        run(["version"]),
+        run(["recipes"]),
+        run(["shellenv"]),
+        run(["--version"]),
+        run(["meta:recipes:list"]),
+      ]);
+      // A disabled alias is unknown; a rebound one runs its new target.
+      expect(version.exitCode).not.toBe(0);
+      expect(version.stderr).toContain("version");
+      expect(recipes.exitCode).not.toBe(0);
+      expect({ exitCode: shellenv.exitCode, stdout: shellenv.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: corePackage.version,
+      });
+      // Control flags and canonical ids never consult alias policy.
+      expect(control.stdout.trim()).toBe(corePackage.version);
+      expect(canonical.stdout).toStartWith("Bundled recipes (");
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
   test("version prints the same text inside an app, through the dispatcher, and with diagnostics", async () => {
     const appRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-app-"));
     const run = async (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = {}) => {

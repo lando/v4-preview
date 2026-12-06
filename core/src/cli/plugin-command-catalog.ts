@@ -2,6 +2,7 @@ import {
   type AppCommandCacheReadResult,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
+import type { CommandAliasPolicy } from "@lando/engine/commands/ownership";
 import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
@@ -15,7 +16,12 @@ import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { resolveBuiltInCommand, suggestCommandForSuffix } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-path-output";
-import { type CommandCatalog, type CommandCatalogEntry, buildCommandCatalog } from "./command-catalog";
+import {
+  type CommandCatalog,
+  type CommandCatalogEntry,
+  buildCommandCatalog,
+  commandView,
+} from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
 import { loadPluginSpec } from "./event-command-target";
 import { interruptOnAbort } from "./interrupt-on-abort";
@@ -166,11 +172,15 @@ const closestCommandSpellings = (
   return matches;
 };
 
-/** One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. */
+/**
+ * One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. It also
+ * carries the invocation's global alias policy, so routing and help layer each app's policy over it.
+ */
 export const createPluginCommandCatalog = (
   signal?: AbortSignal,
   acquireGraph: () => Effect.Effect<PluginContributionGraphShape, unknown> = acquirePluginCommandMetadata,
   context?: CliInvocationContext,
+  globalAliasPolicy?: CommandAliasPolicy,
 ) => {
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
     const operation =
@@ -218,6 +228,7 @@ export const createPluginCommandCatalog = (
     if (receipt.status === "fresh") freshCache = receipt.payload;
     return freshCache;
   };
+  const appView = async () => commandView(await freshAppCommandCache(), globalAliasPolicy);
   const index = async (result: Extract<Awaited<ReturnType<typeof graph>>, { status: "available" }>) =>
     buildCommandCatalog(
       result.graph.commands.map((candidate) => ({
@@ -227,11 +238,11 @@ export const createPluginCommandCatalog = (
         descriptor: candidate.descriptor,
         summary: candidate.descriptor.summary,
       })),
-      await freshAppCommandCache(),
+      await appView(),
     );
   // Failed plugin discovery still leaves built-ins and this app's tasks to suggest.
   const suggestionCatalog = async (result: Awaited<ReturnType<typeof graph>>) =>
-    result.status === "available" ? index(result) : buildCommandCatalog([], await freshAppCommandCache());
+    result.status === "available" ? index(result) : buildCommandCatalog([], await appView());
   const load = (candidate: GraphCommandCandidate): Promise<PluginCommandRow> => {
     const cached = specs.get(candidate.id);
     if (cached !== undefined) return cached;
@@ -262,6 +273,7 @@ export const createPluginCommandCatalog = (
   };
   return {
     context,
+    globalAliasPolicy,
     async list(namespace?: string): Promise<PluginCommandListing> {
       const result = await graph();
       if (result.status === "unavailable") return { rows: [], metadata: result };

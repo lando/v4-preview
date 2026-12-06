@@ -13,10 +13,9 @@ export const decodeConfigStack = Effect.fnUntraced(function* (
   excessKeys: "warn" | "error",
 ) {
   const inputs = yield* GlobalConfigSources;
-  const commandIds = yield* configCommandIds(stack, inputs);
   return decodeGlobalConfigSources(stack, {
     excessKeys,
-    ...(commandIds === undefined ? {} : { commandIds }),
+    ...(yield* configCommandIds(stack, inputs, excessKeys)),
   });
 });
 
@@ -57,15 +56,10 @@ export const validateConfigCandidate = Effect.fnUntraced(function* (
     ? stack.map((layer) => (layer.layer === "config-file" ? replacement : layer))
     : [stack[0] ?? { layer: "default", tree: {} }, replacement, ...stack.slice(1)];
   const inputs = yield* GlobalConfigSources;
-  const commandIds = yield* configCommandIds(candidateStack, inputs);
-  const candidate = decodeGlobalConfigFile(input, file, {
-    ...(commandIds === undefined ? {} : { commandIds }),
-  });
+  const commandIds = yield* configCommandIds(candidateStack, inputs, "error");
+  const candidate = decodeGlobalConfigFile(input, file, commandIds);
   if (Result.isFailure(candidate) || options.reportOtherSources === false) return candidate;
-  const full = decodeGlobalConfigSources(candidateStack, {
-    excessKeys: "error",
-    ...(commandIds === undefined ? {} : { commandIds }),
-  });
+  const full = decodeGlobalConfigSources(candidateStack, { excessKeys: "error", ...commandIds });
   if (Result.isFailure(full)) {
     yield* publishCommandWarnings([
       {

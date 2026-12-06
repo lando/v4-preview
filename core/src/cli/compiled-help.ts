@@ -1,6 +1,5 @@
 /** Cold-path help adapters avoid loading OCLIF. */
 
-import type { AppCommandIndexPayload } from "@lando/engine/cache/command-index";
 import { CORE_VERSION } from "@lando/engine/version";
 import type { CommandResultEnvelopeFormat } from "@lando/sdk/command-result";
 import { encodeCommandResult } from "@lando/sdk/command-result";
@@ -15,7 +14,7 @@ import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "./cli-help";
 import { type ThisAppHelpRow, commonRows } from "./cold-path-output";
 import { invocationColorMode } from "./color-selection";
-import { type CommandCatalog, buildCommandCatalog } from "./command-catalog";
+import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
 import { formatFlagDefsForCommand } from "./format-flag-metadata";
@@ -114,11 +113,11 @@ const toolingRows = (catalog: CommandCatalog): readonly ThisAppHelpRow[] => [
   ),
 ];
 
-export const thisAppHelpRowsFromCache = (
-  cache: AppCommandIndexPayload,
+export const thisAppHelpRows = (
+  view: CommandView,
   plugins: PluginCommandListing["rows"] = [],
 ): readonly ThisAppHelpRow[] =>
-  toolingRows(buildCommandCatalog(plugins, cache)).toSorted(
+  toolingRows(buildCommandCatalog(plugins, view)).toSorted(
     (left, right) =>
       left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId),
   );
@@ -136,23 +135,23 @@ const toCatalogRow = (row: ThisAppHelpRow, source: "built-in" | "tooling"): Help
 const byTypeable = (left: HelpCatalogRow, right: HelpCatalogRow): number =>
   left.typeable.localeCompare(right.typeable) || left.canonicalId.localeCompare(right.canonicalId);
 
-export const pluginRowsForCache = (
+export const pluginRowsForView = (
   rows: PluginCommandListing["rows"],
-  cache?: AppCommandIndexPayload | null,
+  view?: CommandView | null,
 ): PluginCommandListing["rows"] => {
-  return buildCommandCatalog(rows, cache).entries.flatMap((entry) =>
+  return buildCommandCatalog(rows, view).entries.flatMap((entry) =>
     entry.plugin === undefined || entry.hidden ? [] : [{ ...entry.plugin, tokens: entry.tokens }],
   );
 };
 
+/** Without `metadata`, a missing `view` reads as outside an app and a present one as a fresh index. */
 export const buildHelpCatalog = (
-  cache?: AppCommandIndexPayload | null,
+  view?: CommandView | null,
   metadata?: ToolingMetadataStatus,
   plugins?: PluginCommandListing,
 ): HelpCatalogResult => {
-  const aliasPolicy = cache?.aliasPolicy;
-  const common = commonRows(aliasPolicy).map((row) => toCatalogRow(row, "built-in"));
-  const catalog = buildCommandCatalog(plugins?.rows ?? [], cache);
+  const common = commonRows(view?.policy).map((row) => toCatalogRow(row, "built-in"));
+  const catalog = buildCommandCatalog(plugins?.rows ?? [], view);
   const tooling = toolingRows(catalog).map((row) => toCatalogRow(row, "tooling"));
   const more = moreRows(plugins?.topics).map((row) => ({
     typeable: row.token,
@@ -165,7 +164,7 @@ export const buildHelpCatalog = (
     version: CORE_VERSION,
     platform: process.platform,
     arch: process.arch,
-    toolingMetadata: metadata ?? { status: cache == null ? "not-app" : "fresh" },
+    toolingMetadata: metadata ?? { status: view == null ? "not-app" : "fresh" },
     pluginMetadata: plugins?.metadata ?? { status: "available" },
     sections: { common, thisApp: tooling.toSorted(byTypeable), more },
     all: [
@@ -196,7 +195,7 @@ export const buildHelpCatalog = (
 };
 
 export const printHelpCatalogJson = (
-  cache?: AppCommandIndexPayload | null,
+  view?: CommandView | null,
   format: CommandResultEnvelopeFormat = "json",
   metadata?: ToolingMetadataStatus,
   plugins?: PluginCommandListing,
@@ -210,7 +209,7 @@ export const printHelpCatalogJson = (
         resultSchema: HelpCatalogResult,
         outcome: {
           _tag: "success",
-          value: publishHelpCatalog(buildHelpCatalog(cache, metadata, plugins), redactor),
+          value: publishHelpCatalog(buildHelpCatalog(view, metadata, plugins), redactor),
         },
         redactor,
         format,

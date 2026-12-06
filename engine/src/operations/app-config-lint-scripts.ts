@@ -4,6 +4,7 @@ import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema
 import { FileSystem } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { aliasRegistrationError, aliasRegistrationFindings } from "../commands/alias-registration.ts";
+import { effectiveCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { builtInCommandFacts } from "../composition.ts";
 import { bunShellScriptIssue } from "../services/bun-shell-dialect.ts";
 import * as BunFileSystem from "../services/file-system.ts";
@@ -82,7 +83,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
   const files = new Map(scripts.map((script) => [script.id, script.path]));
   for (const finding of aliasRegistrationFindings({
     builtIns: builtInCommandFacts(),
-    policy: landofile?.document.commandAliases,
+    policy: yield* effectiveCommandAliasPolicy(landofile?.document.commandAliases),
     tooling: scripts.map((script) => ({ id: script.id, sourceKind: "bun-script" as const })),
     pluginIds: [],
   })) {

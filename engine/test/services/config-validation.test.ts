@@ -172,6 +172,32 @@ test("accepts plugin-contributed notify command ids", () => {
   expect(result._tag).toBe("Success");
 });
 
+test("authoring validation accepts only built-in and plugin ids as global alias targets", () => {
+  // Given a target catalog of built-in and plugin ids; an app task id is in no global catalog.
+  const aliasTargetIds = new Set(["app:start", "meta:version", "db:export"]);
+  const commandAliases = { custom: { up: "app:start", dump: "db:export", hi: "app:greet" } };
+  // When authoring and runtime decoders read the same policy
+  const authored = decodeGlobalConfigSources(
+    [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }],
+    {
+      excessKeys: "error",
+      aliasTargetIds,
+    },
+  );
+  const runtime = decodeGlobalConfigSources(
+    [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }],
+    {
+      excessKeys: "warn",
+      aliasTargetIds,
+    },
+  );
+  // Then authoring reports the task target at its alias, and runtime config loading still succeeds.
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([["commandAliases", "custom", "hi"]]);
+  expect(runtime._tag).toBe("Success");
+});
+
 test("strict validation flags hostEvents ${NAME}, which Lando never expands, and :host text Bun Shell can't run", () => {
   // Given a step Bun Shell rejects, one with ${NAME}, and one whose $${NAME} reaches Bun Shell
   const hostEvents = {

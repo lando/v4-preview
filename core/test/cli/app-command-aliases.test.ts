@@ -239,7 +239,10 @@ test("CommandAliasTargetError remediation escapes close-match terminal controls"
   const target = "app:greet\u001b[2K";
 
   // When
-  const error = commandAliasRegistrationError({ custom: { hi: target } }, [poisonedId]);
+  const error = commandAliasRegistrationError({
+    app: { custom: { hi: target } },
+    entries: [{ id: poisonedId, sourceKind: "tooling" }],
+  });
 
   // Then
   expect(error).toBeInstanceOf(CommandAliasTargetError);

@@ -18,8 +18,8 @@ import {
   builtInCommandEntries,
   resolveBuiltInCommand,
 } from "./built-in-command-registry";
-import { commandAliasPolicyError } from "./command-alias-policy";
-import { type CommandCatalog, buildCommandCatalog } from "./command-catalog";
+import { commandAliasRegistrationError } from "./command-alias-policy";
+import { type CommandCatalog, type CommandView, buildCommandCatalog, commandView } from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
 import { commandNames } from "./help-names";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
@@ -52,6 +52,68 @@ export const toolingName = (token: string): string | undefined => {
   return token.includes(":") ? undefined : token;
 };
 
+const listPluginRows = (options: ResolveToolingRouteOptions) =>
+  Effect.promise(() => (options.catalog ?? createPluginCommandCatalog()).list()).pipe(
+    Effect.map((listing) => listing.rows),
+  );
+
+/**
+ * Route a token by who owns it under the view's effective alias policy, or undefined when no command
+ * owns it. Plugins only take tokens the built-in and tooling claims leave, and only custom targets
+ * need plugin ids for validation, so a built-in token routes without acquiring plugin metadata.
+ */
+const routeByOwnership = Effect.fnUntraced(function* (
+  token: string,
+  view: CommandView,
+  options: ResolveToolingRouteOptions,
+  routeTooling: (catalog: CommandCatalog, id: string) => ToolingRoute = () => ({ _tag: "not-tooling" }),
+): Effect.fn.Return<ToolingRoute | undefined, CommandAliasConflictError | CommandAliasTargetError> {
+  const local = buildCommandCatalog([], view);
+  const localOwner = local.namespace.lookup(token);
+  const pluginsMatter =
+    Object.keys(view.policy?.custom ?? {}).length > 0 ||
+    localOwner.kind !== "command" ||
+    localOwner.owner.source !== "built-in";
+  const plugins = pluginsMatter ? yield* listPluginRows(options) : [];
+  const catalog = pluginsMatter ? buildCommandCatalog(plugins, view) : local;
+  const policyError = commandAliasRegistrationError({
+    app: view.app,
+    global: view.global,
+    entries: view.entries,
+    pluginIds: plugins.map((entry) => entry.id),
+    token,
+  });
+  if (policyError !== undefined) return yield* Effect.fail(policyError);
+
+  const ownership = catalog.namespace.lookup(token);
+  switch (ownership.kind) {
+    case "command": {
+      const owner = ownership.owner;
+      switch (owner.source) {
+        case "built-in": {
+          const entry = canonicalBuiltIn(owner.id);
+          if (entry === undefined) return { _tag: "not-tooling" } as const;
+          return { _tag: "built-in", commandId: owner.id, entry } as const;
+        }
+        case "plugin":
+          return { _tag: "plugin", commandId: owner.id, token } as const;
+        case "tooling":
+          return routeTooling(catalog, owner.id);
+        default:
+          return owner satisfies never;
+      }
+    }
+    case "alias-disabled":
+      return { _tag: "alias-disabled", token } as const;
+    case "reserved":
+      return { _tag: "not-tooling" } as const;
+    case "unowned":
+      return undefined;
+    default:
+      return ownership satisfies never;
+  }
+});
+
 export const resolveToolingRoute = Effect.fnUntraced(function* (
   token: string | undefined,
   options: ResolveToolingRouteOptions = {},
@@ -72,8 +134,14 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
   const name = toolingName(token);
 
+  const globalPolicy = options.catalog?.globalAliasPolicy;
   const appRoot = yield* findAppRoot(options.cwd);
-  if (appRoot === undefined) return { _tag: "not-tooling" } as const;
+  if (appRoot === undefined) {
+    // Outside an app only the global alias policy can move a token off its built-in.
+    if (globalPolicy === undefined) return { _tag: "not-tooling" } as const;
+    const routed = yield* routeByOwnership(token, commandView(null, globalPolicy), options);
+    return routed ?? ({ _tag: "not-tooling" } as const);
+  }
 
   const receipt = yield* readCliAppCommandCache({
     cwd: appRoot,
@@ -112,7 +180,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
     } as const;
   }
   const cache = receipt.payload;
-  // The task's own name and colon names are the only spellings a plugin id can take from a task.
+  const view = commandView(cache, globalPolicy);
   const routeFor = (catalog: CommandCatalog, entry: CommandIndexEntry) => {
     const names = commandNames(entry.id, catalog.namespace.command("tooling", entry.id)?.spellings ?? [], {
       taskName: true,
@@ -121,65 +189,22 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
       ? bunScriptRoute(entry, appRoot, cache, names)
       : normalizedToolingRoute(entry, names);
   };
-  const local = buildCommandCatalog([], cache);
-  const listPlugins = () =>
-    Effect.promise(() => (options.catalog ?? createPluginCommandCatalog()).list()).pipe(
-      Effect.map((listing) => listing.rows),
-    );
 
   const canonicalEntry = cache.entries.find((candidate) => candidate.id === token);
+  // The task's own name and colon names are the only spellings a plugin id can take from a task.
   if (canonicalEntry !== undefined)
     return routeFor(
       canonicalEntry.id.slice("app:".length).includes(":")
-        ? buildCommandCatalog(yield* listPlugins(), cache)
-        : local,
+        ? buildCommandCatalog(yield* listPluginRows(options), view)
+        : buildCommandCatalog([], view),
       canonicalEntry,
     );
 
-  // Plugins only take tokens the built-in and tooling claims leave, and only custom targets need
-  // plugin ids for validation, so a built-in token routes without acquiring plugin metadata.
-  const localOwner = local.namespace.lookup(token);
-  const pluginsMatter =
-    Object.keys(cache.aliasPolicy?.custom ?? {}).length > 0 ||
-    localOwner.kind !== "command" ||
-    localOwner.owner.source !== "built-in";
-  const plugins = pluginsMatter ? yield* listPlugins() : [];
-  const catalog = pluginsMatter ? buildCommandCatalog(plugins, cache) : local;
-  const policyError = commandAliasPolicyError(
-    cache,
-    plugins.map((entry) => entry.id),
-  );
-  if (policyError !== undefined) return yield* Effect.fail(policyError);
-
-  const ownership = catalog.namespace.lookup(token);
-  switch (ownership.kind) {
-    case "command": {
-      const owner = ownership.owner;
-      switch (owner.source) {
-        case "built-in": {
-          const entry = canonicalBuiltIn(owner.id);
-          if (entry === undefined) return { _tag: "not-tooling" } as const;
-          return { _tag: "built-in", commandId: owner.id, entry } as const;
-        }
-        case "plugin":
-          return { _tag: "plugin", commandId: owner.id, token } as const;
-        case "tooling": {
-          const entry = cache.entries.find((candidate) => candidate.id === owner.id);
-          return entry === undefined ? ({ _tag: "not-tooling" } as const) : routeFor(catalog, entry);
-        }
-        default:
-          return owner satisfies never;
-      }
-    }
-    case "alias-disabled":
-      return { _tag: "alias-disabled", token } as const;
-    case "reserved":
-      return { _tag: "not-tooling" } as const;
-    case "unowned":
-      break;
-    default:
-      return ownership satisfies never;
-  }
+  const routed = yield* routeByOwnership(token, view, options, (catalog, id) => {
+    const entry = cache.entries.find((candidate) => candidate.id === id);
+    return entry === undefined ? ({ _tag: "not-tooling" } as const) : routeFor(catalog, entry);
+  });
+  if (routed !== undefined) return routed;
   if (name === undefined) return { _tag: "not-tooling" } as const;
   const commandId = `app:${name}`;
   // An indexed task no spelling reaches stays unreachable; only a script added since the index was
