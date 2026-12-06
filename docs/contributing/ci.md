@@ -167,7 +167,49 @@ bun run test:unit:shard 3/4
 bun run test:unit:shard 4/4
 ```
 
-In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Before raising a test timeout, compare the file's timings on healthy runners to check whether the test itself got slower.
+In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Raise a test timeout only when comparable history on healthy runners shows that the test itself has become slower and the extra time is justified. If many comparable files slow down together, rerun the job or investigate runner capacity instead. A single slow file or a timeout alone does not establish the cause.
+
+### Inspect test history
+
+Use the CI timing report (#3162) to compare job-level queue and execution times. For individual tests, download the failed job's log and recent comparable successful job logs from GitHub Actions. If available, save each job's `unit-test-timings-<shard>` or `unit-test-timings-failed-<shard>` JSON artifact alongside its log.
+
+Put the inputs and a `manifest.json` in one local directory. Each manifest entry identifies one job, including its workflow run ID, attempt, job ID, tested commit and conclusion. For example, with illustrative IDs and SHA:
+
+```json
+{
+  "version": 1,
+  "jobs": [
+    {
+      "runId": 123,
+      "attempt": 1,
+      "jobId": 456,
+      "jobName": "unit-tests-linux-x64-shard (1, ubuntu-26.04)",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "runner": "example-runner",
+      "conclusion": "failure",
+      "log": "job-456.log",
+      "timings": "job-456-timings.json"
+    }
+  ]
+}
+```
+
+Use the actual IDs and SHA from the run. Add an entry for every job you want to compare, including previous attempts. Use a single job per log, not the combined workflow log. Omit `runner`, `log` or `timings` when that evidence is unavailable. Set `conclusion` to `null` for an unfinished job. Input paths are relative to the manifest directory.
+
+From the repository root, search for a test name (a case-insensitive literal substring) or a repository-relative test file:
+
+```bash
+bun run scripts/ci-test-history.ts "regenerates current MVP outputs idempotently" --input /path/to/manifest.json --runs 20 --baseline .bun-test-timings.json
+bun run scripts/ci-test-history.ts core/test/scripts/codegen.test.ts --input /path/to/manifest.json --runs 20 --baseline .bun-test-timings.json
+```
+
+The report retains run, attempt, job, SHA, job conclusion, test outcome and duration. It parses recognizable top-level Bun result lines from raw logs or timestamped GitHub logs, excluding nested fixture output and failure recaps. A file query also shows measured file wall times from the artifacts. Those wall times include file overhead and cannot be substituted for an individual test's duration or outcome. Missing durations and absent evidence are reported rather than treated as zero or success.
+
+The optional baseline uses the same comparison as the unit shard warning. Use the baseline from the relevant revision and compare like job and runner platforms. A median above five times baseline across at least ten comparable files is evidence of possible runner degradation, not proof. Historical logs without timing artifacts and library or recipe jobs without a file baseline cannot establish that ratio.
+
+The command is read-only and offline. It selects the latest supplied unique run IDs, not all runs in GitHub. It accepts up to 100 jobs, 100 runs, a 1 MiB manifest, 8 MiB per evidence file, 64 MiB total input and 5,000 matching rows; narrow the manifest or query if a limit is exceeded. It does not change CI gates, test timeouts or baseline files.
+
+### Refresh file timings
 
 The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
 

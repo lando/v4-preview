@@ -22,3 +22,30 @@ export const parseTestTimings = (document: unknown, source: string): ReadonlyMap
   }
   return timings;
 };
+
+/** Shared advisory comparison; tiny baselines are too sensitive to startup jitter. */
+export const compareTestTimings = (
+  measured: ReadonlyMap<string, number>,
+  baseline: ReadonlyMap<string, number>,
+) => {
+  const slowFiles: { file: string; elapsed: number; expected: number }[] = [];
+  const ratios: number[] = [];
+  for (const [file, elapsed] of measured) {
+    const expected = baseline.get(file);
+    if (expected === undefined) continue;
+    if (elapsed > 30_000 && elapsed > 2 * expected) slowFiles.push({ file, elapsed, expected });
+    if (expected >= 100) ratios.push(elapsed / expected);
+  }
+  ratios.sort((a, b) => a - b);
+  const middle = (ratios.length - 1) / 2;
+  const median =
+    ratios.length === 0
+      ? undefined
+      : ((ratios[Math.floor(middle)] ?? 0) + (ratios[Math.ceil(middle)] ?? 0)) / 2;
+  return {
+    slowFiles,
+    comparableFiles: ratios.length,
+    median,
+    degraded: ratios.length >= 10 && median !== undefined && median > 5,
+  };
+};
