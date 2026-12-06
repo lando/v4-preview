@@ -11,7 +11,6 @@ const timestamp = "2026-07-17T12:00:00.000Z";
 const ESC = String.fromCharCode(27);
 
 test("semantic footer reflow completes before resize replay through production consumer wiring", async () => {
-  // Given
   const fixture = makeLiveRegionFixture();
   const initialPaint = Promise.withResolvers<void>();
   const resizedPaint = Promise.withResolvers<void>();
@@ -27,7 +26,6 @@ test("semantic footer reflow completes before resize replay through production c
   const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80, terminalRows: 24 });
   const liveIo = { ...io, externalOutputStream: process.stdout };
 
-  // When
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -72,7 +70,6 @@ test("semantic footer reflow completes before resize replay through production c
         fixture.emitResize(40, 12);
         yield* Effect.promise(() => resizedPaint.promise).pipe(Effect.timeout("2 seconds"));
 
-        // Then
         const painted = fixture.writes.join("");
         expect(painted).toContain("Building");
         const visibleLines = painted
