@@ -204,16 +204,17 @@ export const createPayloadExpiryGuard = (): PayloadExpiryGuard => {
     const current = active;
     if (current === undefined) return undefined;
     const rawShadow = `${current.beforeExpiry}${current.withheld}${current.afterExpiry}`;
+    // When a suppression closer appears inside `rawShadow`, scan only the
+    // post-closer remainder so that closing quote cannot confuse enclosing-quote
+    // detection. When no closer appears in `rawShadow` (either suppression stays
+    // active, or the real closer fell before a bounded `beforeExpiry` prefix),
+    // still evaluate `rawShadow`: if suppression truly stays active,
+    // `applyExpiryOverrideToLineHold` drops the line anyway; if the real line
+    // closed earlier, the override still fails closed instead of leaking.
     const shadow =
-      lineHold?.suppressing() === true
+      (lineHold?.suppressing() === true
         ? lineHold.afterSuppression(rawShadow, final ? "line" : "fragment")
-        : rawShadow;
-    if (shadow === undefined) {
-      // Everything in this line/fragment stayed inside the active suppression;
-      // let `lineHold` drop it without misreading a closing quote as an opener.
-      active = final ? undefined : { beforeExpiry: "", withheld: "", afterExpiry: "" };
-      return undefined;
-    }
+        : undefined) ?? rawShadow;
     const shadowRedacted = redactor.redactPrefix(shadow);
     const open = findOpenSecretConstruct(shadowRedacted);
     const unterminatedUrl = !final && hasUnterminatedUrlUserinfoText(shadow);

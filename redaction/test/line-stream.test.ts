@@ -750,4 +750,32 @@ describe("redactLineSequence embedded newline positions (#3022)", () => {
     };
     expect(redactLineSequence(scope, ["first\nsecond", "third"])).toEqual(["[redacted]", "third"]);
   });
+
+  test("fails closed when a suppression closer precedes the 4 KiB line-prefix cap before an expired key", () => {
+    let now = 1_000;
+    const values = ["PASS_OTHER"];
+    const encoder = new TextEncoder();
+    const redactor = createOutputLineRedactor(
+      {
+        redactor: createRedactor("secrets", { values }),
+        payloadValues: () => values,
+      },
+      { timeBound: { maxHeldMillis: 500, now: () => now } },
+    );
+    const out: string[] = [];
+    out.push(...redactor.write(encoder.encode('password="line1\n')));
+    now += 500;
+    out.push(...redactor.expire());
+    expect(out).toEqual(["password=[redacted]"]);
+    // Closer arrives >4096 bytes before the expired key prefix on the same line.
+    out.push(...redactor.write(encoder.encode(`done" ${"x".repeat(5_000)} DB_PASS`)));
+    now += 500;
+    out.push(...redactor.expire());
+    out.push(...redactor.write(encoder.encode("WORD=CANARY_LONG_PREFIX\npublic\n")));
+    out.push(...redactor.end());
+    const combined = out.join("\n");
+    expect(combined).not.toContain("CANARY_LONG_PREFIX");
+    expect(combined).toContain("[redacted]");
+    expect(combined).toContain("public");
+  });
 });
