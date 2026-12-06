@@ -1,0 +1,9 @@
+name: config-unset-block-scalar
+services:
+  web:
+    type: "node:22"
+x-notes: |
+  notes
+x-script: |
+  echo hello
+  # script comment

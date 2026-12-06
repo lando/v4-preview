@@ -120,6 +120,45 @@ for (const mode of ["landofile", "config"] as const) {
     expect(result).toEqual(Result.succeed("env:\n  APP_ENV: dev # keep\n"));
   });
   describe(`${mode} verified offset edits`, () => {
+    if (mode === "landofile") {
+      test.each([
+        [
+          "x-notes: |\n  notes\nx-script: |\n  echo hello\n  # script comment\n",
+          "x-script",
+          "x-notes: |\n  notes\n",
+        ],
+        [
+          "x-notes: |\n  notes\nx-script: >- # header\n  # script comment\n# outside\n",
+          "x-script",
+          "x-notes: |\n  notes\n# outside\n",
+        ],
+        [
+          "x-notes: |\n  notes\nx-script: |\n  echo hello\n# outside\n",
+          "x-script",
+          "x-notes: |\n  notes\n# outside\n",
+        ],
+        [
+          "x-scripts:\n  - |\n    echo hello\n    # script comment\n  # outside\n  - echo bye\n",
+          "x-scripts[0]",
+          "x-scripts:\n  # outside\n  - echo bye\n",
+        ],
+      ])(
+        "unsets a block scalar in %s at %s without removing outside comments",
+        async (source, key, expected) => {
+          expect(await prepare(source, key, "unset")).toEqual(Result.succeed(expected));
+        },
+      );
+      test("replaces a comment-only block scalar", async () => {
+        expect(
+          await prepare("x-script: |\n  # script comment\n# outside\n", "x-script", "set", "new"),
+        ).toEqual(Result.succeed("x-script: new\n# outside\n"));
+      });
+      test("inserts a sibling after a block scalar's final content line", async () => {
+        expect(await prepare("x-notes: |\n  notes\n  # note\n# outside\n", "x-new", "set", "new")).toEqual(
+          Result.succeed("x-notes: |\n  notes\n  # note\nx-new: new\n# outside\n"),
+        );
+      });
+    }
     test.each(fixtures)("keeps exact bytes for $key in $source", async ({ source, key, value, expected }) => {
       // Given: authored YAML and its intended mutation.
       // When

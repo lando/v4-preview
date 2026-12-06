@@ -1035,6 +1035,23 @@ for (const { source, includes } of sources) {
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="config-unset-block-scalar" render={false} reason="Regression for #3060: an indented comment inside a block scalar belongs to its value">
+    <Step name="scaffold-block-scalars">
+      <UseFixture name="config-unset-block-scalar" />
+    </Step>
+    <Step name="preview-unset">
+      <Run command="lando app:config unset x-script --dry-run --format=json" />
+      <Verify command="lando app:config unset x-script --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
+      <Verify file="config-unset-block-scalar/.lando.yml" expect={{ regex: "x-notes: \\|\\n  notes\\nx-script: \\|\\n  echo hello\\n  # script comment\\n$" }} />
+    </Step>
+    <Step name="unset-without-changing-notes">
+      <Run command="lando app:config unset x-script --format=json" />
+      <Verify file="config-unset-block-scalar/.lando.yml" expect={{ regex: "^name: config-unset-block-scalar\\nservices:\\n  web:\\n    type: \"node:22\"\\nx-notes: \\|\\n  notes\\n$" }} />
+    </Step>
+    <Step name="cleanup-block-scalars">
+      <Cleanup />
+    </Step>
+  </Scenario>
   <Scenario id="empty-routes-overlay" render={false} reason="Regression coverage: a local empty list clears inherited object routes">
     <Step name="scaffold-layers">
       <UseFixture name="empty-routes-overlay" />
