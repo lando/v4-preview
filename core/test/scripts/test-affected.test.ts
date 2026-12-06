@@ -307,6 +307,146 @@ test("recovers removed barrel edges and deleted paths from the base commit", asy
   expect(onlyDeleted.uncertain.some((entry) => entry.includes("omitted rewritten importers"))).toBe(true);
 });
 
+const commitBase = async (root: string): Promise<void> => {
+  await git(root, "add", ".");
+  await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
+};
+
+const exportsFixture = async (): Promise<string> => {
+  const root = await fixture();
+  const exports = { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./gone": "./src/gone.ts" };
+  await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
+  for (const name of ["feature", "other", "other-next", "gone"])
+    await put(root, `lib/src/${name}.ts`, "export {};\n");
+  await put(root, "pkg/src/feature-user.ts", 'import "@demo/lib/feature";\n');
+  await put(root, "pkg/src/other-user.ts", 'import "@demo/lib/other";\n');
+  await put(root, "pkg/src/gone-user.ts", 'import "@demo/lib/gone";\n');
+  await put(root, "pkg/test/feature.test.ts", 'import "../src/feature-user";\n');
+  await put(root, "pkg/test/other.test.ts", 'import "../src/other-user";\n');
+  await put(root, "pkg/test/gone.test.ts", 'import "../src/gone-user";\n');
+  await put(root, "pkg/test/manifest.test.ts", 'void Bun.file("lib/package.json");\n');
+  await commitBase(root);
+  return root;
+};
+
+const exportsEligible = [
+  "pkg/test/feature.test.ts",
+  "pkg/test/gone.test.ts",
+  "pkg/test/manifest.test.ts",
+  "pkg/test/other.test.ts",
+];
+
+test("attributes an exports-only workspace manifest change to importers of the changed subpaths", async () => {
+  const root = await exportsFixture();
+  const exports = {
+    "./feature": "./src/feature.ts",
+    "./other": "./src/other-next.ts",
+    "./added": "./src/x.ts",
+  };
+  await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: exportsEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "pkg/test/gone.test.ts",
+    "pkg/test/manifest.test.ts",
+    "pkg/test/other.test.ts",
+  ]);
+  expect(result.witnesses.get("pkg/test/other.test.ts")).toEqual([
+    "lib/package.json",
+    "pkg/src/other-user.ts",
+    "pkg/test/other.test.ts",
+  ]);
+  expect(result.fixtureTests).toEqual(["pkg/test/manifest.test.ts"]);
+});
+
+test("an exports-only manifest change skips data importers that read only other manifest fields", async () => {
+  const root = await exportsFixture();
+  await put(
+    root,
+    "lib/src/version.ts",
+    'import lib from "../package.json";\nexport const version = lib.name;\n',
+  );
+  await put(
+    root,
+    "lib/src/inventory.ts",
+    'import lib from "../package.json";\nexport const keys = lib.exports;\n',
+  );
+  await put(root, "lib/src/whole.ts", 'import lib from "../package.json";\nexport const manifest = lib;\n');
+  for (const name of ["version", "inventory", "whole"])
+    await put(root, `pkg/test/${name}.test.ts`, `import "../../lib/src/${name}";\n`);
+  await commitBase(root);
+  const exports = {
+    "./feature": "./src/feature.ts",
+    "./other": "./src/other.ts",
+    "./gone": "./src/gone.ts",
+    "./x": "./src/x.ts",
+  };
+  await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: [
+      ...exportsEligible,
+      "pkg/test/inventory.test.ts",
+      "pkg/test/version.test.ts",
+      "pkg/test/whole.test.ts",
+    ],
+    baseRef: "HEAD",
+  });
+  expect(result.selected).toEqual([
+    "pkg/test/inventory.test.ts",
+    "pkg/test/manifest.test.ts",
+    "pkg/test/whole.test.ts",
+  ]);
+});
+
+test("keeps a broad selection for workspace manifest changes it cannot attribute to exports", async () => {
+  const cases: readonly { readonly name: string; readonly manifest: string; readonly baseRef?: string }[] = [
+    {
+      name: "dependency added",
+      manifest: JSON.stringify({
+        name: "@demo/lib",
+        exports: { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./gone": "./src/gone.ts" },
+        dependencies: { effect: "1.0.0" },
+      }),
+      baseRef: "HEAD",
+    },
+    {
+      name: "subpath pattern changed",
+      manifest: JSON.stringify({
+        name: "@demo/lib",
+        exports: { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./*": "./src/*.ts" },
+        dependencies: {},
+      }),
+      baseRef: "HEAD",
+    },
+    {
+      name: "no base to compare",
+      manifest: JSON.stringify({ name: "@demo/lib", exports: { "./feature": "./src/feature.ts" } }),
+    },
+  ];
+  for (const entry of cases) {
+    const root = await exportsFixture();
+    await put(root, "lib/package.json", entry.manifest);
+    const result = await selectAffectedTests({
+      root,
+      changed: ["lib/package.json"],
+      eligible: exportsEligible,
+      ...(entry.baseRef === undefined ? {} : { baseRef: entry.baseRef }),
+    });
+    expect({ name: entry.name, broad: result.broadReason, selected: result.selected }).toEqual({
+      name: entry.name,
+      broad: "configuration or workspace mapping changed",
+      selected: exportsEligible,
+    });
+  }
+});
+
 test("uses fixture references in imported helpers for sibling include files", async () => {
   const root = await fixture();
   await put(root, "pkg/test/fixture.test.ts", 'import "./helper";\n');

@@ -103,7 +103,7 @@ export const redactSecretField = (
     // and patterns.
     if (isProvenHarmless(scope, value)) return { kind: "ordinary" };
     if (typeof value === "string") {
-      if (scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
+      if (value.length === 0 || scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
       if (isPublicDefaultCredential(value) && redactString(value) === value)
         return { kind: "replace", text: value };
       return { kind: "replace", text: REDACTED };

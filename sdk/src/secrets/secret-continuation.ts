@@ -19,7 +19,14 @@
 
 import { bearerTokenEnd, isBearerWord, looksLikeCredential } from "./secret-bearer.ts";
 import type { OpenSecretConstruct } from "./secret-constructs.ts";
-import { SENTINEL, countBackslashes, isAssignmentStop, isQueryStop, isSpaceCode } from "./secret-lexeme.ts";
+import {
+  SENTINEL,
+  countBackslashes,
+  isAssignmentStop,
+  isBlank,
+  isQueryStop,
+  isSpaceCode,
+} from "./secret-lexeme.ts";
 
 const BACKSLASH = 92;
 const QUOTE_DOUBLE = 34;
@@ -41,21 +48,33 @@ export interface QuotedContinuation {
   readonly backslashes: number;
 }
 
-/** A released `Bearer` introducer whose token has not arrived yet. */
+/** A released `Bearer` introducer whose token has not arrived or ended yet. */
 export interface BearerContinuation {
   readonly kind: "bearer";
+  /** True once a credential token began in an earlier fragment without closing yet. */
+  readonly inToken?: boolean | undefined;
 }
 
-export type SecretContinuation = QuotedContinuation | BearerContinuation;
+/** A released YAML block scalar (`|` / `>`) whose indented body is still open. */
+export interface YamlBlockContinuation {
+  readonly kind: "yaml-block";
+  readonly keyIndent: number;
+  /** Leading blanks accumulated on the current line, or `undefined` once mid-indented-line. */
+  readonly lineIndent?: number | undefined;
+}
+
+export type SecretContinuation = QuotedContinuation | BearerContinuation | YamlBlockContinuation;
 
 /**
- * Start tracking a released open construct: a quoted value, or a `Bearer`
- * introducer whose token is still to come.
+ * Start tracking a released open construct: a quoted value, a YAML block
+ * scalar, or a `Bearer` introducer whose token is still to come.
  */
 export const startSecretContinuation = (
   text: string,
   construct: OpenSecretConstruct,
 ): SecretContinuation | undefined => {
+  if (construct.yamlBlockIndent !== undefined)
+    return { kind: "yaml-block", keyIndent: construct.yamlBlockIndent, lineIndent: 0 };
   if (construct.quote === undefined)
     return isBearerWord(text, construct.start) ? { kind: "bearer" } : undefined;
   const backslashes = countBackslashes(text, construct.valueStart);
@@ -98,15 +117,51 @@ const isSpaceOnly = (content: string): boolean => {
   return true;
 };
 
-/** Read the token a released `Bearer` introducer introduced on this line. */
-const continueBearer = (state: BearerContinuation, content: string): SecretContinuationStep => {
+/** Read the token a released `Bearer` introducer introduced on this line or fragment. */
+const continueBearer = (
+  state: BearerContinuation,
+  content: string,
+  boundary: ContinuationBoundary,
+): SecretContinuationStep => {
+  if (state.inToken === true) {
+    const tokenEnd = bearerTokenEnd(content, 0);
+    if (boundary === "fragment" && tokenEnd === content.length) return openStep(state);
+    return { state: { kind: "bearer" }, closedAt: tokenEnd, replacement: SENTINEL, prose: false };
+  }
   if (isSpaceOnly(content)) return openStep(state);
   let tokenStart = 0;
   while (tokenStart < content.length && isSpaceCode(content.charCodeAt(tokenStart))) tokenStart += 1;
   const tokenEnd = bearerTokenEnd(content, tokenStart);
-  if (tokenEnd === tokenStart || !looksLikeCredential(content.slice(tokenStart, tokenEnd)))
+  if (tokenEnd === tokenStart) return { state, closedAt: -1, replacement: "", prose: true };
+  // A cut fragment ending mid-token cannot yet prove the token is harmless prose
+  // (e.g. `"  abcdef"` followed by `"1234567890"`), so fail closed until its delimiter.
+  if (boundary === "fragment" && tokenEnd === content.length) {
+    return openStep({ kind: "bearer", inToken: true });
+  }
+  if (!looksLikeCredential(content.slice(tokenStart, tokenEnd)))
     return { state, closedAt: -1, replacement: "", prose: true };
   return { state, closedAt: tokenEnd, replacement: SENTINEL, prose: false };
+};
+
+/** Read one line or fragment of a released YAML block scalar: indented or blank lines stay suppressed. */
+const continueYamlBlock = (
+  state: YamlBlockContinuation,
+  content: string,
+  boundary: ContinuationBoundary,
+): SecretContinuationStep => {
+  if (state.lineIndent === undefined) {
+    return openStep({ ...state, lineIndent: boundary === "line" ? 0 : undefined });
+  }
+  let blanks = 0;
+  while (blanks < content.length && isBlank(content.charCodeAt(blanks))) blanks += 1;
+  const totalIndent = state.lineIndent + blanks;
+  if (blanks === content.length) {
+    return openStep({ ...state, lineIndent: boundary === "line" ? 0 : totalIndent });
+  }
+  if (totalIndent > state.keyIndent) {
+    return openStep({ ...state, lineIndent: boundary === "line" ? 0 : undefined });
+  }
+  return { state: { ...state, lineIndent: 0 }, closedAt: 0, replacement: "", prose: false };
 };
 
 /**
@@ -121,7 +176,8 @@ export const continueSecretValue = (
   boundary: ContinuationBoundary = "line",
 ): SecretContinuationStep => {
   const content = line.endsWith("\r") ? line.slice(0, -1) : line;
-  if (state.kind === "bearer") return continueBearer(state, content);
+  if (state.kind === "bearer") return continueBearer(state, content, boundary);
+  if (state.kind === "yaml-block") return continueYamlBlock(state, content, boundary);
   const quote = state.quote.charCodeAt(0);
   let backslashes = state.backslashes;
   let closer = -1;

@@ -22,7 +22,7 @@ import {
   replaceSpansBounded,
 } from "./bounded-redaction.ts";
 import { BEARER_LENGTH, isBearerWord, matchBearer } from "./secret-bearer.ts";
-import type { OpenSecretConstruct, SecretConstruct } from "./secret-constructs.ts";
+import type { OpenSecretConstruct, ScanContext, SecretConstruct } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
 import { isNameCode, nameRunEnd } from "./secret-lexeme.ts";
 import { openConstructReplacement } from "./secret-value-mask.ts";
@@ -44,23 +44,30 @@ const TRIGGER =
   /(?:password|passwd|secret|token|credential|bearer|api[_-]?key|auth|signature|sig|key|[?&]|:\/\/|%3a%2f%2f)/giu;
 
 /** Find the construct a trigger position belongs to, if any. */
-const constructAtTrigger = (text: string, index: number, trigger: string): SecretConstruct | undefined => {
-  if (trigger === "?" || trigger === "&") return signedQuery(text, index);
+const constructAtTrigger = (
+  text: string,
+  index: number,
+  trigger: string,
+  context: ScanContext,
+): SecretConstruct | undefined => {
+  if (trigger === "?" || trigger === "&") return signedQuery(text, index, context);
   if (isBearerWord(text, index)) {
-    const bearer = matchBearer(text, index);
+    const bearer = matchBearer(text, index, context);
     if (bearer !== undefined) return bearer;
   }
   let runStart = index;
-  while (runStart > 0 && isNameCode(text.charCodeAt(runStart - 1))) runStart -= 1;
+  while (runStart > 0 && runStart > context.lastSpanEnd && isNameCode(text.charCodeAt(runStart - 1)))
+    runStart -= 1;
   const runEnd = nameRunEnd(text, index);
   if (runEnd === runStart) return undefined;
-  const grammar = grammarAt(text, runStart, runEnd);
+  const grammar = grammarAt(text, runStart, runEnd, context);
   if (grammar !== undefined) return grammar;
-  // A run may contain a `Bearer` word after a `.` or `-`, which is a word
-  // boundary even though the run is one name; the bearer stage still owns it.
-  for (let at = runStart + 1; at + BEARER_LENGTH <= runEnd; at += 1) {
-    if (!isBearerWord(text, at)) continue;
-    const bearer = matchBearer(text, at);
+  // A run may end with a `Bearer` word after `.` or `-` (`foo.Bearer tok`):
+  // earlier positions inside the name run are followed by name characters,
+  // never whitespace, so only the tail of the run can introduce a Bearer token.
+  const bearerAt = runEnd - BEARER_LENGTH;
+  if (bearerAt > runStart && isBearerWord(text, bearerAt)) {
+    const bearer = matchBearer(text, bearerAt, context);
     if (bearer !== undefined) return bearer;
   }
   return undefined;
@@ -77,6 +84,13 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
   let cursor = 0;
   let match = TRIGGER.exec(text);
   if (match === null) return { spans, open };
+  const context: ScanContext = {
+    text,
+    lastSpanEnd: -1,
+    lastSpanCode: -1,
+    quoteCursor: 0,
+    quoteOpen: undefined,
+  };
   while (match !== null) {
     const index = match.index;
     const trigger = match[0];
@@ -84,7 +98,7 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
       match = TRIGGER.exec(text);
       continue;
     }
-    const construct = constructAtTrigger(text, index, trigger);
+    const construct = constructAtTrigger(text, index, trigger, context);
     if (construct === undefined) {
       cursor =
         trigger === "?" || trigger === "&" || !isNameCode(text.charCodeAt(index))
@@ -92,12 +106,18 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
           : nameRunEnd(text, index);
     } else {
       if (construct.open !== undefined && open === undefined) open = construct.open;
-      if (collectSpans && construct.replacement !== undefined)
-        spans.push({
-          start: construct.spanStart,
-          end: construct.spanEnd,
-          replacement: construct.replacement,
-        });
+      if (construct.replacement !== undefined) {
+        if (construct.replacement.length > 0) {
+          context.lastSpanEnd = construct.spanEnd;
+          context.lastSpanCode = construct.replacement.charCodeAt(construct.replacement.length - 1);
+        }
+        if (collectSpans)
+          spans.push({
+            start: construct.spanStart,
+            end: construct.spanEnd,
+            replacement: construct.replacement,
+          });
+      }
       cursor = Math.max(cursor, construct.end);
     }
     if (cursor > index) TRIGGER.lastIndex = cursor;
@@ -122,7 +142,14 @@ const renderSecretSpans = (text: string, spans: readonly SecretSpan[]): string =
 /** Spans plus the closing of an unproven value, in ascending order. */
 const finalSpans = (text: string, scan: SecretScan): readonly SecretSpan[] => {
   const open = scan.open;
-  if (open === undefined || open.quote === undefined) return scan.spans;
+  if (open === undefined) return scan.spans;
+  if (open.maskReplacement !== undefined) {
+    const start = open.maskStart ?? open.valueStart;
+    const end = open.maskEnd ?? text.length;
+    const before = scan.spans.filter((span) => span.end <= start);
+    return [...before, { start, end, replacement: open.maskReplacement }];
+  }
+  if (open.quote === undefined) return scan.spans;
   const before = scan.spans.filter((span) => span.end <= open.valueStart);
   const replacement = openConstructReplacement(text.slice(open.valueStart), open.keepsValueQuoting);
   return [...before, { start: open.valueStart, end: text.length, replacement }];
@@ -149,6 +176,11 @@ export const findOpenSecretConstruct = (text: string): OpenSecretConstruct | und
 
 /** Mask an unresolved construct in complete text from its value to the end. */
 export const maskOpenSecretConstruct = (text: string, construct: OpenSecretConstruct): string => {
+  if (construct.maskReplacement !== undefined) {
+    const start = construct.maskStart ?? construct.valueStart;
+    const end = construct.maskEnd ?? text.length;
+    return `${text.slice(0, start)}${construct.maskReplacement}${text.slice(end)}`;
+  }
   if (construct.quote === undefined) return text;
   const replacement = openConstructReplacement(text.slice(construct.valueStart), construct.keepsValueQuoting);
   return `${text.slice(0, construct.valueStart)}${replacement}`;
