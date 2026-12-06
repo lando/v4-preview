@@ -237,12 +237,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
           headline: "Landofile mixes probe dialects within a source",
           remediation:
             "Use the replacement keys in each finding, or write the entire probe in Compose syntax with `test:`.",
-          location: (issue) => {
-            const { line } = attributeLintIssue(issue, "effective", assembled.provenance.documents);
-            return line === undefined || issue.source === undefined || !("file" in issue.source)
-              ? undefined
-              : `${issue.source.file}:${line}`;
-          },
+          line: (issue) => attributeLintIssue(issue, "effective", assembled.provenance.documents).line,
         }),
       );
     }

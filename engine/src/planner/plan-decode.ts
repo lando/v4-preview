@@ -6,7 +6,6 @@ import {
   type RoutePlan,
   ServicePlan,
   type ValidationIssue,
-  formatValidationIssueLine,
   routeHostnameUrlProblem,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -15,18 +14,18 @@ import { httpsAlternative, httpsRouteCoverageGap } from "./route-coverage.ts";
 
 export const encodeServicePlan = (appRoot: string, name: string, plan: ServicePlan) =>
   Schema.encodeEffect(ServicePlan)(plan).pipe(
-    mapFailures(
-      (cause) =>
-        new LandofileValidationError({
-          message: `Planned service ${name} is invalid: ${cause.message}`,
-          remediation: "Correct the reported plan fields or the plugin that produced them.",
-          file: appRoot,
-          issues: validationIssuesFromCause(cause).map((issue) => ({
-            ...issue,
-            path: ["services", name, ...issue.path],
-          })),
-        }),
-    ),
+    mapFailures((cause) => {
+      const issues = validationIssuesFromCause(cause).map((issue) => ({
+        ...issue,
+        path: ["services", name, ...issue.path],
+      }));
+      return new LandofileValidationError({
+        message: `Planned service ${name} is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
+        remediation: "Correct the reported plan fields or the plugin that produced them.",
+        file: appRoot,
+        issues,
+      });
+    }),
   );
 
 // Coverage is planning policy, not plan shape: applied state written before it must stay readable.
@@ -83,10 +82,7 @@ const planPolicyIssues = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<Valid
 
 const invalidPlan = (appRoot: string, issues: ReadonlyArray<ValidationIssue>) =>
   new LandofileValidationError({
-    message: `Planned AppPlan is invalid: ${issues.map(formatValidationIssueLine).join(", ")}`.replace(
-      /(?<![.?!])$/u,
-      ".",
-    ),
+    message: `Planned AppPlan is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`,
     remediation: "Correct the reported plan fields or the plugin that produced them.",
     file: appRoot,
     issues,

@@ -364,7 +364,7 @@ describe("node package-manager planning", () => {
         ],
       });
       expect(envelope.error.message).toStartWith("Landofile has invalid values");
-      expect(envelope.error.message).toContain("package.json packageManager pins pnpm@9.15.0");
+      expect(envelope.error.issues[0]?.message).toContain("package.json packageManager pins pnpm@9.15.0");
     });
   });
 });

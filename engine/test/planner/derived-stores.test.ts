@@ -133,7 +133,11 @@ test("rejects incompatible definitions within one service rather than keeping th
     }),
   ).rejects.toMatchObject({
     _tag: "LandofileValidationError",
-    message: expect.stringContaining("Store shared has conflicting definitions in service web"),
+    issues: [
+      expect.objectContaining({
+        message: expect.stringContaining("Store shared has conflicting definitions in service web"),
+      }),
+    ],
   });
 });
 
