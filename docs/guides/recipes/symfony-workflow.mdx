@@ -154,6 +154,8 @@ lando console doctrine:database:drop --force --env=test
 
 On MariaDB, Lando scopes the application user's test privileges to `<database>_test*` without granting access to unrelated or system databases. Your development rows stay untouched while tests create, migrate, and drop the test database.
 
+If you want tests to use a different database driver or URL instead of `dbname_suffix`, set it under `when@test:` in `config/packages/doctrine.yaml` (or remove `DATABASE_URL` from `services.appserver.environment`). A `DATABASE_URL` line in `.env.test` or `.env.test.local` is ignored while `services.appserver.environment.DATABASE_URL` is exported; `lando app:config:lint` (`service.framework-env`) and `lando start` (`LANDO_FRAMEWORK_ENV_SHADOWED`) warn when that happens.
+
 To run queued messages in their own service, see [Run Symfony Messenger workers](./symfony-messenger.mdx). To run a console command on a timer, add a `schedule:` job to `appserver`; see [Run scheduled jobs](../services/schedule.mdx).
 
 ## Destroy the app

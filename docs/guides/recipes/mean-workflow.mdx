@@ -31,7 +31,7 @@ Init writes `.lando.yml`, `package.json`, and `server.js`. The Express scaffold 
 | Tooling | `lando node` against `api`. The `api` service adds `lando npm` and `lando npx` |
 | Scaffold | `package.json` with Express and a `start` script, `server.js` starter |
 
-Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTTPS.
+Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTTPS. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
 
 ## Init, start, and tear down
 
@@ -82,6 +82,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Run command="lando init --recipe mean --name=mean-node-env --yes" />
       <Run command="lando start --format=json" />
       <Verify command="lando exec api -- printenv NODE_ENV" expectExit={1} />
+      <Verify command="lando exec api -- printenv PORT" expect={{ stdout: { regex: "^3000\\s*$" } }} />
       <Verify command={`lando exec api -- node -e 'process.env.NODE_ENV ||= "test"; console.log(process.env.NODE_ENV)'`} expect={{ stdout: { regex: "^test\\s*$" } }} />
       <Verify command={`lando exec api -- node -e 'const express = require("express"); console.log(express().get("env"))'`} expect={{ stdout: { regex: "^development\\s*$" } }} />
     </Step>

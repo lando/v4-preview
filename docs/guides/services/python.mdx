@@ -53,7 +53,7 @@ tooling:
     cmd: python
 ```
 
-The `django` preset uses port `8000` and leaves `DJANGO_SETTINGS_MODULE` unset so `manage.py`, `pytest.ini`, and `pyproject.toml` choose your settings module. The `flask` preset uses port `5000`, sets `FLASK_RUN_HOST=0.0.0.0`, and derives `FLASK_RUN_PORT` from `port:` while leaving `FLASK_APP` unset so Flask auto-discovers `wsgi.py`, `app.py`, or `.flaskenv`. Without a framework, the service stays plain Python.
+The `django` preset uses port `8000` and leaves `DJANGO_SETTINGS_MODULE` unset so `manage.py`, `pytest.ini`, and `pyproject.toml` choose your settings module. The `flask` preset uses port `5000`, sets `FLASK_RUN_HOST=0.0.0.0`, and derives `FLASK_RUN_PORT` from `port:` while leaving `FLASK_APP` unset so Flask auto-discovers `wsgi.py`, `app.py`, or `.flaskenv`. Without a framework, the service stays plain Python. If you export `DJANGO_SETTINGS_MODULE` or `FLASK_APP` in `services.<name>.environment` and it conflicts with those project files, `lando app:config:lint` (`service.framework-env`) and `lando start` (`LANDO_FRAMEWORK_ENV_SHADOWED`) warn you.
 
 If a Python worker needs to finish its current job before exiting, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal).
 

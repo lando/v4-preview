@@ -6,13 +6,11 @@ import { Schema } from "effect";
 
 import {
   PYTHON_FEATURE_ID,
-  FRAMEWORK_PRESETS as PYTHON_FRAMEWORK_PRESETS,
   SUPPORTED_PYTHON_FRAMEWORKS,
   SUPPORTED_PYTHON_VERSIONS,
   python312ServiceType,
   pythonServiceFeature,
 } from "../src/services/python.ts";
-import { FRAMEWORK_PRESETS as RUBY_FRAMEWORK_PRESETS } from "../src/services/ruby.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const metadata = {
@@ -256,33 +254,6 @@ describe("python:3.12 ServiceType", () => {
       }),
       /reserved LANDO_\* keys.*LANDO_PROJECT/,
     );
-  });
-});
-
-describe("language framework presets — no selector environment shadowing", () => {
-  const FORBIDDEN_PRESET_ENV = [
-    "NODE_ENV",
-    "RAILS_ENV",
-    "DJANGO_SETTINGS_MODULE",
-    "FLASK_APP",
-    "APP_ENV",
-    "SYMFONY_ENV",
-  ] as const;
-
-  test("no Python or Ruby framework preset exports a framework or entrypoint selector", () => {
-    for (const [runtime, presets] of [
-      ["python", PYTHON_FRAMEWORK_PRESETS],
-      ["ruby", RUBY_FRAMEWORK_PRESETS],
-    ] as const) {
-      for (const [framework, preset] of Object.entries(presets)) {
-        for (const key of FORBIDDEN_PRESET_ENV) {
-          expect(
-            preset.env?.has(key) ?? false,
-            `[${runtime}/${framework}] preset must not export ${key}`,
-          ).toBe(false);
-        }
-      }
-    }
   });
 });
 

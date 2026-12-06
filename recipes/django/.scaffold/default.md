@@ -32,7 +32,7 @@ lando init --recipe django --name=my-django --yes \
 | `database` | `postgres`, `sqlite` | `postgres` |
 | `celery` | `true`, `false` | `false` |
 
-The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on. Answer `celery=true` to add a worker with `command: celery -A config worker --loglevel=info` and `endpoints: []`, so it gets no route. The Python services share `/app/.venv` automatically. On a fresh clone, `lando start` installs `requirements.txt` for both services. After editing it in a running app, run `lando restart`.
+The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on. Answer `celery=true` to add a worker with `command: celery -A config worker --loglevel=info` and `endpoints: []`, so it gets no route (update `-A config` if your Django package has another name). The Python services share `/app/.venv` automatically. On a fresh clone, `lando start` installs `requirements.txt` for both services. After editing it in a running app, run `lando restart`.
 
 Python has no default healthcheck; add `healthcheck:` if start should wait for your application to serve requests. The Celery worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Django and Celery with `lando pip` before the first `lando start`. That command starts `web` and the services it depends on, and leaves the worker down until the project exists. An exhausted healthcheck still fails start regardless of restart policy. Check the worker with:
 
@@ -47,7 +47,7 @@ lando django migrate
 lando pip freeze --local > requirements.txt
 ```
 
-`lando django` wraps `python manage.py`. After creating your project and installing its dependencies, run `lando django runserver 0.0.0.0:8000` to serve it through the proxy.
+`lando django` wraps `python manage.py`. Run `lando django test` for Django's test runner, or `lando django runserver 0.0.0.0:8000` after creating your project and installing its dependencies to serve it through the proxy.
 
 `web` (and `worker`, if you added it) starts with `DATABASE_URL` for the chosen
 database and `REDIS_URL` pointing at `cache`. Parse `DATABASE_URL` with

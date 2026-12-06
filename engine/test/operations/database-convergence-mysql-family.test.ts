@@ -139,7 +139,7 @@ const catalogHandler = (options: {
       return result(family, {
         stdout:
           options.grants ??
-          "GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`\n",
+          "GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`\n",
       });
     }
     if (stdin.includes("SELECT CURRENT_USER()") && !isSocket && userFlag === "lando") {
@@ -245,7 +245,7 @@ describe("mysqlFamily delta", () => {
         handle: catalogHandler({
           appLogin: result("mysql", { stdout: "lando@%\n" }),
           grants:
-            "GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`\n",
+            "GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`\n",
         }),
       }),
     );
@@ -268,6 +268,7 @@ describe("mysqlFamily delta", () => {
       ["user", "password"],
       ["user"],
       ["user"],
+      ["user"],
     ]);
     const sql = stdinOf(steps).join("\n");
     expect(sql).toContain("CREATE DATABASE `appdb`;");
@@ -275,6 +276,7 @@ describe("mysqlFamily delta", () => {
     expect(sql).toContain(`'${SECRET}'`);
     expect(sql).toContain("GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`;");
     expect(sql).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
+    expect(sql).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
     expect(sql).not.toContain("ON *.* TO `lando`");
     expect(argvJoined(steps).every((argv) => argv.includes("--protocol=SOCKET"))).toBe(true);
     expect(argvJoined(steps).some((argv) => argv.includes(SECRET))).toBe(false);
@@ -306,13 +308,14 @@ describe("mysqlFamily delta", () => {
       }),
     );
     const steps = await runAdmin(adapter.delta(admin));
-    expect(steps).toHaveLength(2);
-    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"]]);
+    expect(steps).toHaveLength(3);
+    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"], ["user"]]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[1]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
+    expect(stdinOf(steps)[2]).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
   });
 
-  test("plans only the scoped test GRANT when an existing login already has the primary database grant", async () => {
+  test("plans only missing scoped test GRANTs when an existing login already has the primary database grant", async () => {
     const adapter = mysqlFamily(
       makeContext({
         family: "mariadb",
@@ -324,11 +327,30 @@ describe("mysqlFamily delta", () => {
       }),
     );
     const steps = await runAdmin(adapter.delta(admin));
-    expect(steps).toHaveLength(1);
-    expect([...firstStep(steps).members]).toEqual(["user"]);
-    expect(firstStep(steps).request.stdin).toContain(
-      "GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;",
+    expect(steps).toHaveLength(2);
+    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"]]);
+    expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
+    expect(stdinOf(steps)[1]).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
+  });
+
+  test("also grants Rails <stem>_test% when primary database ends with _development", async () => {
+    const adapter = mysqlFamily(
+      makeContext({
+        family: "mariadb",
+        desired: { database: "app_development" },
+        handle: catalogHandler({
+          family: "mariadb",
+          schema: "app_development\n",
+          appLogin: result("mariadb", { stdout: "lando@%\n" }),
+          grants: "GRANT ALL PRIVILEGES ON `app\\_development`.* TO `lando`@`%`\n",
+        }),
+      }),
     );
+    const steps = await runAdmin(adapter.delta(admin));
+    expect(steps).toHaveLength(3);
+    expect(stdinOf(steps)[0]).toContain("ON `app\\_development\\_test%`.* TO `lando`@`%`;");
+    expect(stdinOf(steps)[1]).toContain("ON `app\\_test%`.* TO `lando`@`%`;");
+    expect(stdinOf(steps)[2]).toContain("ON `test\\_app\\_development%`.* TO `lando`@`%`;");
   });
 
   test("escapes underscore database names for primary and test grants when partial_revokes is off", async () => {
@@ -344,9 +366,10 @@ describe("mysqlFamily delta", () => {
     );
     const steps = await runAdmin(adapter.delta(admin));
     const grants = steps.filter((step) => step.request.stdin?.includes("GRANT "));
-    expect(grants).toHaveLength(2);
+    expect(grants).toHaveLength(3);
     expect(grants[0]?.request.stdin).toContain("ON `my\\_db`.* TO");
     expect(grants[1]?.request.stdin).toContain("ON `my\\_db\\_test%`.* TO");
+    expect(grants[2]?.request.stdin).toContain("ON `test\\_my\\_db%`.* TO");
   });
 
   test("uses literal primary and exact test grant scopes when partial_revokes is on", async () => {
@@ -362,25 +385,29 @@ describe("mysqlFamily delta", () => {
     );
     const steps = await runAdmin(adapter.delta(admin));
     const grants = steps.filter((step) => step.request.stdin?.includes("GRANT "));
-    expect(grants).toHaveLength(2);
+    expect(grants).toHaveLength(3);
     expect(grants[0]?.request.stdin).toContain("ON `my_db`.* TO");
     expect(grants[0]?.request.stdin).not.toContain("my\\_db");
     expect(grants[1]?.request.stdin).toContain("ON `my_db_test`.* TO");
     expect(grants[1]?.request.stdin).not.toContain("_test%");
+    expect(grants[2]?.request.stdin).toContain("ON `test_my_db`.* TO");
+    expect(grants[2]?.request.stdin).not.toContain("test_my_db%");
   });
 
-  test("skips test-schema grant when the primary database already ends in _test or exceeds 64-byte limit", async () => {
-    const alreadyTest = mysqlFamily(
-      makeContext({
-        desired: { database: "app_test" },
-        handle: catalogHandler({
-          schema: "app_test\n",
-          appLogin: result("mariadb", { stdout: "lando@%\n" }),
-          grants: "GRANT ALL PRIVILEGES ON `app\\_test`.* TO `lando`@`%`\n",
+  test("skips test-schema grants when the primary database is already a test name or exceeds 64-byte limit", async () => {
+    for (const testDb of ["app_test", "APP_TEST", "test_app", "TEST_APP"]) {
+      const alreadyTest = mysqlFamily(
+        makeContext({
+          desired: { database: testDb },
+          handle: catalogHandler({
+            schema: `${testDb}\n`,
+            appLogin: result("mariadb", { stdout: "lando@%\n" }),
+            grants: `GRANT ALL PRIVILEGES ON \`${testDb.replaceAll("_", "\\_")}\`.* TO \`lando\`@\`%\`\n`,
+          }),
         }),
-      }),
-    );
-    expect(await runAdmin(alreadyTest.delta(admin))).toEqual([]);
+      );
+      expect(await runAdmin(alreadyTest.delta(admin))).toEqual([]);
+    }
 
     const exactFit = "a".repeat(58);
     const exactFitAdapter = mysqlFamily(
@@ -394,9 +421,11 @@ describe("mysqlFamily delta", () => {
       }),
     );
     const exactSteps = await runAdmin(exactFitAdapter.delta(admin));
-    expect(exactSteps).toHaveLength(1);
-    expect(firstStep(exactSteps).request.stdin).toContain(`ON \`${exactFit}\\_test\`.* TO`);
-    expect(firstStep(exactSteps).request.stdin).not.toContain("_test%");
+    expect(exactSteps).toHaveLength(2);
+    expect(stdinOf(exactSteps)[0]).toContain(`ON \`${exactFit}\\_test\`.* TO`);
+    expect(stdinOf(exactSteps)[0]).not.toContain("_test%");
+    expect(stdinOf(exactSteps)[1]).toContain(`ON \`test\\_${exactFit}\`.* TO`);
+    expect(stdinOf(exactSteps)[1]).not.toContain(`test\\_${exactFit}%`);
 
     const tooLong = "a".repeat(60);
     const tooLongAdapter = mysqlFamily(
@@ -657,34 +686,83 @@ describe("mysqlFamily matchedBatch test-schema probe", () => {
     adminPassword: "admin-password",
   };
 
-  test("sets wildcard and literal test-schema env vars for ordinary database names", () => {
+  test("sets wildcard and literal suffix + prefix test-schema env vars for ordinary database names", () => {
     const req = matchedBatch({ ...baseInput, database: "my_app" });
-    expect(req?.env?.TEST_GRANT_PRIMARY).toBe("my\\_app\\_test%");
-    expect(req?.env?.TEST_GRANT_LITERAL).toBe("my_app_test");
+    expect(req?.env?.TEST_GRANTS_PRIMARY).toBe("my\\_app\\_test% test\\_my\\_app%");
+    expect(req?.env?.TEST_GRANTS_LITERAL).toBe("my_app_test test_my_app");
   });
 
-  test("clears test-schema probe vars when database already ends in _test", () => {
-    const req = matchedBatch({ ...baseInput, database: "my_app_test" });
-    expect(req?.env?.TEST_GRANT_PRIMARY).toBe("");
-    expect(req?.env?.TEST_GRANT_LITERAL).toBe("");
+  test("includes Rails <stem>_test% pattern when database ends with _development", () => {
+    const req = matchedBatch({ ...baseInput, database: "blog_development" });
+    expect(req?.env?.TEST_GRANTS_PRIMARY).toBe(
+      "blog\\_development\\_test% blog\\_test% test\\_blog\\_development%",
+    );
+    expect(req?.env?.TEST_GRANTS_LITERAL).toBe("blog_development_test blog_test test_blog_development");
   });
 
-  test("falls back to exact escaped test pattern when wildcard exceeds 64 bytes", () => {
+  test("clears test-schema probe vars when database is already a test name", () => {
+    for (const database of ["my_app_test", "test_my_app"]) {
+      const req = matchedBatch({ ...baseInput, database });
+      expect(req?.env?.TEST_GRANTS_PRIMARY).toBe("");
+      expect(req?.env?.TEST_GRANTS_LITERAL).toBe("");
+    }
+  });
+
+  test("falls back to exact escaped test patterns when wildcards exceed 64 bytes", () => {
     const db = "a".repeat(58);
     const req = matchedBatch({ ...baseInput, database: db });
-    expect(req?.env?.TEST_GRANT_PRIMARY).toBe(`${db}\\_test`);
-    expect(req?.env?.TEST_GRANT_LITERAL).toBe(`${db}_test`);
+    expect(req?.env?.TEST_GRANTS_PRIMARY).toBe(`${db}\\_test test\\_${db}`);
+    expect(req?.env?.TEST_GRANTS_LITERAL).toBe(`${db}_test test_${db}`);
   });
 
   test("keeps single-exec batch for 59-byte names and checks @@partial_revokes only on mysql", () => {
     const db = "a".repeat(59);
     const mariaReq = matchedBatch({ ...baseInput, family: "mariadb", database: db });
-    expect(mariaReq?.env?.TEST_GRANT_PRIMARY).toBe("");
-    expect(mariaReq?.env?.TEST_GRANT_LITERAL).toBe(`${db}_test`);
+    expect(mariaReq?.env?.TEST_GRANTS_PRIMARY).toBe("");
+    expect(mariaReq?.env?.TEST_GRANTS_LITERAL).toBe(`${db}_test test_${db}`);
 
     const mysqlReq = matchedBatch({ ...baseInput, family: "mysql", database: db });
-    expect(mysqlReq?.env?.TEST_GRANT_PRIMARY).toBe("");
-    expect(mysqlReq?.env?.TEST_GRANT_LITERAL).toBe(`${db}_test`);
+    expect(mysqlReq?.env?.TEST_GRANTS_PRIMARY).toBe("");
+    expect(mysqlReq?.env?.TEST_GRANTS_LITERAL).toBe(`${db}_test test_${db}`);
     expect(mysqlReq?.argv[2]).toContain("SELECT @@partial_revokes");
+  });
+
+  test("POSIX shell loop accepts full grant set and rejects any missing test grant", () => {
+    const req = matchedBatch({ ...baseInput, family: "mysql", database: "my_app" });
+    const script = req?.argv[2] ?? "";
+    const loopMatch = /if \[ "\$partial" = 1 \][\s\S]*?done\nfi/mu.exec(script);
+    expect(loopMatch).not.toBeNull();
+    const checkSnippet = loopMatch?.[0] ?? "";
+    expect(checkSnippet).toContain("for pattern in $expected_test_grants; do");
+
+    const runCheck = (partial: string, grants: string) =>
+      Bun.spawnSync(["sh", "-ec", checkSnippet], {
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          partial,
+          grants,
+          TEST_GRANTS_PRIMARY: req?.env?.TEST_GRANTS_PRIMARY ?? "",
+          TEST_GRANTS_LITERAL: req?.env?.TEST_GRANTS_LITERAL ?? "",
+        },
+      }).exitCode;
+
+    // partial_revokes=0 requires BOTH wildcard patterns
+    expect(
+      runCheck(
+        "0",
+        "GRANT ALL PRIVILEGES ON `my\\_app\\_test%`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `test\\_my\\_app%`.* TO `lando`@`%`",
+      ),
+    ).toBe(0);
+    expect(runCheck("0", "GRANT ALL PRIVILEGES ON `my\\_app\\_test%`.* TO `lando`@`%`")).not.toBe(0);
+    expect(runCheck("0", "GRANT ALL PRIVILEGES ON `my_app_test`.* TO `lando`@`%`")).not.toBe(0);
+
+    // partial_revokes=1 requires BOTH literal patterns
+    expect(
+      runCheck(
+        "1",
+        "GRANT ALL PRIVILEGES ON `my_app_test`.* TO `lando`@`%`\nGRANT ALL PRIVILEGES ON `test_my_app`.* TO `lando`@`%`",
+      ),
+    ).toBe(0);
+    expect(runCheck("1", "GRANT ALL PRIVILEGES ON `my_app_test`.* TO `lando`@`%`")).not.toBe(0);
   });
 });

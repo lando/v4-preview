@@ -8,6 +8,7 @@ import {
 import { Effect } from "effect";
 import { step } from "./client.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
+import { type MysqlTestSchemaGrant, mysqlTestSchemaGrants } from "./mysql-test-grants.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -25,8 +26,6 @@ const NATIVE_PLUGINS = new Set([
 ]);
 const USER_MAX = 32;
 const DATABASE_MAX = 64;
-const TEST_DATABASE_SUFFIX = "_test";
-const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).length;
 
 const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 const account = (user: string, host: string): string =>
@@ -108,19 +107,6 @@ const grantPattern = (database: string, partialRevokes: boolean): string =>
     ? `${quoteMysqlIdentifier(database)}.*`
     : `${quoteMysqlIdentifier(database.replaceAll("_", "\\_"))}.*`;
 
-const testSchemaGrantPattern = (database: string, partialRevokes: boolean): string | undefined => {
-  if (database.toLowerCase().endsWith(TEST_DATABASE_SUFFIX)) return undefined;
-  if (partialRevokes) {
-    const exact = `${database}${TEST_DATABASE_SUFFIX}`;
-    return utf8ByteLength(exact) <= DATABASE_MAX ? `${quoteMysqlIdentifier(exact)}.*` : undefined;
-  }
-  const escaped = database.replaceAll("_", "\\_");
-  const wildcard = `${escaped}\\_test%`;
-  if (utf8ByteLength(wildcard) <= DATABASE_MAX) return `${quoteMysqlIdentifier(wildcard)}.*`;
-  const exact = `${escaped}\\_test`;
-  return utf8ByteLength(exact) <= DATABASE_MAX ? `${quoteMysqlIdentifier(exact)}.*` : undefined;
-};
-
 const hasGrantOnScopes = (grants: readonly string[], scopes: readonly string[]): boolean =>
   grants.some((grant) => {
     if (!/GRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+/iu.test(grant)) return false;
@@ -141,16 +127,8 @@ const hasDirectDatabaseGrant = (
     grantPattern(database, partialRevokes),
   ]);
 
-const hasTestDatabaseGrant = (
-  grants: readonly string[],
-  database: string,
-  partialRevokes: boolean,
-): boolean => {
-  const pattern = testSchemaGrantPattern(database, partialRevokes);
-  if (pattern === undefined) return true;
-  const scopes = partialRevokes ? [pattern, `${database}${TEST_DATABASE_SUFFIX}.*`] : [pattern];
-  return hasGrantOnScopes(grants, scopes);
-};
+const hasTestDatabaseGrant = (grants: readonly string[], testGrant: MysqlTestSchemaGrant): boolean =>
+  hasGrantOnScopes(grants, testGrant.acceptedScopes);
 
 const privilegeDenied = (result: ClientResult): boolean =>
   /ERROR\s+1227\b/u.test(result.stderr) ||
@@ -299,7 +277,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
-    const testGrant = testSchemaGrantPattern(desired.database, catalog.partialRevokes);
+    const testGrants = mysqlTestSchemaGrants(desired.database, catalog.partialRevokes);
 
     if (appRow === undefined) {
       steps.push(
@@ -322,14 +300,14 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           ),
         ),
       );
-      if (testGrant !== undefined) {
+      for (const testGrant of testGrants) {
         steps.push(
           step(
             ["user"],
             socketRequest(
               context,
               adminCredential,
-              `GRANT ALL PRIVILEGES ON ${testGrant} TO ${account(desired.user, "%")};`,
+              `GRANT ALL PRIVILEGES ON ${testGrant.scope} TO ${account(desired.user, "%")};`,
             ),
           ),
         );
@@ -390,20 +368,19 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           ),
         );
       }
-      if (
-        testGrant !== undefined &&
-        !hasTestDatabaseGrant(grantLines, desired.database, catalog.partialRevokes)
-      ) {
-        steps.push(
-          step(
-            ["user"],
-            socketRequest(
-              context,
-              adminCredential,
-              `GRANT ALL PRIVILEGES ON ${testGrant} TO ${account(desired.user, "%")};`,
+      for (const testGrant of testGrants) {
+        if (!hasTestDatabaseGrant(grantLines, testGrant)) {
+          steps.push(
+            step(
+              ["user"],
+              socketRequest(
+                context,
+                adminCredential,
+                `GRANT ALL PRIVILEGES ON ${testGrant.scope} TO ${account(desired.user, "%")};`,
+              ),
             ),
-          ),
-        );
+          );
+        }
       }
     }
 

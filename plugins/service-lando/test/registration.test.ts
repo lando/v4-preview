@@ -3,15 +3,25 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { AppPlan, LandofileShape, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AppPlan,
+  LandofileShape,
+  PortablePath,
+  ProviderId,
+  type ServiceConfig,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
 import { Effect, Layer, Schema } from "effect";
 import { globalServices, services } from "../src/index.ts";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
+import { SUPPORTED_GO_FRAMEWORKS } from "../src/services/go.ts";
 import { mssqlHealthcheck } from "../src/services/mssql-healthcheck.ts";
+import { SUPPORTED_PYTHON_FRAMEWORKS } from "../src/services/python.ts";
 import { rabbitmqProbes } from "../src/services/rabbitmq-probes.ts";
+import { SUPPORTED_RUBY_FRAMEWORKS } from "../src/services/ruby.ts";
 import { uploadDirRegex } from "../src/services/upload-dirs.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
 import { firstEndpointPort } from "./support/endpoint.ts";
@@ -796,5 +806,47 @@ describe("@lando/service-lando registration", () => {
     };
 
     await expect(plan(landofile)).rejects.toThrow(/missing service missing.*service_healthy/);
+  });
+
+  test("no language service type or framework preset exports framework/entrypoint selector env vars", async () => {
+    const forbiddenSelectorEnv = [
+      "NODE_ENV",
+      "RAILS_ENV",
+      "DJANGO_SETTINGS_MODULE",
+      "FLASK_APP",
+      "APP_ENV",
+      "SYMFONY_ENV",
+    ] as const;
+
+    const servicesToCheck: Record<ServiceName, ServiceConfig> = {
+      [ServiceName.make("node-svc")]: { type: "node:22" },
+      [ServiceName.make("php-svc")]: { type: "php:8.3" },
+      [ServiceName.make("dotnet-svc")]: { type: "dotnet:9.0" },
+    };
+
+    for (const framework of SUPPORTED_PYTHON_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`python-${framework}`)] = { type: "python:3.12", framework };
+    }
+    for (const framework of SUPPORTED_RUBY_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`ruby-${framework}`)] = { type: "ruby:3.3", framework };
+    }
+    for (const framework of SUPPORTED_GO_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`go-${framework}`)] = { type: "go:1.22", framework };
+    }
+
+    const appPlan = await plan({
+      name: "selector-env-check",
+      runtime: 4,
+      services: servicesToCheck,
+    });
+
+    for (const [serviceName, servicePlan] of Object.entries(appPlan.services)) {
+      for (const envKey of forbiddenSelectorEnv) {
+        expect(
+          Object.hasOwn(servicePlan.environment, envKey),
+          `service ${serviceName} (${servicePlan.type}) must not export ${envKey}`,
+        ).toBe(false);
+      }
+    }
   });
 });
