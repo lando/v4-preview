@@ -11,5 +11,6 @@ export {
   decodeYamlSingleQuoted,
   numberText,
   plainYamlScalarProblem,
+  resolveYamlPlainKey,
   resolveYamlPlainScalar,
 } from "./scalar-codec.ts";

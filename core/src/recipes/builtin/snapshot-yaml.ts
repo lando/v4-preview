@@ -1,5 +1,10 @@
 import type { RecipeSnapshot } from "@lando/sdk/schema";
-import { decimalNumberText, quoteYamlScalar } from "@lando/sdk/yaml";
+import {
+  YamlScalarSyntaxError,
+  decimalNumberText,
+  quoteYamlScalar,
+  resolveYamlPlainKey,
+} from "@lando/sdk/yaml";
 
 const scalarYaml = (value: unknown): string => {
   if (value === null) return "null";
@@ -54,8 +59,18 @@ const valueLines = (value: unknown, prefix: string, indent: number): readonly st
   return [`${prefix} ${scalarYaml(value)}`];
 };
 
+const readsAsWritten = (key: string): boolean => {
+  try {
+    resolveYamlPlainKey(key);
+    return true;
+  } catch (error) {
+    if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    return false;
+  }
+};
+
 const mapEntryLines = (key: string, value: unknown, prefix: string): readonly string[] => {
-  if (!/^[A-Za-z0-9_-]+$/.test(key) || key === "__proto__") {
+  if (!/^[A-Za-z0-9_-]+$/.test(key) || key === "__proto__" || !readsAsWritten(key)) {
     throw new Error(`Invalid recipe snapshot YAML key: ${key}`);
   }
   return valueLines(value, `${prefix}${key}:`, prefix.length + 2);

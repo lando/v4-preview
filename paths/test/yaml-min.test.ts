@@ -42,7 +42,7 @@ describe("parseMinimalYaml", () => {
       first: {},
       second: {},
       third: {},
-      steps: [{ cmd: "ok", empty: "" }, { vacant: "" }, "8080:80"],
+      steps: [{ cmd: "ok", empty: {} }, { vacant: {} }, "8080:80"],
     });
   });
 

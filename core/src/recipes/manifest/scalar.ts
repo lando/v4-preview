@@ -4,6 +4,7 @@ import {
   YamlScalarSyntaxError,
   decodeYamlQuotedScalar,
   plainYamlScalarProblem,
+  resolveYamlPlainKey,
   resolveYamlPlainScalar,
 } from "@lando/sdk/yaml";
 
@@ -33,6 +34,19 @@ export interface ScalarLocation {
   readonly column: number;
 }
 
+const located = <T>(at: ScalarLocation, decode: () => T): T => {
+  try {
+    return decode();
+  } catch (error) {
+    if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    throw parseError(at.source, error.message, at.line, at.column + error.offset, error.remediation);
+  }
+};
+
+export const checkPlainKey = (key: string, at: ScalarLocation): void => {
+  located(at, () => resolveYamlPlainKey(key));
+};
+
 const parseInlineArray = (value: string, at: ScalarLocation): ReadonlyArray<unknown> => {
   const inner = value.slice(1, -1);
   if (inner.trim() === "") return [];
@@ -52,13 +66,15 @@ const parseInlineArray = (value: string, at: ScalarLocation): ReadonlyArray<unkn
       continue;
     }
     if (char === undefined || /\s/.test(char)) continue;
+    // Only a token's first character opens a quote or a nested collection; later ones are
+    // plain text that the shared codec reports as flow punctuation inside the item.
     if ((char === '"' || char === "'") && tokenStart) {
       quote = char;
       tokenStart = false;
-    } else if (char === "[" || char === "{") {
+    } else if ((char === "[" || char === "{") && tokenStart) {
       depth++;
       tokenStart = true;
-    } else if (char === "]" || char === "}") {
+    } else if ((char === "]" || char === "}") && depth > 0) {
       depth--;
       tokenStart = false;
     } else if (char === ",") {
@@ -106,14 +122,11 @@ export const parseScalar = (
       suggestion,
     );
   }
-  try {
+  return located({ ...at, column }, () => {
     if (trimmed.startsWith('"') || trimmed.startsWith("'")) return decodeYamlQuotedScalar(trimmed);
     const problem = plainYamlScalarProblem(trimmed, context);
     if (problem !== undefined)
       throw parseError(source, problem.message, line, column + problem.offset, problem.remediation);
     return resolveYamlPlainScalar(trimmed);
-  } catch (error) {
-    if (!(error instanceof YamlScalarSyntaxError)) throw error;
-    throw parseError(source, error.message, line, column + error.offset, error.remediation);
-  }
+  });
 };

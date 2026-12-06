@@ -69,7 +69,7 @@ every leftover `services.<name>.primary` with the line to write instead:
 
 ## Type and quote values
 
-Lando types an unquoted value only when it is spelled exactly `true`, `false`, `null`, or a decimal number such as `8080`, `-1`, or `1.5`. Every other unquoted value is text. Quotes always make text.
+Lando types an unquoted value only when it is spelled exactly `true`, `false`, `null`, or a decimal number such as `8080`, `-1`, or `1.5`. Quotes always make text.
 
 ```yaml fixture="scalar-values/.lando.yml"
 name: scalar-values
@@ -83,14 +83,12 @@ x-typed:
   port: 8080
   ratio: 1.5
 x-text:
-  capital: True
   word: yes
-  tilde: ~
-  exponent: 1e3
-  hex: 0x1F
   ports: 8080:80
   path: C:\Users\me
 x-quoted:
+  capital: "True"
+  hex: "0x1F"
   version: "8.3"
   escaped: "\x41\tB"
   literal: 'C:\temp\new'
@@ -103,7 +101,20 @@ Save that as `.lando.yml` in an empty directory and read it back from there:
 lando app:config --source merged --format=json
 ```
 
-The four `x-typed` values come back as a boolean, `null`, and two numbers. Everything under `x-text` comes back as a string, spelled as you wrote it. Other YAML tools read some of those spellings as booleans, null, or numbers; Lando does not, and `+1`, `.5`, and `.inf` are text too. That matters where a field wants a type: `packageCache: True` fails validation with `Expected boolean` at `services.app.packageCache`. A leading zero does not make a number text. `007` is the number 7, so quote a value like `"007"` when the digits are an identifier. Quote a version such as `"8.3"` for the same reason.
+The four `x-typed` values come back as a boolean, `null`, and two numbers. Everything under `x-text` and `x-quoted` comes back as a string, spelled as you wrote it. `yes`, `no`, `on`, and `off` are text in YAML 1.2 too, so they need no quotes. A leading zero does not make a number text. `007` is the number 7, so quote a value like `"007"` when the digits are an identifier. Quote a version such as `"8.3"` for the same reason.
+
+YAML has more spellings for booleans, null, and numbers than the ones Lando types: `True`, `FALSE`, `~`, `Null`, `1e3`, `0x1F`, `0o17`, `+1`, `.5`, `1.`, `.inf`, and `.nan`. Your editor, `yq`, and other YAML tools read those as typed values, so Lando refuses them instead of reading them differently. Write the spelling Lando types (`true`, `false`, `null`, or a plain decimal such as `1000` for `1e3`), or quote the value to keep it as text, like `capital: "True"` above. This Landofile sets a boolean field with a capital `T`:
+
+```yaml nolint
+name: typed-spelling
+primary: app
+services:
+  app:
+    type: "node:22"
+    packageCache: True
+```
+
+`lando app:config --format=json` fails with `LandofileParseError` at the line and column of `True`. The `message` says `YAML reads this unquoted value as a boolean.`, and the `remediation` gives both fixes: write `true` or `false`, or quote the value. A key follows the same reading. Keys are always text in Lando, so an unquoted key such as `007:`, `1.0:`, or `True:`, which YAML would turn into `7`, `1`, or `true`, fails until you quote it. `80:`, `true:`, and `null:` are fine as written.
 
 The two quote styles differ in one way. Double quotes decode YAML escapes: `"\x41\tB"` is `A`, a tab, then `B`, and `\n`, `\"`, `\\`, `\uXXXX`, and the rest of the YAML 1.2 set work the same way. A backslash that starts no YAML escape is an error, not text. `"C:\Users\me"` fails with `LandofileParseError` at the `\U`. Write `\\` for each backslash, or use single quotes. Single quotes take no escapes, so `'C:\temp\new'` keeps its backslashes, and `''` is how you write one apostrophe.
 
@@ -113,6 +124,7 @@ Lando also refuses unquoted values that YAML reads as structure. It doesn't gues
 | --- | --- | --- |
 | `cmd: echo a: b` or `x-note: ends with:` | A `: ` inside the value, or a `:` at its end, starts a nested map in YAML | `cmd: "echo a: b"` |
 | `x-user: @admin` | The value starts with `@`, `` ` ``, `%`, `,`, `]`, `}`, or with `- `, `? `, or `: ` | `x-user: "@admin"` |
+| `x-cron: */5 * * * *` | The value starts with `*`, `&`, or `!` but isn't a complete alias, anchor, or merge directive | `x-cron: "*/5 * * * *"` |
 | `name:demo` | No space after the key's colon | `name: demo` |
 | `- - 80` | A list nested on one line | `- [80]` |
 | `[a, b{c]` | `,`, `[`, `]`, `{`, or `}` inside an unquoted item of a `[...]` list | `[a, "b{c"]` |
@@ -629,11 +641,25 @@ for (const [command, value] of [["set primary app", "app"], ["unset primary", "w
     <Step name="read-scalar-values">
       <Run command="lando app:config --source merged --format=json" />
       <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"x-typed\":\\s*\\{\\s*\"enabled\":\\s*true,\\s*\"nothing\":\\s*null,\\s*\"port\":\\s*8080,\\s*\"ratio\":\\s*1\\.5\\s*\\}" } }} />
-      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"capital\":\\s*\"True\",\\s*\"word\":\\s*\"yes\",\\s*\"tilde\":\\s*\"~\",\\s*\"exponent\":\\s*\"1e3\",\\s*\"hex\":\\s*\"0x1F\",\\s*\"ports\":\\s*\"8080:80\"" } }} />
-      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"version\":\\s*\"8\\.3\",\\s*\"escaped\":\\s*\"A\\\\tB\"" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"word\":\\s*\"yes\",\\s*\"ports\":\\s*\"8080:80\"" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"capital\":\\s*\"True\",\\s*\"hex\":\\s*\"0x1F\",\\s*\"version\":\\s*\"8\\.3\",\\s*\"escaped\":\\s*\"A\\\\tB\"" } }} />
       <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"apostrophe\":\\s*\"it's\"" } }} />
     </Step>
     <Step name="cleanup-scalar-values">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="typed-spelling-rejected" render>
+    <Step name="scaffold-typed-spelling">
+      <UseFixture name="typed-spelling" />
+    </Step>
+    <Step name="inspect-typed-spelling">
+      <Run command="lando app:config --format=json" expectExit={1} />
+      <Verify errorTag="LandofileParseError" expect={{ regex: "\"message\":\"YAML reads this unquoted value as a boolean\\.\"" }} />
+      <Verify errorTag="LandofileParseError" expect={{ regex: "\"remediation\":\"Write true or false for a boolean, or quote the value to keep it as text\\.\"" }} />
+      <Verify errorTag="LandofileParseError" expect={{ regex: "\"line\":7,\"column\":19" }} />
+    </Step>
+    <Step name="cleanup-typed-spelling">
       <Cleanup />
     </Step>
   </Scenario>
@@ -673,15 +699,13 @@ const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(f
 const read = "lando app:config --source merged --format=json";
 const bs = String.fromCharCode(92);
 
-yield* write(["services:", "  app:", '    type: "node:22"', "    packageCache: True"]);
-const validate = yield* context.runCli("lando app:config validate --format=json");
-expect(validate.exitCode, validate.stdout).toBe(1);
-expect(JSON.parse(validate.stdout).error.issues).toEqual([
-  expect.objectContaining({ path: ["services", "app", "packageCache"], message: "Expected boolean" }),
-]);
-
 yield* write([
-  "x-text: [+1, .5, .inf, -1, 007]",
+  "x-text: [yes, off, tRuE, -0x1F, -1, 007]",
+  "x-keys:",
+  "  80: a",
+  "  true: b",
+  "  null: c",
+  '  "007": d',
   'x-double: "' + bs + "x41" + bs + "u00e9" + bs + "U0001F600" + bs + "e" + bs + '"' + bs + bs + '"',
   "x-single: 'C:" + bs + "Users" + bs + "me'",
   "x-plain: C:" + bs + "Users" + bs + "me",
@@ -692,7 +716,8 @@ yield* write([
 const accepted = yield* context.runCli(read);
 expect(accepted.exitCode, accepted.stdout).toBe(0);
 const landofile = JSON.parse(accepted.stdout).result.landofile;
-expect(landofile["x-text"]).toEqual(["+1", ".5", ".inf", -1, 7]);
+expect(landofile["x-text"]).toEqual(["yes", "off", "tRuE", "-0x1F", -1, 7]);
+expect(landofile["x-keys"]).toEqual({ 80: "a", true: "b", null: "c", "007": "d" });
 expect(landofile["x-double"]).toBe("A" + String.fromCharCode(0xe9) + String.fromCodePoint(0x1f600) + String.fromCharCode(0x1b) + '"' + bs);
 expect(landofile["x-single"]).toBe("C:" + bs + "Users" + bs + "me");
 expect(landofile["x-plain"]).toBe("C:" + bs + "Users" + bs + "me");
@@ -701,12 +726,21 @@ expect(landofile["x-nested"]).toEqual([[80]]);
 
 const quoteIt = /quote the whole value/i;
 const cases = [
+  { lines: ["x-flag: True"], line: 2, column: 9, remediation: /true or false for a boolean, or quote the value/ },
+  { lines: ["x-none: ~"], line: 2, column: 9, remediation: /Write null/ },
+  { lines: ["x-list:", "  - NULL"], line: 3, column: 5, remediation: /Write null/ },
+  { lines: ["x-ports: [8080, 0x1F]"], line: 2, column: 17, remediation: /plain decimal/ },
+  { lines: ["x-size: 1e3"], line: 2, column: 9, remediation: /plain decimal/ },
+  { lines: ["x-ratio: .5"], line: 2, column: 10, remediation: /plain decimal/ },
+  { lines: ["x-keys:", "  007: a"], line: 3, column: 3, remediation: /Quote the key/ },
+  { lines: ["x-list:", "  - True: a"], line: 3, column: 5, remediation: /Quote the key/ },
   { lines: ['x-note: "' + bs + 'q"'], line: 2, column: 10, remediation: /single quotes/ },
   { lines: ['x-path: "C:' + bs + "Users" + bs + 'me"'], line: 2, column: 12, remediation: /single quotes/ },
   { lines: ["x-note: b: c"], line: 2, column: 10, remediation: quoteIt },
   { lines: ["x-note: ends with:"], line: 2, column: 18, remediation: quoteIt },
   { lines: ["tooling:", "  say:", "    cmd: echo a: b"], line: 4, column: 16, remediation: quoteIt },
   { lines: ["x-user: @admin"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-cron: */5 * * * *"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note: - b"], line: 2, column: 9, remediation: quoteIt },
   { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
   { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },

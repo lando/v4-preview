@@ -34,6 +34,7 @@ describe("@lando/sdk package exports", () => {
       "numberText",
       "plainYamlScalarProblem",
       "quoteYamlScalar",
+      "resolveYamlPlainKey",
       "resolveYamlPlainScalar",
       "stripYamlLineComment",
       "yamlMappingKeyText",

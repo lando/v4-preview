@@ -4,6 +4,7 @@ import {
   YamlScalarSyntaxError,
   decodeYamlQuotedScalar,
   plainYamlScalarProblem,
+  resolveYamlPlainKey,
   resolveYamlPlainScalar,
 } from "@lando/sdk/yaml";
 import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
@@ -69,9 +70,10 @@ const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
 const MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(.*)$`);
 const LIST_MAP_ENTRY = new RegExp(`^(${MAPPING_KEY}):(?=\\s|$)(.*)$`);
 const decodeKey = (key: string, at: YamlLocation): string => {
-  if (!key.startsWith("'") && !key.startsWith('"')) return key;
   try {
-    return decodeYamlQuotedScalar(key);
+    return key.startsWith("'") || key.startsWith('"')
+      ? decodeYamlQuotedScalar(key)
+      : resolveYamlPlainKey(key);
   } catch (error) {
     if (!(error instanceof YamlScalarSyntaxError)) throw error;
     throw locatedError(error.message, at, error.offset, error.remediation);
@@ -124,6 +126,12 @@ const toLines = (text: string): ReadonlyArray<ParsedLine> => {
     const withoutComment = stripInlineComment(rawLine);
     const trimmedLine = withoutComment.trim();
     if (trimmedLine === "" || trimmedLine.startsWith("#")) continue;
+    const tab = withoutComment.match(/^ *\t/)?.[0].length;
+    if (tab !== undefined)
+      throw new MinimalYamlError(
+        `Tabs are not allowed in YAML indentation at line ${index + 1}, column ${tab}`,
+        "Indent with spaces.",
+      );
     lines.push({
       indent: withoutComment.match(/^ */)?.[0].length ?? 0,
       column: withoutComment.length - withoutComment.trimStart().length + 1,
@@ -143,6 +151,7 @@ const scalarAfterKey = (at: YamlLocation, rawKey: string, rawValue: string) => {
       "Separate the mapping key from its value with a space.",
     );
   }
+  if (rawValue.trim() === "") return {};
   return parseScalar(rawValue, {
     line: at.line,
     column: at.column + rawKey.length + 1 + rawValue.length - rawValue.trimStart().length,
@@ -253,7 +262,8 @@ const parseMap = (
 };
 
 export const parseMinimalYaml = (text: string): Record<string, unknown> => {
-  const lines = toLines(text);
+  // A byte order mark is not document content, so it must not shift first-line columns.
+  const lines = toLines(text.replace(/^\uFEFF/, ""));
   const [parsed, index] = parseMap(lines, 0, 0);
   if (index < lines.length) {
     const line = lines[index];

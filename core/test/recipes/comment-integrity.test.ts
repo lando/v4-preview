@@ -9,7 +9,7 @@ test.each([
   ["value: [\"echo # hi\", 'single # hi'] # tail", { value: ["echo # hi", "single # hi"] }],
   ["value: [a,]", { value: ["a"] }],
   ['value: [["a,b]"], "c,d"]', { value: [["a,b]"], "c,d"] }],
-  [String.raw`value: ["a,b", 'c,d', "\x41", ~]`, { value: ["a,b", "c,d", "A", "~"] }],
+  [String.raw`value: ["a,b", 'c,d', "\x41", plain]`, { value: ["a,b", "c,d", "A", "plain"] }],
   [
     'value:\n  - "echo # hi" # tail\n  - item: "more # text" # tail',
     { value: ["echo # hi", { item: "more # text" }] },

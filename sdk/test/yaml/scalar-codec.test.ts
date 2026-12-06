@@ -8,6 +8,7 @@ import {
   numberText,
   plainYamlScalarProblem,
   quoteYamlScalar,
+  resolveYamlPlainKey,
   resolveYamlPlainScalar,
 } from "@lando/sdk/yaml";
 import { isWellFormedUtf16, toWellFormedUtf16 } from "../../src/yaml/scalar-codec.ts";
@@ -62,11 +63,62 @@ test.each(["q", "x1", "u123", "U00110000", "uD800", "uDC00", "uD800\\u0041", ""]
   },
 );
 
-test("keeps restricted plain typing", () => {
+test("types only the canonical spellings and keeps YAML 1.2 text as text", () => {
   expect(
-    ["null", "true", "false", "007", "-1.2", "True", "~", "1e3", "+1", ".5"].map(resolveYamlPlainScalar),
-  ).toEqual([null, true, false, 7, -1.2, "True", "~", "1e3", "+1", ".5"]);
+    ["null", "true", "false", "007", "-1.2", "-0", "tRuE", "yes", "-0x1F", "+0o17", "1_000", "0X1F"].map(
+      resolveYamlPlainScalar,
+    ),
+  ).toEqual([null, true, false, 7, -1.2, -0, "tRuE", "yes", "-0x1F", "+0o17", "1_000", "0X1F"]);
   expect(() => resolveYamlPlainScalar("9".repeat(400))).toThrow(YamlScalarSyntaxError);
+});
+
+test.each([
+  ...["~", "Null", "NULL"].map((text) => [text, "null", /Write null .* or quote the value/] as const),
+  ...["True", "TRUE", "False", "FALSE"].map(
+    (text) => [text, "a boolean", /Write true or false .* or quote the value/] as const,
+  ),
+  ...["+1", ".5", "-.5", "1.", "1e3", "1E-3", "0o17", "0x1F", ".inf", "-.Inf", "+.INF", ".nan", ".NaN"].map(
+    (text) => [text, "a number", /plain decimal, or quote the value/] as const,
+  ),
+])("refuses plain %s, which YAML reads as %s", (text, type, remediation) => {
+  expect(() => resolveYamlPlainScalar(text)).toThrow(
+    expect.objectContaining({
+      name: "YamlScalarSyntaxError",
+      offset: 0,
+      message: `YAML reads this unquoted value as ${type}.`,
+      remediation: expect.stringMatching(remediation),
+    }),
+  );
+});
+
+test.each(["80", "-1", "1.5", "true", "false", "null", "tRuE", "-0x1F", "web"])(
+  "keeps plain key %s, which YAML reads as the same text",
+  (text) => {
+    expect(resolveYamlPlainKey(text)).toBe(text);
+  },
+);
+
+test.each([
+  ["True", "a boolean"],
+  ["~", "null"],
+  ["NULL", "null"],
+  ["007", "a number"],
+  ["1.0", "a number"],
+  ["1.10", "a number"],
+  ["-0", "a number"],
+  ["0x1F", "a number"],
+  ["1e3", "a number"],
+  [".inf", "a number"],
+  ["1".repeat(30), "a number"],
+] as const)("refuses plain key %s, which YAML reads as %s with another spelling", (text, type) => {
+  expect(() => resolveYamlPlainKey(text)).toThrow(
+    expect.objectContaining({
+      name: "YamlScalarSyntaxError",
+      offset: 0,
+      message: `YAML reads this unquoted key as ${type} and changes its spelling.`,
+      remediation: "Quote the key to keep it as written.",
+    }),
+  );
 });
 
 test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
@@ -99,6 +151,12 @@ test.each<{ text: string; context: "block" | "flow"; offset: number; message: st
   { text: "@x", context: "block", offset: 0, message: "reserved by YAML" },
   { text: "`x", context: "block", offset: 0, message: "reserved by YAML" },
   { text: "%x", context: "block", offset: 0, message: "directive indicator" },
+  ...["&x", "*x", "!x", "*/5 * * * *"].map((text) => ({
+    text,
+    context: "block" as const,
+    offset: 0,
+    message: "anchor, alias, or tag",
+  })),
   { text: "|2", context: "block", offset: 0, message: "block scalar indicator" },
   { text: ">-1", context: "block", offset: 0, message: "block scalar indicator" },
   ...[",a", "]a", "}a"].map((text) => ({
