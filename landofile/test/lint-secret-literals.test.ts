@@ -218,6 +218,28 @@ test("warns for a URL that carries a password to a host outside the app", () => 
   expect(JSON.stringify(findings)).not.toContain(CANARY);
 });
 
+test.each(["p#ss", "p/ss", "p?ss", "p@ss"])(
+  "warns for an unescaped URL password with a reserved character: %s",
+  (password) => {
+    const findings = warningsFor({
+      document: serviceEnv({ DATABASE_URL: `postgres://app:${password}${CANARY}@db.example.com/app` }),
+    });
+    expect(findings.map(({ path }) => path.at(-1))).toEqual(["DATABASE_URL"]);
+    expect(JSON.stringify(findings)).not.toContain(CANARY);
+  },
+);
+
+test("stays quiet for an unescaped URL password that only reaches an app service", () => {
+  const document = {
+    name: "demo",
+    services: {
+      database: {},
+      web: { environment: { DATABASE_URL: `mysql://app:p#ss${CANARY}@database:3306/app` } },
+    },
+  };
+  expect(warningsFor({ document })).toEqual([]);
+});
+
 test.each([
   ["an app service", `mysql://app:${CANARY}@database/app`],
   ["a service network alias", `mysql://app:${CANARY}@db.alias/app`],

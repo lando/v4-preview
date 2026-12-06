@@ -87,18 +87,34 @@ const localHosts = (composed: unknown): ReadonlySet<string> => {
 const isLocalHost = (host: string, hosts: ReadonlySet<string>): boolean =>
   hosts.has(host) || [".localhost", ".internal", ".lndo.site"].some((suffix) => host.endsWith(suffix));
 
-/** The host and password of a `scheme://user:password@host` value, if it has a password. */
-const urlCredential = (value: string): { readonly host: string; readonly password: string } | undefined => {
-  if (!/^[a-z][a-z0-9+.-]*:\/\//iu.test(value)) return undefined;
-  const url = URL.parse(value);
-  if (url === null || url.password === "") return undefined;
-  let password = url.password;
+const decoded = (text: string): string => {
   try {
-    password = decodeURIComponent(password);
+    return decodeURIComponent(text);
   } catch {
     // A malformed escape is still a password; compare it as written.
+    return text;
   }
-  return { host: url.hostname.toLowerCase(), password };
+};
+
+/**
+ * The host and password of a `scheme://user:password@host` value, if it has a password. A
+ * hand-written password often holds a raw `#`, `/`, or `?` that ends the URL authority early and
+ * fails URL parsing, so such a value is split at its last `@` instead.
+ */
+const urlCredential = (value: string): { readonly host: string; readonly password: string } | undefined => {
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.exec(value);
+  if (scheme === null) return undefined;
+  const url = URL.parse(value);
+  if (url !== null)
+    return url.password === ""
+      ? undefined
+      : { host: url.hostname.toLowerCase(), password: decoded(url.password) };
+  const rest = value.slice(scheme[0].length);
+  const at = rest.lastIndexOf("@");
+  const colon = rest.indexOf(":");
+  if (at < 0 || colon < 0 || colon > at || colon === at - 1) return undefined;
+  const host = /^\[[^\]]*\]|^[^/?#:]*/u.exec(rest.slice(at + 1))?.[0] ?? "";
+  return { host: host.toLowerCase(), password: decoded(rest.slice(colon + 1, at)) };
 };
 
 const literalKind = (
