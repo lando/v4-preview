@@ -3,6 +3,7 @@ import { lstat, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import * as git from "isomorphic-git";
 import { SourceAcquisitionError, displaySource } from "./errors.ts";
+import { checkoutGit } from "./git-checkout.ts";
 
 /** Transport supplied by the owning runtime. One operation owns its response scope. */
 export interface GitHttpRequest {
@@ -212,7 +213,7 @@ export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
             actual: commit,
           });
         input.signal?.throwIfAborted();
-        await git.checkout({ fs, dir: input.dest, ref: commit, force: true });
+        await checkoutGit(input.dest, commit, input.signal);
         await rm(join(input.dest, ".git"), { recursive: true, force: true });
         input.signal?.throwIfAborted();
         return { commit };
