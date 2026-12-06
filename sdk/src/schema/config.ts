@@ -459,5 +459,10 @@ export const GlobalConfig = Schema.Struct({
   tracing: Schema.optionalKey(TracingConfig).annotate({
     description: "Global tracing export policy (global tracing).",
   }),
-}).pipe(Schema.annotateEncoded({ landoAuthoredInput: "GlobalConfig" }));
+})
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "GlobalConfig" }))
+  .annotate({
+    description:
+      "Lando-wide configuration for user preferences, service defaults and providers, paths and command presentation. App-specific configuration is declared separately in a Landofile.",
+  });
 export type GlobalConfig = typeof GlobalConfig.Type;

@@ -34,6 +34,9 @@ export {
  */
 export const RouteRef = Schema.Struct({
   index: Schema.Number,
+}).annotate({
+  description:
+    "Index of a route in the enclosing application plan. A service lists these references instead of duplicating the full route definitions.",
 });
 export type RouteRef = typeof RouteRef.Type;
 
@@ -114,6 +117,9 @@ export const RoutePlan = Schema.Struct({
         "Verified TLS under the selected Lando authority; absent means the router uses its ordinary system trust.",
     }),
   }).annotateKey({ description: "Planner-resolved service endpoint consumed by the route provider." }),
+}).annotate({
+  description:
+    "Resolved host-facing route to a service endpoint. Records the hostname, optional path prefix, route priority, schemes and selected backend.",
 });
 export type RoutePlan = typeof RoutePlan.Type;
 
@@ -248,7 +254,7 @@ export const HOST_GATEWAY_TARGET = "host-gateway" as const;
 export const HostAliasPlan = Schema.Struct({
   hostname: HostAliasName,
   ip: Schema.String,
-});
+}).annotate({ description: "Additional hostname-to-IP mapping planned for a service container." });
 export type HostAliasPlan = typeof HostAliasPlan.Type;
 
 /**
@@ -261,6 +267,9 @@ export const DependencyPlan = Schema.Struct({
   condition: ServiceDependencyCondition,
   /** Whether a missing or failed dependency blocks this service. Planner resolves the default (`true`). */
   required: Schema.Boolean,
+}).annotate({
+  description:
+    "Resolved dependency on another service, including the condition that must be satisfied and whether failure or absence blocks the dependent service.",
 });
 export type DependencyPlan = typeof DependencyPlan.Type;
 
@@ -280,6 +289,9 @@ export const PerAppBridgePlan = Schema.Struct({
   aliases: Schema.optionalKey(Schema.Record(ServiceName, Schema.Array(Schema.String))).annotate({
     description: "Extra per-service DNS aliases on the per-app bridge from networks.default.aliases.",
   }),
+}).annotate({
+  description:
+    "Plan for the application-specific network, with its provider-visible name and optional extra service aliases.",
 });
 export type PerAppBridgePlan = typeof PerAppBridgePlan.Type;
 
@@ -300,6 +312,9 @@ export const SharedNetworkMembershipPlan = Schema.Struct({
    * the shared network.
    */
   aliases: Schema.Record(ServiceName, Schema.Array(Schema.String)),
+}).annotate({
+  description:
+    "Planned membership in a shared cross-application network, with the network name and DNS aliases for each service.",
 });
 export type SharedNetworkMembershipPlan = typeof SharedNetworkMembershipPlan.Type;
 
@@ -350,6 +365,9 @@ export const NetworkingPlan = Schema.Struct({
     description:
       "Top-level Landofile networks that services join in addition to the app and shared networks.",
   }),
+}).annotate({
+  description:
+    "Resolved networking intent for an application: its per-app bridge (or none), optional shared network membership, and any additional authored networks.",
 });
 export type NetworkingPlan = typeof NetworkingPlan.Type;
 
@@ -523,5 +541,8 @@ export const AppRef = Schema.Struct({
    * `<userDataRoot>/scratch/<id>/root/`).
    */
   root: AbsolutePath,
+}).annotate({
+  description:
+    "Application identity used by lifecycle and other app references. The kind distinguishes user, global and scratch applications, with their identifier and materialized root.",
 });
 export type AppRef = typeof AppRef.Type;
