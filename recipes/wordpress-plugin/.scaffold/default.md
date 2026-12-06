@@ -46,9 +46,11 @@ lando phpunit
 lando wp plugin list
 ```
 
-Every `lando start` brings the site in line with `recipe.options.wordpress` and
-the published URL; run `lando wordpress-plugin-sync` to do it without
-restarting. When database credentials or the database type/version
+Every `lando start` brings the site in line with `recipe.options.wordpress`,
+the published URL, and `composer.json`. Run `lando wordpress-plugin-sync` to
+apply `recipe.options.wordpress` or `composer.json` edits without restarting;
+URL and database changes apply on the next `lando start` or `lando restart`.
+When database credentials or the database type/version
 (`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`) change, sync
 rewrites `wp-config.php` and installs WordPress if the target database is empty. The
 plugin's `composer.json` is installed in place and never edited. With no

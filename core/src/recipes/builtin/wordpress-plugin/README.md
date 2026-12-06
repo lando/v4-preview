@@ -27,7 +27,8 @@ checkout. Sync installs those dependencies before it activates the plugin, so a
 fresh checkout with no `vendor/` can `require` `vendor/autoload.php`.
 
 Run `lando wordpress-plugin-sync` to apply an edit to `recipe.options.wordpress`
-or the published URL without restarting. It reports that the site is up to date
+or `composer.json` without restarting; URL and database changes apply on the
+next `lando start` or `lando restart`. It reports that the site is up to date
 when nothing changed. It re-downloads WordPress only when the version constraint
 changes, rewrites `wp-config.php` when database credentials or the database
 type/version (`recipe.options.database`, such as `mariadb:11.4` or `mysql:8.0`)
