@@ -40,7 +40,7 @@ test("cold recipe metadata bundles without loading SDK, compiler or provider mod
           build.onResolve(
             {
               filter:
-                /^(?:effect(?:\/|$)|@lando\/(?:sdk|engine|provider-))|(?:compiled-source|source-catalog|compiled-decomposer)(?:\.ts)?$/u,
+                /^(?:effect(?:\/|$)|@lando\/(?:sdk|engine|provider-))|(?:compiled-source|source-catalog|compiled-decomposer|bundled-recipes)(?:\.ts)?$/u,
             },
             (args) => {
               throw new Error(`Cold recipe catalog loads warm dependency ${args.path}`);

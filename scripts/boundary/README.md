@@ -50,7 +50,7 @@ The update, uninstall, config, and plugin extractions moved operation ownership 
 | **renderer** | keep | `bun run scripts/check-boundaries.ts renderer` scans the shared runtime tier except `renderer/src`, plus `core/bin`, with no carve-outs. Terminal writes and stdio detachment now live in `@lando/renderer/io`; the rule reports property-access-based call, alias, and assignment references to `console.*` and `process.std*.write` everywhere else, but not computed access such as `console["log"]`. |
 | **spec-reference** | keep | `bun run scripts/check-boundaries.ts spec-reference` exercised the repository-wide content scan and reported only untracked `.omo/**` planning noise (agent-state dir, since added to `excludeDirNames` alongside `.local`); references to the removable specification tree remain content rather than package edges. |
 | **state-store** | keep | `grep -R -n -m 3 '@lando/state-store' engine/src core/src plugins --include='*.ts'` found live durable-state consumers; the residual three-signal write-pattern ban remains behavior a dependency edge cannot express. |
-| **generated-output** | keep | `grep -R -n -m 3 '\*\*GENERATED FILE\*\*' core/src engine/src plugins --include='*.ts'` found live generated trees and the bannered bundled-recipe allowlist; placement and banners remain file-content conventions. |
+| **generated-output** | keep | `grep -R -n -m 3 '\*\*GENERATED FILE\*\*' core/src engine/src plugins --include='*.ts'` found live generated trees; the scaffold extraction has since removed the bundled-recipe carve-out. Placement and banners remain file-content conventions. |
 
 ## Scanner retirement ratchet
 
