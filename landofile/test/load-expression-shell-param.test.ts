@@ -23,37 +23,37 @@ const issueFor = async (value: unknown) => {
 test.each([
   [
     { tooling: { test: { cmd: "echo ${HOME}" } } },
-    "`${HOME}` at tooling.test.cmd is shell syntax Lando does not expand.",
+    "`${HOME}` is shell syntax Lando does not expand.",
     'Write $${HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host\'s value.',
   ],
   [
     { events: { "post-start": ["echo ${TAG:-latest}"] } },
-    "`${TAG...}` at events.post-start.0 is shell syntax Lando does not expand.",
+    "`${TAG...}` is shell syntax Lando does not expand.",
     'Write $${TAG} to pass it to a container shell, $TAG in a service: ":host" command, or {{ env.TAG }} for your host\'s value.',
   ],
   [
     { tooling: { test: { cmds: [{ cmd: "echo ${HOME}", service: ":host" }] } } },
-    "`${HOME}` at tooling.test.cmds.0.cmd is shell syntax Lando does not expand.",
+    "`${HOME}` is shell syntax Lando does not expand.",
     'Write $${HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host\'s value.',
   ],
   [
     { services: { web: { readiness: { target: "host", command: "test -f ${MARKER}" } } } },
-    "`${MARKER}` at services.web.readiness.command is shell syntax Lando does not expand.",
+    "`${MARKER}` is shell syntax Lando does not expand.",
     'Write $${MARKER} to pass it to a container shell, $MARKER in a service: ":host" command, or {{ env.MARKER }} for your host\'s value.',
   ],
   [
     { services: { web: { command: "node ${ENTRY}" } } },
-    "`${ENTRY}` at services.web.command is shell syntax Lando does not expand.",
+    "`${ENTRY}` is shell syntax Lando does not expand.",
     "Write $${ENTRY} to pass it to the service's shell, or {{ env.ENTRY }} for your host's value.",
   ],
   [
     { tooling: { test: { env: { TOKEN: "${TOKEN}" } } } },
-    "`${TOKEN}` at tooling.test.env.TOKEN is shell syntax Lando does not expand.",
+    "`${TOKEN}` is shell syntax Lando does not expand.",
     "Write {{ env.TOKEN }} for your host's value, or $${TOKEN} to keep the text as written.",
   ],
   [
     { services: { web: { type: "php:${PHP}" } } },
-    "`${PHP}` at services.web.type is shell syntax Lando does not expand.",
+    "`${PHP}` is shell syntax Lando does not expand.",
     "Write {{ env.PHP }} for your host's value, or $${PHP} to keep the text as written.",
   ],
 ] as const)("names the shell parameter and a target-aware fix: %j", async (value, message, suggestion) => {

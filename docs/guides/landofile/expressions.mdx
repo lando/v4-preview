@@ -77,7 +77,7 @@ An env var, a recipe option, or data read with `load()` or `import()` whose valu
 
 Lando parses expression sites once, when it reads your files, and keeps a record of where they were. A string an expression produced is not on that list, so later passes never scan it for `{{` or `${`. The bytes stay as produced: a loaded `{{ app.name }}` is the text `{{ app.name }}`, a loaded `$${HOME}` is the text `$${HOME}`, and `lando app:config --format=json` shows them that way. Config output can still redact sensitive values.
 
-Use plan-time scopes such as `app.*`, `proxy.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path, with a suggestion to use a literal or a recipe/env expression. At a text field, a finite number renders as text. A standalone boolean, like `{{ eq(app.name, 'x') }}` in `creds.database`, still fails when the plan is built.
+Use plan-time scopes such as `app.*`, `proxy.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path with `Plan-time scope "app" can only fill text fields.` The suggestion says to use a literal, or an expression that reads only recipe and env. At a text field, a finite number renders as text. A standalone boolean, like `{{ eq(app.name, 'x') }}` in `creds.database`, still fails when the plan is built.
 
 ```sh
 lando app:config --format=json
@@ -416,7 +416,7 @@ lando app:config --format=json
 lando app:cache:refresh
 ```
 
-An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outside that one secret shape is not supported. Lando does not guess whether you meant your host's value or the container's, so loading fails with `LandofileValidationError` naming the value path, for example `services.app.environment.GREETING`, and the layer file that wrote it. Write `$${HOME}` for the container's value or `{{ env.HOME }}` for your host's. In a tooling or event command, the error also covers host commands: `` `${HOME}` at tooling.home.cmd is shell syntax Lando does not expand. `` with the suggestion ``Write $${HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host's value.``
+An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outside that one secret shape is not supported. Lando does not guess whether you meant your host's value or the container's, so loading fails with `LandofileValidationError` at the value's path, for example `services.app.environment.GREETING`, and names the layer file that wrote it. Write `$${HOME}` for the container's value or `{{ env.HOME }}` for your host's. In a tooling or event command, the suggestion also covers host commands: `${HOME}` in `tooling.home.cmd` reports `` `${HOME}` is shell syntax Lando does not expand. `` with the suggestion ``Write $${HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host's value.``
 
 A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, which doesn't expand `${HOME}`, so an escaped `$${HOME}` would reach it as literal text. Write `$HOME` there instead. `lando app:config:lint` reports `$${HOME}` in a host command as `landofile.host-shell`; see [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax).
 
@@ -445,6 +445,10 @@ lando app:config:lint --format=json
 That returns `valid: false` and a violation whose `path` walks to the bad site, for example `["tooling", "probe", "cmds", 0]`. An unescaped `${HOME}` lints the same way, with its `path` at the value, for example `["services", "app", "environment", "GREETING"]`.
 
 A malformed expression is one violation at its path too. The message names what the parser hit, not the text you quoted: `GREETING: "{{ app.name 'keep-this-private' }}"` reports `Unexpected string literal after expression.`
+
+An expression that parses but names a helper or scope Lando doesn't have is one violation, and the suggestion names the closest real name when one is close. `{{ lowr(env.USER) }}` reports `Expression calls unknown helper "lowr".` with `Did you mean "lower"?`, and `{{ srvices.db.url }}` suggests `"services"`. Lint finds these in the file and in the composed app, so the violation lists both scopes.
+
+A real scope or helper can still be off limits at a field. In an `environment` value, `{{ host.os }}` reports `Expression scope "host" is not available at this field.` and the suggestion lists the scopes that field can read. `{{ which('git') }}` reports `Expression helper "which" does not run at this field.`, because Landofile values run only pure helpers. Lint reports these as `landofile.load` with `"reason": "unsupported-expression"`.
 
 <Guide>
   <Scenario id="public-service-url-live" layer="e2e" render={false} reason="Verify injected URL and warm container reuse">
@@ -549,7 +553,7 @@ A malformed expression is one violation at its path too. The message names what 
     <Step name="scaffold-info-scope"><UseFixture name="expressions-info-scope" /></Step>
     <Step name="lint-info-scope">
       <Run command="lando app:config:lint --format=json" expectExit={1} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "`info` scope" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "Expression scope .{1,2}info.{1,2} is not available at this field" } }} />
     </Step>
     <Step name="cleanup-info-scope"><Cleanup /></Step>
   </Scenario>
@@ -619,13 +623,73 @@ const run = yield* context.runCli("lando app:config:lint --format=json");
 expect(run.exitCode).toBe(1);
 const { valid, violations } = JSON.parse(run.stdout).result;
 expect(valid).toBe(false);
-expect(violations).toContainEqual(expect.objectContaining({
-  path: ["services", "app", "packageCache"],
-  suggestion: expect.stringContaining("Use a literal or a recipe/env expression here."),
-}));
+expect(violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "app", "packageCache"],
+    message: 'Plan-time scope "app" can only fill text fields.',
+    suggestion: "Use a literal, or an expression that reads only recipe and env.",
+    scopes: ["fragment", "effective"],
+  }),
+]);
 }`} />
     </Step>
     <Step name="cleanup-plan-time-typed-field">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="refused-expression-causes" render={false} reason="Each refused expression is one violation worded by its cause, with both scopes when the file decode sees it too">
+    <Step name="scaffold-refused-causes">
+      <UseFixture name="expressions-refused-causes" />
+    </Step>
+    <Step name="lint-refused-causes">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const tick = String.fromCharCode(96);
+const dollar = "$";
+const refused = (path: readonly (string | number)[], message: string, suggestion: unknown) =>
+  expect.objectContaining({ rule: "landofile.load", reason: "unsupported-expression", path, message, suggestion, scopes: ["effective"] });
+expect(JSON.parse(run.stdout).result.violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "app", "environment", "CASE"],
+    message: 'Expression calls unknown helper "lowr".',
+    suggestion: 'Did you mean "lower"?',
+    scopes: ["fragment", "effective"],
+  }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "app", "environment", "DB"],
+    message: 'Expression references unknown scope "srvices".',
+    suggestion: 'Did you mean "services"?',
+    scopes: ["fragment", "effective"],
+  }),
+  refused(
+    ["services", "app", "environment", "ROUTES"],
+    'Expression scope "info" is not available at this field.',
+    expect.stringContaining("{{ services.<name>.<fact> }}"),
+  ),
+  refused(
+    ["services", "app", "environment", "GIT"],
+    'Expression helper "which" does not run at this field.',
+    "This field runs only pure helpers, such as default, lower, upper, join, and replace.",
+  ),
+  refused(
+    ["services", "app", "environment", "OS"],
+    'Expression scope "host" is not available at this field.',
+    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+  ),
+  refused(
+    ["tooling", "home", "cmd"],
+    tick + dollar + "{HOME}" + tick + " is shell syntax Lando does not expand.",
+    "Write " + dollar + dollar + '{HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host' + "'s value.",
+  ),
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-refused-causes">
       <Cleanup />
     </Step>
   </Scenario>

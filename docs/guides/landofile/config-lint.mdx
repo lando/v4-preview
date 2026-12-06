@@ -161,10 +161,14 @@ Wrong values name the expected shape, not an internal schema name. For example,
 `prefix: 5` reports the prefix's wrong type once, with both scopes. It does not
 report errors for other filter kinds you didn't choose.
 
-A malformed `{{ ... }}` is one finding with both scopes, and its message
-comes from the expression parser. `NOTE: "{{ app.name + }}"` under
+A malformed `{{ ... }}` or `${...}` is one finding with both scopes, and its
+message comes from the expression parser. `NOTE: "{{ app.name + }}"` under
 `services.web.environment` reports `Unexpected token "+" in expression.` at
-`["services", "web", "environment", "NOTE"]`.
+`["services", "web", "environment", "NOTE"]`, and `FALLBACK: "${HOME:=/root}"`
+reports `Unsupported shell parameter operator ":=".` An expression that parses
+but names an unknown helper or scope, or doesn't fit the field, is one finding
+too, with a suggestion; see
+[Find a bad expression](./expressions.mdx#find-a-bad-expression).
 
 A malformed endpoint scalar is an indexed finding. For example,
 `endpoints: [tcp:9000, http:65536]` fails at `["services", "web", "endpoints", 1]`
@@ -497,6 +501,12 @@ expect(violations).toEqual([
     rule: "landofile.validation",
     path: ["services", "web", "environment", "GREETING"],
     message: 'Unexpected token ")" after expression.',
+    scopes: ["fragment", "effective"],
+  }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "web", "environment", "FALLBACK"],
+    message: 'Unsupported shell parameter operator ":=".',
     scopes: ["fragment", "effective"],
   }),
 ]);

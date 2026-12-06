@@ -977,3 +977,6 @@ export const parseExpressionEither = (
     return Result.fail(wrapUnknownParseError(source, options, cause));
   }
 };
+
+/** Whether Landofile value text can hold an expression: a `{{` or `${` opener, escaped or not. */
+export const containsExpressionOpener = (text: string): boolean => text.includes("{{") || text.includes("${");

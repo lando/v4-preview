@@ -1,5 +1,11 @@
 import { Schema, SchemaIssue } from "effect";
-import { authoringSource, directiveValue, isSemanticSite } from "./authoring-issue-metadata.ts";
+import {
+  EXPRESSION_CAUSE,
+  EXPRESSION_CAUSE_SUGGESTION,
+  authoringSource,
+  directiveValue,
+  isSemanticSite,
+} from "./authoring-issue-metadata.ts";
 import { applyRenamedConfigKey } from "./renamed-keys.ts";
 import { validationExpectation } from "./validation-expectation.ts";
 import { schemaIssueKind } from "./validation-issue-kind.ts";
@@ -53,16 +59,19 @@ export const SchemaIssueLeaf = Schema.Struct({
 });
 export type SchemaIssueLeaf = typeof SchemaIssueLeaf.Type;
 
+/** A leaf plus the identity of the expression cause behind it, which never leaves this projection. */
+type ProjectedLeaf = SchemaIssueLeaf & { readonly cause?: string };
+
 // Competing union members, or a property plus a matching pattern key, that report
-// the same issue at the same path describe one defect.
-const distinctLeaves = (leaves: ReadonlyArray<SchemaIssueLeaf>): ReadonlyArray<SchemaIssueLeaf> => {
+// the same issue at the same path describe one defect. Expression slots name their
+// defect by cause, so arms that word one cause differently still report it once.
+const distinctLeaves = <T extends ProjectedLeaf>(leaves: ReadonlyArray<T>): ReadonlyArray<T> => {
   const seen = new Set<string>();
   return leaves.filter((leaf) => {
     const key = JSON.stringify([
       leaf._tag,
       leaf.path.map(String),
-      leaf.message,
-      leaf.suggestion,
+      ...(leaf.cause === undefined ? [leaf.message, leaf.suggestion] : [leaf.cause]),
       leaf.kind,
       leaf.reason,
     ]);
@@ -72,12 +81,20 @@ const distinctLeaves = (leaves: ReadonlyArray<SchemaIssueLeaf>): ReadonlyArray<S
   });
 };
 
+/** The identity and remediation of the cause an expression slot attached, if any. */
+const expressionCauseFields = (issue: SchemaIssue.Issue): Pick<ProjectedLeaf, "cause" | "suggestion"> => {
+  if (issue._tag !== "InvalidValue") return {};
+  const cause = issue.annotations?.[EXPRESSION_CAUSE];
+  const suggestion = issue.annotations?.[EXPRESSION_CAUSE_SUGGESTION];
+  return typeof cause === "string" && typeof suggestion === "string" ? { cause, suggestion } : {};
+};
+
 /** Flatten diagnostics, hiding authoring-only alternatives and synthetic directive payload paths. */
 const schemaIssueLeavesInner = (
   issue: SchemaIssue.Issue,
   path: ReadonlyArray<PropertyKey> = [],
   options?: SchemaValidationIssueOptions,
-): ReadonlyArray<SchemaIssueLeaf> => {
+): ReadonlyArray<ProjectedLeaf> => {
   const walk = (child: SchemaIssue.Issue) => schemaIssueLeavesInner(child, path, options);
   const kind = schemaIssueKind(
     issue,
@@ -113,7 +130,7 @@ const schemaIssueLeavesInner = (
       const resolveReason = (authoringSource(issue.ast) ?? issue.ast).annotations?.[
         "lando/union-failure-reason"
       ];
-      const summarize = (message: string): readonly SchemaIssueLeaf[] => {
+      const summarize = (message: string): readonly ProjectedLeaf[] => {
         const reason: unknown =
           typeof resolveReason === "function"
             ? resolveReason(
@@ -210,6 +227,7 @@ const schemaIssueLeavesInner = (
     ...classification,
     ...(typeof reason === "string" ? { reason } : {}),
     ...(suggestion === undefined ? {} : { suggestion }),
+    ...expressionCauseFields(issue),
   }));
 };
 
@@ -223,7 +241,7 @@ export const schemaIssueLeaves = (
     schemaIssueLeavesInner(issue, path, options).map((leaf) =>
       applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path)),
     ),
-  );
+  ).map(({ cause: _cause, ...leaf }) => leaf);
 
 /** Standard Schema V1 path and message, plus a closest-key suggestion for unexpected keys. */
 export const validationIssuesFromSchemaIssue = (

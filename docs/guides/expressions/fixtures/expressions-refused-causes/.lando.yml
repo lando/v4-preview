@@ -1,0 +1,15 @@
+# lando-lint: expect-invalid unknown names and site refusals each report one cause
+name: refused-causes
+services:
+  app:
+    type: "node:22"
+    environment:
+      CASE: "{{ lowr(env.USER) }}"
+      DB: "{{ srvices.db.url }}"
+      ROUTES: "{{ info.routes }}"
+      GIT: "{{ which('git') }}"
+      OS: "{{ host.os }}"
+tooling:
+  home:
+    service: app
+    cmd: echo ${HOME}

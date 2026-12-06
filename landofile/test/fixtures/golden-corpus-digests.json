@@ -679,6 +679,13 @@
       "digest": "186f218664c4b95705419e8ec0e300868ceee0b523e9329d0089e9ac0b9fd828"
     },
     {
+      "fixture": "docs/guides/expressions/fixtures/expressions-refused-causes",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileLoadError"
+      }
+    },
+    {
       "fixture": "docs/guides/expressions/fixtures/expressions-service-creds",
       "digest": "096e0c0033fd8b2ddc3fa52d5f415c469c9e733b3adb89712a3c192d37c9b8c9"
     },

@@ -1,14 +1,13 @@
 import { Result } from "effect";
+import { LANDOFILE_EXPRESSION_SCOPES, admitExpression } from "../expressions/admission.ts";
 import type { ExpressionNode, ExpressionTemplate } from "../expressions/ast.ts";
+import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
-import {
-  expressionInterpolationsTouchOnlyScopes,
-  expressionScopeMembers,
-  expressionScopeRoots,
-} from "../expressions/scopes.ts";
+import { expressionScopeMembers } from "../expressions/scopes.ts";
 import {
   INVOCATION_SCOPES,
+  commandShellAt,
   executableExpressionPath,
   servicePortExpression,
 } from "../landofile/execution-sites.ts";
@@ -21,46 +20,40 @@ import {
 } from "./recipe-source-error.ts";
 
 /**
- * Why an authored recipe config string at `path` is refused, or undefined when it reads only scopes the
- * resulting Landofile admits there: load and plan scopes everywhere, invocation scopes at executable
- * tooling and event positions, the self `service` fact where a service process may read it, and
- * secrets only at binding sites.
+ * Admit an authored recipe config string at `path` when it reads only scopes the resulting Landofile
+ * admits there: load and plan scopes everywhere, invocation scopes at executable tooling and event
+ * positions, the self `service` fact where a service process may read it, and secrets only at
+ * binding sites.
  */
-const expressionAdmissionIssue = (
-  template: ExpressionTemplate,
-  path: readonly (string | number)[],
-): string | undefined => {
+const admitConfigExpression = (template: ExpressionTemplate, path: readonly (string | number)[]) => {
   const self = servicePortExpression(template, path);
   const bindingSite =
     (path[0] === "services" &&
       ((path[2] === "environment" && path.length === 4) ||
         (path[2] === "creds" && (path[3] === "password" || path[3] === "rootPassword")))) ||
     (path[0] === "tooling" && path.includes("env"));
-  const allowed = [
-    "app",
-    "recipe",
-    "env",
-    "services",
-    "proxy",
-    ...(executableExpressionPath(path) ? INVOCATION_SCOPES : []),
-    ...(self === "supported" || self === "route-fact" ? ["service"] : []),
-    ...(bindingSite ? ["secrets"] : []),
-  ];
-  for (const scope of expressionScopeRoots(template))
-    if (!allowed.includes(scope)) return `Expression scope '${scope}' is not admitted at this field.`;
-  if (!expressionInterpolationsTouchOnlyScopes(template, allowed))
-    return "Expression must call only statically known pure helpers.";
-  if (template.segments.some((segment) => segment.kind === "ShellParamSegment"))
-    return "Active shell parameter syntax is not admitted in recipe configuration.";
-  if (!bindingSite && template.segments.some((segment) => segment.kind === "SecretRefSegment"))
-    return "Expression scope 'secrets' is not admitted at this field.";
-  return undefined;
+  return admitExpression(template, {
+    knownScopes: LANDOFILE_EXPRESSION_SCOPES,
+    admittedScopes: [
+      "app",
+      "recipe",
+      "env",
+      "services",
+      "proxy",
+      ...(executableExpressionPath(path) ? INVOCATION_SCOPES : []),
+      ...(self === "supported" || self === "route-fact" ? ["service"] : []),
+      ...(bindingSite ? ["secrets"] : []),
+    ],
+    helpers: "pure",
+    shellParameters: "reject",
+    secretReferences: bindingSite ? "admit" : "reject",
+  });
 };
 
 export const recipeConfigExpressionAdmitted = (
   template: ExpressionTemplate,
   path: readonly (string | number)[],
-): boolean => expressionAdmissionIssue(template, path) === undefined;
+): boolean => admitConfigExpression(template, path)._tag === "Admitted";
 
 export const validateSourceConfig = (
   source: RecipeSource,
@@ -76,8 +69,13 @@ export const validateSourceConfig = (
       bareShellParameters: "preserve",
     });
     if (Result.isFailure(parsed)) return fail(parsed.failure.message);
-    const admission = expressionAdmissionIssue(parsed.success, path);
-    if (admission !== undefined) return fail(admission);
+    const admission = admitConfigExpression(parsed.success, path);
+    if (admission._tag === "Rejected") {
+      const { message, suggestion } = expressionCauseText(admission.causes[0], {
+        shell: commandShellAt(path),
+      });
+      return fail(message, suggestion);
+    }
     const references = expressionScopeMembers(parsed.success, "recipe");
     if (!references.analyzable) return fail("Recipe options must be selected by static name.");
     for (const name of references.members) {
