@@ -11,15 +11,18 @@ import {
   type LandofileFormConflictError,
   type ToolingCommandUnavailableError,
 } from "@lando/sdk/errors";
-import type { LandoRoots } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { CORE_VERSION } from "../version.ts";
 import {
   type AppCommandIndexPayload,
   commandEnvironmentHash,
   decodeAppCommandIndex,
 } from "./command-index.ts";
+import {
+  type CommandIndexScopeOptions,
+  type ResolvedCommandIndexScope,
+  resolveCommandIndexScope,
+} from "./command-index-scope.ts";
 import {
   type AppCommandCacheSource,
   isMissingFile,
@@ -28,7 +31,7 @@ import {
 } from "./command-index-source.ts";
 import { commandProjectFilesFresh } from "./command-project-file-freshness.ts";
 import { commandScriptsFresh } from "./command-script-freshness.ts";
-import { appToolingCompilationCachePath, resolveUserCacheRoot } from "./paths.ts";
+import { appToolingCompilationCachePath } from "./paths.ts";
 
 export type AppCommandCacheReadResult =
   | { readonly status: "fresh"; readonly payload: AppCommandIndexPayload }
@@ -40,25 +43,18 @@ export type AppCommandCacheReadResult =
       readonly sourcePath: string;
     };
 
-export interface ReadAppCommandCacheOptions {
-  readonly env?: Readonly<Record<string, string | undefined>>;
+export interface ReadAppCommandCacheOptions extends CommandIndexScopeOptions {
   readonly cwd?: string;
-  readonly cacheRoot?: string;
-  /** The invocation's roots; the folder's data identity is read under them when no StateStore is provided. */
-  readonly roots?: LandoRoots;
   readonly includeScriptInventory?: boolean;
 }
 
 const readDetailed = async (
-  options: ReadAppCommandCacheOptions & { readonly env: Readonly<Record<string, string | undefined>> },
+  options: ReadAppCommandCacheOptions & ResolvedCommandIndexScope,
   source: AppCommandCacheSource,
 ): Promise<AppCommandCacheReadResult> => {
   const appRoot = dirname(source.filePath);
   const sourcePath = source.filePath;
-  const cachePath = appToolingCompilationCachePath(
-    options.cacheRoot ?? resolveUserCacheRoot(options.env),
-    appRoot,
-  );
+  const cachePath = appToolingCompilationCachePath(options.cacheRoot, appRoot);
   let bytes: Uint8Array;
   try {
     bytes = await readFile(cachePath);
@@ -118,8 +114,7 @@ const readDetailed = async (
 export const readAppCommandCacheForCwdDetailed = (
   options: ReadAppCommandCacheOptions = {},
 ): Effect.Effect<AppCommandCacheReadResult, CacheError | LandofileFormConflictError> =>
-  Effect.flatMap(HostExecutionDefaults, (host) => {
-    const scoped = { ...options, env: options.env ?? host?.env ?? { ...process.env } };
+  Effect.flatMap(resolveCommandIndexScope(options), (scoped) => {
     return resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
       Effect.flatMap((source) =>
         source === undefined

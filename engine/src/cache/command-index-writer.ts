@@ -5,7 +5,6 @@ import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version
 import { CacheError, type LandofileFormConflictError } from "@lando/sdk/errors";
 import type { LandofileShape } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
-import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { CORE_VERSION } from "../version.ts";
 import { writeFileAtomicViaRename } from "./atomic.ts";
 import {
@@ -19,6 +18,11 @@ import {
   encodeAppCommandIndex,
   normalizeAppCommandAliasPolicy,
 } from "./command-index.ts";
+import {
+  type CommandIndexScopeOptions,
+  type ResolvedCommandIndexScope,
+  resolveCommandIndexScope,
+} from "./command-index-scope.ts";
 import {
   type AppCommandCacheSource,
   isMissingFile,
@@ -62,25 +66,23 @@ export const invalidateAppToolingCaches = (
     catch: () => undefined,
   }).pipe(Effect.ignore);
 
-export interface WriteAppCommandCacheOptions {
-  readonly env?: Readonly<Record<string, string | undefined>>;
+export interface WriteAppCommandCacheOptions extends CommandIndexScopeOptions {
   readonly dataIdentityFingerprint?: string;
   readonly landofile: LandofileShape;
   readonly provenance?: LandofileProvenance | undefined;
   readonly entries: ReadonlyArray<CommandIndexEntry>;
   readonly cwd?: string;
-  readonly cacheRoot?: string;
   readonly now?: () => number;
   readonly sourceScripts?: readonly CommandScriptFingerprint[];
   readonly sourceProjectFiles?: readonly ProjectFileFingerprint[];
 }
 
-interface ReadAppCommandCacheTaskOptions extends WriteAppCommandCacheOptions {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly toolingFingerprint?: string;
-  readonly entriesFingerprint?: string;
-  readonly source?: AppCommandCacheSource;
-}
+type ReadAppCommandCacheTaskOptions = WriteAppCommandCacheOptions &
+  ResolvedCommandIndexScope & {
+    readonly toolingFingerprint?: string;
+    readonly entriesFingerprint?: string;
+    readonly source?: AppCommandCacheSource;
+  };
 
 const readAppCommandCacheTask = async (
   options: ReadAppCommandCacheTaskOptions,
@@ -88,7 +90,7 @@ const readAppCommandCacheTask = async (
   const source = options.source;
   if (source === undefined) return null;
   const { filePath, stats } = source;
-  const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot(options.env);
+  const cacheRoot = options.cacheRoot;
   const appName = options.landofile.name ?? "unnamed";
   const cachePath = appCommandCachePath(cacheRoot, appName, dirname(filePath));
   try {
@@ -142,11 +144,11 @@ const readAppCommandCacheTask = async (
 };
 
 const writeAppCommandCacheTask = async (
-  options: WriteAppCommandCacheOptions & { readonly env: Readonly<Record<string, string | undefined>> },
+  options: WriteAppCommandCacheOptions & ResolvedCommandIndexScope,
   source: AppCommandCacheSource,
 ): Promise<string | undefined> => {
   const { filePath, stats } = source;
-  const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot(options.env);
+  const cacheRoot = options.cacheRoot;
   const appName = options.landofile.name ?? "unnamed";
   const appRoot = dirname(filePath);
   const cachePath = appCommandCachePath(cacheRoot, appName, appRoot);
@@ -225,9 +227,8 @@ const writeAppCommandCacheTask = async (
 export const readAppCommandCache = (
   options: WriteAppCommandCacheOptions,
 ): Effect.Effect<AppCommandIndexPayload | null, CacheError | LandofileFormConflictError> =>
-  Effect.flatMap(HostExecutionDefaults, (host) => {
-    const scoped = { ...options, env: options.env ?? host?.env ?? { ...process.env } };
-    return resolveAppCommandCacheSource(scoped.cwd).pipe(
+  Effect.flatMap(resolveCommandIndexScope(options), (scoped) => {
+    return resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
       Effect.flatMap((source) =>
         source === undefined
           ? Effect.succeed(null)
@@ -248,9 +249,8 @@ export const readAppCommandCache = (
 export const writeAppCommandCacheStrict = (
   options: WriteAppCommandCacheOptions,
 ): Effect.Effect<string | undefined, CacheError | LandofileFormConflictError> =>
-  Effect.flatMap(HostExecutionDefaults, (host) => {
-    const scoped = { ...options, env: options.env ?? host?.env ?? { ...process.env } };
-    return resolveAppCommandCacheSource(scoped.cwd).pipe(
+  Effect.flatMap(resolveCommandIndexScope(options), (scoped) => {
+    return resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
       Effect.flatMap((source) =>
         source === undefined
           ? Effect.succeed(undefined)
