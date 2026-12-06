@@ -53,18 +53,17 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
   readonly sessionKey?: string;
   readonly redactor: Redactor;
 }) {
-  const sessionIds = new Set(
-    input.entries.flatMap((entry) => {
-      switch (entry.kind) {
-        case "command":
-          return [entry.spec.id];
-        case "tooling":
-          return [];
-        default:
-          return entry satisfies never;
-      }
-    }),
-  );
+  const sessionCommands = input.entries.flatMap((entry) => {
+    switch (entry.kind) {
+      case "command":
+        return [entry];
+      case "tooling":
+        return [];
+      default:
+        return entry satisfies never;
+    }
+  });
+  const sessionIds = new Set(sessionCommands.map((entry) => entry.spec.id));
   const variants = new Map<string, Map<string, McpToolVariant>>();
   const published = new Map<string, ReadonlySet<string>>();
   const projected = new WeakSet<McpAppGeneration>();
@@ -133,9 +132,13 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
       value.session === true || generation.key === input.sessionKey ? generation : snapshot.selected;
     const announced: { added: string[]; changed: string[] } = { added: [], changed: [] };
     const changed = new Set<string>();
+    // A built-in keeps its id from a same-id task, as in dispatch; a task keeps its id from a plugin.
+    const toolingOwners = selectMcpOwners<McpCommandEntry>([...sessionCommands, ...tooling.entries]).filter(
+      (entry) => entry.kind === "tooling",
+    );
     const toolingIds = new Set([
-      ...tooling.entries.map((entry) => entry.spec.id),
-      ...tooling.unavailable.map((entry) => entry.commandId),
+      ...toolingOwners.map((entry) => entry.spec.id),
+      ...tooling.unavailable.map((entry) => entry.commandId).filter((id) => !sessionIds.has(id)),
     ]);
     if (!projected.has(generation) || tooling.revision !== snapshot.tooling.revision) {
       projected.add(generation);
@@ -151,7 +154,7 @@ export const makeSessionCatalog = Effect.fnUntraced(function* (input: {
         variants.get(entry.spec.id)?.delete(SESSION_VARIANT);
         changed.add(entry.spec.id);
       }
-      for (const entry of tooling.entries) {
+      for (const entry of toolingOwners) {
         if (!authorized(entry)) continue;
         setVariant(entry.spec.id, SESSION_VARIANT, makeToolVariant(entry, undefined));
         changed.add(entry.spec.id);

@@ -59,7 +59,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
 ): Effect.fn.Return<McpToolSelection, McpToolInputError | McpToolNotAllowedError, OperationDiscovery> {
   const { toolId } = call;
   // No owner of a denied or never-allowed id can run, so its app is never built.
-  // A tooling task shadows a same-id command here exactly as it does in tools/list and dispatch.
+  // Owners follow the dispatch precedence for canonical ids, exactly as tools/list does.
   const knownOwner = selectMcpOwners<McpCommandEntry>([
     session.sessionOwners.get(toolId),
     session.catalog.toolingOwner(toolId),

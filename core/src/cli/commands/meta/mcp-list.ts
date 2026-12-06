@@ -70,7 +70,11 @@ const sourceFor = (id: string, input: BuildMcpListResultInput, toolingIds: Reado
 
 export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResult => {
   const toolingEntries = input.tooling === true ? (input.toolingEntries ?? []) : [];
-  const toolingIds = new Set(toolingEntries.map((entry) => entry.spec.id));
+  const owners = selectMcpOwners([
+    ...input.commandEntries.map((entry) => ({ ...entry, kind: "command" as const })),
+    ...toolingEntries.map((entry) => ({ ...entry, kind: "tooling" as const })),
+  ]);
+  const toolingIds = new Set(owners.flatMap((entry) => (entry.kind === "tooling" ? [entry.spec.id] : [])));
   const effective = computeEffectiveAllowlist({
     defaults: [...input.defaultAllowlist, ...toolingIds],
     allow: input.allow,
@@ -78,10 +82,7 @@ export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResul
   });
   const toolsById = new Map<string, McpListTool>();
 
-  for (const entry of selectMcpOwners([
-    ...input.commandEntries.map((entry) => ({ ...entry, kind: "command" as const })),
-    ...toolingEntries.map((entry) => ({ ...entry, kind: "tooling" as const })),
-  ])) {
+  for (const entry of owners) {
     const id = entry.spec.id;
     if (effective.ids.has(id)) {
       toolsById.set(id, {

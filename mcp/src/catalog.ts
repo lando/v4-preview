@@ -6,6 +6,7 @@
  * effective set is the generated default allowlist plus `allow`/`--allow`,
  * minus `deny`/`--deny` (deny wins over allow).
  */
+import { type CommandOwnerSource, resolveCommandNamespace } from "@lando/engine/commands/ownership";
 import type { McpCatalog, McpCatalogOptions, McpToolDescriptor } from "@lando/sdk/schema";
 
 import { filterMcpDefaultAllowlist, isMcpDestructiveCommand, isMcpNeverAllowed } from "./allowlist";
@@ -95,18 +96,37 @@ export const toDescriptor = (spec: McpCommandSpec): McpToolDescriptor => ({
   inputSchema: deriveToolInputSchema(spec),
 });
 
+/**
+ * One owner per tool id, by the precedence dispatch gives canonical ids: a built-in command, then a
+ * tooling task, then a plugin command.
+ */
 export const selectMcpOwners = <
   A extends {
     readonly kind: "command" | "tooling";
     readonly spec: { readonly id: string };
+    readonly plugin?: unknown;
   },
 >(
   entries: readonly (A | undefined)[],
 ): readonly A[] => {
+  const present = entries.filter((entry): entry is A => entry !== undefined);
+  const sourceOf = (entry: A): CommandOwnerSource =>
+    entry.kind === "tooling" ? "tooling" : entry.plugin === undefined ? "built-in" : "plugin";
+  const ids = (source: CommandOwnerSource) =>
+    present.filter((entry) => sourceOf(entry) === source).map((entry) => entry.spec.id);
+  const namespace = resolveCommandNamespace({
+    builtIns: { ids: ids("built-in"), aliases: [], topics: [] },
+    tooling: ids("tooling").map((id) => ({ id, sourceKind: "tooling" as const })),
+    plugins: ids("plugin").map((id) => ({ id, pluginName: "", provenance: "", aliases: [] })),
+  });
   const owners = new Map<string, A>();
-  for (const entry of entries) {
-    if (entry === undefined) continue;
-    if (entry.kind === "tooling" || owners.get(entry.spec.id)?.kind !== "tooling")
+  for (const entry of present) {
+    const ownership = namespace.lookup(entry.spec.id);
+    if (
+      !owners.has(entry.spec.id) &&
+      ownership.kind === "command" &&
+      ownership.owner.source === sourceOf(entry)
+    )
       owners.set(entry.spec.id, entry);
   }
   return [...owners.values()];
