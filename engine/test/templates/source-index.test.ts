@@ -225,7 +225,7 @@ describe("reviewed source index", () => {
     const memberError = await failure(document([{ ...gitEntry, [overlong]: true }]));
     expect(memberError.issues).toHaveLength(1);
     expect(memberError.issues[0]?.path).toEqual(["entries", 0]);
-    expect(memberError.message).toContain("at most 64 UTF-16 code units");
+    expect(memberError.issues[0]?.message).toContain("at most 64 UTF-16 code units");
     expect(JSON.stringify(memberError)).not.toContain(overlong);
   });
 
