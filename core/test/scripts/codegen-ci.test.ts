@@ -438,7 +438,7 @@ describe("ci workflow codegen", () => {
         "run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json",
       );
       expect(workflow).not.toContain(
-        "git diff --exit-code -- core/src/plugins/generated core/src/recipes/bundled.ts",
+        "git diff --exit-code -- core/src/plugins/generated scaffold/src/generated/bundled-recipes.ts",
       );
       expect(workflow).toContain(
         "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",

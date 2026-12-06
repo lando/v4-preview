@@ -75,17 +75,30 @@ describe("generated output boundary lint gate", () => {
     }
   });
 
-  test("passes allowlisted bannered source outside a generated path", async () => {
+  test("rejects former bundled recipe facade outside a generated path", async () => {
     const root = await makeFixtureRoot();
     try {
-      // Given: bannered source at an explicit allowlisted path.
+      // Given: bannered source at the former allowlisted path.
       await write(root, "core/src/recipes/bundled.ts", `${BANNER}export const recipes = {};\n`);
 
       // When: the generated-output boundary is checked.
       const result = await checkGeneratedOutput({ root });
 
-      // Then: the allowlisted source passes.
-      expect(result).toEqual({ ok: true, offenders: [] });
+      // Then: the former exception is no longer accepted.
+      expect(result.ok).toBe(false);
+      expect(result.offenders.map(({ file }) => relative(root, file))).toEqual([
+        "core/src/recipes/bundled.ts",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("accepts the scaffold catalog at its owned generated path", async () => {
+    const root = await makeFixtureRoot();
+    try {
+      await write(root, "scaffold/src/generated/catalog.ts", `${BANNER}export const catalog = [];\n`);
+      expect(await checkGeneratedOutput({ root })).toEqual({ ok: true, offenders: [] });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

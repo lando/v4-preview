@@ -112,7 +112,7 @@ describe("public alpha contract", () => {
 
   test("documents the bundled Rails stack and non-interactive init in its executable recipe", async () => {
     const recipe = await readText(resolve(repoRoot, "recipes/rails/README.mdx"));
-    const { BUNDLED_RECIPES } = await import("../../src/recipes/bundled.ts");
+    const { BUNDLED_RECIPES } = await import("@lando/scaffold/bundled-recipes");
     const manifest = BUNDLED_RECIPES.find(({ id }) => id === "rails")?.manifest;
     if (manifest === undefined) throw new Error("Missing bundled rails recipe");
     expect(manifest.id).toBe("rails");
