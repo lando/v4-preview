@@ -2,6 +2,8 @@ import { makeLandoPathsFromRoots, normalizeHostPlatform, resolveLandoRootsFromSo
 import {
   type ConfigLayer,
   type ConfigSourceInputs,
+  InvalidConfigFile,
+  RejectedEnvRoot,
   configRecord,
   mergeGlobalConfigSources,
 } from "@lando/paths/config-sources";
@@ -37,10 +39,19 @@ export const configCommandIds = Effect.fnUntraced(function* (
     Array.isArray(notify.commands) &&
     notify.commands.some((id) => typeof id === "string" && !ids.has(id))
   ) {
-    const paths = makeLandoPathsFromRoots(
-      resolveLandoRootsFromSources(stack),
-      normalizeHostPlatform({ env: inputs.env }),
-    );
+    let paths: ReturnType<typeof makeLandoPathsFromRoots>;
+    try {
+      paths = makeLandoPathsFromRoots(
+        resolveLandoRootsFromSources(stack, [
+          ...(plugins.system ? ["systemPluginRoot" as const] : []),
+          ...(plugins.user ? ["userDataRoot" as const] : []),
+        ]),
+        normalizeHostPlatform({ env: inputs.env }),
+      );
+    } catch (error) {
+      if (error instanceof RejectedEnvRoot || error instanceof InvalidConfigFile) return undefined; // Config decoding reports the source failure.
+      throw error;
+    }
     if (plugins.system) directories.push({ source: "system", path: paths.systemPluginsDir });
     if (plugins.user) directories.push({ source: "user", path: paths.pluginsDir });
   }

@@ -1,10 +1,36 @@
-import type { ConfigOrigin } from "@lando/paths/config-sources";
+import type { ConfigLayer, ConfigOrigin } from "@lando/paths/config-sources";
+import type { RejectedEnvSetting } from "@lando/paths/overlay";
 import { ConfigError } from "@lando/sdk/errors";
 import {
   type ValidationIssue,
   formatValidationIssueLine,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
+
+export const rejectedEnvSettingIssue = ({
+  variable,
+  path,
+  message,
+  suggestion,
+  reason,
+  related,
+}: RejectedEnvSetting): ValidationIssue => ({
+  path,
+  message,
+  suggestion,
+  source: { layer: "env", variable, path },
+  ...(reason === undefined ? {} : { reason }),
+  ...(related === undefined
+    ? {}
+    : {
+        related: related.map(({ variable, path }) => ({ path, source: { layer: "env", variable, path } })),
+      }),
+});
+
+export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
+  stack.flatMap((layer): ValidationIssue[] =>
+    layer.layer === "env" ? layer.rejected.map(rejectedEnvSettingIssue) : [],
+  );
 
 export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigin): ValidationIssue => {
   const { layer } = origin;

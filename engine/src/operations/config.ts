@@ -14,6 +14,7 @@ import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
+import { withConfigRootResolution } from "../config/roots.ts";
 import { getAtPath } from "../config-write/dot-path";
 import type { EditorRunner } from "../config-write/editor.ts";
 import {
@@ -351,8 +352,13 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ...inputOptions,
     configPath:
       inputOptions.configPath ??
-      makeLandoPaths({ ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources: inputs.sources })
-        .configFile,
+      (yield* withConfigRootResolution(
+        () =>
+          makeLandoPaths(
+            { ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources: inputs.sources },
+            ["userConfRoot"],
+          ).configFile,
+      )),
   };
   const subcommand = options.subcommand ?? "view";
   if (subcommand === "telemetry") {

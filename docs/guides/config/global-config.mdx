@@ -82,9 +82,36 @@ Lando reads global config from ordered layers. A later layer wins:
 
 Maps deep-merge across layers. Arrays and scalars replace. `serviceDefaults.environment` and `serviceDefaults.labels` replace as whole maps. A `LANDO_CONFIG__*` env var maps its SCREAMING_SNAKE_CASE path to the matching camelCase key, for example `LANDO_CONFIG__LOG_LEVEL=debug` or `LANDO_CONFIG__ROUTER__HTTP_PORT=8080`.
 
+Within the environment layer, a more specific `LANDO_CONFIG__*` variable overrides the matching key inside a JSON object, regardless of the order you set the variables. For example, `LANDO_CONFIG__ROUTER__HTTPS_PORT=8443` overrides `httpsPort` in `LANDO_CONFIG__ROUTER='{"httpPort":8080,"httpsPort":443}'`. If two `LANDO_CONFIG__*` spellings of the same setting supply different values, or a nested variable tries to set a key under a non-object value, Lando reports a `ConfigError` naming the conflicting variables. Unset or correct those variables before retrying.
+
+  <Scenario id="env-overlay-order" render={false} reason="Regression for order-independent environment settings and conflict attribution">
+    <Step name="order-and-conflict">
+      <Run runtime="library" displayCode="lando config get router --format=json" code={`const parent = ['LANDO_CONFIG__ROUTER', '{"httpPort":8080,"httpsPort":443}'];
+const child = ['LANDO_CONFIG__ROUTER__HTTPS_PORT', '8443'];
+for (const entries of [[parent, child], [child, parent]]) {
+  const result = yield* context.runCli("lando config get router --format=json", { env: Object.fromEntries(entries) });
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).result.value).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
+}
+const conflict = yield* context.runCli("lando config get router --format=json", {
+  env: { LANDO_CONFIG__ROUTER__HTTPS_PORT: "8443", LANDO_CONFIG__ROUTER____HTTPS_PORT: "9443" },
+});
+expect(conflict.exitCode, conflict.stdout + conflict.stderr).toBe(1);
+const envelope = JSON.parse(conflict.stdout);
+expect(envelope.ok).toBe(false);
+expect(envelope.error._tag).toBe("ConfigError");
+expect(envelope.error.issues).toMatchObject([{
+  reason: "env-conflict",
+  path: ["router", "httpsPort"],
+  source: { layer: "env", variable: "LANDO_CONFIG__ROUTER__HTTPS_PORT", path: ["router", "httpsPort"] },
+  related: [{ path: ["router", "httpsPort"], source: { layer: "env", variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT", path: ["router", "httpsPort"] } }],
+}]);`} />
+    </Step>
+  </Scenario>
+
 Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a JSON object to replace the corresponding map for one invocation. Set `serviceDefaults.env_file` in the Landofile, not in `config.yml`.
 
-The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then root env var, then config files, then the platform default.
+The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then environment, then config files, then the platform default. A generic root setting such as `LANDO_CONFIG__USER_DATA_ROOT` takes precedence over the corresponding `LANDO_USER_DATA_ROOT` variable. For settings such as `router.httpPort`, the short alias `LANDO_ROUTER_HTTP_PORT` takes precedence over a valid generic assignment.
 
 Each command resolves config once, at startup, and keeps that snapshot. Long-lived runtimes such as `lando mcp serve` or an embedding host keep the config they started with until you restart them.
 

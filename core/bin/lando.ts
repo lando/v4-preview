@@ -15,6 +15,7 @@ import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
 import {
   InvalidConfigFile,
+  RejectedEnvRoot,
   mergeGlobalConfigSources,
   readGlobalConfigSources,
 } from "@lando/paths/config-sources";
@@ -60,7 +61,7 @@ const deferredReceiptRoots = () => {
     const roots = resolveLandoRoots({}, ["userDataRoot"]);
     return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
   } catch (error) {
-    if (error instanceof InvalidConfigFile) return undefined; // Leave receipts alone until config is repaired.
+    if (error instanceof InvalidConfigFile || error instanceof RejectedEnvRoot) return undefined; // Leave receipts alone until config is repaired.
     throw error;
   }
 };
@@ -155,7 +156,7 @@ const main = async (): Promise<void> => {
         await writeLine("stdout", renderShellenv(defaultShellenvShell()));
         return;
       } catch (error) {
-        if (!(error instanceof InvalidConfigFile)) throw error;
+        if (!(error instanceof InvalidConfigFile || error instanceof RejectedEnvRoot)) throw error;
         // Dispatch failures through the command's tagged error channel.
       }
     }

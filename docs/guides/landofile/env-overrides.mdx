@@ -32,7 +32,7 @@ An override that fails validation stops every command that needs config with a `
 
 ## Read precedence
 
-Highest-precedence source wins. Env overrides sit above `config.yml` and `config.d/*.yml` drop-ins; see [the layer table](../config/global-config.mdx#choose-the-effective-value). A command flag overrides an env-resolved value:
+Highest-precedence source wins. Env overrides sit above `config.yml` and `config.d/*.yml` drop-ins; see [the layer table and rules for overlapping env settings](../config/global-config.mdx#choose-the-effective-value). A command flag overrides an env-resolved value:
 
 ```sh
 lando setup --provider=docker
