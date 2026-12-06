@@ -7,7 +7,7 @@ import { lintComponent, renderConfigLintViolations } from "./config-lint-renderi
 /** Text lint report; `redact` masks each component before it joins the report's labels. */
 export const renderConfigLintResult = (result: ConfigLintResult, redact: RedactComponent): string => {
   const text = lintComponent(redact);
-  const findings = renderConfigLintViolations(result.violations, result.file, redact);
+  const findings = renderConfigLintViolations(result.violations, redact, result.file);
   const file = text(result.file);
   const header =
     findings.length === 0

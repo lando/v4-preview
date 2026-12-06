@@ -74,7 +74,7 @@ test("config lint text visibly escapes terminal controls", () => {
   };
 
   // When
-  const rendered = renderConfigLintViolations([violation], undefined, unredacted).join("\n");
+  const rendered = renderConfigLintViolations([violation], unredacted).join("\n");
 
   // Then
   expect(rendered).not.toContain("\u001b");
@@ -95,14 +95,14 @@ describe("config lint multiline suggestions", () => {
     },
     { suggestion: "\n  日本語 café 😀\n", expected: ["    fix: ", "       |   日本語 café 😀", "       | "] },
   ])("preserves authored lines in $suggestion", ({ suggestion, expected }) => {
-    const [finding] = renderConfigLintViolations([excessKey({ suggestion })], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([excessKey({ suggestion })], unredacted);
     expect(finding?.split("\n").slice(2)).toEqual([...expected]);
   });
 
   test("escapes controls on every attributed line while preserving literal backslash sequences", () => {
     const suggestion =
       "Rewrite\r\n\tvalue: \u001b[31mred\u0007\u009b\ncarriage\rreturn\n  \\n \\u001b\n  (root): error forged";
-    const [finding] = renderConfigLintViolations([excessKey({ suggestion })], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([excessKey({ suggestion })], unredacted);
     expect(finding?.split("\n").slice(2)).toEqual([
       "    fix: Rewrite\\u000d",
       "       | \\u0009value: \\u001b[31mred\\u0007\\u009b",
@@ -119,7 +119,6 @@ describe("config lint multiline suggestions", () => {
       .join("");
     const [finding] = renderConfigLintViolations(
       [excessKey({ suggestion: `first\n${controls}` })],
-      undefined,
       unredacted,
     );
     for (const character of controls) expect(finding).not.toContain(character);
@@ -129,7 +128,7 @@ describe("config lint multiline suggestions", () => {
 
   test("omits the fix block when a suggestion is absent", () => {
     const { suggestion: _suggestion, ...violation } = excessKey();
-    const [finding] = renderConfigLintViolations([violation], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([violation], unredacted);
     expect(finding?.split("\n")).toHaveLength(2);
     expect(finding).not.toContain("fix:");
     expect(finding).not.toContain("       | ");
@@ -186,7 +185,6 @@ describe("config lint multiline suggestions", () => {
           source: { file: "/app/evil\nforged.yml", layer: "canonical", path: ["x\nforged"] },
         }),
       ],
-      undefined,
       unredacted,
     );
     expect(finding?.split("\n")).toHaveLength(4);
@@ -241,7 +239,7 @@ describe("config lint text findings", () => {
     });
 
     // When
-    const findings = renderConfigLintViolations([local, canonical], undefined, unredacted);
+    const findings = renderConfigLintViolations([local, canonical], unredacted);
 
     // Then
     expect(findings).toHaveLength(2);
@@ -259,7 +257,7 @@ describe("config lint text findings", () => {
     });
 
     // When
-    const findings = renderConfigLintViolations([first, moved, renamed], undefined, unredacted);
+    const findings = renderConfigLintViolations([first, moved, renamed], unredacted);
 
     // Then
     expect(findings).toHaveLength(3);
@@ -279,7 +277,7 @@ describe("config lint text findings", () => {
     };
 
     // When
-    const [finding] = renderConfigLintViolations([violation], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([violation], unredacted);
 
     // Then
     expect(finding).toBe(
@@ -301,7 +299,7 @@ describe("config lint text findings", () => {
     };
 
     // When
-    const [finding] = renderConfigLintViolations([violation], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([violation], unredacted);
 
     // Then
     expect(finding).toBe(
@@ -316,7 +314,7 @@ describe("config lint text findings", () => {
     const { line: _line, column: _column, ...violation } = excessKey({ scopes: ["effective"] });
 
     // When
-    const [finding] = renderConfigLintViolations([violation], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([violation], unredacted);
 
     // Then
     expect(finding).toContain("    at /app/.lando.local.yml (local layer; effective)");
@@ -337,7 +335,7 @@ describe("config lint text findings", () => {
     });
 
     // When
-    const [finding] = renderConfigLintViolations([violation], undefined, unredacted);
+    const [finding] = renderConfigLintViolations([violation], unredacted);
 
     // Then
     expect(finding?.split("\n").slice(1, 4)).toEqual([
@@ -414,7 +412,7 @@ describe("config lint text at secret-named paths (#3191)", () => {
     // Given a redactor with no structural pre-pass in front of it, as on an event-run command.
     const { redactString } = createRedactor("secrets", { values: [] });
     // When
-    const findings = renderConfigLintViolations(result.violations, result.file, redactString);
+    const findings = renderConfigLintViolations(result.violations, redactString, result.file);
     // Then
     expect(findings[1]?.split("\n").slice(2)).toEqual([
       "    fix: Write it as:",

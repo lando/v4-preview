@@ -1,5 +1,5 @@
 import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import type { RedactionService } from "@lando/redaction/service";
+import { RedactionService } from "@lando/redaction/service";
 import type { ExecutableCommandInput } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -17,7 +17,6 @@ export interface EventCommandPresentation {
   readonly exitCode: number;
   /** The step's redaction tokens followed by the result's own. */
   readonly redactionTokens: ReadonlyArray<string>;
-  readonly redaction: RedactionService["Service"];
 }
 
 /** Writes a completed event command's human result through the step's renderer. */
@@ -38,7 +37,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
       if (rendered === undefined) return;
       if (typeof rendered !== "string") {
         // A diagnostic report masks each component as complete text and is not rescanned.
-        const redactor = yield* presentation.redaction.forProfile("secrets", {
+        const redactor = yield* (yield* RedactionService).forProfile("secrets", {
           sourceEnv: (yield* CliInvocation).env,
           redactionTokens,
         });

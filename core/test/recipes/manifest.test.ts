@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { RecipeManifestParseError, RecipeManifestValidationError } from "@lando/sdk/errors";
 import { parseLandofile } from "@lando/sdk/landofile";
-import { formatValidationIssueLine } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
 
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
@@ -682,9 +681,8 @@ prompts:
     if (error instanceof RecipeManifestValidationError) {
       const duplicate = error.issues.find((issue) => issue.message.includes("duplicate prompt name"));
       expect(duplicate?.path).toEqual(["prompts"]);
-      expect(duplicate === undefined ? undefined : formatValidationIssueLine(duplicate)).toBe(
-        'prompts: duplicate prompt name "appName".',
-      );
+      expect(duplicate?.message).toBe('duplicate prompt name "appName".');
+      expect(error.message).not.toContain("duplicate prompt name");
     }
   });
 

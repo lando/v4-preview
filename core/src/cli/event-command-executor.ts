@@ -197,7 +197,6 @@ export const makeEventCommandExecutor = (
               value,
               exitCode,
               redactionTokens: [...redactionTokens, ...(target.spec.redactionTokens?.(value) ?? [])],
-              redaction: lifecycleRedaction,
             });
           }
           return {

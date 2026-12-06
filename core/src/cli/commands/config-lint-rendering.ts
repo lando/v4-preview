@@ -16,8 +16,8 @@ const formatPath = (path: ConfigLintViolation["path"], text: (component: string)
 
 const renderViolation = (
   violation: ConfigLintViolation,
-  landofilePath: string | undefined,
   redact: RedactComponent,
+  landofilePath?: string,
 ): string => {
   const text = lintComponent(redact);
   const where =
@@ -63,6 +63,6 @@ const renderViolation = (
 
 export const renderConfigLintViolations = (
   violations: ReadonlyArray<ConfigLintViolation>,
-  landofilePath: string | undefined,
   redact: RedactComponent,
-): ReadonlyArray<string> => violations.map((violation) => renderViolation(violation, landofilePath, redact));
+  landofilePath?: string,
+): ReadonlyArray<string> => violations.map((violation) => renderViolation(violation, redact, landofilePath));
