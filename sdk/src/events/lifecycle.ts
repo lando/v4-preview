@@ -10,7 +10,7 @@ export const PreInitEvent = Schema.TaggedStruct("pre-init", {
   timestamp: Timestamp,
 }).annotate({
   description:
-    "Opening event for application initialization, identifying the app and the time initialization begins.",
+    "Published before pre-init hooks run for a resolved user app. This is a lifecycle initialization bracket, not a notification that a new project is being created.",
 });
 export type PreInitEvent = typeof PreInitEvent.Type;
 
@@ -19,7 +19,7 @@ export const PostInitEvent = Schema.TaggedStruct("post-init", {
   timestamp: Timestamp,
 }).annotate({
   description:
-    "Completion event for application initialization, identifying the initialized app and the completion time.",
+    "Published after pre-init hooks complete and before post-init hooks run. The app may be an existing project undergoing a lifecycle operation.",
 });
 export type PostInitEvent = typeof PostInitEvent.Type;
 
@@ -107,7 +107,7 @@ export const PreRebuildEvent = Schema.TaggedStruct("pre-rebuild", {
   timestamp: Timestamp,
 }).annotate({
   description:
-    "Opening event for rebuilding an application, identifying the app and the time the rebuild begins.",
+    "Published before the rebuild hooks and relaunch of the admitted app or selected services. The event identifies the app, not the individual services selected.",
 });
 export type PreRebuildEvent = typeof PreRebuildEvent.Type;
 
@@ -116,7 +116,7 @@ export const PostRebuildEvent = Schema.TaggedStruct("post-rebuild", {
   timestamp: Timestamp,
 }).annotate({
   description:
-    "Completion event for rebuilding an application, identifying the app and the time the rebuild completes.",
+    "Published after the rebuild relaunch returns successfully, before post-rebuild hooks run. It identifies the app rather than reporting separate results for each service.",
 });
 export type PostRebuildEvent = typeof PostRebuildEvent.Type;
 

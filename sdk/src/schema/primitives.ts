@@ -17,7 +17,7 @@ export const ProviderId = Schema.String.pipe(Schema.brand("ProviderId")).annotat
 export type ProviderId = typeof ProviderId.Type;
 
 export const PluginName = Schema.String.pipe(Schema.brand("PluginName")).annotate({
-  description: "Branded plugin name used to identify a plugin in the plugin registry and related contracts.",
+  description: "Plugin manifest name used as the registry identity, distinct from the plugin version.",
 });
 export type PluginName = typeof PluginName.Type;
 
