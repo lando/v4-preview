@@ -4636,6 +4636,224 @@
     "justification": "Unreleased. The warning-code catalog gains LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an unreadable or unwritable credential retry record emits the new one."
   },
   {
+    "fingerprint": "sha256:8f9c83a6f72eaa414caca8458538fd3ee1b4e8982ee10c2f9f075fe22773826f",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "command:app:cache:refresh",
+        "path": "$.unavailableTasks.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:config:lint",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[1].rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:mcp",
+        "path": "$.diagnostics.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintResult",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintViolation",
+        "path": "$.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.issues.items.rule.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Config lint gains the warning-only rule env.committed-secret-literal for secret-named environment values written as literals in a committed Landofile file, so every surface that carries a ConfigLintRuleId gains one arm. Existing rule ids remain valid."
+  },
+  {
+    "fingerprint": "sha256:e12a1c7977104e583d37edd50f8b62bbdef950e7d77b3d5c500cd477e55ba9fb",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigLintRuleId",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "ConfigLintRuleId gains env.committed-secret-literal. The root anyOf is the same reviewed widening as the lint and command surfaces; existing ids remain valid."
+  },
+  {
     "fingerprint": "sha256:354b70e9f6e2bd4610eb39708150180cf40f0f211e7ae249256675818f524831",
     "changeKind": "unsupported-construct",
     "locations": [

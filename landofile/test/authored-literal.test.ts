@@ -184,3 +184,23 @@ test("committed proof walks authored directives and list env without proving unr
     [...sensitiveLandofileOccurrences(prepared.value)].find(({ value }) => value === "dotenv-private")?.path,
   ).toEqual(["services", "db", "dotenv", "values", "DB_PASSWORD"]);
 });
+
+test.each([
+  ["the app tree", "app", ["private"]],
+  ["a remote snapshot", "remote", ["private"]],
+  ["the user's includes directory", "user", []],
+] as const)("classifies a literal included from %s", async (_label, location, committed) => {
+  const document = { services: { web: { environment: { API_TOKEN: "private" } } } };
+  const prepared = await Effect.runPromise(
+    authoredSourceDocument({
+      file: "/includes/profile.yml",
+      form: "yaml",
+      layer: "canonical",
+      document,
+      content: "",
+      digest: sha256Hex(""),
+      include: { kind: "landofile", location },
+    }),
+  );
+  expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([...committed]);
+});

@@ -97,3 +97,7 @@ export const isSecretStructuralName = (name: string): boolean => {
   const qualifier = parts.at(-2);
   return (last === "key" || last === "keys") && qualifier !== undefined && KEY_QUALIFIERS.has(qualifier);
 };
+
+/** Names with a public or publishable segment, such as `NEXT_PUBLIC_*` or `*_PUBLISHABLE_*`. */
+export const hasPublicNameSegment = (name: string): boolean =>
+  segments(name).some((segment) => segment === "public" || segment === "publishable");

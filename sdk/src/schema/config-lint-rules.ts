@@ -305,6 +305,17 @@ export const CONFIG_LINT_RULES = {
       "Double-quoted escapes change a value, or an unquoted or double-quoted value contains `${`, which env files never interpolate.",
     examplePaths: ["serviceDefaults.env_file[0]", "services.web.env_file[0]"],
   },
+  "env.committed-secret-literal": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A secret-named environment value is written as a literal in a committed Landofile YAML file, even when another layer overrides it.",
+    examplePaths: [
+      "services.web.environment.STRIPE_SECRET_KEY",
+      "tooling.deploy.env.GITHUB_TOKEN",
+      "events.post-start[0].env.DB_PASSWORD",
+    ],
+  },
   "unsupported-expression": {
     stages: ["load", "global-config"],
     severities: ["error"],

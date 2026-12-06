@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createRedactor,
+  hasPublicNameSegment,
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,
@@ -94,6 +95,18 @@ test.each([
   "DBPassword",
   "AUTHToken",
 ])("recognizes structural name %s", (name) => expect(isSecretStructuralName(name)).toBe(true));
+test.each([
+  ["NEXT_PUBLIC_API_TOKEN", true],
+  ["VITE_PUBLIC_API_TOKEN", true],
+  ["STRIPE_PUBLISHABLE_TOKEN", true],
+  ["STRIPE_PUBLISHABLE_KEY", true],
+  ["NUXT_PUBLIC_API_SECRET", true],
+  ["STRIPE_SECRET_KEY", false],
+  ["GITHUB_TOKEN", false],
+] as const)("public name segment for %s is %s", (name, expected) => {
+  expect(hasPublicNameSegment(name)).toBe(expected);
+});
+
 test.each([
   "defaultSecretStore",
   "tokenFile",

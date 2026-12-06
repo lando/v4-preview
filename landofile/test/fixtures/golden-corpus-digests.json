@@ -1679,6 +1679,14 @@
       "digest": "fdcbb2c31af9d73c7b9f5a98b5dd8f48de01d0beb5bfe8f20cb3fea0af887657"
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env-layers",
+      "digest": "99abe52b90f53f3b35e866a0d94028391b1a8209ea9c81e2ffb8dc33b9cfd25c"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
+      "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
       "digest": "129bb83ef1bf4571ca18662ff8789457241433a6931b4d0158f075eda41ccc25"
     },

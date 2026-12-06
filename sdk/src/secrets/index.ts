@@ -27,6 +27,7 @@ export {
   startSecretContinuation,
 } from "./secret-continuation.ts";
 export {
+  hasPublicNameSegment,
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,

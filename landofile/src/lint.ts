@@ -17,6 +17,7 @@ import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./l
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { routerBindWarnings } from "./lint-router.ts";
+import { secretLiteralWarnings } from "./lint-secret-literals.ts";
 import { blockedLoadSkip, unavailableEntrySkips } from "./lint-skips.ts";
 
 export { unavailableEntrySkips } from "./lint-skips.ts";
@@ -250,6 +251,10 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       else if (!reportedRejection) violations.push(loadFailureViolation(error, { file, scope, documents }));
     }
   }
+  // Each committed file is read as authored, so a load failure elsewhere does not hide its literals.
+  violations.push(
+    ...secretLiteralWarnings(assembled?.provenance.documents ?? documents, assembled?.value ?? composed),
+  );
   violations.push(
     ...deferredRefusals.map(({ error, source }) =>
       attributeLintIssue(

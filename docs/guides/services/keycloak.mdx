@@ -51,7 +51,7 @@ services:
 
 - Keycloak publishes minor tags such as `26.8`, not a bare `26`, so pin a minor and bump it on purpose.
 - `start-dev` runs Keycloak in development mode on plain HTTP port `8080` with a file database inside the container. `--import-realm` loads the realm files in `/opt/keycloak/data/import` at startup.
-- `KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` create the admin account for the `master` realm. Keep these values local.
+- `KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` create the admin account for the `master` realm. The demo commits a throwaway password, so `lando app:config:lint` warns about it with `env.committed-secret-literal`. For a password you care about, write `'${secret:KC_BOOTSTRAP_ADMIN_PASSWORD}'` instead, as [Keep secret-named values out of git](../config/secret-stores.mdx#keep-secret-named-values-out-of-git) shows.
 - `KC_HOSTNAME` is the URL your browser uses. Keycloak puts it in login redirects and in the `iss` claim of every token. When Lando starts the service, it fills in `{{ service.url }}` from the URL the router actually publishes, including any fallback port. If the URL changes, `lando start` recreates the container with the new URL.
 - `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` lets your app call Keycloak at `http://keycloak:8080` over the app network for tokens and signing keys, while tokens still name the browser URL as their issuer.
 - `KC_PROXY_HEADERS: xforwarded` tells Keycloak to read the `X-Forwarded-*` headers the Lando proxy sends, so it knows browser requests arrive over HTTPS. Without it, Keycloak logs `Non-secure context detected` and issues cookies that browsers leave out of cross-origin POST requests.
@@ -181,6 +181,7 @@ The `happy-path` scenario checks the resolved image, endpoint, readiness probe, 
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"rule\":\\s*\"env\\.committed-secret-literal\",\\s*\"severity\":\\s*\"warning\",\\s*\"path\":\\s*\\[\"services\",\\s*\"keycloak\",\\s*\"environment\",\\s*\"KC_BOOTSTRAP_ADMIN_PASSWORD\"\\]" } }} />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
