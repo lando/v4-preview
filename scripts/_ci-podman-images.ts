@@ -26,6 +26,7 @@ const commonImages = [
   "docker.io/library/postgres:18",
   "docker.io/library/httpd:2.4-alpine",
   "docker.io/library/redis:7",
+  "docker.io/library/ruby:3.3-slim",
   "docker.io/library/busybox:1.37",
   "docker.io/library/golang:1.22",
   ELASTICSEARCH_DEFAULT_IMAGE,

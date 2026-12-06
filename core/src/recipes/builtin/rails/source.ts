@@ -1,6 +1,11 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { defaultRoutes, postgresUrl } from "../source-web.ts";
+import { defaultRoutes } from "../source-web.ts";
 
+// Keep RAILS_ENV and DATABASE_URL out of the container environment so Rails' own
+// config/database.yml chooses app_development for development and app_test for
+// tests, and test/test_helper.rb (`ENV["RAILS_ENV"] ||= "test"`) selects test even
+// when a test file boots directly. Libpq variables supply host, port, user, and
+// password (including secret references resolved at container creation).
 export const source = {
   id: "rails",
   title: "Ruby on Rails",
@@ -24,7 +29,6 @@ export const source = {
         webroot: "public",
         port: 3000,
         environment: {
-          RAILS_ENV: "development",
           RAILS_LOG_TO_STDOUT: "true",
           REDIS_URL: "redis://cache:6379",
         },
@@ -66,8 +70,19 @@ export const source = {
       when: '{{ eq(options.database, "postgres") }}',
       config: {
         services: {
-          web: { environment: { DATABASE_URL: postgresUrl }, depends_on: ["database", "cache"] },
-          database: { type: "postgres" },
+          web: {
+            environment: {
+              PGHOST: "database",
+              PGPORT: "{{ services.database.port }}",
+              PGUSER: "{{ services.database.creds.user }}",
+              PGPASSWORD: "{{ services.database.creds.password }}",
+            },
+            depends_on: ["database", "cache"],
+          },
+          database: {
+            type: "postgres",
+            creds: { database: "app_development" },
+          },
         },
       },
     },

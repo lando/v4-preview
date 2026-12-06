@@ -1537,6 +1537,10 @@
       "digest": "de88a1e8aca8ba165c38ea35a4670ff2b6eb0c970ef7d190a23e7aab49c5bb32"
     },
     {
+      "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
+      "digest": "506e862e71cd6ed1b8783359fd127f2c177ba099951d66ba2a01ac1744b731ab"
+    },
+    {
       "fixture": "docs/guides/redis/fixtures/ephemeral",
       "digest": "970ad5a1dfccb859f7b38b16ced1daafeacf263586b645d1bd72a8818f6d3890"
     },
