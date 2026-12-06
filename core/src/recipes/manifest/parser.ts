@@ -1,7 +1,7 @@
 import { RecipeManifestParseError } from "@lando/sdk/errors";
-import { flowMappingRemediation } from "@lando/sdk/landofile/flow-mapping-remediation";
 import { stripYamlLineComment } from "@lando/sdk/yaml";
 import { Effect } from "effect";
+import { type ScalarLocation, parseError, parseScalar } from "./scalar.ts";
 
 export interface RecipeYamlParseOptions {
   readonly source: string;
@@ -14,28 +14,8 @@ interface ParsedLine {
   readonly text: string;
 }
 
-const syntaxRemediation = (source: string, line?: number): string =>
-  line === undefined
-    ? `Correct the YAML syntax in ${source}.`
-    : `Correct the YAML syntax in ${source} at line ${line}.`;
-
-const parseError = (
-  source: string,
-  message: string,
-  line?: number,
-  column?: number,
-  remediation?: string,
-): RecipeManifestParseError =>
-  new RecipeManifestParseError({
-    message,
-    source,
-    line,
-    column,
-    remediation: remediation ?? syntaxRemediation(source, line),
-  });
-
 const stripComment = (line: string): string => {
-  const prefix = line.match(/^ *(?:- )?(?:[A-Za-z0-9_-]+:\s*)?/)?.[0] ?? "";
+  const prefix = line.match(/^ *(?:- +)?(?:[A-Za-z0-9_-]+:\s*)?/)?.[0] ?? "";
   return prefix + stripYamlLineComment(line.slice(prefix.length));
 };
 
@@ -45,37 +25,29 @@ const guardKey = (source: string, key: string, line: number): void => {
   }
 };
 
-const parseInlineArray = (value: string, source: string, line: number): ReadonlyArray<unknown> => {
-  const inner = value.slice(1, -1).trim();
-  if (inner === "") return [];
-  return inner.split(",").map((part) => parseScalar(part.trim(), source, line));
+const recordKey = (seen: Map<string, ScalarLocation>, key: string, at: ScalarLocation): void => {
+  guardKey(at.source, key, at.line);
+  const first = seen.get(key);
+  if (first !== undefined)
+    throw parseError(
+      at.source,
+      `Duplicate key ${JSON.stringify(key)} at line ${at.line}, column ${at.column} (first declared at line ${first.line}, column ${first.column}).`,
+      at.line,
+      at.column,
+      "Keep one entry for the key, combining its settings if needed.",
+    );
+  seen.set(key, at);
 };
 
-const parseScalar = (value: string, source: string, line: number, parentKey?: string): unknown => {
-  const trimmed = value.trim();
-  if (trimmed === "") return "";
-  if (trimmed === "null" || trimmed === "~") return null;
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) return parseInlineArray(trimmed, source, line);
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    const suggestion = flowMappingRemediation(trimmed, parentKey === undefined ? {} : { parentKey });
+const checkMappingValue = (key: string, rawValue: string, at: ScalarLocation): void => {
+  if (rawValue !== "" && !/^\s/.test(rawValue))
     throw parseError(
-      source,
-      `Inline objects are not supported in recipe.yml at line ${line}. ${suggestion}`,
-      line,
-      undefined,
-      suggestion,
+      at.source,
+      "Add a space after ':' in a YAML mapping.",
+      at.line,
+      at.column + key.length + 1,
+      "Separate the mapping key from its value with a space.",
     );
-  }
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
 };
 
 const toLines = (content: string, source: string): ReadonlyArray<ParsedLine> => {
@@ -101,6 +73,7 @@ const parseMap = (
   indent: number,
 ): readonly [Record<string, unknown>, number] => {
   const result: Record<string, unknown> = {};
+  const seen = new Map<string, ScalarLocation>();
   let index = start;
 
   while (index < lines.length) {
@@ -117,7 +90,9 @@ const parseMap = (
     }
 
     const [, key, rawValue] = match as [string, string, string];
-    guardKey(source, key, line.line);
+    const at = { source, line: line.line, column: line.indent + 1 };
+    checkMappingValue(key, rawValue, at);
+    recordKey(seen, key, at);
 
     if (rawValue.trim() === "") {
       const next = lines[index + 1];
@@ -138,7 +113,7 @@ const parseMap = (
       continue;
     }
 
-    result[key] = parseScalar(rawValue, source, line.line, key);
+    result[key] = parseScalar(rawValue, { ...at, column: at.column + key.length + 1 }, { parentKey: key });
     index += 1;
   }
 
@@ -162,7 +137,9 @@ const parseList = (
     }
     if (!line.text.startsWith("- ")) break;
 
-    const value = line.text.slice(2).trim();
+    const rawItem = line.text.slice(2);
+    const value = rawItem.trimStart();
+    const at = { source, line: line.line, column: indent + 3 + rawItem.length - value.length };
     if (value === "") {
       throw parseError(
         source,
@@ -171,26 +148,21 @@ const parseList = (
       );
     }
 
-    const mapMatch = value.match(/^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$/);
+    const mapMatch = value.match(/^([A-Za-z_][A-Za-z0-9_-]*):(?=\s|$)(.*)$/);
     if (mapMatch !== null) {
-      const [, firstKey, firstRawValueRaw] = mapMatch as [string, string, string?];
-      const firstRawValue = firstRawValueRaw ?? "";
-      guardKey(source, firstKey, line.line);
-      const [item, nextIndex] = parseListItemMap(
-        lines,
-        source,
-        index,
-        line,
-        indent + 2,
-        firstKey,
-        firstRawValue,
-      );
+      const [, firstKey, firstRawValue] = mapMatch as [string, string, string];
+      const [item, nextIndex] = parseListItemMap(lines, index, {
+        at,
+        childIndent: indent + 2,
+        key: firstKey,
+        rawValue: firstRawValue,
+      });
       result.push(item);
       index = nextIndex;
       continue;
     }
 
-    result.push(parseScalar(value, source, line.line));
+    result.push(parseScalar(value, at));
     index += 1;
   }
 
@@ -199,20 +171,28 @@ const parseList = (
 
 const parseListItemMap = (
   lines: ReadonlyArray<ParsedLine>,
-  source: string,
   startIndex: number,
-  startLine: ParsedLine,
-  childIndent: number,
-  firstKey: string,
-  firstRawValue: string,
+  first: {
+    readonly at: ScalarLocation;
+    readonly childIndent: number;
+    readonly key: string;
+    readonly rawValue: string;
+  },
 ): readonly [Record<string, unknown>, number] => {
+  const {
+    childIndent,
+    at: { source },
+  } = first;
   const item: Record<string, unknown> = {};
+  const seen = new Map<string, ScalarLocation>();
   let index = startIndex + 1;
 
-  const consumeKey = (key: string, rawValue: string, keyLine: number, keyIndent: number): void => {
+  const consumeKey = (key: string, rawValue: string, at: ScalarLocation): void => {
+    checkMappingValue(key, rawValue, at);
+    recordKey(seen, key, at);
     if (rawValue.trim() === "") {
       const next = lines[index];
-      if (next === undefined || next.indent <= keyIndent) {
+      if (next === undefined || next.indent <= childIndent) {
         item[key] = {};
         return;
       }
@@ -227,10 +207,10 @@ const parseListItemMap = (
       index = nextIndex;
       return;
     }
-    item[key] = parseScalar(rawValue, source, keyLine, key);
+    item[key] = parseScalar(rawValue, { ...at, column: at.column + key.length + 1 }, { parentKey: key });
   };
 
-  consumeKey(firstKey, firstRawValue, startLine.line, childIndent);
+  consumeKey(first.key, first.rawValue, first.at);
 
   while (index < lines.length) {
     const line = lines[index];
@@ -245,9 +225,8 @@ const parseListItemMap = (
       throw parseError(source, `Malformed YAML at line ${line.line}`, line.line, 1);
     }
     const [, key, rawValue] = match as [string, string, string];
-    guardKey(source, key, line.line);
     index += 1;
-    consumeKey(key, rawValue, line.line, childIndent);
+    consumeKey(key, rawValue, { source, line: line.line, column: line.indent + 1 });
   }
 
   return [item, index];

@@ -45,3 +45,19 @@ test.each([
   const value = Result.getOrThrow(evaluateTemplateEither(printed, { app: { name: "" } }));
   expect({ template: printed, value }).toEqual({ template: original, value: expected });
 });
+
+test.each([
+  ["0.0000001", 1e-7],
+  ["1000000000000000000000", 1e21],
+  ["-0", -0],
+] as const)("round-trips expression decimal %s", (source, value) => {
+  const original = parse(`{{ ${source} }}`);
+  expect(
+    Object.is(Result.getOrThrow(evaluateTemplateEither(parse(templateSource(original)), {})), value),
+  ).toBe(true);
+});
+
+test.each(["1000000000000000000000", "-0"])("round-trips decimal path index %s", (index) => {
+  const original = parse(`{{ vars.items[${index}] }}`);
+  expect(parse(templateSource(original))).toEqual(original);
+});

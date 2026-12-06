@@ -1,36 +1,17 @@
 import type { RecipeSnapshot } from "@lando/sdk/schema";
+import { decimalNumberText, quoteYamlScalar } from "@lando/sdk/yaml";
 
 const scalarYaml = (value: unknown): string => {
   if (value === null) return "null";
   switch (typeof value) {
     case "string":
-      if (/["\t\r\n]/.test(value) || /\s+#/.test(value)) {
-        throw new Error(
-          "Recipe snapshot YAML strings cannot contain double quotes, tabs, line breaks, or whitespace followed by #.",
-        );
-      }
-      return `"${value}"`;
+      if (!value.isWellFormed())
+        throw new TypeError("Recipe snapshot YAML strings must contain well-formed UTF-16.");
+      return quoteYamlScalar(value);
     case "boolean":
       return String(value);
-    case "number": {
-      if (!Number.isFinite(value)) throw new Error("Recipe snapshot YAML numbers must be finite.");
-      if (Object.is(value, -0)) return "-0";
-      const [mantissa = "", exponent] = String(value).split("e");
-      if (exponent === undefined) return mantissa;
-      const unsigned = mantissa.replace("-", "");
-      const digits = unsigned.replace(".", "");
-      const point =
-        (unsigned.indexOf(".") === -1 ? unsigned.length : unsigned.indexOf(".")) + Number(exponent);
-      let decimal: string;
-      if (point <= 0) {
-        decimal = `0.${"0".repeat(-point)}${digits}`;
-      } else if (point >= digits.length) {
-        decimal = digits + "0".repeat(point - digits.length);
-      } else {
-        decimal = `${digits.slice(0, point)}.${digits.slice(point)}`;
-      }
-      return (value < 0 ? "-" : "") + decimal;
-    }
+    case "number":
+      return decimalNumberText(value);
     default:
       throw new Error("Recipe snapshot YAML requires JSON-compatible values.");
   }

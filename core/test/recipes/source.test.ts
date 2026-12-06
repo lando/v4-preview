@@ -127,21 +127,24 @@ version: 0.0.1
     });
   });
 
-  test("quoted recipe id is unwrapped before the basename comparison", async () => {
-    await withTempCwd(async (dir) => {
-      const recipeDir = join(dir, "quoted-id");
-      await Bun.write(
-        join(recipeDir, "recipe.yml"),
-        `id: "quoted-id"
+  test.each(['"quoted-id"', String.raw`"quoted\x2did"`])(
+    "quoted recipe id is decoded before the basename comparison: %s",
+    async (id) => {
+      await withTempCwd(async (dir) => {
+        const recipeDir = join(dir, "quoted-id");
+        await Bun.write(
+          join(recipeDir, "recipe.yml"),
+          `id: ${id}
 title: Quoted
 description: id wrapped in double quotes.
 version: 0.0.1
 `,
-      );
-      const exit = await runResolve("./quoted-id", dir);
-      expect(Exit.isSuccess(exit)).toBe(true);
-    });
-  });
+        );
+        const exit = await runResolve("./quoted-id", dir);
+        expect(Exit.isSuccess(exit)).toBe(true);
+      });
+    },
+  );
 
   test("local path missing recipe.yml fails with RecipeManifestNotFoundError", async () => {
     await withTempCwd(async (dir) => {

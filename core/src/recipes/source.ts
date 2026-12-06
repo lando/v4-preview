@@ -13,17 +13,10 @@ import type { RecipeSource } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { BUNDLED_RECIPES } from "./bundled";
+import { parseRecipeYaml } from "./manifest/parser";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
 import { validateRecipeSourceObject } from "./source-parse";
 import { loadRecipeTs } from "./ts-loader";
-
-const TOP_LEVEL_ID_RE = /^id:[ \t]+(?:"([^"]+)"|'([^']+)'|([^\s#]+))[ \t]*(?:#.*)?$/m;
-
-const extractTopLevelId = (manifestYaml: string): string | undefined => {
-  const match = TOP_LEVEL_ID_RE.exec(manifestYaml);
-  if (match === null) return undefined;
-  return match[1] ?? match[2] ?? match[3];
-};
 
 export interface ResolvedRecipe {
   readonly id: string;
@@ -207,7 +200,11 @@ const resolveLocal = Effect.fnUntraced(function* (
       }),
   });
   const dirBasename = basename(expanded);
-  const declaredId = extractTopLevelId(manifestYaml);
+  const parsed = yield* parseRecipeYaml({ source: manifestPath, content: manifestYaml });
+  const declaredId =
+    typeof parsed === "object" && parsed !== null && "id" in parsed && typeof parsed.id === "string"
+      ? parsed.id
+      : undefined;
   if (declaredId !== undefined && declaredId !== dirBasename) {
     return yield* Effect.fail(idMismatchError(declaredId, dirBasename, manifestPath));
   }
