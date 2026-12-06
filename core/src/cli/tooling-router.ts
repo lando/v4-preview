@@ -1,5 +1,6 @@
 import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compiler";
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
+import { mergeCommandAliasPolicies } from "@lando/engine/commands/alias-policy";
 import { reservedToolingNameOwner } from "@lando/engine/commands/ownership";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
@@ -17,6 +18,7 @@ import {
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { listPluginRows, routeByOwnership, routeUnindexedToken } from "./alias-route";
+import { builtInCommandNamespace } from "./built-in-command-facts";
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
 import { type CommandCatalog, buildCommandCatalog, commandView } from "./command-catalog";
 import { escapeDiagnosticText } from "./diagnostic-text";
@@ -103,14 +105,23 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   let selected = name === undefined ? undefined : `app:${name}`;
   let receipt = yield* readIndex(false);
   const lastKnown = receipt?.status === "stale" ? receipt.aliasPolicy : undefined;
+  // A host-proxy call never rebuilds or reads the Landofile, and admits only built-ins: a built-in
+  // alias routes by the last index's policy, and anything else stays an index miss the proxy denies.
+  if (options.rebuild === false && (receipt === null || receipt.status !== "fresh")) {
+    const known = builtInCommandNamespace(mergeCommandAliasPolicies(globalPolicy, lastKnown)).lookup(token);
+    if (known.kind === "command") {
+      const entry = resolveBuiltInCommand(known.owner.id);
+      if (entry !== undefined) return { _tag: "built-in", commandId: entry.spec.id, entry } as const;
+    }
+    if (known.kind === "alias-disabled") return { _tag: "alias-disabled", token } as const;
+  }
   // Never rebuild in front of a built-in: the rebuild's include pinning would run ahead of a command
   // that owns its own Landofile policy. The composed alias policy says whether a built-in owns the token.
-  // A host-proxy call never rebuilds and admits only built-ins, so only a built-in alias needs it there.
   if (
     (receipt === null || receipt.status !== "fresh") &&
     // No policy moves a reserved name, so only a reserved script or task can be left to answer it.
     !reserved &&
-    (builtInAlias !== undefined || options.rebuild !== false)
+    options.rebuild !== false
   ) {
     const unindexed = yield* routeUnindexedToken({
       token,
