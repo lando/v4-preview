@@ -903,7 +903,7 @@ describe("meta:setup command", () => {
         format: "text",
         columns: 160,
         isTTY: true,
-        noColor: true,
+        colorMode: "never",
       }) ?? "";
     expect(decorated).toContain("trust");
     expect(decorated).toContain("/opt/homebrew/etc/ca-certificates/cert.pem");

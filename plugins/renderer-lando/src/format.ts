@@ -39,11 +39,11 @@ const renderNotice = (
 
 export const renderLandoLine = (
   event: LandoEvent,
-  isTTY: boolean,
+  decorated: boolean,
   terminalColumns: number | undefined,
   color: boolean,
 ): string | null => {
-  if (isTTY && (event._tag === "message.info" || event._tag === "message.warn")) {
+  if (decorated && (event._tag === "message.info" || event._tag === "message.warn")) {
     const body = event._tag === "message.warn" ? warningNoticeText(event) : Reflect.get(event, "body");
     return renderNotice(
       typeof body === "string" ? body : "",
@@ -53,7 +53,7 @@ export const renderLandoLine = (
     );
   }
   // Reminders stay one quiet line; only the first notice of a wait gets a box.
-  if (isTTY && isLockWaitEvent(event) && !event.reminder)
+  if (decorated && isLockWaitEvent(event) && !event.reminder)
     return renderNotice(formatLockWaitNotice(event), "warn", terminalColumns, terminalPalette(color));
   return renderPlainLine(event);
 };

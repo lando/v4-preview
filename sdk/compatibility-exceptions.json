@@ -5093,5 +5093,16 @@
       }
     ],
     "justification": "The <Run command> branch gains an optional env map for hidden guide steps. The shell and library branches and every existing field are unchanged, so guides that validated before still validate."
+  },
+  {
+    "fingerprint": "sha256:dee432fb140567edf6cd4fee6dbb686065c0d1a886b7f5aeac746a96f47b14d5",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:config",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The effective configuration result adds the optional global color setting (auto, always, or never). Existing command branches and fields are unchanged."
   }
 ]

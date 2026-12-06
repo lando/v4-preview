@@ -94,6 +94,7 @@ export const commands = new Map([["fixture:run", async () => ({
   flags: {
     verbose: { type: "boolean" },
     renderer: { type: "string" },
+    color: { type: "string" },
     format: { type: "string" },
     help: { type: "boolean" },
   },
@@ -152,6 +153,7 @@ const imported = async (f: Fixture): Promise<boolean> => Bun.file(join(f.root, "
 const Opts = Schema.Struct({
   verbose: Schema.optionalKey(Schema.Boolean),
   renderer: Schema.optionalKey(Schema.String),
+  color: Schema.optionalKey(Schema.String),
   format: Schema.optionalKey(Schema.String),
   help: Schema.optionalKey(Schema.Boolean),
 });
@@ -548,16 +550,23 @@ test("a leading Lando verbose flag stays Lando's for a plugin command", async ()
   }
 }, 30_000);
 
-test("a plugin command receives an authored renderer flag after its name", async () => {
-  const f = await fixture();
-  try {
-    const result = await f.invoke(["--format=json", "fixture:opts", "--renderer", "plain"]);
-    expect(result.code, result.stderr).toBe(0);
-    expect((await optsFile(f)).renderer).toBe("plain");
-  } finally {
-    await f.cleanup();
-  }
-}, 30_000);
+test.each([
+  ["renderer", "plain"],
+  ["color", "sometimes"],
+] as const)(
+  "a plugin command receives an authored %s flag after its name",
+  async (name, value) => {
+    const f = await fixture();
+    try {
+      const result = await f.invoke(["--format=json", "fixture:opts", `--${name}`, value]);
+      expect(result.code, result.stderr).toBe(0);
+      expect((await optsFile(f))[name]).toBe(value);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
 
 test("an authored format flag never claims Lando's --format", async () => {
   const f = await fixture();
@@ -631,6 +640,7 @@ test("text and machine plugin help list authored flags", async () => {
     expect(envelope.result.target.input.flags.map((flag) => flag.name)).toEqual([
       "verbose",
       "renderer",
+      "color",
       "help",
     ]);
     expect(envelope.result.target.landoFlags.afterName).toBe("until-separator");

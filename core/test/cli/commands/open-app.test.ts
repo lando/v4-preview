@@ -607,7 +607,7 @@ describe("renderOpenAppResult", () => {
     ],
     launch: "printed" as const,
   };
-  const tty: RenderContext = { mode: "lando", format: "text", columns: 80, isTTY: true, noColor: false };
+  const tty: RenderContext = { mode: "lando", format: "text", columns: 80, isTTY: true, colorMode: "auto" };
   const qrFor = (url: string): string => {
     const qr = renderTerminalQr(url);
     expect(qr).toBeDefined();

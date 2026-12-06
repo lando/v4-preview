@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mergeGlobalConfigSources, readGlobalConfigSources } from "@lando/paths/config-sources";
 import { envOverlay } from "@lando/paths/overlay";
-import type { LogLevel } from "@lando/sdk/schema";
+import type { ColorMode, LogLevel } from "@lando/sdk/schema";
 
 import type { BootstrapLevel } from "./bootstrap.ts";
 import type { LandoRuntimeOptions, LibraryRendererMode } from "./runtime-options.ts";
@@ -16,9 +16,15 @@ export interface CliTelemetryState {
 interface CliOutputSelections {
   logLevel: LogLevel;
   rendererMode: LibraryRendererMode;
+  /** Unset until the CLI resolves its selections; the IO's own mode applies until then. */
+  colorMode: ColorMode | undefined;
 }
 
-const defaults: Readonly<CliOutputSelections> = { logLevel: "none", rendererMode: "lando" };
+const defaults: Readonly<CliOutputSelections> = {
+  logLevel: "none",
+  rendererMode: "lando",
+  colorMode: undefined,
+};
 const baseline = { ...defaults };
 const outputSelections = new AsyncLocalStorage<CliOutputSelections>();
 const currentOutputSelections = () => outputSelections.getStore() ?? baseline;
@@ -33,6 +39,11 @@ export const setActiveLogLevel = (level: LogLevel): void => {
 export const activeRendererMode = (): LibraryRendererMode => currentOutputSelections().rendererMode;
 export const setActiveRendererMode = (mode: LibraryRendererMode): void => {
   currentOutputSelections().rendererMode = mode;
+};
+
+export const activeColorMode = (): ColorMode | undefined => currentOutputSelections().colorMode;
+export const setActiveColorMode = (mode: ColorMode): void => {
+  currentOutputSelections().colorMode = mode;
 };
 
 const DEFAULT_LOWER_TIER_NOTIFY_COMMANDS = new Set(["meta:update"]);

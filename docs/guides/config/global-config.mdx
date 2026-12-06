@@ -651,7 +651,9 @@ expect(JSON.parse(repaired.stdout).result.value).toMatchObject({ environment: { 
     </Step>
   </Scenario>
 
-An invalid `renderer` or `logLevel` in `config.yml`, a drop-in, or `LANDO_CONFIG__RENDERER` does not change how the error is printed: Lando falls back to the default renderer and log level, then reports the key as a `ConfigError` issue like any other (`renderer: Expected one of lando, json, plain, verbose.`). An invalid `--renderer` flag or `LANDO_RENDERER` value still fails before the command runs, with `RendererSelectionError`.
+An invalid `renderer`, `color`, or `logLevel` in `config.yml`, a drop-in, or an override such as `LANDO_CONFIG__RENDERER` does not change how the error is printed: Lando falls back to the default renderer, color mode, and log level, then reports the key as a `ConfigError` issue like any other (`renderer: Expected one of lando, json, plain, verbose.`, `color: Expected one of auto, always, never.`). An invalid `--renderer` flag or `LANDO_RENDERER` value still fails before the command runs, with `RendererSelectionError`, and an invalid `--color` flag or `LANDO_COLOR` value fails the same way with `ColorSelectionError`.
+
+`color` takes `auto` (the default), `always`, or `never` and sets when Lando colors its own output. `--color` and `LANDO_COLOR` override it for one command. See [Choose when Lando uses color](../cli/verbosity-and-debug.mdx#choose-when-lando-uses-color).
 
 `notify.commands` entries are checked against the canonical command ids, including ids that enabled plugins contribute. A typo is a config issue with the closest match: `notify.commands[0]: Unknown canonical command id. Did you mean "app:start"?`.
 

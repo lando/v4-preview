@@ -4,7 +4,13 @@ import { renderRecipeCatalog } from "../recipes/catalog-render";
 import { COMMAND_TOPICS } from "./command-topics";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { type HelpAliasPolicy, typeableName } from "./help-names";
-import { shouldStyleHelp, bold as wrapBold, cyan as wrapCyan, dim as wrapDim } from "./help-style";
+import {
+  helpColorMode,
+  shouldStyleHelp,
+  bold as wrapBold,
+  cyan as wrapCyan,
+  dim as wrapDim,
+} from "./help-style";
 import { moreRows } from "./root-help-topics";
 import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
 import type { ToolingAvailability } from "./tooling-route";
@@ -88,7 +94,7 @@ const resolveStyle = (options?: ColdHelpStyle): StyleFns => {
     options?.style ??
     shouldStyleHelp({
       isTTY: process.stdout.isTTY === true,
-      env: process.env,
+      colorMode: helpColorMode(process.env),
       rendererMode: undefined,
     });
   return styled

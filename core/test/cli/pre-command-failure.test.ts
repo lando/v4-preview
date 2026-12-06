@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   ComposeKeyRejectedError,
@@ -276,23 +277,28 @@ describe("pre-command failure surface", () => {
     expect(io.stderr()).not.toContain("argv-secret-value");
   });
 
-  test("lando TTY diagnostics dim secondary bug-report lines after redaction", async () => {
-    const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80 });
-    await renderPreCommandFailure({
-      commandId: "app:start",
-      error: new Error("boom"),
-      rendererMode: "lando",
-      resultFormat: "text",
-      io,
-      setExitCode: () => undefined,
-    });
-    const dim = `${String.fromCharCode(27)}[2m`;
-    const dimReset = `${String.fromCharCode(27)}[22m`;
-    const text = io.stderr();
-    expect(text.startsWith("boom\n")).toBe(true);
-    expect(text).toContain(`${dim}code: LandoInternalError${dimReset}`);
-    expect(text).not.toContain(`${dim}boom`);
-  });
+  test.each([{ isTTY: true }, { isTTY: false, colorMode: "always" as const }])(
+    "dims secondary diagnostic lines on %j",
+    async (facts) => {
+      const io = createBufferedRendererIO({ ...facts, terminalColumns: 80 });
+      await withCliOutputSelections(() =>
+        renderPreCommandFailure({
+          commandId: "app:start",
+          error: new Error("boom"),
+          rendererMode: "lando",
+          resultFormat: "text",
+          io,
+          setExitCode: () => undefined,
+        }),
+      );
+      const dim = `${String.fromCharCode(27)}[2m`;
+      const dimReset = `${String.fromCharCode(27)}[22m`;
+      const text = io.stderr();
+      expect(text.startsWith("boom\n")).toBe(true);
+      expect(text).toContain(`${dim}code: LandoInternalError${dimReset}`);
+      expect(text).not.toContain(`${dim}boom`);
+    },
+  );
 
   test("plain TTY diagnostics stay CSI-free", async () => {
     const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80 });

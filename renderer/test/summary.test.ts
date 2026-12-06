@@ -593,6 +593,30 @@ test("keeps text with embedded line breaks inside the frame in all three layouts
   }
 });
 
+test("escapes field controls in all three layouts", () => {
+  // Given a value that would recolor and clear the terminal, and a bell in a note
+  const doc: SummaryDocument = {
+    title: "APP INFO",
+    sections: [
+      {
+        title: "services",
+        rows: [{ label: "web", value: `${ESC}[31mred${ESC}[2Jcleared`, tone: "ok" }],
+        notes: ["ring\u0007"],
+      },
+    ],
+  };
+  for (const format of [formatSummary, formatQuietSummary, formatRailSummary]) {
+    // When
+    const out = format(doc, { color: false, hyperlinks: false, columns: 80 });
+    // Then the controls print as visible escapes instead of reaching the terminal
+    expect(out).not.toContain(`${ESC}[31m`);
+    expect(out).not.toContain(`${ESC}[2J`);
+    expect(out).not.toContain("\u0007");
+    expect(out).toContain("\\u001b[31mred\\u001b[2Jcleared");
+    expect(out).toContain("ring\\u0007");
+  }
+});
+
 test("reads a zero, negative, or non-finite column count as an unknown terminal width", () => {
   for (const render of [formatSummary, formatQuietSummary, formatRailSummary]) {
     const unknown = render(sampleDoc, {});

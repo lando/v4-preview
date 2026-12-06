@@ -48,7 +48,10 @@ Rules:
 
 - Never introduce a color outside this table.
 - Never communicate state by color alone. Glyph or compact word first.
-- A non-empty host `NO_COLOR` (including `0`) or `TERM=dumb` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under the opt-out, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- Every invocation resolves one color mode, `auto`, `always`, or `never`: the first of `--color`, `LANDO_COLOR`, and global `color:` that is present decides, and `auto` or no setting defers to the host conventions. There, a non-empty `NO_COLOR` (including `0`) or `TERM=dumb` gives `never`; otherwise `FORCE_COLOR`, or its older alias `CLICOLOR_FORCE`, set to any non-empty value other than `0` or `false` gives `always`; anything else gives `auto`.
+- `never` suppresses chromatic SGR without changing glyphs, text, or layout. `TERM=dumb` also keeps narration append-only. Child payload bytes are unchanged. OpenTUI prompts use terminal-default foreground/background under `never`, retain the `▶` selection indicator, and preserve the terminal's cursor color. Confirmations render inline as plain text. Preview, search, and validation text follow the same per-driver theme.
+- `always` styles a non-TTY stream: chromatic SGR, boxed information, warning, and lock-wait notices on stderr, decorated result summaries on stdout, and dimmed failure details, laid out at `COLUMNS` when it is a positive integer and at 80 columns otherwise. Narration stays one line per event. `always` never enables a live region, raw-mode input, prompts, OSC 99 notifications, OSC 8 hyperlinks, or QR codes.
+- The CLI resolves the mode once as `RendererNarrationIO.colorMode`, and `streamStyle(isTTY, mode)` from `@lando/sdk/renderer` derives `styled` (TTY or `always`) and `color` (`styled` and not `never`) per stream. Renderer code never reads the environment.
 - Title text is bold default, not pink. Footer copy is dim default, not pink.
 - Pink is rail chrome, the active moving spinner glyph, and the opt-in brand icon. It is not a status
   color and must not paint labels, static `·`, wrap continuations, durations,
@@ -132,7 +135,7 @@ keep their original bytes.
 
 - **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space. A warning's notice text is its body plus its remediation, joined by a space, or by a line break when the body spans lines.
 - **Layout**: each marker occupies one cell. Emoji presentation of `ℹ` and `⚠` can overlap the following space in Windows terminal fonts, so TTY messages use text `i` and the task warning marker `!`.
-- **Modes**: plain and non-TTY messages retain the shared undecorated formatter.
+- **Modes**: plain messages retain the shared undecorated formatter. So do non-TTY messages, unless the host forces color.
 
 ### Tooling live status
 
@@ -145,7 +148,9 @@ keep their original bytes.
 ### Machine modes
 
 plain, JSON, verbose, non-TTY, and CI stay undecorated. They do not use this
-rail, these glyphs, or these colors.
+rail, these glyphs, or these colors. A host color force is the exception: the
+`lando` renderer then styles non-TTY notices and result summaries, and `verbose`
+publishes the `color` capability. plain and JSON stay uncolored either way.
 
 Every renderer message, live tree, prompt, alternate-screen tail, and OSC 99
 notification uses stderr. stdout carries only command results and payloads.

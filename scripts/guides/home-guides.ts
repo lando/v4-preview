@@ -545,4 +545,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/provider-docker/src/docker-endpoint-check.ts",
     ],
   },
+  {
+    feature: "color-selection",
+    guide: "docs/guides/cli/verbosity-and-debug.mdx",
+    sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
+  },
 ];

@@ -1,11 +1,12 @@
 import { Cause, Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
+import { resolveColorMode } from "./color-selection";
 import { runCompiledCommand } from "./compiled-runtime";
 import { applyFailureOutputMode } from "./failure-output";
 import { type InvocationHead, resolveInvocationHead } from "./invocation";
 import { currentInvocationSession } from "./invocation-session-state";
 import { resolveLogLevel } from "./log-level-selection";
-import { setActiveLogLevel } from "./renderer-mode-state";
+import { activeColorMode, setActiveColorMode, setActiveLogLevel } from "./renderer-mode-state";
 
 /** Before routing, static declarations for the command word are the best evidence. */
 export const inferFailurePayloadStdout = async (
@@ -35,6 +36,17 @@ export const renderInvocationFailure = async (input: {
   );
   if (logLevel._tag === "Success" && logLevel.success.source !== "default") {
     setActiveLogLevel(logLevel.success.level);
+  }
+  if (activeColorMode() === undefined) {
+    const color = Effect.runSync(
+      Effect.result(
+        Effect.try({
+          try: () => resolveColorMode({ argv: landoArgv, env: context.env }),
+          catch: (selectionError) => selectionError,
+        }),
+      ),
+    );
+    if (color._tag === "Success") setActiveColorMode(color.success.mode);
   }
   const output = applyFailureOutputMode(argv, context.env);
   await runCompiledCommand(Effect.failCause(cause), Layer.empty, () => undefined, {

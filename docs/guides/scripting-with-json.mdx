@@ -29,8 +29,8 @@ A call Lando refuses before the command runs, such as one with an unknown flag, 
 
 `-j` can share a token with a command's other short flags, as in `lando exec -ij -- cat`. Lando's help (`-h`) and version (`-v`, `-V`) controls must stand alone. If any letter in the token isn't a flag the command knows, Lando rejects the whole token, so the `-j` in it selects nothing. [Run a command in a service](./cli/exec.mdx) shows the rule.
 
-These flags, like Lando's other own flags (`--renderer`, `--verbose`, `--debug`,
-`--log-level`, `--trace`), always work before the command name, as in
+These flags, like Lando's other own flags (`--renderer`, `--color`, `--verbose`,
+`--debug`, `--log-level`, `--trace`), always work before the command name, as in
 `lando --format=json version`. After the name they work too, unless the command
 owns the words after its name: a `wrapper: true` task, any command that
 declares a flag with the same name (a task, a script, a plugin command, or a
