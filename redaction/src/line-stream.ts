@@ -10,10 +10,22 @@
  * pattern layer or the hold sees it.
  */
 import { type FramedLine, makeLineFramer } from "@lando/sdk/log-follow";
-import { type Redactor, type TieredRedactionValues, createPayloadRedactor } from "@lando/sdk/secrets";
+import {
+  REDACTED,
+  type Redactor,
+  type TieredRedactionValues,
+  createPayloadRedactor,
+} from "@lando/sdk/secrets";
 import { type LineStreamRedactorOptions, createLineStreamRedactor } from "./line-hold.ts";
+import { createPayloadExpiryGuard } from "./payload-expiry-guard.ts";
 
 export * from "./line-hold.ts";
+
+const countNewlines = (text: string): number => {
+  let count = 0;
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) count += 1;
+  return count;
+};
 
 /** The value layer over whole text, so a registered value split across lines stays masked. */
 const valueSafeText = (scope: OutputRedactionScope, text: string): string => {
@@ -65,8 +77,42 @@ export const redactLineSequence = (
     if (released.length > 0) place(released, index + 1);
   });
   place(stream.flush(), valueSafe.length);
-  while (output.length < lines.length) output.push(undefined);
-  return output;
+  let hasEmbeddedNewline = false;
+  for (const line of lines) {
+    if (line.includes("\n")) {
+      hasEmbeddedNewline = true;
+      break;
+    }
+  }
+  if (!hasEmbeddedNewline) {
+    while (output.length < lines.length) output.push(undefined);
+    return output;
+  }
+  const counts = lines.map((line) => countNewlines(line) + 1);
+  const totalPhysical = counts.reduce((sum, count) => sum + count, 0);
+  if (valueSafe.length < totalPhysical) {
+    for (let index = 0; index < lines.length; index += 1) {
+      const entry = lines[index];
+      if (entry?.includes("\n")) {
+        const singleCount = countNewlines(valueSafeText(scope, entry)) + 1;
+        counts[index] = Math.min(counts[index] ?? 1, singleCount);
+      }
+    }
+  }
+  const result: Array<string | undefined> = [];
+  let offset = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const count = counts[index] ?? 1;
+    const end = Math.min(offset + count, output.length);
+    const parts: string[] = [];
+    for (let slot = offset; slot < end; slot += 1) {
+      const item = output[slot];
+      if (item !== undefined) parts.push(item);
+    }
+    offset = end;
+    result.push(parts.length === 0 ? undefined : parts.join("\n"));
+  }
+  return result;
 };
 
 /**
@@ -130,9 +176,28 @@ export const createOutputLineRedactor = (
   const payload = createPayloadRedactor(scope.payloadValues);
   const framer = makeLineFramer(options?.maxLineBytes);
   const lines = createLineStreamRedactor(scope.redactor, options);
+  const expiryGuard = createPayloadExpiryGuard();
+  const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const timeBound = options?.timeBound;
   // Set by the write that first left the value layer holding a possible prefix.
   let payloadHoldStart: number | undefined;
+  // Safe prefix of the currently buffered partial line before any newline (capped for shadow checks).
+  let currentLinePrefix = "";
+
+  const MAX_LINE_PREFIX = 4096;
+  const updatePrefixFromBytes = (bytes: Uint8Array): void => {
+    if (bytes.length === 0) return;
+    const text = textDecoder.decode(bytes, { stream: true });
+    const lastNewline = text.lastIndexOf("\n");
+    if (lastNewline >= 0) {
+      currentLinePrefix = text.slice(lastNewline + 1);
+    } else {
+      currentLinePrefix += text;
+    }
+    if (currentLinePrefix.length > MAX_LINE_PREFIX) {
+      currentLinePrefix = currentLinePrefix.slice(currentLinePrefix.length - MAX_LINE_PREFIX);
+    }
+  };
 
   const now = (): number | undefined => timeBound?.now();
   const payloadDeadline = (): number | undefined =>
@@ -155,6 +220,41 @@ export const createOutputLineRedactor = (
         ...(heldSince === undefined ? {} : { heldSince }),
       }),
     );
+  const releasePostWrite = (safeBytes: Uint8Array, heldSince?: number): string[] => {
+    if (!expiryGuard.isActive()) {
+      updatePrefixFromBytes(safeBytes);
+      return release(framer.feed(safeBytes), heldSince);
+    }
+    const decoded = textDecoder.decode(safeBytes, { stream: true });
+    const newline = decoded.indexOf("\n");
+    if (newline < 0) {
+      expiryGuard.appendAfterExpiry(decoded);
+      return release(framer.feed(safeBytes), heldSince);
+    }
+    expiryGuard.appendAfterExpiry(decoded.slice(0, newline));
+    const override = expiryGuard.finishLine(scope.redactor);
+    const lastNewline = decoded.lastIndexOf("\n");
+    currentLinePrefix = decoded.slice(lastNewline + 1);
+    if (currentLinePrefix.length > MAX_LINE_PREFIX) {
+      currentLinePrefix = currentLinePrefix.slice(currentLinePrefix.length - MAX_LINE_PREFIX);
+    }
+    const framed = framer.feed(safeBytes);
+    if (override === undefined || framed.length === 0) return release(framed, heldSince);
+    const out: string[] = [];
+    if (lines.suppressing()) {
+      const first = framed[0];
+      const pushed = first === undefined ? [] : release([first], heldSince);
+      if (pushed.length > 0) out.push(REDACTED);
+      if (!lines.suppressing() && override.open !== undefined) {
+        lines.beginSuppression(override.shadowRedacted, override.open);
+      }
+    } else {
+      out.push(...lines.flush(), override.line);
+      if (override.open !== undefined) lines.beginSuppression(override.shadowRedacted, override.open);
+    }
+    if (framed.length > 1) out.push(...release(framed.slice(1), heldSince));
+    return out;
+  };
   const deadline = (): number | undefined => earliest(lines.deadline(), payloadDeadline());
   const expire = (): readonly string[] => {
     const nowMs = now();
@@ -167,6 +267,8 @@ export const createOutputLineRedactor = (
       const heldSince = payloadHoldStart;
       const expiry = payload.expire();
       if (expiry.bytes.length > 0) {
+        expiryGuard.onExpire(currentLinePrefix, expiry.heldNewline);
+        if (expiry.heldNewline) currentLinePrefix = "";
         released.push(...release(framer.feed(expiry.bytes), heldSince));
         if (expiry.heldNewline) released.push(...release(framer.flush(), heldSince));
       }
@@ -188,16 +290,34 @@ export const createOutputLineRedactor = (
       // so a line hold its bytes open keeps the same start instead of buying a
       // second full window.
       const heldSince = payloadHoldStart;
-      released.push(...release(framer.feed(payload.write(bytes)), heldSince));
+      const safeBytes = payload.write(bytes);
+      expiryGuard.recordWrite(bytes, payload.retainedBytes());
+      released.push(...releasePostWrite(safeBytes, heldSince));
       refreshPayloadHold();
       return released;
     },
     end: () => {
-      const released = [
-        ...release(framer.feed(payload.flush())),
-        ...release(framer.flush()),
-        ...lines.flush(),
-      ];
+      const safeFlush = payload.flush();
+      const released = [...releasePostWrite(safeFlush)];
+      const remaining = framer.flush();
+      if (remaining.length > 0 && expiryGuard.isActive()) {
+        const override = expiryGuard.finishLine(scope.redactor);
+        if (override !== undefined) {
+          if (lines.suppressing()) {
+            const pushed = release(remaining);
+            if (pushed.length > 0) released.push(REDACTED);
+          } else {
+            released.push(...lines.flush(), override.line);
+          }
+        } else {
+          released.push(...release(remaining));
+        }
+      } else {
+        released.push(...release(remaining));
+      }
+      released.push(...lines.flush());
+      expiryGuard.reset();
+      currentLinePrefix = "";
       refreshPayloadHold();
       return released;
     },

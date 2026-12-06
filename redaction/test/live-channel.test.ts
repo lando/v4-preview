@@ -236,3 +236,211 @@ describe("live channel continuation suppression", () => {
     expect(delivered.join("")).toBe(` tail-${"x".repeat(30)}`);
   });
 });
+
+describe("live channel piece-cap boundary splits (#2995)", () => {
+  const drain = (channel: {
+    readonly queue: readonly { readonly chunk: string }[];
+    readonly shift: () => void;
+  }): string[] => {
+    const chunks: string[] = [];
+    while (channel.queue.length > 0) {
+      const head = channel.queue[0];
+      if (head !== undefined) chunks.push(head.chunk);
+      channel.shift();
+    }
+    return chunks;
+  };
+
+  test.each([
+    { label: "assignment cut inside key", prefixLen: 65_528, suffix: " DB_PASSWORD=hunter2sekret done\n" },
+    {
+      label: "assignment cut between key and =",
+      prefixLen: 65_524,
+      suffix: " DB_PASSWORD=hunter2sekret done\n",
+    },
+    { label: "assignment cut right after =", prefixLen: 65_523, suffix: " DB_PASSWORD=hunter2sekret done\n" },
+    {
+      label: "assignment cut inside unquoted value",
+      prefixLen: 65_519,
+      suffix: " DB_PASSWORD=hunter2sekret done\n",
+    },
+    {
+      label: "spaced assignment cut inside unquoted value",
+      prefixLen: 65_517,
+      suffix: " DB_PASSWORD = hunter2sekret done\n",
+    },
+    { label: "JSON member cut inside key", prefixLen: 65_529, suffix: ',"password":"hunter2sekret"}\n' },
+    { label: "JSON member cut right after :", prefixLen: 65_524, suffix: ',"password":"hunter2sekret"}\n' },
+    {
+      label: "JSON member cut inside unquoted value",
+      prefixLen: 65_519,
+      suffix: ',"password": hunter2sekret}\n',
+    },
+    { label: "colon-quoted cut after colon", prefixLen: 65_525, suffix: ' password: "hunter2sekret" done\n' },
+    { label: "Bearer cut inside introducer", prefixLen: 65_532, suffix: " Bearer hunter2sekret done\n" },
+    {
+      label: "Bearer cut after prose-like prefix",
+      prefixLen: 65_522,
+      suffix: " Bearer hunter2sekret done\n",
+    },
+    {
+      label: "URL userinfo cut inside password",
+      prefixLen: 65_516,
+      suffix: " postgres://app:hunter2sekret@db:5432/app\n",
+    },
+    {
+      label: "URL userinfo with embedded quote cut before @",
+      prefixLen: 65_512,
+      suffix: " https://deploy:hun'ter2sekret@host/a.tgz\n",
+    },
+    {
+      label: "URL userinfo with embedded quote landing right on the 64 KiB cap",
+      prefixLen: 65_516,
+      suffix: " https://deploy:hun'ter2sekret@host/a.tgz\n",
+    },
+  ])("masks $label across the 64 KiB cap", ({ prefixLen, suffix }) => {
+    const redactor = createRedactor("secrets");
+    const line = `${"x".repeat(prefixLen)}${suffix}`;
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor,
+      payloadValues: () => [],
+    });
+    channel.feed(encoder.encode(line));
+    const delivered = drain(channel);
+    channel.end();
+    delivered.push(...drain(channel));
+    const output = delivered.join("");
+    expect(output).not.toContain("hunter2");
+    expect(output).not.toContain("ter2sekret");
+    expect(output).not.toContain("sekret");
+    expect(output).toContain("[redacted]");
+    expect(output).toBe(redactor.redactString(line));
+  });
+});
+
+describe("live channel payload hold expiry key context (#3011)", () => {
+  const drain = (channel: {
+    readonly queue: readonly { readonly chunk: string }[];
+    readonly shift: () => void;
+  }): string[] => {
+    const chunks: string[] = [];
+    while (channel.queue.length > 0) {
+      const head = channel.queue[0];
+      if (head !== undefined) chunks.push(head.chunk);
+      channel.shift();
+    }
+    return chunks;
+  };
+
+  const runScenario = (
+    values: readonly string[],
+    first: string,
+    second: string,
+    mode: "no-expiry" | "explicit-expire" | "write-after-deadline",
+  ): string => {
+    const clock = liveClock();
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+      timeBound: clock.timeBound,
+    });
+    const chunks: string[] = [];
+    channel.feed(encoder.encode(first));
+    chunks.push(...drain(channel));
+    if (mode !== "no-expiry") {
+      expect(channel.deadline()).toBe(1_500);
+      clock.advance(500);
+      if (mode === "explicit-expire") {
+        channel.expire();
+        chunks.push(...drain(channel));
+      }
+    }
+    channel.feed(encoder.encode(second));
+    chunks.push(...drain(channel));
+    channel.end();
+    chunks.push(...drain(channel));
+    return chunks.join("");
+  };
+
+  test.each([
+    {
+      label: "env assignment key prefix",
+      values: ["SECRET_KEY_OTHER"],
+      first: "API_SECRET_KEY",
+      second: "=hunter2-canary\n",
+    },
+    {
+      label: "JSON member key prefix",
+      values: ["password_other"],
+      first: '{"password',
+      second: '":"hunter2-canary"}\n',
+    },
+    {
+      label: "Bearer introducer prefix",
+      values: ["Bearer_other"],
+      first: "Authorization: Bearer",
+      second: " eyJhbGci.hunter2-canary\n",
+    },
+    {
+      label: "key plus separator prefix",
+      values: ["password=other"],
+      first: "before password=",
+      second: "hunter2-canary done\n",
+    },
+    {
+      label: "multiline quoted value after expired key",
+      values: ["PASSWORD_OTHER"],
+      first: "PASSWORD",
+      second: '="hunter2-line1\nhunter2-canary"\npublic\n',
+    },
+    {
+      label: "held newline followed by key prefix",
+      values: ["left\nSECRET_KEY_OTHER"],
+      first: "before left\nSECRET_KEY",
+      second: "=hunter2-canary\n",
+    },
+  ])("fails closed on expiry for $label", ({ values, first, second }) => {
+    const baseline = runScenario(values, first, second, "no-expiry");
+    expect(baseline).not.toContain("hunter2-canary");
+    for (const mode of ["explicit-expire", "write-after-deadline"] as const) {
+      const expired = runScenario(values, first, second, mode);
+      expect(expired, `${mode}`).not.toContain("hunter2-canary");
+      expect(expired, `${mode}`).toContain("[redacted]");
+    }
+  });
+
+  test("payload expiry never bypasses an active quoted continuation suppression", () => {
+    const clock = liveClock();
+    const values = ["SECRET_KEY_OTHER"];
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+      timeBound: clock.timeBound,
+    });
+    const out: string[] = [];
+    // Open a multiline quoted value and let it expire into suppression.
+    channel.feed(encoder.encode('password="line1\n'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    expect(out).toEqual(["password=[redacted]\n"]);
+    // Inside the suppressed quoted value, trigger a payload hold expiry.
+    channel.feed(encoder.encode("CANARY_INSIDE_QUOTE API_SECRET_KEY"));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    channel.feed(encoder.encode("=other-canary\n"));
+    out.push(...drain(channel));
+    channel.feed(encoder.encode('closing"\npublic\n'));
+    out.push(...drain(channel));
+    channel.end();
+    out.push(...drain(channel));
+    const combined = out.join("");
+    expect(combined).not.toContain("CANARY_INSIDE_QUOTE");
+    expect(combined).not.toContain("other-canary");
+    expect(combined).toContain("public\n");
+  });
+});

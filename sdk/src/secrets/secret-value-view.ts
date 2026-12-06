@@ -11,7 +11,10 @@
 import { REDACTED } from "./redactor.ts";
 import { isBearerWord, matchBearer } from "./secret-bearer.ts";
 import {
+  type OpenSecretConstruct,
+  type ScanContext,
   type SecretConstruct,
+  closesEnclosingQuote,
   keptSpan,
   maskedSpan,
   openQuotedConstruct,
@@ -23,14 +26,17 @@ import {
   countBackslashes,
   isNameCode,
   isQueryStop,
+  isQuoteCode,
   isWordCode,
   plainValueEnd,
   readQuotedWord,
   readUnquoted,
 } from "./secret-lexeme.ts";
 import { isSignedQueryName } from "./secret-names.ts";
-import { keepsReference } from "./secret-value-mask.ts";
+import { isEmptyQuotedValue, keepsReference } from "./secret-value-mask.ts";
 
+const QUOTE_DOUBLE = 34;
+const BACKSLASH = 92;
 const DOLLAR = 36;
 const OPEN_BRACE = 123;
 const QUESTION = 63;
@@ -55,6 +61,7 @@ interface ComposedValue {
   readonly end: number;
   readonly text: string;
   readonly leftover: string;
+  readonly open?: OpenSecretConstruct;
 }
 
 const isReferenceStart = (text: string, at: number): boolean => {
@@ -71,17 +78,25 @@ const isReferenceStart = (text: string, at: number): boolean => {
  * quote from a masked member), the value ends there and the rest of that
  * replacement survives as `leftover`.
  */
-const composeValue = (text: string, from: number, isStop: (code: number) => boolean): ComposedValue => {
+const composeValue = (
+  text: string,
+  from: number,
+  isStop: (code: number) => boolean,
+  context?: ScanContext,
+): ComposedValue => {
   let composed = "";
   let position = from;
   while (position < text.length) {
     const runStart = position === from || !isNameCode(text.charCodeAt(position - 1));
     const piece = runStart
       ? isBearerWord(text, position)
-        ? matchBearer(text, position)
-        : grammarAt(text, position)
+        ? matchBearer(text, position, context)
+        : grammarAt(text, position, undefined, context)
       : undefined;
     if (piece !== undefined) {
+      if (piece.open !== undefined) {
+        return { end: piece.open.valueStart, text: composed, leftover: "", open: piece.open };
+      }
       composed += renderConstruct(text, piece);
       position = piece.end;
       const visible = plainValueEnd(composed, 0, isStop);
@@ -102,7 +117,19 @@ const composeValue = (text: string, from: number, isStop: (code: number) => bool
         continue;
       }
     }
-    if (isStop(text.charCodeAt(position))) break;
+    const code = text.charCodeAt(position);
+    if (isStop(code)) {
+      if (code === QUOTE_DOUBLE && composed.length > 0 && composed.endsWith("\\")) {
+        let slashes = 0;
+        while (slashes < composed.length && composed.charCodeAt(composed.length - 1 - slashes) === BACKSLASH)
+          slashes += 1;
+        if (slashes % 2 === 1) {
+          composed = composed.slice(0, -1);
+          position -= 1;
+        }
+      }
+      break;
+    }
     composed += text.charAt(position);
     position += 1;
   }
@@ -114,22 +141,43 @@ const composeValue = (text: string, from: number, isStop: (code: number) => bool
  * broad field recognizer plus the signature words, so every query key follows
  * the same vocabulary as the other secret-name surfaces.
  */
-export const signedQuery = (text: string, at: number): SecretConstruct | undefined => {
+export const signedQuery = (text: string, at: number, context?: ScanContext): SecretConstruct | undefined => {
   const nameEnd = readQueryName(text, at);
   if (nameEnd === undefined || !isSignedQueryName(text.slice(at + 1, nameEnd))) return undefined;
   const valueStart = nameEnd + 1;
-  const quoted = readQuotedWord(text, valueStart, isQueryStop);
-  if (quoted !== undefined && "open" in quoted) {
-    const quote = text.charAt(valueStart + countBackslashes(text, valueStart));
-    if (at > 0 && text.charAt(at - 1) === quote) return undefined;
-    return openQuotedConstruct(text, at, valueStart, false);
-  }
+  const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
+  const hasQuoteStart = isQuoteCode(text.charCodeAt(valueQuoteAt));
+  const enclosing = hasQuoteStart ? context?.enclosingQuoteAt(at) : undefined;
+  const quoted = hasQuoteStart ? readQuotedWord(text, valueStart, isQueryStop, enclosing) : undefined;
   if (quoted !== undefined) {
+    if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;
+    if ("open" in quoted) {
+      const quote = text.charAt(valueQuoteAt);
+      if (at > 0 && text.charAt(at - 1) === quote) return undefined;
+      return openQuotedConstruct(text, at, valueStart, false);
+    }
     const value = text.slice(valueStart, quoted.end);
-    if (keepsReference(value, text.charCodeAt(quoted.end), isQueryStop)) return keptSpan(at, quoted.end);
+    if (isEmptyQuotedValue(value) || keepsReference(value, text.charCodeAt(quoted.end), isQueryStop))
+      return keptSpan(at, quoted.end);
     return maskedSpan(at, valueStart, quoted.end, REDACTED);
   }
-  const composed = composeValue(text, valueStart, isQueryStop);
+  const composed = composeValue(text, valueStart, isQueryStop, context);
+  if (composed.open !== undefined) {
+    const { maskEnd: _ignoredMaskEnd, ...baseOpen } = composed.open;
+    return {
+      start: at,
+      end: baseOpen.valueStart,
+      spanStart: baseOpen.valueStart,
+      spanEnd: baseOpen.valueStart,
+      replacement: undefined,
+      open: {
+        ...baseOpen,
+        start: at,
+        maskStart: valueStart,
+        maskReplacement: REDACTED,
+      },
+    };
+  }
   if (composed.text.length === 0) return undefined;
   if (composed.leftover === "" && keepsReference(composed.text, text.charCodeAt(composed.end), isQueryStop))
     return keptSpan(at, composed.end);
