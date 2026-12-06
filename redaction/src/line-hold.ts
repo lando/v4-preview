@@ -41,6 +41,7 @@
  * once that deadline passes.
  */
 import {
+  type ContinuationBoundary,
   type OpenSecretConstruct,
   type Redactor,
   type SecretContinuation,
@@ -91,6 +92,12 @@ export interface LineStreamRedactor {
   readonly releaseFragment: (text: string, options?: { readonly final?: boolean }) => string;
   /** True while a released value's continuation is still being suppressed. */
   readonly suppressing: () => boolean;
+  /**
+   * Pure preview of what survives the active suppression on `text`, or
+   * `undefined` when suppression stays active across all of `text` (or is
+   * desynchronized). Does not mutate suppression state.
+   */
+  readonly afterSuppression: (text: string, boundary?: ContinuationBoundary) => string | undefined;
   /** Enter continuation suppression for an externally detected open construct. */
   readonly beginSuppression: (text: string, open: OpenSecretConstruct) => void;
   /** Deadline of the current hold, or `undefined` when nothing is held. */
@@ -306,11 +313,23 @@ export const createLineStreamRedactor = (
     return maskOpenSecretConstruct(redacted, open);
   };
 
+  const afterSuppression: LineStreamRedactor["afterSuppression"] = (text, boundary = "line") => {
+    const state = suppression;
+    if (state === undefined) return text;
+    if (state.desynchronized) return undefined;
+    const step = continueSecretValue(state.continuation, text, boundary);
+    if (step.prose) return text;
+    if (step.closedAt < 0) return undefined;
+    const content = text.endsWith("\r") ? text.slice(0, -1) : text;
+    return `${step.replacement}${content.slice(step.closedAt)}`;
+  };
+
   return {
     push,
     flush,
     releaseFragment,
     suppressing: () => suppression !== undefined,
+    afterSuppression,
     beginSuppression,
     deadline: holdDeadline,
     expire,

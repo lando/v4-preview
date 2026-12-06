@@ -594,6 +594,70 @@ describe("live channel payload hold expiry key context (#3011)", () => {
     expect(combined).toContain("public\n");
   });
 
+  test("shadow open construct overrides wrong suppression armed by flushing a rewritten post-closer hold", () => {
+    const clock = liveClock();
+    const values = ["PASS_OTHER"];
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+      timeBound: clock.timeBound,
+    });
+    const out: string[] = [];
+    channel.feed(encoder.encode('password="line1\n'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    expect(out).toEqual(["password=[redacted]\n"]);
+    // Closing quote is followed by an expired key opening a quoted multiline
+    // secret whose first line ends with `Bearer` (the rewritten remainder only
+    // sees `Bearer`, while the shadow sees the open `DB_PASSWORD="` quote).
+    channel.feed(encoder.encode('done" DB_PASS'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    channel.feed(encoder.encode('WORD="secret Bearer\n'));
+    out.push(...drain(channel));
+    // Next line is plain lowercase prose (which would end a wrong Bearer
+    // suppression) plus the closing quote of the real DB_PASSWORD secret.
+    channel.feed(encoder.encode('canaryprose"\npublic\n'));
+    out.push(...drain(channel));
+    channel.end();
+    out.push(...drain(channel));
+    const combined = out.join("");
+    expect(combined).not.toContain("canaryprose");
+    expect(combined).toContain("public\n");
+  });
+
+  test("closing a suppressed quote before an expired key that opens a new quoted secret masks it", () => {
+    const clock = liveClock();
+    const values = ["PASS_OTHER"];
+    const channel = createLiveChannel({
+      kind: "bytes",
+      redactor: createRedactor("secrets", { values }),
+      payloadValues: () => values,
+      timeBound: clock.timeBound,
+    });
+    const out: string[] = [];
+    channel.feed(encoder.encode('password="line1\n'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    expect(out).toEqual(["password=[redacted]\n"]);
+    channel.feed(encoder.encode('done" DB_PASS'));
+    clock.advance(500);
+    channel.expire();
+    out.push(...drain(channel));
+    channel.feed(encoder.encode('WORD="secret-first\ncanary-second"\npublic\n'));
+    out.push(...drain(channel));
+    channel.end();
+    out.push(...drain(channel));
+    const combined = out.join("");
+    expect(combined).not.toContain("secret-first");
+    expect(combined).not.toContain("canary-second");
+    expect(combined).toContain("public\n");
+  });
+
   test.each([
     {
       label: "unquoted assignment split across a 64 KiB cap cut",

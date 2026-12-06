@@ -227,7 +227,7 @@ export const createOutputLineRedactor = (
       return release(framer.feed(safeBytes), heldSince);
     }
     expiryGuard.appendAfterExpiry(decoded.slice(0, newline));
-    const override = expiryGuard.finishLine(scope.redactor);
+    const override = expiryGuard.finishLine(scope.redactor, lines);
     const lastNewline = decoded.lastIndexOf("\n");
     currentLinePrefix = decoded.slice(lastNewline + 1);
     if (currentLinePrefix.length > MAX_LINE_PREFIX) {
@@ -292,7 +292,7 @@ export const createOutputLineRedactor = (
       const released = [...releasePostWrite(safeFlush)];
       const remaining = framer.flush();
       if (remaining.length > 0 && expiryGuard.isActive()) {
-        const override = expiryGuard.finishLine(scope.redactor);
+        const override = expiryGuard.finishLine(scope.redactor, lines);
         if (override !== undefined) {
           released.push(
             ...applyExpiryOverrideToLineHold(lines, override, () => release(remaining).length > 0),

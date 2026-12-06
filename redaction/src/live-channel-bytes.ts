@@ -256,7 +256,9 @@ export const createBytesChannel = (
     const afterExpiry = complete && rawTailText.endsWith("\n") ? rawTailText.slice(0, -1) : rawTailText;
     expiryGuard.appendAfterExpiry(afterExpiry);
     const override =
-      complete || isEnd ? expiryGuard.finishLine(redactor) : expiryGuard.evaluateFragment(redactor);
+      complete || isEnd
+        ? expiryGuard.finishLine(redactor, lineHold)
+        : expiryGuard.evaluateFragment(redactor, lineHold);
     if (override === undefined) return false;
     const text = decoder.decode(piece, { stream: !isEnd });
     const prevEmitted = emittedContext;

@@ -144,11 +144,13 @@ export const applyExpiryOverrideToLineHold = (
 ): readonly string[] => {
   if (lineHold.suppressing()) {
     const releasedAny = consumeSuppressed();
+    const endedPriorSuppression = !lineHold.suppressing();
     // If closing the earlier suppression started a new hold in `lineHold` from
     // post-expiry text whose key was rewritten, flush and discard that unmasked
-    // block fail-closed before arming any new continuation suppression.
-    const newlyHeld = !lineHold.suppressing() ? lineHold.flush().length > 0 : false;
-    if (!lineHold.suppressing() && override.open !== undefined) {
+    // block fail-closed, then overwrite any suppression `flush()` armed from
+    // the rewritten text with the unrewritten shadow's open construct.
+    const newlyHeld = endedPriorSuppression ? lineHold.flush().length > 0 : false;
+    if (endedPriorSuppression && override.open !== undefined) {
       lineHold.beginSuppression(override.shadowRedacted, override.open);
     }
     return releasedAny || newlyHeld ? [REDACTED] : [];
@@ -173,13 +175,19 @@ export interface PayloadExpiryGuard {
    * against the unrewritten shadow while keeping a bounded compacted shadow
    * active for the remainder of the line.
    */
-  readonly evaluateFragment: (redactor: Pick<Redactor, "redactPrefix">) => ExpiryShadowOverride | undefined;
+  readonly evaluateFragment: (
+    redactor: Pick<Redactor, "redactPrefix">,
+    lineHold?: Pick<LineStreamRedactor, "suppressing" | "afterSuppression">,
+  ) => ExpiryShadowOverride | undefined;
   /**
    * Evaluate the current line against the unrewritten shadow and clear active
    * state. Returns `undefined` when the post-expiry tail has no hidden pattern
    * match or open construct; otherwise returns the fail-closed replacement.
    */
-  readonly finishLine: (redactor: Pick<Redactor, "redactPrefix">) => ExpiryShadowOverride | undefined;
+  readonly finishLine: (
+    redactor: Pick<Redactor, "redactPrefix">,
+    lineHold?: Pick<LineStreamRedactor, "suppressing" | "afterSuppression">,
+  ) => ExpiryShadowOverride | undefined;
   /** Clear active state (e.g. on stream end). */
   readonly reset: () => void;
 }
@@ -191,17 +199,32 @@ export const createPayloadExpiryGuard = (): PayloadExpiryGuard => {
   const evaluate = (
     redactor: Pick<Redactor, "redactPrefix">,
     final: boolean,
+    lineHold?: Pick<LineStreamRedactor, "suppressing" | "afterSuppression">,
   ): ExpiryShadowOverride | undefined => {
     const current = active;
     if (current === undefined) return undefined;
-    const shadow = `${current.beforeExpiry}${current.withheld}${current.afterExpiry}`;
+    const rawShadow = `${current.beforeExpiry}${current.withheld}${current.afterExpiry}`;
+    const shadow =
+      lineHold?.suppressing() === true
+        ? lineHold.afterSuppression(rawShadow, final ? "line" : "fragment")
+        : rawShadow;
+    if (shadow === undefined) {
+      // Everything in this line/fragment stayed inside the active suppression;
+      // let `lineHold` drop it without misreading a closing quote as an opener.
+      active = final ? undefined : { beforeExpiry: "", withheld: "", afterExpiry: "" };
+      return undefined;
+    }
     const shadowRedacted = redactor.redactPrefix(shadow);
     const open = findOpenSecretConstruct(shadowRedacted);
     const unterminatedUrl = !final && hasUnterminatedUrlUserinfoText(shadow);
+    const effectiveTail =
+      shadow.length < current.afterExpiry.length
+        ? current.afterExpiry.slice(current.afterExpiry.length - shadow.length)
+        : current.afterExpiry;
     const tailUnchanged =
       open === undefined &&
       !unterminatedUrl &&
-      (current.afterExpiry.length === 0 || shadowRedacted.endsWith(current.afterExpiry));
+      (effectiveTail.length === 0 || shadowRedacted.endsWith(effectiveTail));
     if (tailUnchanged) {
       active = final
         ? undefined
@@ -263,8 +286,8 @@ export const createPayloadExpiryGuard = (): PayloadExpiryGuard => {
       if (active !== undefined && text.length > 0) active.afterExpiry += text;
     },
     isActive: () => active !== undefined,
-    evaluateFragment: (redactor) => evaluate(redactor, false),
-    finishLine: (redactor) => evaluate(redactor, true),
+    evaluateFragment: (redactor, lineHold) => evaluate(redactor, false, lineHold),
+    finishLine: (redactor, lineHold) => evaluate(redactor, true, lineHold),
     reset: () => {
       rawTail = EMPTY;
       active = undefined;
