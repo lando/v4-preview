@@ -379,6 +379,12 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"key[.]renamed\".*\"path\":\\[\"services\",\"web\",\"workingDirectory\"\\].*\"suggestion\":.*working_dir", not: { regex: "\"rule\":.*\"rule\":" } } }} />
     </Step>
   </Scenario>
+  <Scenario id="finding-at-secret-named-key" render={false} reason="Text output keeps a finding's message at a secret-named key (#3191)">
+    <Step name="lint">
+      <UseFixture name="secret-named-finding" />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\n  services\\.web\\.environment\\.API_TOKEN: error \\[landofile\\.validation\\] For environment key \"API_TOKEN\", supply a concrete value" } }} />
+    </Step>
+  </Scenario>
   <Scenario id="canonical-working-dir" render={false} reason="Canonical working_dir spelling lints clean">
     <Step name="lint">
       <UseFixture name="canonical-working-dir" />

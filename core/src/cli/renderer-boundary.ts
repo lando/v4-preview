@@ -36,6 +36,7 @@ import { CommandPayloadStdout, machineOutputOnStderr } from "./command-payload-s
 import { makeStage, withStageParent } from "./command-stage";
 import { type CommandTraceCapture, formatCommandTrace } from "./command-tracer";
 import { withCommandTracing } from "./command-tracing";
+import type { RenderedResult } from "./diagnostic-report";
 import { DEFAULT_RESULT_FORMAT, type ResultFormat } from "./format-flags";
 import { withInvocationServices } from "./invocation-services";
 import { resolveOutputRouting } from "./output-routing";
@@ -98,7 +99,7 @@ export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly suppressDeprecationDiagnostics?: boolean;
   readonly suppressInterruptionDiagnostics?: boolean;
   readonly signal?: AbortSignal;
-  readonly render?: (value: A, ctx: RenderContext) => string | undefined;
+  readonly render?: (value: A, ctx: RenderContext) => RenderedResult;
   /** A human render that writes through the `Renderer`; its output is captured into the terminal document. */
   readonly renderEffect?: (completed: CompletedCommandResult<A>) => Effect.Effect<void, unknown, R>;
   readonly completion?: (value: A) => CommandCompletion;

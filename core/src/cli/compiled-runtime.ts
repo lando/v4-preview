@@ -20,6 +20,7 @@ import {
   commandErrorMessage,
   getActiveCommandInvocation,
 } from "./compiled-session";
+import type { RenderedResult } from "./diagnostic-report";
 import { type RenderContext, runWithRendererHandling } from "./renderer-boundary";
 import { activeRendererMode } from "./renderer-mode-state";
 import { EmptyResultSchema, type LandoCommandSpec } from "./spec/command-base";
@@ -94,7 +95,7 @@ export const compiledCommandTransportOptions = (
 export const runCompiledCommand = <A, E, R, RE>(
   operation: Effect.Effect<A, E, R>,
   runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>,
-  render: (value: A, ctx: RenderContext) => string | undefined,
+  render: (value: A, ctx: RenderContext) => RenderedResult,
   options: {
     readonly deprecationWarnings?: boolean;
     readonly suppressDeprecationDiagnostics?: boolean;
