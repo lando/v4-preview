@@ -1318,6 +1318,8 @@ To choose a pre-command diagnostic's output mode, use the last valid explicit `-
 
 Leading selections still validate before plugin preload or a command-index rebuild. Only when a leading selection fails, infer a stdout payload request from normalized command tokens and the static built-in or bundled plugin declarations, including their published aliases. Static matches inform diagnostics only; they do not resolve the command owner. If no declaration is available (for example, for an external plugin or tooling task), treat an exact `-` anywhere after the command word, including after `--`, as a possible stdout payload and send the machine failure to stderr. After routing, built-in and loaded plugin commands answer from their own declarations. Every other owner uses the same fallback for selection failures and JSON-control conflicts after the command word, and so do disabled or unavailable tooling refusals, a plugin whose spec cannot load, and the invocation boundary when it catches an unexpected error before a stdout request is resolved. This decision only routes a diagnostic; it never grants stdio.
 
+If the pre-routing leading selection check fails, choose the diagnostic output mode from the raw dispatcher argv up to the first exact `--`, not just the flags before the command word. Because ownership is not yet known, this can include a format flag a wrapper would otherwise own. These tokens only choose diagnostic output mode; they do not change the rejected selection or run jq, project fields, or list result keys.
+
 #### 8.11.5 `--json` field lists and `--jq`
 
 `--json` rules:
