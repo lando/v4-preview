@@ -166,6 +166,14 @@ test("a cached remote include is read without leasing, changing cache timestamps
       stateStore: makeTestLandofileStateStore(cache),
       templates: { modules: [] },
     };
+    const observe = () => loadLandofileLayers(root, file, { ...options, readOnly: true });
+    const cold = await Effect.runPromise(Effect.flip(observe()));
+    expect(cold).toMatchObject({
+      _tag: "LandofileIncludeError",
+      remediation: expect.stringContaining("lando app:includes:update with network access"),
+    });
+    expect(cold.message).not.toContain("--no-network");
+    expect(JSON.stringify(cold)).not.toContain("--no-network");
     await Effect.runPromise(loadLandofileLayers(root, file, options));
     const sources = join(cache, "sources");
     const entryDir = join(sources, "git", commit);
@@ -182,14 +190,20 @@ test("a cached remote include is read without leasing, changing cache timestamps
         }),
       );
     const before = await snapshot();
-    const observe = () => loadLandofileLayers(root, file, { ...options, readOnly: true });
     const result = await Effect.runPromise(observe());
     expect(result.document.services).toMatchObject({ remote: { image: "alpine" } });
     expect(await snapshot()).toEqual(before);
 
     await rm(entryDir, { recursive: true });
     const missing = await Effect.runPromise(Effect.result(observe()));
-    expect(missing).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileIncludeError" } });
+    expect(missing).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "LandofileIncludeError",
+        remediation: expect.stringContaining("lando app:includes:update with network access"),
+      },
+    });
+    expect(JSON.stringify(missing)).not.toContain("--no-network");
     expect(acquisitions).toBe(1);
   } finally {
     await rm(root, { recursive: true, force: true });

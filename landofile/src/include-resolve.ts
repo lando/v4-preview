@@ -91,7 +91,7 @@ const resolveIncludes: (
       lockAvailable: pins.available,
       stagedLocks: session.selectedPins,
       walk: { selectors: session.selectors, issues: new Map(), complete: true },
-      noNetwork: session.readOnly,
+      networkPolicy: session.readOnly ? "read-only" : "online",
       loadPolicy: options.loadPolicy ?? DEFAULT_LANDOFILE_LOAD_POLICY,
       ...(options.ports === undefined ? {} : { ports: options.ports }),
       ...(sourceSession === undefined ? {} : { sourceSession }),

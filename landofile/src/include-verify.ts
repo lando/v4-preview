@@ -135,7 +135,7 @@ export const verifyLandofileIncludes = Effect.fn("Landofile.verifyIncludes")(fun
             issues: new Map(),
             complete: pins.available && recorder.failures.length === 0,
           },
-          noNetwork: false,
+          networkPolicy: "online",
           loadPolicy: DEFAULT_LANDOFILE_LOAD_POLICY,
           ...(options.ports === undefined ? {} : { ports: options.ports }),
           ...(sourceSession === undefined ? {} : { sourceSession }),

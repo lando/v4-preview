@@ -123,7 +123,7 @@ export interface ResolveContext {
   readonly lockEntries: ReadonlyMap<string, LockEntry>;
   readonly lockAvailable?: boolean;
   readonly stagedLocks: Map<string, LockEntry>;
-  readonly noNetwork: boolean;
+  readonly networkPolicy: "online" | "read-only" | "--no-network";
   readonly loadPolicy: LandofileLoadPolicy;
   readonly ports?: LandofileRuntimePorts;
   readonly sourceSession?: SourceSession;
@@ -149,6 +149,8 @@ export const LOCK_REMEDIATION =
   "Run lando app:includes:update to refresh .lando.lock.yml after reviewing the include change.";
 export const NO_NETWORK_REMEDIATION =
   "Run lando app:includes:update with network access to populate the include cache before retrying with --no-network.";
+export const READ_ONLY_REMEDIATION =
+  "Run lando app:includes:update with network access to populate the include cache, then retry the command.";
 export const missingRuntimeInput = (input: string): LandofileIncludeError =>
   includeError({
     message: `Landofile include resolution requires an injected ${input}.`,
