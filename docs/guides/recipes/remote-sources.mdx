@@ -78,6 +78,8 @@ lando meta recipes validate ./tool-runner --format=json
 
 A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe, explains what is wrong, and carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
 
+One run reports every mistake it can check independently, so an invalid field in `config` and a misspelled option in a `when` come back together as two issues. Each issue's `reason` names the check that failed, such as `config-invalid` or `condition-invalid`. A check that depends on another waits for it: Lando skips the expression checks in a `config` block whose structure is invalid until you fix that structure.
+
 ## Init from a local directory
 
 A local directory goes through the same compilation as a remote one, so test a recipe before publishing it. With the three files saved in `tool-runner/`:
@@ -239,6 +241,16 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*Expression scope .{1,2}env.{1,2} is not available at this field[^}]*Scopes this field can read: options' }} />
       <Run command="lando meta recipes validate ./shell-config --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","command"\\][^}]*.\\$\\{HOME\\}. is shell syntax Lando does not expand' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, each with its own reason.">
+    <Step name="two-independent-mistakes">
+      <UseFixture name="invalid-field-recipe" />
+      <Run command="lando meta recipes validate ./two-mistakes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Recipe source is invalid \\(2 issues\\)' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"config-invalid",\\s*"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"condition-invalid",\\s*"path":\\s*\\["variants",0,"when"\\][^}]*Did you mean' }} />
     </Step>
   </Scenario>
 

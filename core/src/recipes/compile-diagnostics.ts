@@ -34,19 +34,29 @@ const recipeSource = (
   }
 };
 
-export const compileDiagnostic = (resolution: ResolvedRecipeSource, error: RecipeSourceCompileError) =>
-  new RecipeManifestValidationError({
+/** Map each compiler issue to its declaring recipe, ordering issues by that recipe's place in the chain. */
+export const compileDiagnostic = (resolution: ResolvedRecipeSource, error: RecipeSourceCompileError) => {
+  const mapped = error.issues.map((issue) => {
+    const entry = declaredEntry(resolution, issue.path);
+    if (entry !== undefined) {
+      const path = [...entry.prefix, ...issue.path.slice(2)];
+      return {
+        order: resolution.sources.indexOf(entry.declaration),
+        issue: { ...issue, path, source: recipeSource(entry.declaration, path) },
+      };
+    }
+    // The variant budget counts the whole chain, so it has no single declaring recipe.
+    if (issue.reason === "variant-budget" && issue.path.length === 1 && issue.path[0] === "configLayers")
+      return {
+        order: -1,
+        issue: { ...issue, path: ["variants"], message: `Across all recipe variants, ${issue.message}` },
+      };
+    return { order: -1, issue };
+  });
+  return new RecipeManifestValidationError({
     source: resolution.source.id,
     message: error.message,
     remediation: error.remediation,
-    issues: error.issues.map((issue) => {
-      const entry = declaredEntry(resolution, issue.path);
-      if (entry !== undefined) {
-        const path = [...entry.prefix, ...issue.path.slice(2)];
-        return { ...issue, path, source: recipeSource(entry.declaration, path) };
-      }
-      if (error.reason === "variant-budget" && issue.path.length === 1 && issue.path[0] === "configLayers")
-        return { ...issue, path: ["variants"], message: `Across all recipe variants, ${issue.message}` };
-      return issue;
-    }),
+    issues: mapped.sort((left, right) => left.order - right.order).map(({ issue }) => issue),
   });
+};

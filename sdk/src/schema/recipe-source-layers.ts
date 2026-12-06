@@ -1,10 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import { Result, Schema } from "effect";
-import {
-  type ExpressionCause,
-  LANDOFILE_EXPRESSION_SCOPES,
-  admitExpression,
-} from "../expressions/admission.ts";
+import { Result, Schema, type SchemaIssue } from "effect";
+import { LANDOFILE_EXPRESSION_SCOPES, admitExpression } from "../expressions/admission.ts";
 import type { ExpressionNode } from "../expressions/ast.ts";
 import { containsReservedBinding } from "../expressions/bindings.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
@@ -19,10 +15,12 @@ import { directiveMember } from "./landofile-directive-codec.ts";
 import { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeConfigLayer, RecipeSource } from "./recipe-source.ts";
 import {
-  type RecipeSourceCompileError,
+  type RecipeCompileIssue,
+  type RecipeCompileIssues,
+  collectedIssues,
+  recipeIssue,
   recipeOptionSuggestion,
-  recipeSchemaFailure,
-  recipeSourceFailure,
+  recipeSchemaIssues,
 } from "./recipe-source-error.ts";
 import { lowerSourceConfig, validateSourceConfig } from "./recipe-source-literals.ts";
 
@@ -80,9 +78,9 @@ export const compileSourceCondition = (
   source: RecipeSource,
   when: string,
   path: readonly (string | number)[],
-): Result.Result<ExpressionNode, RecipeSourceCompileError> => {
+): Result.Result<ExpressionNode, RecipeCompileIssue> => {
   const fail = (message: string, suggestion?: string) =>
-    Result.fail(recipeSourceFailure(source.id, "condition-invalid", path, message, suggestion));
+    Result.fail(recipeIssue("condition-invalid", path, message, suggestion));
   const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
     filePath: `recipe:${source.id}`,
   });
@@ -93,17 +91,18 @@ export const compileSourceCondition = (
     helpers: "pure",
     shellParameters: "reject",
     secretReferences: "reject",
-    value: { kind: "unknown", planTimeScopes: [] },
   });
-  const failWith = (cause: ExpressionCause) => {
-    const { message, suggestion } = expressionCauseText(cause, { knownScopes: CONDITION_SCOPES });
+  const [segment, ...rest] = parsed.success.segments;
+  const single = segment?.kind === "InterpolationSegment" && rest.length === 0 ? segment : undefined;
+  // A condition is one whole expression; text built around one is the composite cause.
+  if (admission._tag === "Rejected" || single === undefined) {
+    const { message, suggestion } = expressionCauseText(
+      admission._tag === "Rejected" ? admission.causes[0] : { _tag: "Composite" },
+      { knownScopes: CONDITION_SCOPES },
+    );
     return fail(message, suggestion);
-  };
-  if (admission._tag === "Rejected") return failWith(admission.causes[0]);
-  // Admission required a whole template, whose one segment is the interpolation.
-  const [segment] = parsed.success.segments;
-  if (segment?.kind !== "InterpolationSegment") return failWith({ _tag: "Composite" });
-  const members = expressionScopeMembers(segment.expression, "options");
+  }
+  const members = expressionScopeMembers(single.expression, "options");
   if (!members.analyzable) return fail("Condition must select options by static name.");
   for (const name of members.members) {
     const option = source.options?.[name];
@@ -111,10 +110,10 @@ export const compileSourceCondition = (
       return fail(`Condition reads undeclared option '${name}'.`, recipeOptionSuggestion(source, name));
     if (option.type.kind === "secret") return fail(`Condition reads secret option '${name}'.`);
   }
-  const reason = collectSnapshotTemplateViolations(segment.expression)[0]?.reason;
+  const reason = collectSnapshotTemplateViolations(single.expression)[0]?.reason;
   switch (reason) {
     case undefined:
-      return Result.succeed(segment.expression);
+      return Result.succeed(single.expression);
     case "depth-exceeded":
       return fail(
         `Condition exceeds the snapshot expression depth limit of ${SNAPSHOT_RENDER_BUDGET.maxDepth}.`,
@@ -128,106 +127,104 @@ export const compileSourceCondition = (
   }
 };
 
+type Path = readonly (string | number)[];
+
+/**
+ * One layer's config, checked independently of every other layer. Its schema decode is the
+ * prerequisite for the merge-directive decode, materialization and expression checks;
+ * the reserved-binding check stands alone.
+ */
+const prepareLayer = (
+  source: RecipeSource,
+  config: unknown,
+  configPath: Path,
+): Result.Result<ValueWithOrigins<Path>, RecipeCompileIssues> => {
+  const reserved = containsReservedBinding(config)
+    ? [recipeIssue("config-invalid", configPath, "Configuration contains a reserved binding.")]
+    : [];
+  const decodeFailure = (
+    issue: SchemaIssue.Issue,
+    input: unknown,
+    authoredPath: (path: Path) => Path,
+    fallback: string,
+  ): Result.Result<never, RecipeCompileIssues> => {
+    const [first, ...rest] = recipeSchemaIssues("config-invalid", issue, input, authoredPath, fallback);
+    return Result.fail([first, ...rest, ...reserved]);
+  };
+  const authored = (path: Path) => [...configPath, ...path];
+  const checked = Schema.decodeUnknownResult(LandofileAuthoringFragmentWire)(config, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
+  if (Result.isFailure(checked))
+    return decodeFailure(checked.failure.issue, config, authored, "Recipe configuration is invalid.");
+  const native = Schema.decodeUnknownResult(
+    Schema.make<Schema.Codec<unknown>>(directiveMember(Schema.Unknown, false).ast),
+  )(config, { errors: "all" });
+  if (Result.isFailure(native))
+    return decodeFailure(native.failure.issue, config, authored, "Configuration merge directive is invalid.");
+  const value = withValueOrigins(native.success, authored);
+  const materialized = mergeValuesWithOrigins(
+    LandofileShape,
+    withValueOrigins({}, () => configPath),
+    value,
+  );
+  const origin = (path: Path) => valueOriginAt(materialized.origins, path).source;
+  const json = Schema.decodeUnknownResult(LandofileSourceValue)(materialized.value, { errors: "all" });
+  if (Result.isFailure(json))
+    return decodeFailure(
+      json.failure.issue,
+      materialized.value,
+      origin,
+      "Materialized configuration is invalid.",
+    );
+  const issues = collectedIssues([...reserved, ...validateSourceConfig(source, json.success, origin)]);
+  return issues === undefined ? Result.succeed(value) : Result.fail(issues);
+};
+
 // ==== Merge authored branches before emitting AST; evaluated data never re-enters this pass
 export const compileSourceLayers = (
   source: RecipeSource,
   layers: readonly RecipeConfigLayer[],
   supplied: boolean,
-): Result.Result<ExpressionNode, RecipeSourceCompileError> => {
+): Result.Result<ExpressionNode, RecipeCompileIssues> => {
+  const issues: RecipeCompileIssue[] = [];
   const conditionalCount = layers.filter((layer) => layer.when !== undefined).length;
   if (conditionalCount > Math.log2(RECIPE_SOURCE_VARIANT_BUDGET))
-    return Result.fail(
-      recipeSourceFailure(
-        source.id,
+    issues.push(
+      recipeIssue(
         "variant-budget",
         supplied ? ["configLayers"] : ["variants"],
         `${conditionalCount} conditional layers exceed the limit of ${Math.log2(RECIPE_SOURCE_VARIANT_BUDGET)} (${RECIPE_SOURCE_VARIANT_BUDGET} branches).`,
       ),
     );
-  type Path = readonly (string | number)[];
   const prepared: { value: ValueWithOrigins<Path>; condition?: ExpressionNode }[] = [];
   for (const [index, layer] of layers.entries()) {
     const prefix: Path = supplied ? ["configLayers", index] : index === 0 ? [] : ["variants", index - 1];
-    const configPath = [...prefix, "config"];
-    const checked = Schema.decodeUnknownResult(LandofileAuthoringFragmentWire)(layer.config, {
-      onExcessProperty: "error",
-    });
-    if (Result.isFailure(checked))
-      return Result.fail(
-        recipeSchemaFailure(
-          source.id,
-          "config-invalid",
-          checked.failure.issue,
-          layer.config,
-          (path) => [...configPath, ...path],
-          "Recipe configuration is invalid.",
-        ),
-      );
-    if (containsReservedBinding(layer.config))
-      return Result.fail(
-        recipeSourceFailure(
-          source.id,
-          "config-invalid",
-          configPath,
-          "Configuration contains a reserved binding.",
-        ),
-      );
-    const native = Schema.decodeUnknownResult(
-      Schema.make<Schema.Codec<unknown>>(directiveMember(Schema.Unknown, false).ast),
-    )(layer.config);
-    if (Result.isFailure(native))
-      return Result.fail(
-        recipeSchemaFailure(
-          source.id,
-          "config-invalid",
-          native.failure.issue,
-          layer.config,
-          (path) => [...configPath, ...path],
-          "Configuration merge directive is invalid.",
-        ),
-      );
-    const value = withValueOrigins(native.success, (path) => [...configPath, ...path]);
-    const materialized = mergeValuesWithOrigins(
-      LandofileShape,
-      withValueOrigins({}, () => configPath),
-      value,
-    );
-    const json = Schema.decodeUnknownResult(LandofileSourceValue)(materialized.value);
-    if (Result.isFailure(json))
-      return Result.fail(
-        recipeSchemaFailure(
-          source.id,
-          "config-invalid",
-          json.failure.issue,
-          materialized.value,
-          (path) => valueOriginAt(materialized.origins, path).source,
-          "Materialized configuration is invalid.",
-        ),
-      );
-    const validated = validateSourceConfig(
-      source,
-      json.success,
-      (path) => valueOriginAt(materialized.origins, path).source,
-    );
-    if (Result.isFailure(validated)) return Result.fail(validated.failure);
-    if (layer.when === undefined) prepared.push({ value });
-    else {
-      const condition = compileSourceCondition(source, layer.when, [...prefix, "when"]);
-      if (Result.isFailure(condition)) return condition;
-      prepared.push({ value, condition: condition.success });
-    }
+    const value = prepareLayer(source, layer.config, [...prefix, "config"]);
+    if (Result.isFailure(value)) issues.push(...value.failure);
+    const condition =
+      layer.when === undefined ? undefined : compileSourceCondition(source, layer.when, [...prefix, "when"]);
+    if (condition !== undefined && Result.isFailure(condition)) issues.push(condition.failure);
+    else if (Result.isSuccess(value))
+      prepared.push({
+        value: value.success,
+        ...(condition === undefined ? {} : { condition: condition.success }),
+      });
   }
+  // Every branch is enumerated only once every layer is valid and the budget holds.
+  const failed = collectedIssues(issues);
+  if (failed !== undefined) return Result.fail(failed);
   const visit = (
     index: number,
     merged: ValueWithOrigins<Path>,
-  ): Result.Result<ExpressionNode, RecipeSourceCompileError> => {
+  ): Result.Result<ExpressionNode, RecipeCompileIssues> => {
     const layer = prepared[index];
     if (layer === undefined) {
-      const json = Schema.decodeUnknownResult(LandofileSourceValue)(merged.value);
+      const json = Schema.decodeUnknownResult(LandofileSourceValue)(merged.value, { errors: "all" });
       return Result.isFailure(json)
         ? Result.fail(
-            recipeSchemaFailure(
-              source.id,
+            recipeSchemaIssues(
               "config-invalid",
               json.failure.issue,
               merged.value,
@@ -235,7 +232,7 @@ export const compileSourceLayers = (
               "Composed configuration is not a valid source value.",
             ),
           )
-        : lowerSourceConfig(source.id, json.success);
+        : Result.mapError(lowerSourceConfig(json.success), (issue): RecipeCompileIssues => [issue]);
     }
     const higher = mergeValuesWithOrigins(LandofileShape, merged, layer.value);
     if (layer.condition === undefined) return visit(index + 1, higher);

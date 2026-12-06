@@ -36,6 +36,12 @@ export const LANDOFILE_EXPRESSION_SCOPES: ReadonlyArray<string> = [
   "key",
 ];
 
+/**
+ * Scopes every Landofile value site reads: `recipe` and `env`, which load resolves, and the
+ * planner-filled `app`, `proxy`, and `services`. A site adds invocation, self, and secret scopes.
+ */
+export const LANDOFILE_VALUE_SCOPES: ReadonlyArray<string> = ["app", "proxy", "recipe", "env", "services"];
+
 /** Scopes the planner fills after validation, always with text. */
 export const LANDOFILE_PLAN_TIME_SCOPES: ReadonlyArray<string> = ["app", "proxy", "service", "services"];
 
