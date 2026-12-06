@@ -1,5 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
+import { parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   NotImplementedError,
   type RecipeExtendsError,
@@ -12,7 +14,6 @@ import {
 import type { RecipeSource } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { BUNDLED_RECIPES } from "./bundled";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
 import { validateRecipeSourceObject } from "./source-parse";
@@ -43,12 +44,8 @@ const detectScheme = (ref: string): RecipeRefScheme => {
   if (ref.startsWith("git+") || ref.startsWith("git@") || ref.startsWith("git://")) return "git";
   if (ref.startsWith("npm:")) return "npm";
   if (ref.startsWith("registry:")) return "registry";
-  if (ref.startsWith("./") || ref.startsWith("../") || ref.startsWith("/") || ref.startsWith("~/")) {
-    return "local";
-  }
-  if (isAbsolute(ref)) return "local";
-  if (/^[a-z0-9][a-z0-9-]*$/u.test(ref)) return "builtin";
-  return "unknown";
+  const locator = parseLocalSourceLocator(ref);
+  return locator?.kind === "bare" ? "builtin" : (locator?.kind ?? "unknown");
 };
 
 const notImplemented = (scheme: string, ref: string): NotImplementedError =>
