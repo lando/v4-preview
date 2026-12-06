@@ -783,6 +783,24 @@ describe("ci workflow", () => {
     }
   });
 
+  test("uses the built Linux x64 binary to test Git acquisition without host Git", async () => {
+    const jobs = findIndentedBlock(await readWorkflow(), "jobs");
+    for (const platform of CI_PLATFORMS) {
+      const job = findIndentedBlock(jobs, `build-${platform.id}`, 2);
+      const command = "        run: bun run test:selection compiled-git-sources";
+      if (platform.id !== "linux-x64") {
+        expect(job).not.toContain(command);
+        continue;
+      }
+      const step = `      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+${command}`;
+      expect(job).toContain(step);
+      expect(job.indexOf(`Build ${platform.id} binary`)).toBeLessThan(job.indexOf(step));
+    }
+  });
+
   test("builds the container helper once with Lando and hands it to every binary build", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");

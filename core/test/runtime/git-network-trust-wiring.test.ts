@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { BuildSourceStore } from "@lando/engine/services/build-source-store";
 import { layer as downloaderLayer } from "@lando/http-client/downloader";
 import { layerWith } from "@lando/http-client/live";
@@ -7,43 +11,188 @@ import type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 import { ProcessRunner, type ProcessSpawnOptions, StateStore } from "@lando/sdk/services";
 import { makeTestProcessRunner, withTestSources } from "@lando/source-acquisition/testing";
 import { Effect, Layer } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
 import { retainedSourceTransports } from "../../src/recipes/runtime-sources.ts";
 import { baseEngineCompositionInputs, buildSourceStoreLayer } from "../../src/runtime/engine-composition.ts";
 
-test.each(["landofile", "recipe"])("%s composition projects resolved trust into git", async (owner) => {
-  const observed: ProcessSpawnOptions[] = [];
-  const commit = "a".repeat(40);
-  const runner = {
-    ...makeTestProcessRunner(),
-    run: (input: ProcessSpawnOptions) => {
-      observed.push(input);
-      return Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD`, stderr: "" });
+const commit = "a".repeat(40);
+const proxy = "http://resolved-proxy.test:3128";
+const pktLine = (line: string) => (Buffer.byteLength(line) + 4).toString(16).padStart(4, "0") + line;
+const advertisedHead = [
+  pktLine("# service=git-upload-pack\n"),
+  "0000",
+  pktLine(`${commit} HEAD\0symref=HEAD:refs/heads/main\n`),
+  pktLine(`${commit} refs/heads/main\n`),
+  "0000",
+].join("");
+
+for (const owner of ["landofile", "recipe"]) {
+  for (const mode of ["public", "blocked", ...(owner === "recipe" ? ["opt-in", "foreign"] : [])]) {
+    test(`${owner} Git HTTP uses the invocation network policy (${mode})`, async () => {
+      const observed: ProcessSpawnOptions[] = [];
+      const requests: { readonly url: string; readonly init?: RequestInit }[] = [];
+      const runner = {
+        ...makeTestProcessRunner(),
+        run: (input: ProcessSpawnOptions) => {
+          observed.push(input);
+          return Effect.succeed({
+            exitCode: 0,
+            stdout: input.args?.includes("--get-url")
+              ? "https://example.test/repo.git"
+              : input.args?.includes("--get-urlmatch")
+                ? "false"
+                : `${commit}\tHEAD`,
+            stderr: "",
+          });
+        },
+      };
+      const trust: ResolvedNetworkTrust = {
+        proxy: { https: proxy, noProxy: [] },
+        caPems: [],
+        trustHost: true,
+      };
+      const fetchImpl = Object.assign(
+        (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          const url = String(input);
+          requests.push({ url, ...(init === undefined ? {} : { init }) });
+          const response =
+            mode === "foreign" && url.startsWith("https://example.test/")
+              ? new Response(null, {
+                  status: 302,
+                  headers: { location: "https://foreign.test/repo.git/info/refs" },
+                })
+              : mode !== "public"
+                ? new Response("Credentials required", { status: 401 })
+                : new Response(advertisedHead, {
+                    headers: { "content-type": "application/x-git-upload-pack-advertisement" },
+                  });
+          Object.defineProperty(response, "url", { value: url });
+          return Promise.resolve(response);
+        },
+        { preconnect: () => {} },
+      );
+      const transports = await Effect.runPromise(
+        Effect.gen(function* () {
+          if (owner === "recipe") return (yield* retainedSourceTransports()).transports;
+          return baseEngineCompositionInputs.landofileSourcePorts(yield* HttpClient.HttpClient, undefined, {
+            processRunner: runner,
+            requestContext: yield* Effect.context<never>(),
+            resolveNetworkTrust: async () => trust,
+          }).sources;
+        }).pipe(
+          Effect.provideService(ProcessRunner, runner),
+          Effect.provide(layerWith({ fetch: fetchImpl, systemCaPems: () => [] })),
+          Effect.provideService(NetworkTrust, trust),
+        ),
+      );
+      const resolve = transports.git?.resolve;
+      if (resolve === undefined) throw new Error("composition must supply git ref resolution");
+      const acquisition = resolve({
+        url: "https://example.test/repo.git",
+        ...(mode === "opt-in" || mode === "foreign" ? { hostCredentialOrigin: "https://example.test" } : {}),
+      });
+      if (mode === "blocked" || mode === "foreign")
+        await expect(acquisition).rejects.toMatchObject({ kind: "auth" });
+      else expect(await acquisition).toBe(commit);
+      expect(requests.map(({ url }) => url)).toEqual([
+        "https://example.test/repo.git/info/refs?service=git-upload-pack",
+        ...(mode === "foreign" ? ["https://foreign.test/repo.git/info/refs"] : []),
+      ]);
+      expect(requests[0]?.init).toMatchObject({ proxy: { url: proxy } });
+      const authenticated = observed.find((entry) => entry.args?.includes(`http.proxy=${proxy}`));
+      if (mode === "opt-in") {
+        expect(authenticated?.args).toContain("http.followRedirects=false");
+      } else {
+        expect(observed).toHaveLength(0);
+      }
+    });
+  }
+}
+
+test("HTTPS Git discovery refuses a redirect to plain HTTP even with host credentials opted in", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lando-git-redirect-"));
+  const cert = join(directory, "cert.pem");
+  const key = join(directory, "key.pem");
+  let cleartextCalls = 0;
+  let discoveryCalls = 0;
+  let hostCalls = 0;
+  const plaintext = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      cleartextCalls += 1;
+      return new Response("Credentials required", { status: 401 });
     },
-  };
-  const trust: ResolvedNetworkTrust = {
-    proxy: { https: "http://resolved-proxy.test:3128", noProxy: [] },
-    caPems: [],
-    trustHost: true,
-  };
-  const transports =
-    owner === "landofile"
-      ? baseEngineCompositionInputs.landofileSourcePorts(undefined, undefined, {
-          processRunner: runner,
-          resolveNetworkTrust: async () => trust,
-        }).sources
-      : (
-          await Effect.runPromise(
-            retainedSourceTransports().pipe(
-              Effect.provideService(ProcessRunner, runner),
-              Effect.provideService(NetworkTrust, trust),
-            ),
-          )
-        ).transports;
-  const resolve = transports.git?.resolve;
-  if (resolve === undefined) throw new Error("composition must supply git ref resolution");
-  expect(await resolve({ url: "https://example.test/repo.git" })).toBe(commit);
-  expect(observed).toHaveLength(1);
-  expect(observed[0]?.args).toContain("http.proxy=http://resolved-proxy.test:3128");
+  });
+  try {
+    const generated = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    expect(generated.exitCode, generated.stderr.toString()).toBe(0);
+    const origin = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: Bun.file(cert), key: Bun.file(key) },
+      fetch: ({ url }) => {
+        discoveryCalls += 1;
+        const target = new URL(url);
+        target.protocol = "http:";
+        target.port = String(plaintext.port);
+        return new Response(null, { status: 302, headers: { location: target.href } });
+      },
+    });
+    try {
+      const runner = {
+        ...makeTestProcessRunner(),
+        run: () => {
+          hostCalls += 1;
+          return Effect.die("Git must not run after an HTTPS downgrade");
+        },
+      };
+      const transports = await Effect.runPromise(
+        retainedSourceTransports().pipe(
+          Effect.provideService(ProcessRunner, runner),
+          Effect.provide(layerWith({ env: {}, systemCaPems: () => [] })),
+          Effect.provideService(NetworkTrust, {
+            proxy: { noProxy: [] },
+            caPems: [await Bun.file(cert).text()],
+            trustHost: false,
+          }),
+        ),
+      );
+      const resolve = transports.transports.git?.resolve;
+      if (resolve === undefined) throw new Error("composition must supply Git discovery");
+      const error = await resolve({
+        url: new URL("repo.git", origin.url).href,
+        hostCredentialOrigin: origin.url.origin,
+      }).catch((cause: unknown) => cause);
+      expect(error).toMatchObject({ kind: "fetch-failed" });
+      expect(error).not.toHaveProperty("transient");
+      expect(discoveryCalls).toBe(1);
+      expect(cleartextCalls).toBe(0);
+      expect(hostCalls).toBe(0);
+    } finally {
+      await origin.stop(true);
+    }
+  } finally {
+    await plaintext.stop(true);
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("cold build source metadata and tarballs use invocation network trust", async () => {
@@ -102,4 +251,48 @@ test("cold build source metadata and tarballs use invocation network trust", asy
     expect(request.proxy).toMatchObject({ url: proxy });
     expect(request.tls).toMatchObject({ ca: ["build-root"] });
   }
+});
+
+test("cancelling Git HTTP closes an unread body before its operation returns", async () => {
+  const awaitingBody = Promise.withResolvers<void>();
+  const cancel = new AbortController();
+  let transportAborted = false;
+  let finished = false;
+  const fetchImpl = Object.assign(
+    (_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              init?.signal?.addEventListener(
+                "abort",
+                () => {
+                  transportAborted = true;
+                  controller.error(new Error("fixture network closed"));
+                },
+                { once: true },
+              );
+            },
+          }),
+        ),
+      ),
+    { preconnect: () => {} },
+  );
+  const client = await Effect.runPromise(
+    HttpClient.HttpClient.pipe(Effect.provide(layerWith({ fetch: fetchImpl, systemCaPems: () => [] }))),
+  );
+  const operation = makeSourceGitHttp(client)(cancel.signal, async (request) => {
+    const { body } = await request({ method: "GET", url: "https://fixture.test/info/refs", headers: {} });
+    try {
+      awaitingBody.resolve();
+      await body[Symbol.asyncIterator]().next();
+    } finally {
+      finished = true;
+    }
+  });
+  await awaitingBody.promise;
+  cancel.abort();
+  await expect(operation).rejects.toThrow();
+  expect(transportAborted).toBe(true);
+  expect(finished).toBe(true);
 });

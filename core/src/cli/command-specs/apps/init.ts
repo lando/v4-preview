@@ -1,3 +1,4 @@
+import { RecipeSourceError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { CliInvocationContext } from "../../../runtime/invocation-context";
 import type { InitAppOptions } from "../../commands/init";
@@ -21,6 +22,7 @@ type InitCommandOptions = Omit<InitAppOptions, "privateFileAccess">;
 export interface InitFlags {
   readonly full: boolean;
   readonly "agent-skills"?: boolean;
+  readonly "git-credential-helper"?: boolean;
   readonly name?: string;
   readonly recipe?: string;
   readonly source?: string;
@@ -56,6 +58,7 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
     option: stringArrayFlag(values, "option"),
     full: booleanFlag(values, "full"),
     "agent-skills": booleanFlag(values, "agent-skills"),
+    "git-credential-helper": booleanFlag(values, "git-credential-helper"),
     yes: booleanFlag(values, "yes"),
     interactive: booleanFlag(values, "interactive"),
     "no-interactive": booleanFlag(values, "no-interactive"),
@@ -69,6 +72,20 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
     path: flags.path,
     checksum: flags.checksum,
   });
+  let hostCredentialOrigin: string | undefined;
+  if (flags["git-credential-helper"] === true) {
+    const url = sourceOptions.source === "git" && sourceOptions.url ? URL.parse(sourceOptions.url) : null;
+    if (url?.protocol !== "https:") {
+      throw new RecipeSourceError({
+        source: "git",
+        kind: "unsupported-source",
+        message: "--git-credential-helper requires an explicit HTTPS Git recipe source.",
+        remediation:
+          "Pass --source=git --url=https://<host>/<repo> with --git-credential-helper, or omit the flag.",
+      });
+    }
+    hostCredentialOrigin = url.origin;
+  }
   const cwd = context?.cwd ?? process.cwd();
   return {
     cwd,
@@ -83,6 +100,7 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
       isTTY: (context === undefined ? process.stdin.isTTY : context.io.stdinIsTTY) === true,
     }),
     ...sourceOptions,
+    ...(hostCredentialOrigin === undefined ? {} : { hostCredentialOrigin }),
     destination: resolveInitDestination({
       cwd,
       ...(typeof destination === "string" ? { destination } : {}),
@@ -113,6 +131,10 @@ export const initSpec: LandoCommandSpec<typeof InitAppResultSchema.Type> = {
     url: Flags.string({
       description:
         "Remote recipe source URL (for --source=git/tarball); git accepts @ref (tag, branch, or full commit SHA).",
+    }),
+    "git-credential-helper": Flags.boolean({
+      description: "Allow host Git credentials only for the explicitly selected HTTPS Git recipe.",
+      default: false,
     }),
     id: Flags.string({ description: "Recipe id for --source=registry." }),
     "registry-url": Flags.string({

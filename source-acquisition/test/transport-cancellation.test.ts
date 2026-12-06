@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ProcessExecError } from "@lando/sdk/errors";
 import type { ProcessResult, ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect, Fiber } from "effect";
-import { makeGitTransport } from "../src/git.ts";
+import { makeHostGitTransportForTest } from "../src/git.ts";
 import { disposeTestSourceStore, makeTestSourceStore, withTestSession } from "../src/testing.ts";
 
 const FULL_SHA = "a".repeat(40);
@@ -72,7 +72,7 @@ describe("transport cancellation signal forwarding", () => {
             new ProcessExecError({
               message: "git transport must forward AbortSignal",
               cmd: options.cmd,
-              remediation: "Pass signal through makeGitTransport.",
+              remediation: "Pass signal through makeHostGitTransportForTest.",
             }),
           );
         }
@@ -115,7 +115,7 @@ describe("transport cancellation signal forwarding", () => {
         throw new Error("unused");
       },
     };
-    const transport = makeGitTransport(runner);
+    const transport = makeHostGitTransportForTest(runner);
     const controller = new AbortController();
     const running = transport
       .fetch({

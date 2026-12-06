@@ -15,6 +15,7 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     source: Schema.String,
     kind: Schema.Literals([
       "invalid-locator",
+      "missing-executable",
       "not-found",
       "version-not-found",
       "auth",
@@ -29,6 +30,7 @@ export class SourceAcquisitionError extends Schema.TaggedError<SourceAcquisition
     remediation: Remediation,
     expected: Schema.optionalKey(Schema.String),
     actual: Schema.optionalKey(Schema.String),
+    transient: Schema.optionalKey(Schema.Literal(true)),
     phase: Schema.optionalKey(Schema.Literals(["metadata", "download"])),
   },
 ) {}
@@ -69,6 +71,7 @@ export const acquisitionError = (
       remediation: displaySource(cause.remediation),
       ...(cause.expected === undefined ? {} : { expected: displaySource(cause.expected) }),
       ...(cause.actual === undefined ? {} : { actual: displaySource(cause.actual) }),
+      ...(cause.transient === undefined ? {} : { transient: cause.transient }),
       ...(cause.phase === undefined ? {} : { phase: cause.phase }),
     });
   const message =

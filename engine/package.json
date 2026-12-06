@@ -213,6 +213,7 @@
     "./runtime/process-signals": "./src/runtime/process-signals.ts",
     "./runtime/runtime-layer-factory": "./src/runtime/runtime-layer-factory.ts",
     "./runtime/runtime-options": "./src/runtime/runtime-options.ts",
+    "./runtime/source-git-http": "./src/runtime/source-git-http.ts",
     "./scratch-app/fork-source": "./src/scratch-app/fork-source.ts",
     "./scratch-app/isolation-options": "./src/scratch-app/isolation-options.ts",
     "./scratch-app/plan": "./src/scratch-app/plan.ts",
