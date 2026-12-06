@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { publicationObservationFromInspect } from "@lando/container-runtime/podman/inspect";
 import { invokeOperation } from "@lando/core/cli/operations";
 import {
@@ -740,7 +740,10 @@ const withHarness = async <T>(
   options: HarnessOptions = {},
 ): Promise<T> =>
   withTempRoots(async (dataRoot) => {
-    const moduleRoot = await mkdtemp(join(process.cwd(), ".lando-global-command-module-"));
+    // Keep module resolution inside the workspace without leaving untracked files at its root.
+    const parent = resolve(import.meta.dirname, "../../../.tmp");
+    await mkdir(parent, { recursive: true });
+    const moduleRoot = await mkdtemp(join(parent, "lando-global-command-module-"));
     try {
       const harness = await makeHarness(dataRoot, moduleRoot, options);
       return await run(harness);
