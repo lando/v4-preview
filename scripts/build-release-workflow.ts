@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
+import { setupBunStep } from "./_bun-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 
 import { CI_PLATFORMS, isWindowsCiPlatform, releaseBinaryFileName } from "./ci-platforms.ts";
@@ -77,10 +78,7 @@ jobs:
         with:
           ref: \${{ github.event.workflow_run.head_sha }}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Verify committed runtime-bundle manifest resolves live
         run: bun run check:runtime-bundle-manifest --live
@@ -116,7 +114,9 @@ jobs:
           sudo env LANDO_USER_CONF_ROOT="$RUNNER_TEMP/lando-conf" LANDO_USER_DATA_ROOT="$RUNNER_TEMP/lando-data" LANDO_USER_CACHE_ROOT="$RUNNER_TEMP/lando-cache" unshare --net bash -c '
             set -euo pipefail
             ip link set lo up
-            strace -f -e trace=network -o dist/first-launch.network.log ./dist/lando-linux-x64 --version
+            # unshare needs root, but Lando refuses to run as root through sudo over the
+            # runner-owned roots, so strace runs the binary as the invoking user.
+            strace -u "$SUDO_USER" -f -e trace=network -o dist/first-launch.network.log ./dist/lando-linux-x64 --version
           '
           awk '/connect\\(/ && $0 !~ /(127\\.|::1|AF_UNIX)/ { bad = 1 } END { exit bad }' dist/first-launch.network.log
 

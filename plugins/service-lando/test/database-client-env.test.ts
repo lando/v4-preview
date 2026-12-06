@@ -16,7 +16,15 @@ const cases = [
     client: "mariadb",
     probeArgs: ["--skip-ssl-verify-server-cert"],
   },
+  // Official MariaDB images before 10.4 ship only the MySQL-named admin tool.
+  {
+    type: mariadbServiceType,
+    admin: "mysqladmin",
+    client: "mariadb",
+    probeArgs: ["--skip-ssl-verify-server-cert"],
+  },
 ] as const;
+const hostSh = Bun.which("sh");
 const creds = {
   user: "app-user",
   password: "app p@ss $value 'quoted'",
@@ -49,9 +57,10 @@ test.each([...cases])(
   },
 );
 
-test.skipIf(process.platform === "win32").each([...cases])(
-  "$type.id gives only its probe process the application password",
+test.skipIf(process.platform === "win32" || hostSh === null).each([...cases])(
+  "$type.id gives only its $admin probe process the application password",
   async ({ type, admin, probeArgs }) => {
+    if (hostSh === null) throw new Error("host sh is required");
     const root = await mkdtemp(join(tmpdir(), "lando-database-probe-env-"));
     try {
       const executable = join(root, admin);
@@ -71,10 +80,11 @@ test.skipIf(process.platform === "win32").each([...cases])(
       const command = plan.healthcheck?.command;
       if (command === undefined || typeof command === "string") throw new Error("Expected argv probe");
 
-      const child = Bun.spawn([...command], {
+      // The probe directory is the whole PATH, so only the stubbed admin tool can be found.
+      const child = Bun.spawn([hostSh, ...command.slice(1)], {
         env: {
           ...process.env,
-          PATH: `${root}:${process.env.PATH}`,
+          PATH: root,
           MYSQL_PASSWORD: creds.password,
           MYSQL_USER: creds.user,
           MYSQL_PWD: "ambient-wrong-password",

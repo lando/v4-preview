@@ -1,4 +1,4 @@
-import { type JsonSchema, type JsonValue, isJsonObject, jsonEquals, jsonValueKey } from "./model.ts";
+import { type JsonSchema, type JsonValue, isJsonObject, jsonEquals, type jsonValueKey } from "./model.ts";
 
 const scalarChecks = new Set([
   "type",
@@ -57,7 +57,11 @@ const disjointBranches = (left: JsonValue, right: JsonValue): boolean => {
 };
 
 /** Canonicalize only identities whose accepted JSON values are unchanged. */
-export const normalizeStructure = (schema: JsonSchema, preserveEvaluatedProperties = false): JsonSchema => {
+export const normalizeStructure = (
+  schema: JsonSchema,
+  preserveEvaluatedProperties: boolean,
+  valueKey: typeof jsonValueKey,
+): JsonSchema => {
   const result: Record<string, JsonValue> = { ...schema };
   if (result.type === "integer") {
     // Effect's Int decoder already used Number.isSafeInteger in 4.0.0.
@@ -191,7 +195,7 @@ export const normalizeStructure = (schema: JsonSchema, preserveEvaluatedProperti
         Object.keys(child).length === 1 ||
         ["$ref", "$dynamicRef", "$recursiveRef"].some((key) => Object.hasOwn(child, key)),
     );
-    result.anyOf = [...new Map(retained.map((child) => [jsonValueKey(child), child]))]
+    result.anyOf = [...new Map(retained.map((child) => [valueKey(child), child]))]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, child]) => child);
   }

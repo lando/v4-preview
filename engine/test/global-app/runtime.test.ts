@@ -13,8 +13,54 @@ import { GlobalAppService, RuntimeProviderRegistry, type RuntimeProviderShape } 
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import * as GlobalAppRuntime from "../../src/global-app/runtime.ts";
+import { HostProviderOverride } from "../../src/providers/host-provider.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeHarness } from "../operations/start-progress-topology-support.ts";
+
+test("publication readiness describes the desired engine, not the observed global provider", async () => {
+  const harness = makeHarness({ globalServiceIds: ["traefik"] });
+  const old = harness.globalAdmission.globalPlan;
+  const docker = ProviderId.make("docker");
+  const started: string[] = [];
+  const runtime = GlobalAppRuntime.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          ...harness.runtimeProviderRegistry,
+          // Observation may see an old plan that strict creation does not adopt.
+          appliedPlansFor: (root, options) =>
+            Effect.succeed(root === old.root && options?.observe === true ? [old] : []),
+          select: (target) => {
+            const id = typeof target === "string" ? target : (target?.provider ?? old.provider);
+            return Effect.succeed({
+              ...TestRuntimeProvider,
+              id,
+              engineIdentity: { fingerprint: `${id}-storage`, endpoint: id },
+              capabilities: { ...TestRuntimeProvider.capabilities, rootless: id !== docker },
+              ensureReady: Effect.sync(() => void started.push(id)),
+            });
+          },
+        }),
+      ),
+    ),
+    Layer.provide(harness.layer),
+    Layer.provide(BunFileSystem.layer),
+  );
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const global = yield* GlobalAppService;
+      if (global.publishEngine === undefined) return yield* Effect.die("missing publication engine");
+      return { observed: yield* global.providerId, engine: yield* global.publishEngine({ ready: true }) };
+    }).pipe(Effect.provide(runtime), Effect.provideService(HostProviderOverride, docker)),
+  );
+
+  expect(result).toEqual({
+    observed: old.provider,
+    engine: { providerId: docker, fingerprint: "docker-storage", rootless: false },
+  });
+  expect(started).toEqual([docker]);
+});
 
 test.each(["idle", "running", "foreign", "stopped", "status-error", "list-error", "restart-error"] as const)(
   "global reload preserves runtime state and failures for %s",

@@ -52,19 +52,20 @@ export const validateConfigCandidate = Effect.fnUntraced(function* (
 ) {
   if (!configRecord(input)) return decodeGlobalConfigFile(input, file);
   const stack = yield* configSourceStack(file);
+  const replacement: ConfigLayer = { layer: "config-file", file, tree: input };
+  const candidateStack = stack.some((layer) => layer.layer === "config-file")
+    ? stack.map((layer) => (layer.layer === "config-file" ? replacement : layer))
+    : [stack[0] ?? { layer: "default", tree: {} }, replacement, ...stack.slice(1)];
   const inputs = yield* GlobalConfigSources;
-  const commandIds = yield* configCommandIds(stack, inputs);
+  const commandIds = yield* configCommandIds(candidateStack, inputs);
   const candidate = decodeGlobalConfigFile(input, file, {
     ...(commandIds === undefined ? {} : { commandIds }),
   });
   if (Result.isFailure(candidate) || options.reportOtherSources === false) return candidate;
-  const replacement: ConfigLayer = { layer: "config-file", file, tree: input };
-  const full = decodeGlobalConfigSources(
-    stack.some((layer) => layer.layer === "config-file")
-      ? stack.map((layer) => (layer.layer === "config-file" ? replacement : layer))
-      : [stack[0] ?? { layer: "default", tree: {} }, replacement, ...stack.slice(1)],
-    { excessKeys: "error", ...(commandIds === undefined ? {} : { commandIds }) },
-  );
+  const full = decodeGlobalConfigSources(candidateStack, {
+    excessKeys: "error",
+    ...(commandIds === undefined ? {} : { commandIds }),
+  });
   if (Result.isFailure(full)) {
     yield* publishCommandWarnings([
       {

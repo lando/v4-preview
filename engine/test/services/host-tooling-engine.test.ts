@@ -86,11 +86,11 @@ const stubCapabilities: ProviderCapabilities = {
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, primary = false): ServicePlan => ({
-  name: ServiceName.make(name),
+const web = ServiceName.make("web");
+const baseServicePlan = (): ServicePlan => ({
+  name: web,
   type: "node",
   provider: providerId,
-  primary,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -101,23 +101,20 @@ const baseServicePlan = (name: string, primary = false): ServicePlan => ({
   extensions: {},
 });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
-  const map: Record<string, ServicePlan> = {};
-  for (const service of services) map[service.name] = service;
-  return {
-    id: AppId.make("host-engine-test"),
-    name: "host-engine-test",
-    slug: "host-engine-test",
-    root: AbsolutePath.make("/tmp/host-engine-test"),
-    provider: providerId,
-    services: map as AppPlan["services"],
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
-};
+const makePlan = (): AppPlan => ({
+  id: AppId.make("host-engine-test"),
+  name: "host-engine-test",
+  slug: "host-engine-test",
+  root: AbsolutePath.make("/tmp/host-engine-test"),
+  provider: providerId,
+  services: { [web]: baseServicePlan() },
+  primaryService: web,
+  routes: [],
+  stores: [],
+  fileSync: [],
+  metadata,
+  extensions: {},
+});
 
 const stubProvider: RuntimeProviderShape = {
   ...TestRuntimeProvider,
@@ -191,7 +188,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("runs a shell command and captures stdout/exitCode", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "echo-hi",
       commands: [["sh", "-c", "printf hi"]],
@@ -208,7 +205,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("returns the declared service in the result", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "echo-declared",
       service: ":host",
@@ -221,7 +218,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("propagates non-zero exit codes and stops at first failing command", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "fail-then-skip",
       commands: [
@@ -246,7 +243,7 @@ describe("HostToolingEngine.layer", () => {
     const cwd = await mkdtemp(join(tmpdir(), "lando-host-engine-cwd-"));
     try {
       await writeFile(join(cwd, "marker.txt"), "marker-content");
-      const plan = makePlan([baseServicePlan("web", true)]);
+      const plan = makePlan();
       const invocation: ToolingInvocation = {
         tool: "read-marker",
         cwd,
@@ -264,7 +261,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("propagates env overrides to the host command", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "echo-env",
       env: { LANDO_TEST_HOST_ENV: "from-invocation" },
@@ -279,7 +276,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("fails closed when the invocation has no structural host steps", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "empty",
       commands: [],
@@ -302,7 +299,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("decodes commands-only normalized sh -c arrays into structural shell without spawning sh", async () => {
     // Given a legacy commands form with the lando-tooling marker and appended $@ sentinel
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "normalized-shell",
@@ -321,7 +318,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("does not strip the $@ sentinel without the lando-tooling marker", async () => {
     // Given a plain sh -c array whose source ends with the sentinel text but lacks the marker
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "no-marker",
@@ -347,7 +344,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("decodes plain argv command arrays and executes them through ProcessRunner instead of ShellRunner", async () => {
     // Given a commands-only argv array (not sh -c)
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "argv-only",
@@ -368,7 +365,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("prefers explicit hostSteps over commands when both are present", async () => {
     // Given both structural hostSteps and a conflicting commands array
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "host-steps-win",
@@ -385,7 +382,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("rejects authored positional references decoded from normalized commands", async () => {
     // Given a normalized sh -c command whose authored source uses $1
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "positional-cmd",
@@ -414,7 +411,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("rejects authored positional references on explicit hostSteps", async () => {
     // Given an explicit shell host step with $@
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "positional-step",
@@ -440,7 +437,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("runs commands-only plain sh -c through the live host engine", async () => {
     // Given contract-style commands without hostSteps
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "commands-only",
       commands: [
@@ -458,7 +455,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("wraps shell launch failures as ToolingExecError carrying a ShellExecError cause", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "bad-syntax",
       commands: [["sh", "-c", "echo &&"]],
@@ -481,7 +478,7 @@ describe("HostToolingEngine.layer", () => {
     expect(result.value.stderr.length).toBeGreaterThan(0);
   });
   test("host layer uses the selected context ShellRunner for shell steps", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const layer = HostToolingEngine.layer.pipe(
       Layer.provide(

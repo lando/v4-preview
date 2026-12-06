@@ -58,6 +58,7 @@ beforeEach(async () => {
   installEngineComposition({
     bundledPluginModules: [],
     builtInCommandIds: [],
+    builtInCommandAliases: [],
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({

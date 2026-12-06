@@ -1,5 +1,5 @@
 import { taggedErrorJson } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ServiceShutdownObservation } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
@@ -17,7 +17,20 @@ const State = Schema.Struct({
   ExitCode: Schema.optionalKey(Schema.Unknown),
   OOMKilled: Schema.optionalKey(Schema.Unknown),
 });
-const Inspect = Schema.fromJsonString(Schema.Struct({ State: Schema.optionalKey(Schema.NullOr(State)) }));
+const Inspect = Schema.fromJsonString(
+  Schema.Struct({
+    State: Schema.optionalKey(Schema.Unknown),
+    Config: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+const StopConfig = Schema.Struct({
+  StopTimeout: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+
+interface ShutdownInspection {
+  readonly observation: ServiceShutdownObservation;
+  readonly gracePeriodSeconds?: number;
+}
 
 export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObservation => ({
   ...identity,
@@ -28,15 +41,18 @@ export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObser
 export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function* (
   identity: ShutdownIdentity & { readonly containerId: string },
   options: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
-): Effect.fn.Return<ServiceShutdownObservation> {
-  const inspect = Effect.gen(function* () {
+): Effect.fn.Return<ShutdownInspection> {
+  const inspect = Effect.gen(function* (): Effect.fn.Return<
+    ShutdownInspection,
+    ProviderUnavailableError | ProviderInternalError
+  > {
     const request = options.api.request;
     if (request === undefined) return yield* Effect.fail(missingApi(options.ctx, "shutdown.inspect"));
     const response = yield* request({
       method: "GET",
       path: `/containers/${encodeURIComponent(identity.containerId)}/json`,
     });
-    if (response.status === 404) return absentShutdown(identity);
+    if (response.status === 404) return { observation: absentShutdown(identity) };
     if (response.status !== 200)
       return yield* Effect.fail(
         new ProviderUnavailableError({
@@ -47,29 +63,34 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
         }),
       );
     const decoded = Schema.decodeUnknownOption(Inspect)(response.body);
-    const state = Option.isSome(decoded) ? decoded.value.State : undefined;
+    const state = Option.getOrUndefined(
+      Option.flatMap(decoded, ({ State: bodyState }) => Schema.decodeUnknownOption(State)(bodyState)),
+    );
+    const config = Option.flatMap(decoded, ({ Config }) => Schema.decodeUnknownOption(StopConfig)(Config));
+    const grace = Option.isSome(config) ? { gracePeriodSeconds: config.value.StopTimeout } : {};
     const base = {
       ...identity,
       ...(typeof state?.OOMKilled === "boolean" ? { oomKilled: state.OOMKilled } : {}),
     };
-    if (state === undefined || state === null)
-      return { ...base, status: "unknown", reason: "state-unavailable" } satisfies ServiceShutdownObservation;
-    if (state.Running !== true && typeof state.Status !== "string")
-      return { ...base, status: "unknown", reason: "state-unavailable" } satisfies ServiceShutdownObservation;
+    if (state === undefined || (state.Running !== true && typeof state.Status !== "string"))
+      return { ...grace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
     // Created containers commonly report ExitCode=0 without ever having run.
     if (
       state.Running === true ||
       (state.Status !== "exited" && state.Status !== "stopped" && state.Status !== "dead")
     ) {
-      return { ...base, status: "unknown", reason: "not-exited" } satisfies ServiceShutdownObservation;
+      return { ...grace, observation: { ...base, status: "unknown", reason: "not-exited" } };
     }
     return {
-      ...base,
-      status: "exited",
-      ...(typeof state.ExitCode === "number" && Number.isInteger(state.ExitCode)
-        ? { exitCode: state.ExitCode }
-        : {}),
-    } satisfies ServiceShutdownObservation;
+      ...grace,
+      observation: {
+        ...base,
+        status: "exited",
+        ...(typeof state.ExitCode === "number" && Number.isInteger(state.ExitCode)
+          ? { exitCode: state.ExitCode }
+          : {}),
+      },
+    };
   });
   return yield* inspect.pipe(
     Effect.timeoutOrElse({
@@ -89,15 +110,17 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       const redactor = redactorFor(options.ctx);
       // Only canonical identity/message/remediation cross this boundary, never transport details.
       return Effect.succeed({
-        ...identity,
-        status: "unknown",
-        reason: "inspect-failed",
-        diagnostic: {
-          _tag: diagnostic._tag,
-          message: redactor.redactString(diagnostic.message),
-          remediation: redactor.redactString(diagnostic.remediation),
+        observation: {
+          ...identity,
+          status: "unknown",
+          reason: "inspect-failed",
+          diagnostic: {
+            _tag: diagnostic._tag,
+            message: redactor.redactString(diagnostic.message),
+            remediation: redactor.redactString(diagnostic.remediation),
+          },
         },
-      } satisfies ServiceShutdownObservation);
+      } satisfies ShutdownInspection);
     }),
   );
 });

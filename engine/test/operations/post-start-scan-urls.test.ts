@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { LandoEvent } from "@lando/sdk/events";
 import { type ServiceConnection, ServiceName, type ServiceRoute } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { runPostStartScan, startupScanUrls } from "../../src/operations/post-start-scan.ts";
 import { prepareScanAddress } from "../../src/subsystems/scanner/connection-targets.ts";
-import { plan, web } from "./start-progress-topology-support.ts";
+import { byTag, plan, web } from "./start-progress-topology-support.ts";
 
 const host = (url: string) =>
   ({
@@ -195,7 +196,6 @@ test("never probes disabled or non-HTTP targets", async () => {
             calls++;
             return { appId: plan.id, endpoints: [] };
           }),
-        detectCollisions: () => Effect.succeed([]),
       },
       events: {
         publish: () =>
@@ -210,4 +210,91 @@ test("never probes disabled or non-HTTP targets", async () => {
     }),
   );
   expect(calls).toBe(0);
+});
+
+test("redacts an unrequestable address before it reaches the check or an event", async () => {
+  // Given a route no URL parser accepts and a scan path that carries a secret.
+  const planned = {
+    ...plan,
+    services: {
+      [web.name]: {
+        ...web,
+        scanner: { enabled: true, path: "/health?MY_TOKEN=abc123", okCodes: [], retries: 0, timeoutMs: 1000 },
+      },
+    },
+  };
+  const urls = startupScanUrls(planned, [
+    {
+      name: "web",
+      state: "running",
+      connections: [],
+      routes: [
+        {
+          endpoint: host("http://localhost:8080").endpoint,
+          host: "web.123",
+          binding: "assigned",
+          state: "active",
+          protocol: "http",
+          port: 8000,
+          pathPrefix: "",
+          hostMatch: "exact",
+          url: "http://web.123:8000",
+        },
+      ],
+    },
+  ]);
+  const published: unknown[] = [];
+  // When the post-start scan settles it.
+  const checks = await Effect.runPromise(
+    runPostStartScan({
+      plan: planned,
+      scanner: { id: "test", scan: (appId) => Effect.succeed({ appId, endpoints: [] }) },
+      events: { publish: (event) => Effect.sync(() => void published.push(event)) },
+      urls,
+    }),
+  );
+  // Then the address it names is redacted like any scanner detail.
+  expect(checks).toMatchObject([{ verdict: "lando-error" }]);
+  expect(JSON.stringify([checks, published])).not.toContain("abc123");
+  expect(checks[0]?.detail).toContain("[redacted]");
+});
+
+test("keeps task rows distinct when redaction gives two URLs the same check id", async () => {
+  // Given two URLs that differ only in a secret the redactor masks.
+  const urls = ["abc123", "def456"].map((secret) => ({
+    service: web.name,
+    url: `http://localhost:8080/?MY_TOKEN=${secret}`,
+  }));
+  const published: LandoEvent[] = [];
+  // When the scan runs.
+  const checks = await Effect.runPromise(
+    runPostStartScan({
+      plan,
+      scanner: {
+        id: "test",
+        scan: (appId, options) =>
+          Effect.succeed({
+            appId,
+            endpoints: options.urls.map(({ service, url }) => ({
+              service,
+              url,
+              reachable: true,
+              verdict: "ready" as const,
+            })),
+          }),
+      },
+      events: {
+        publish: (event) =>
+          Effect.sync(() => {
+            if (Schema.is(LandoEvent)(event)) published.push(event);
+          }),
+      },
+      urls,
+    }),
+  );
+  // Then both results share the redacted id, but each task row keeps its own key.
+  expect(new Set(checks.map(({ id }) => id)).size).toBe(1);
+  const ids = byTag(published, "task.tree.start").flatMap(({ children }) => children.map(({ id }) => id));
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(2);
 });

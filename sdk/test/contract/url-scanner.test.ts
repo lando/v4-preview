@@ -21,7 +21,7 @@ describe("UrlScanner contract", () => {
       extensions: {},
       metadata: { resolvedAt: "2026-06-14T00:00:00.000Z", source: ".lando.yml", runtime: 4 },
     });
-    const options = { plan };
+    const options = { plan, urls: [] };
     // When scanning with that plan.
     await Effect.runPromise(scanner.scan(appId, options));
     // Then record the options alongside the app id.
@@ -48,17 +48,9 @@ describe("UrlScanner contract", () => {
     const scanner = makeTestUrlScanner();
     const appId = AppId.make("myapp");
 
-    await Effect.runPromise(scanner.scan(appId));
+    await Effect.runPromise(scanner.scan(appId, { urls: [] }));
 
     expect(scanner.calls).toHaveLength(1);
     expect(scanner.calls[0]?.op).toBe("scan");
-  });
-
-  test("makeTestUrlScanner detectCollisions returns empty array by default", async () => {
-    const scanner = makeTestUrlScanner();
-    const result = await Effect.runPromise(
-      scanner.detectCollisions([AppId.make("app1"), AppId.make("app2")]),
-    );
-    expect(result).toHaveLength(0);
   });
 });

@@ -1,14 +1,15 @@
 import type { ExecutableCommandFlagSpec, ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { argStdioDescription } from "./arg-stdio";
 import type { OclifFlagDefinition } from "./compiled-argv";
-import { UNIVERSAL_FORMAT_FLAG_NAMES } from "./format-flags";
+import { UNIVERSAL_FORMAT_FLAG_NAMES } from "./format-flag-metadata";
 import type { HelpCommandInput } from "./help-command-descriptor";
-import type { FlagDefinition } from "./spec/metadata";
+import type { AttachedFlagValue, FlagDefinition } from "./spec/metadata";
 
 type HelpFlag = ExecutableCommandFlagSpec &
   Pick<FlagDefinition, "char" | "aliases"> & {
     readonly name?: string;
     readonly sensitive?: boolean;
+    readonly attachedValue?: AttachedFlagValue;
   };
 
 export const commandHelpInput = (
@@ -32,6 +33,7 @@ export const commandHelpInput = (
         ...(flag.default === undefined ? {} : { default: flag.default }),
         ...(char === undefined ? {} : { char }),
         ...(flag.aliases === undefined ? {} : { aliases: flag.aliases }),
+        ...(flag.attachedValue === undefined ? {} : { attachedValue: flag.attachedValue }),
         ...(flag.sensitive === undefined ? {} : { sensitive: flag.sensitive }),
       };
     }),

@@ -1,3 +1,4 @@
+import { RuntimeShutdownSignal } from "@lando/engine/runtime/interrupt";
 import { Effect, Fiber } from "effect";
 
 export const interruptOnAbort = <A, E, R>(
@@ -8,7 +9,9 @@ export const interruptOnAbort = <A, E, R>(
     ? effect
     : Effect.gen(function* () {
         if (signal.aborted) return yield* Effect.interrupt;
-        const fiber = yield* Effect.forkChild(effect);
+        const fiber = yield* Effect.forkChild(
+          effect.pipe(Effect.provideService(RuntimeShutdownSignal, signal)),
+        );
         const abort = () => fiber.interruptUnsafe(fiber.id);
         return yield* Effect.acquireUseRelease(
           Effect.sync(() => {

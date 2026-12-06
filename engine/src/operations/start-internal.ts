@@ -1,4 +1,3 @@
-import { observeTcpListener } from "@lando/container-runtime/listener-observation";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { RedactionService } from "@lando/redaction/service";
 import type { StartAppError as SdkStartAppError, StartAppOptions, StartAppResult } from "@lando/sdk/app";
@@ -13,11 +12,10 @@ import {
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
 import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
-import type { AppPlan, PreparedFileSyncTarget, ServiceName, StartedService } from "@lando/sdk/schema";
+import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
-  type ApplyResult,
   type BuildOptions,
   BuildOrchestrator,
   EventService,
@@ -32,7 +30,6 @@ import {
   type ServiceRuntimeInfo,
   type ShellRunner,
   type StateStore,
-  UrlScanner,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
@@ -51,6 +48,7 @@ import { completeStartup } from "../lifecycle/startup-completion.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { verifyPendingStartResume } from "./accelerated-start-resume.ts";
 import type { AdmittedApp } from "./app-activation.ts";
@@ -70,8 +68,8 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { resolveFileSyncMountPlan } from "./file-sync-plan.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
-import { runPostStartScan, startupScanUrls } from "./post-start-scan.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
+import { scanAppUrls } from "./scan-app-urls.ts";
 import { selectRebuildPlan } from "./service-selection.ts";
 import { convergeRemovedServices } from "./start-convergence.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -317,17 +315,24 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
   yield* publishAndRunAppEvent(services === undefined ? plan : target.plan, "pre-start", preStart);
 
   const neededGlobalServices = requiredGlobalServicesForPlan(plan);
-  if (
-    routerEnabled(plan) &&
-    plan.routes.length > 0 &&
-    (plan.router?.id ?? proxy.id) === proxy.id &&
-    proxy.prepare !== undefined
-  ) {
-    const defaultDomain = yield* resolveProxyDefaultDomain;
-    const { router, routerPin } = yield* resolveRouterConfigForApp(target.landofile?.document.router);
-    yield* proxy.prepare({ defaultDomain, router, routerPin });
-  }
-  if (neededGlobalServices.length > 0) {
+  const prepare = interruptOnAbort(
+    Effect.gen(function* () {
+      if (
+        !routerEnabled(plan) ||
+        plan.routes.length === 0 ||
+        (plan.router?.id ?? proxy.id) !== proxy.id ||
+        proxy.prepare === undefined
+      )
+        return;
+      const defaultDomain = yield* resolveProxyDefaultDomain;
+      const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
+      yield* proxy.prepare({ defaultDomain, ...config });
+    }),
+    options.signal,
+  );
+  if (neededGlobalServices.length === 0) {
+    yield* prepare;
+  } else {
     const ensureGlobals = ensureGlobalServicesRunning({
       services: neededGlobalServices,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -346,7 +351,12 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
             }),
       ),
     );
-    yield* withGlobalStartProgress({ events, plan, serviceIds: neededGlobalServices, work: ensureGlobals });
+    yield* withGlobalStartProgress({
+      events,
+      plan,
+      serviceIds: neededGlobalServices,
+      work: prepare.pipe(Effect.andThen(ensureGlobals)),
+    });
   }
 });
 
@@ -437,7 +447,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
   readonly runtimePlan: AppPlan;
   readonly options: StartAppOptions;
   readonly initial: ReadonlyMap<string, ServiceRuntimeInfo>;
-  readonly applyOutcome: ApplyResult | undefined;
+  readonly applyOutcome: Effect.Success<ReturnType<typeof applyActivation>> | undefined;
   readonly routeUrls: PreparedRouteUrls | undefined;
   readonly forceAppBuild?: boolean;
 }) {
@@ -461,6 +471,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
     plan: runtimePlan,
     services: services.map((service) => service.name),
     initial,
+    credentialUnready: applyOutcome?.credentialUnready,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
   const servicesStarted = startedServices(
@@ -469,7 +480,7 @@ const completeAppLaunch = Effect.fnUntraced(function* (input: {
   );
 
   yield* publishAppLaunchComplete({ target, plan });
-  const checks = yield* scanAppLaunch(runtimePlan, provider, servicesStarted);
+  const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
   return { servicesStarted, checks };
 });
 
@@ -500,26 +511,6 @@ export const publishAppLaunchComplete = Effect.fnUntraced(function* (input: {
       ...(services === undefined ? {} : { services }),
     }),
   );
-});
-
-export const scanAppLaunch = Effect.fnUntraced(function* (
-  plan: AppPlan,
-  provider: PreparedRuntimeProvider,
-  services: readonly StartedService[],
-) {
-  const scanner = yield* Effect.serviceOption(UrlScanner);
-  if (Option.isNone(scanner)) return undefined;
-  const events = yield* EventService;
-  return yield* runPostStartScan({
-    scanner: scanner.value,
-    plan,
-    events,
-    urls: startupScanUrls(plan, services),
-    observeListener: (service) =>
-      observeTcpListener(service, (command) =>
-        provider.execStream({ app: plan.id, service: service.name, plan }, command),
-      ),
-  });
 });
 
 const activateAppLaunch = Effect.fnUntraced(function* (input: {

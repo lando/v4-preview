@@ -127,15 +127,11 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
           projected.required = value.required.filter((key) => depth !== 2 || key !== "trace");
       } else {
         const resource = resourceFor(value, definitions);
-        projected.description = [
-          value.description,
-          "Nested contents omitted.",
-          ...(resource === undefined
-            ? []
-            : [`Full JSON Schema: read MCP resource lando://schemas/${resource}`]),
-        ]
-          .filter((part) => typeof part === "string")
-          .join(" ");
+        if (resource !== undefined) {
+          const link = `Full JSON Schema: read MCP resource lando://schemas/${resource}`;
+          projected.description =
+            typeof value.description === "string" ? `${value.description} ${link}` : link;
+        }
       }
     }
     return projected;

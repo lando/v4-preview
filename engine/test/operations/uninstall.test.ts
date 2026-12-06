@@ -33,6 +33,7 @@ import {
   uninstallRuntimeDirRemediation,
 } from "../../src/operations/uninstall.ts";
 import {
+  makeDarwinDefaultUninstallRoots,
   makeUninstallRoots,
   privateRuntimeTestDeps,
   sandboxUninstallOptions,
@@ -761,6 +762,67 @@ describe("uninstall managed provider runtime path", () => {
       rmSync(roots.root, { recursive: true, force: true });
     }
   });
+});
+
+describe("uninstall purge with coinciding roots", () => {
+  const layouts: ReadonlyArray<readonly [string, () => ReturnType<typeof makeUninstallRoots>]> = [
+    ["separate roots", () => makeUninstallRoots("lando-uninstall-roots-separate-")],
+    ["macOS default roots", () => makeDarwinDefaultUninstallRoots()],
+    [
+      "a cache root equal to the data root",
+      () => {
+        const roots = makeUninstallRoots("lando-uninstall-roots-cache-");
+        return { ...roots, userCacheRoot: roots.userDataRoot };
+      },
+    ],
+    [
+      "a data root inside the config root",
+      () => {
+        const roots = makeUninstallRoots("lando-uninstall-roots-nested-");
+        return { ...roots, userDataRoot: join(roots.userConfRoot, "data") };
+      },
+    ],
+  ];
+
+  for (const [layout, makeRoots] of layouts) {
+    test(`keeps a user's own file in the data root's bin with ${layout}`, async () => {
+      const roots = makeRoots();
+      const tool = join(roots.userDataRoot, "bin", "my-own-tool");
+      try {
+        mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
+        writeFileSync(tool, "mine");
+
+        const result = await Effect.runPromise(
+          uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
+        );
+
+        expect(readFileSync(tool, "utf8")).toBe("mine");
+        expect(result.steps.find((step) => step.id === "user-data-root")?.outcome).toBe("manual");
+      } finally {
+        rmSync(roots.root, { recursive: true, force: true });
+      }
+    });
+
+    test(`removes every root with ${layout} when nothing preserves the data root`, async () => {
+      const roots = makeRoots();
+      try {
+        mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
+        writeFileSync(join(roots.userDataRoot, "bin", "mkcert"), "mkcert");
+        mkdirSync(roots.userConfRoot, { recursive: true });
+        writeFileSync(join(roots.userConfRoot, "config.yml"), "{}\n");
+        mkdirSync(roots.userCacheRoot, { recursive: true });
+
+        const result = await Effect.runPromise(
+          uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
+        );
+
+        expect(result.failed).toBe(false);
+        expect([roots.userDataRoot, roots.userConfRoot, roots.userCacheRoot].filter(existsSync)).toEqual([]);
+      } finally {
+        rmSync(roots.root, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe("platform-specific uninstall helpers", () => {

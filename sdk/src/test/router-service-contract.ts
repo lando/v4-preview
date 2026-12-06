@@ -7,6 +7,7 @@ import {
   type ProxyApplyResult,
   RouteEvidence,
   type RoutePlan,
+  RouterPortSelection,
   ServiceName,
 } from "../schema/index.ts";
 import type { RouterServiceShape } from "../services/index.ts";
@@ -66,6 +67,21 @@ export const runRouterServiceContractSuite = Effect.fnUntraced(function* (
   yield* Effect.scoped(proxy.setup({ defaultDomain: "lndo.site" })).pipe(
     mapFailures((cause) => failure("setup is idempotent", cause)),
   );
+  if (proxy.portSelection !== undefined) {
+    const selection = yield* proxy.portSelection.pipe(
+      mapFailures((cause) => failure("portSelection resolves", cause)),
+    );
+    if (!Schema.is(RouterPortSelection)(selection)) {
+      return yield* failure("setup records a valid port selection", selection);
+    }
+    for (const scheme of [selection.http, selection.https]) {
+      yield* requireContract(
+        (scheme.port !== scheme.preferredPort) === (scheme.fallbackReason !== undefined),
+        "only ports that differ from the preferred ports report fallback reasons",
+        scheme,
+      );
+    }
+  }
   yield* proxy.revalidateStartup.pipe(mapFailures((cause) => failure("revalidateStartup resolves", cause)));
   yield* proxy.revalidateStartup.pipe(
     mapFailures((cause) => failure("revalidateStartup is idempotent", cause)),

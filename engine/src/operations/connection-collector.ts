@@ -95,25 +95,34 @@ export const observeService = (plan: AppPlan, runtime: ServiceRuntimeInfo): Obse
   state: serviceStateOf(runtime, completionIntentServices(plan).has(String(runtime.service))),
 });
 
+/**
+ * Each inspect is one plan read plus one provider request, so a few run at once; the bound keeps
+ * a many-service app from opening a connection per service.
+ */
+const PLAN_INSPECT_CONCURRENCY = 8;
+
 export const collectPlanObservations = Effect.fn("Connections.observePlan")(function* (
   plan: AppPlan,
   completionPlan: AppPlan = plan,
   selectedProvider?: RuntimeProviderShape,
 ) {
   const provider = selectedProvider ?? (yield* (yield* RuntimeProviderRegistry).select(plan));
-  return yield* Effect.forEach(Object.values(plan.services), (service) =>
-    provider.inspect({ app: plan.id, service: service.name, plan }).pipe(
-      Effect.catchTag("ServiceNotFoundError", () =>
-        Effect.succeed<ServiceRuntimeInfo>({
-          app: plan.id,
-          service: service.name,
-          providerId: plan.provider,
-          status: "absent",
-          publications: { status: "missing" },
-        }),
+  return yield* Effect.forEach(
+    Object.values(plan.services),
+    (service) =>
+      provider.inspect({ app: plan.id, service: service.name, plan }).pipe(
+        Effect.catchTag("ServiceNotFoundError", () =>
+          Effect.succeed<ServiceRuntimeInfo>({
+            app: plan.id,
+            service: service.name,
+            providerId: plan.provider,
+            status: "absent",
+            publications: { status: "missing" },
+          }),
+        ),
+        Effect.map((runtime) => observeService(completionPlan, runtime)),
       ),
-      Effect.map((runtime) => observeService(completionPlan, runtime)),
-    ),
+    { concurrency: PLAN_INSPECT_CONCURRENCY },
   );
 });
 

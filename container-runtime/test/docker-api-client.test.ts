@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ConnectionOptions } from "node:tls";
 import { makeRedactionService } from "@lando/redaction/service";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
@@ -235,4 +236,31 @@ describe("Docker API client", () => {
       expect(error.cause).toBe(cause);
     },
   );
+
+  test("TCP transport reads DOCKER_TLS_VERIFY from invocation env rather than process.env", async () => {
+    const prev = process.env.DOCKER_TLS_VERIFY;
+    const seen: boolean[] = [];
+    const connect = async (target: ConnectionOptions) => {
+      seen.push("rejectUnauthorized" in target && target.rejectUnauthorized === true);
+      return connection([]);
+    };
+    try {
+      process.env.DOCKER_TLS_VERIFY = "1";
+      const insecureClient = makeTcpTransportClient("https://docker.example:2376", connect, undefined, {
+        DOCKER_TLS_VERIFY: "0",
+      });
+      await insecureClient.request({ method: "GET", path: "/info" });
+
+      process.env.DOCKER_TLS_VERIFY = "0";
+      const secureClient = makeTcpTransportClient("https://docker.example:2376", connect, undefined, {
+        DOCKER_TLS_VERIFY: "1",
+      });
+      await secureClient.request({ method: "GET", path: "/info" });
+
+      expect(seen).toEqual([false, true]);
+    } finally {
+      if (prev === undefined) delete process.env.DOCKER_TLS_VERIFY;
+      else process.env.DOCKER_TLS_VERIFY = prev;
+    }
+  });
 });

@@ -1,5 +1,6 @@
 import { splitMappingEntry } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
+import { stripYamlLineComment } from "@lando/sdk/yaml";
 import { Result } from "effect";
 
 export interface UnsupportedEdit {
@@ -17,35 +18,11 @@ export interface YamlLine {
   readonly code: string;
 }
 
-// Only a value's opening quote starts quoted mode. Apostrophes in plain text are literal.
-export const commentOffset = (text: string): number => {
-  let quote = /^["']/.test(text.trimStart()) ? text.trimStart()[0] : undefined;
-  let opened = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote !== undefined) {
-      if (!opened) {
-        if (char === quote) opened = true;
-        continue;
-      }
-      if (quote === '"' && char === "\\") {
-        i += 1;
-        continue;
-      }
-      if (char === quote) {
-        if (quote === "'" && text[i + 1] === "'") {
-          i += 1;
-          continue;
-        }
-        quote = undefined;
-      }
-    } else if (char === "#" && (i === 0 || /\s/.test(text[i - 1] ?? ""))) return i;
-  }
-  return text.length;
-};
+export const commentOffset = (text: string): number => stripYamlLineComment(text).length;
 
 export const scanYamlLines = (source: string): Result.Result<readonly YamlLine[], UnsupportedEdit> => {
   const lines: YamlLine[] = [];
+  let scalarIndent: number | undefined;
   for (const match of source.matchAll(/[^\r\n]*(?:\r\n|\n|\r|$)/g)) {
     if (match[0] === "") continue;
     const start = match.index;
@@ -55,13 +32,25 @@ export const scanYamlLines = (source: string): Result.Result<readonly YamlLine[]
     }
     const body = text.trimStart();
     const indent = text.length - body.length;
+    if (body !== "" && scalarIndent !== undefined && indent <= scalarIndent) scalarIndent = undefined;
+    const scalarContent = scalarIndent !== undefined;
+    if (!scalarContent) {
+      const itemPrefix = body.match(/^-\s+/)?.[0] ?? "";
+      const item = body.slice(itemPrefix.length);
+      const mapping = splitMappingEntry(item, { compactValue: itemPrefix === "" });
+      const raw = (mapping?.rawValue ?? (itemPrefix === "" ? "" : item)).trimStart();
+      const value = raw.slice(0, commentOffset(raw)).trimEnd();
+      if (/^(?:&[^\s,[\]{}]+\s+)?(?:!(?:override|reset)\s+)?[|>][+-]?$/.test(value)) {
+        scalarIndent = indent + (mapping === undefined ? 0 : itemPrefix.length);
+      }
+    }
     lines.push({
       start,
       end: start + match[0].length,
       contentEnd: start + text.length,
       indent,
       body,
-      code: body.startsWith("#") ? "" : body,
+      code: !scalarContent && body.startsWith("#") ? "" : body,
     });
   }
   return Result.succeed(lines);
@@ -104,7 +93,7 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
     const keyEnd = line.start + line.indent + prefixLength;
     const afterKey = line.body.slice(prefixLength);
     const raw = afterKey.trimStart();
-    const value = raw.slice(0, commentOffset(raw)).trimEnd();
+    const value = stripYamlLineComment(raw).trimEnd();
     const valueStart = keyEnd + afterKey.length - raw.length;
     let boundary = lineIndex + 1;
     while (boundary < lines.length) {

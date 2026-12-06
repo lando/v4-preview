@@ -161,7 +161,7 @@ export const makeEngineRecords = (input: {
           const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
           return rootRecordEvidence({
             root,
-            runtimeObserved: snapshot?.runtimeObserved === true,
+            runtimeObserved: snapshot?.runtimeObservation.state === "running",
             current,
             plans: (snapshot?.appliedPlans ?? []).filter(
               (plan) => plan.identity?.appRoot === root && plan.provider === providerId,

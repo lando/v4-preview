@@ -13,7 +13,7 @@ test.each([{ selected: false }, { selected: true }])(
     const scanner = makeTestUrlScanner();
     const sibling = ServiceName.make("sibling");
     const desired = selected
-      ? { ...plan, services: { ...plan.services, [sibling]: { ...web, name: sibling, primary: false } } }
+      ? { ...plan, services: { ...plan.services, [sibling]: { ...web, name: sibling } } }
       : plan;
     const harness = makeHarness({ plannedApp: desired });
     const result = await Effect.runPromise(
@@ -96,7 +96,7 @@ test.each([{ selected: false }, { selected: true }])(
     );
     expect(trees.find((tree) => tree.parentId === scanTreeId)).toMatchObject({
       label: `Checking ${plan.name}`,
-      children: [expect.objectContaining({ id: `${scanTreeId}:web-1` })],
+      children: [expect.objectContaining({ id: `${scanTreeId}:http:web:http://localhost:3000/` })],
     });
     expect(
       byTag(harness.events, "task.tree.complete").find((tree) => tree.parentId === scanTreeId),

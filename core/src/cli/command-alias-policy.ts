@@ -1,4 +1,5 @@
 import type { AppCommandIndexPayload, CommandIndexEntry } from "@lando/engine/cache/command-index";
+import { reservedTopLevelAliasOwner } from "@lando/engine/operations/reserved-aliases";
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
 import { closestKeys } from "@lando/sdk/schema";
 import { buildCommandCatalog } from "./command-catalog";
@@ -49,6 +50,8 @@ export const commandAliasRegistrationError = (
   for (const entry of entries) {
     if (entry.sourceKind !== "bun-script") continue;
     const name = entry.id.slice("app:".length);
+    // A reserved tooling name breaks only its own script: invocation refuses it with a rename-only error.
+    if (reservedTopLevelAliasOwner(name) !== undefined) continue;
     const canonicalOwner = BUILT_IN_COMMANDS.find((command) => command.spec.id === entry.id);
     const aliasOwner =
       name.includes(":") ||
@@ -62,12 +65,19 @@ export const commandAliasRegistrationError = (
     if (reservedFor === undefined) continue;
     const alias = canonicalOwner === undefined ? name : entry.id;
     const safeId = escapeDiagnosticText(entry.id);
+    const safeName = escapeDiagnosticText(name);
+    const safeOwner = escapeDiagnosticText(reservedFor);
+    // Only a built-in alias can be handed back; a canonical id or reserved token can't.
+    const remediation =
+      canonicalOwner === undefined && aliasOwner !== undefined
+        ? `Rename the .bun.sh script that registers ${safeId}, map the name to it with commandAliases.custom.${safeName}: ${safeId}, or add ${safeName} to commandAliases.disabled so lando ${safeName} stops running ${safeOwner}.`
+        : `Rename the .bun.sh script that registers ${safeId}. ${escapeDiagnosticText(alias)} belongs to Lando, so commandAliases can't free it.`;
     return new CommandAliasConflictError({
-      message: `Script command ${safeId} conflicts with built-in command ${escapeDiagnosticText(reservedFor)}.`,
+      message: `Script command ${safeId} conflicts with built-in command ${safeOwner}.`,
       alias,
       claimedBy: `script ${entry.id}`,
       reservedFor,
-      remediation: `Rename the .bun.sh script that registers ${safeId}.`,
+      remediation,
     });
   }
   if (policy?.enabled === false) return undefined;

@@ -11,6 +11,8 @@ import type { HostConfigReadPolicy } from "./services/config.ts";
 export interface EngineCompositionInputs {
   readonly bundledPluginModules: ReadonlyArray<LandoPluginModule>;
   readonly builtInCommandIds: ReadonlyArray<string>;
+  /** Each built-in top-level alias with the canonical command id it runs. */
+  readonly builtInCommandAliases: ReadonlyArray<readonly [alias: string, commandId: string]>;
   readonly landofileRuntimeInputs: LandofileRuntimeInputs;
   readonly landofileSourcePorts: (
     client: HttpClient.HttpClient | undefined,
@@ -62,6 +64,9 @@ export const bundledPluginModules = (): ReadonlyArray<LandoPluginModule> =>
   requireComposition().bundledPluginModules;
 
 export const builtInCommandIds = (): ReadonlyArray<string> => requireComposition().builtInCommandIds;
+
+export const builtInCommandAliases = (): ReadonlyArray<readonly [alias: string, commandId: string]> =>
+  requireComposition().builtInCommandAliases;
 
 export const landofileRuntimeInputs = (): LandofileRuntimeInputs =>
   requireComposition().landofileRuntimeInputs;

@@ -110,12 +110,19 @@ const serviceFeatureDataTrees = (
     : [];
 };
 
-export const toAppFeatureDraft = (
-  name: string,
-  servicePlan: ServicePlan,
-  serviceResolution: ServiceTypeResolution,
-  featureIds: ReadonlyArray<string>,
-): AppFeatureServiceDraft => {
+export const toAppFeatureDraft = ({
+  name,
+  servicePlan,
+  serviceResolution,
+  featureIds,
+  primary,
+}: {
+  readonly name: string;
+  readonly servicePlan: ServicePlan;
+  readonly serviceResolution: ServiceTypeResolution;
+  readonly featureIds: ReadonlyArray<string>;
+  readonly primary: boolean;
+}): AppFeatureServiceDraft => {
   const appMount = serviceAppMount(servicePlan);
   return {
     name: servicePlan.name,
@@ -123,7 +130,7 @@ export const toAppFeatureDraft = (
     type: servicePlan.type,
     serviceType: servicePlan.type,
     provider: servicePlan.provider,
-    primary: servicePlan.primary,
+    primary,
     base: serviceResolution.base,
     framework: serviceResolution.normalizedConfig.framework,
     featureIds,
@@ -187,7 +194,6 @@ export const servicePlanFromDraft = (
   name: draft.name,
   type: draft.type,
   provider: draft.provider,
-  primary: draft.primary,
   ...pickDraftOptionalServicePlanFields(draft),
   environment: sortRecord(draft.environment),
   ...(draft.sqlite !== undefined

@@ -90,11 +90,11 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Capability | Spec | Status | Notes |
 | --- | --- | --- | --- |
 | HTTP scanner verdicts | §10.5.2 | Done | The HTTP scanner classifies redirects by origin, distinguishes router and server failures, and reports idle application listeners as neutral `expected`. |
-| Declarative app checks | §10.5.2 | Partial | HTTP scanning ships through `scanner`; the Landofile `checks` replacement, `command` and `tcp` check kinds, and `app:check` are not implemented. |
+| Declarative app checks | §10.5.2 | Partial | HTTP scanning ships through `scanner`, and `app:check` reruns those HTTP checks through the URL scanner (opt-out `scanner: false`); the Landofile `checks` replacement, rules, and `command` and `tcp` kinds are not implemented. |
 | Programmable execution | §22 | Not started | The §22 contracts are on `main`, so nothing blocks implementation. Build in dependency order: contracts and retained runtime; configuration-backed scratch and admission; environment, process, and artifact integration; public access, guides, and performance proof. Each slice includes its tests. |
-| Templates and `lando create` | §23 | Not started | Depends on programmable execution (§22) and configuration-backed scratch (§21.4.3). Tracked in #2469. Until then, the `lando-drupal-scaffold` and `lando-drupal-cms-scaffold` helpers run as the Drupal site recipes' first-start `build.app` step and produce the §8.8.10 Drupal project contract, including the chosen fresh-site webroot and optional test dependencies and directories (§8.8.16). |
+| Templates and `lando create` | §23 | Partial | The whole-file engine, private include editor, run journal, reviewed-index decoder, and consent decisions are implemented. Still missing: the `lando create` command, source locator and index lookup, step execution, consent prompts and persistence, and run snapshots and rollback. Container steps depend on programmable execution (§22) and configuration-backed scratch (§21.4.3). Tracked in #2469. The Drupal site recipes still use their first-start scaffold helpers (§8.8.10, §8.8.16). |
 | Recipes that run nothing; one source locator for `init` | §8.8, §23.3 | Not started | Recipes still accept `postInit` actions and `init` still uses `--source` flags. |
-| `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Not started | The Handlebars engine compiles with `new Function` and fails in the compiled binary (#2381). |
+| `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Partial | The core engine and bundled Mustache run in the compiled CLI. Handlebars is no longer bundled. The project-template file consumer is tracked separately below. |
 | Project host approval | §7.9 | Not started | Tracked in #2498. |
 | Git over HTTPS without host git | §12.8 | Not started | Source acquisition spawns host `git`. |
 | Readiness scheduler extraction | §5.3, §10.5.1 | Not started | Providers still run readiness attempts inline. |
@@ -122,7 +122,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | Multi-store app checkpoints (`app:checkpoint:*`) | §10.11.3, §24.7 | Not started | Composes existing `DataMover` snapshots (§10.11). |
 | Parallel git worktree environments (`app:worktree:*`) | §24.8 | Not started | Automates isolated `.lando.local.yml`, data seeding, listing, and teardown over git worktrees. |
 | Pre-trusted verification browser (`cdp`/`bidi` internal-only endpoint) | §24.9 | Not started | CA-trusted internal-only CDP/BiDi browser sidecar or global service contract sharing sandbox egress policy. |
-| Agent observability (`app:logs` structured filters, `MailCaptureInspector` + `app:mail:list`/`read`, MCP `app:check`) | §24.10 | Not started | Extends existing logs, app-scoped Mailpit inspection, and app-check surfaces. |
+| Agent observability (`app:logs` structured filters, `MailCaptureInspector` + `app:mail:list`/`read`, MCP `app:check`) | §24.10 | Partial | Extends existing logs, app-scoped Mailpit inspection, and app-check surfaces. MCP default-allowed `app:check` is built for HTTP checks. |
 | One-command team & agent onboarding (`app:agent:setup`, `app:agent:status`) | §24.11 | Not started | Reconciles plugins, managed skills, secrets, §7.9 approvals, and opt-in client MCP snippets. |
 
 Smaller deferred items are noted inline in their spec sections and in GitHub issues. The same rule applies to them: deferred means not built, not out of scope.

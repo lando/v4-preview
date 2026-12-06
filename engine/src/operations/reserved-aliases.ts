@@ -25,7 +25,7 @@ export const commandAliasConflictError = (
     alias,
     claimedBy,
     reservedFor,
-    remediation: `Rename ${claimedBy}, or remap the alias for this app via commandAliases.custom; ${reservedFor} stays callable by its canonical id.`,
+    remediation: `Rename ${claimedBy}. ${alias} is reserved for the built-in ${reservedFor} command, and no commandAliases setting frees it.`,
   });
 };
 

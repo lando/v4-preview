@@ -1,10 +1,3 @@
-import type { ServiceName, ServicePlan, StartedService } from "@lando/sdk/schema";
-
-export type ScanSourceService = Pick<StartedService, "connections" | "routes"> & {
-  readonly service: ServiceName;
-  readonly servicePlan?: ServicePlan | undefined;
-};
-
 const appendScanPath = (base: string, path: string): string =>
   `${base.endsWith("/") ? base : `${base}/`}${path.replace(/^\/+/u, "")}`;
 
@@ -33,10 +26,3 @@ export const prepareScanAddress = (
     ? { url }
     : { url, problem: `${url} is not a URL Lando can request` };
 };
-
-export const publishedHostPorts = (source: ScanSourceService): readonly number[] =>
-  source.connections.flatMap((connection) =>
-    connection.scope === "host" && connection.binding === "assigned" && connection.state === "active"
-      ? [connection.port]
-      : [],
-  );

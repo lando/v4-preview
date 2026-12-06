@@ -1,11 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { layer as downloaderLayer } from "@lando/http-client/downloader";
+import { layerWith } from "@lando/http-client/live";
 import { RecipeSourceError } from "@lando/sdk/errors";
+import { Downloader } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 
+import { makeArchiveTransport } from "../../src/recipes/archive-transport.ts";
 import { resolveTarballRecipeSource } from "../../src/recipes/tarball-source.ts";
 import { makeArchiveTransportForBytes, withRecipeSources } from "../_support/recipe-source-session.ts";
 
@@ -51,6 +57,25 @@ const makeTarball = async (files: Readonly<Record<string, string>>): Promise<Uin
 };
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** The real Downloader-backed archive transport over a fake fetch that answers each URL from `answer`. */
+const downloaderArchiveTransport = async (answer: (url: string) => Response, hops: string[]) => {
+  const fetchImpl: typeof fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0]) => {
+      hops.push(String(input));
+      return answer(String(input));
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const downloader = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* Downloader;
+      }),
+    ).pipe(Effect.provide(downloaderLayer.pipe(Layer.provide(layerWith({ fetch: fetchImpl, env: {} }))))),
+  );
+  return makeArchiveTransport(downloader);
+};
 
 const expectKind = async (promise: Promise<unknown>, kind: RecipeSourceError["kind"]) => {
   try {
@@ -197,6 +222,44 @@ describe("resolveTarballRecipeSource", () => {
           );
         },
       );
+    });
+  });
+
+  describe("over the real Downloader", () => {
+    const url = "https://recipes.example.test/recipe.tgz";
+    const redirectTo = (location: string) => new Response(null, { status: 302, headers: { location } });
+
+    test("refuses a redirect to plain http before requesting it and publishes nothing", async () => {
+      await withTempRoot(async (dir) => {
+        const bytes = await makeTarball({ "recipe.yml": VALID_RECIPE });
+        const hops: string[] = [];
+        const archive = await downloaderArchiveTransport(
+          (hop) => (hop === url ? redirectTo("http://recipes.example.test/recipe.tgz") : new Response(bytes)),
+          hops,
+        );
+        await withRecipeSources({ root: join(dir, "sources"), archive }, async ({ root, session }) => {
+          await expectKind(resolveTarballRecipeSource({ url, sources: session }), "download-failed");
+          expect(hops).toEqual([url]);
+          expect(existsSync(join(root, "archive", sha256(bytes)))).toBe(false);
+        });
+      });
+    });
+
+    test("follows a redirect to another https origin", async () => {
+      await withTempRoot(async (dir) => {
+        const bytes = await makeTarball({ "recipe.yml": VALID_RECIPE });
+        const mirror = "https://mirror.example.test/recipe.tgz";
+        const hops: string[] = [];
+        const archive = await downloaderArchiveTransport(
+          (hop) => (hop === url ? redirectTo(mirror) : new Response(bytes)),
+          hops,
+        );
+        await withRecipeSources({ root: join(dir, "sources"), archive }, async ({ session }) => {
+          const result = await resolveTarballRecipeSource({ url, sources: session, checksum: sha256(bytes) });
+          expect(hops).toEqual([url, mirror]);
+          expect(result.sha256).toBe(sha256(bytes));
+        });
+      });
     });
   });
 });

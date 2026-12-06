@@ -13,10 +13,10 @@ Lando starts a shared router for every app that has routes and, once the app is 
 name: router-and-scanner-demo
 router:
   enabled: false
+primary: web
 services:
   web:
     type: "nginx"
-    primary: true
     scanner:
       path: /healthz
 proxy:
@@ -115,7 +115,8 @@ on the first attempt. Start your server (for example, `lando npm start` for Node
 or set `command:` in the Landofile; the check's `next` carries that instruction,
 and its `detail` says what was observed. A server configured with `command:` still
 gets the normal retries if it hasn't started listening.
-Full `lando restart` and `lando rebuild` show the same scan progress. Services with
+Full `lando restart` and `lando rebuild` show the same scan progress. `lando restart -s`
+and `lando rebuild -s` check only the services they relaunched. Services with
 `scanner: false` get no scan row, and an app with no scan targets gets no empty tree.
 
 Lando doesn't follow redirects. A redirect such as `302 → /admin/` counts as
@@ -157,10 +158,10 @@ after the first attempt, with a 20-second deadline per URL. Change those setting
 under `services.<name>.scanner`:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     scanner:
       path: /healthz
       okCodes: [200, 204]
@@ -213,6 +214,32 @@ Lando could not reach http://dead.scan-upstream.lndo.site:8888/: HTTP 502 from t
 The router's port depends on your host, so yours may differ.
 
 Lando reads listener evidence at most once per service per scan. It does so for a terminal, unmarked routed 502 or 504 whose check is a web-server error, a timeout, a connection failure on a published port, a router marker for an unreachable service, or a reported unreachable failure with neither a cause nor a marker. It doesn't use evidence from one port to diagnose another. Listener findings don't block start. In JSON output, look for `listener`, `cause`, and `next` on the affected `checks` entries. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and what to do about them.
+
+## Re-run the checks
+
+Once the app is running, `lando check` runs its URL checks again without restarting anything. Use it after you fix a listener or a route to see the new verdicts in seconds:
+
+```sh
+lando check
+```
+
+It shows the same progress rows as `lando start`, and an `unreachable` row still prints its `LANDO_URL_UNREACHABLE` warning with the advice. The command exits `0` whatever the verdicts, so read them from the rows or from `checks` in `lando check --format=json`.
+
+`lando check` takes its URLs from the configuration Lando last applied (at the last `lando start`, `restart`, or `rebuild`), not from your current Landofile, and it never rebuilds, restarts, or changes the app. A `scanner:` or route edit takes effect at the next `lando start`. Only running services are checked: a stopped service has no check, and JSON output lists it under `servicesDown`.
+
+Each check has an id, `http:<service>:<url>`. List them, then pass `--only` once per check you want:
+
+```sh
+lando check --format=json --jq '.result.checks[].id'
+lando check --only http:web:https://web.myapp.lndo.site/
+```
+
+Two errors stop the command before it requests any URL, and both exit `1`:
+
+- `AppNotRunningError` when Lando has never started the app (`reason` is `not-started`) or every service is stopped (`stopped`). Run `lando start`.
+- `CheckNotFoundError` when an `--only` id names no check of the running app. Its message and `available` list the ids the app has.
+
+`check` is a built-in command, so `lando check` runs these checks even when your Landofile has a tooling task named `check`. Rename that task, for example to `lint`, to keep running it. A `.lando/scripts/check.bun.sh` script needs a new name too: until you rename it, Lando can't rebuild the app's command list and fails with `CommandAliasConflictError`.
 
 ## Turn scanning off
 
@@ -281,6 +308,58 @@ re-enabling requests you disabled for the whole machine.
     </Step>
     <Step name="unanswered-url-warning">
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/): [^\"]+\",\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recheck-errors" render={false} reason="lando check refuses an app that is not running and an --only id it does not have, and returns one check per id">
+    <Step name="check-before-start">
+      <UseFixture name="redirects-and-idle-listener" />
+      <Run command="lando check --format=json" expectExit={1} />
+      <Verify errorTag="AppNotRunningError" expect={{ regex: "\"reason\":\\s*\"not-started\"" }} />
+    </Step>
+    <Step name="built-in-wins-over-a-check-task">
+      <Run command={`lando app:config:set tooling.check '{cmd: echo mine, service: ":host"}' --type yaml`} />
+      <Run command="lando check --format=json" expectExit={1} />
+      <Verify errorTag="AppNotRunningError" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "landofile.tooling" and .severity == "warning" and .reason == "built-in-command-id") | .path | join(".")] | join(",")'`} expect={{ stdout: { regex: "^\\s*tooling[.]check\\s*$" } }} />
+    </Step>
+    <Step name="check-after-start">
+      <Run command="lando start --format=json" />
+      <Run command="lando check --only http:nope:http://nope.invalid/ --format=json" expectExit={1} />
+      <Verify errorTag="CheckNotFoundError" expect={{ regex: "http:idle:https://idle[.]scan-verdicts[.]lndo[.]site" }} />
+      <Run command="lando check --format=json" capture={{ name: "checkId", json: "checks.0.id" }} />
+      <Verify command="lando check --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"command\":\\s*\"app:check\")(?=[\\s\\S]*\"id\":\\s*\"http:idle:https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\")[\\s\\S]+$" } }} />
+      <Verify command="lando check --only {{capture:checkId}} --jq '.result.checks | length'" expect={{ stdout: { regex: "^\\s*1\\s*$" } }} />
+    </Step>
+    <Step name="check-after-stop">
+      <Run command="lando stop" />
+      <Run command="lando check --format=json" expectExit={1} />
+      <Verify errorTag="AppNotRunningError" expect={{ regex: "\"reason\":\\s*\"stopped\"" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="check-script-conflict" render={false} reason="A .lando/scripts/check.bun.sh script collides with the built-in check command, so the command list cannot be rebuilt">
+    <Step name="refuse-check-script">
+      <UseFixture name="check-script" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="CommandAliasConflictError" expect={{ regex: "app:check" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recheck-after-fix" layer="e2e" render={false} reason="lando check sees a listener fix without a restart: the same container answers once the server binds every interface">
+    <Step name="start-on-loopback">
+      <UseFixture name="recheck-listener" />
+      <Verify command={`lando start --jq '[.result.checks[] | .verdict + ":" + (.listener.state // "none")] | join(",")'`} expect={{ stdout: { regex: "^\\s*lando-error:loopback-only\\s*$" } }} />
+      <Verify command={`lando check --jq '[.result.checks[] | .verdict + ":" + (.listener.state // "none")] | join(",")'`} expect={{ stdout: { regex: "^\\s*lando-error:loopback-only\\s*$" } }} />
+    </Step>
+    <Step name="recheck-after-rebind">
+      <Run command="lando exec web -- touch /app/listen-all" />
+      <Verify command={`lando check --jq '[.result.checks[] | .verdict + ":" + ((.statusCode // "none") | tostring)] | join(",")'`} expect={{ stdout: { regex: "^\\s*ready:200\\s*$" } }} />
+      <Verify command={`lando check --jq '[.warnings[]? | select(.code == "LANDO_URL_UNREACHABLE")] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+    </Step>
+    <Step name="cleanup-recheck">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

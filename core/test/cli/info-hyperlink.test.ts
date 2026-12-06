@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { hyperlink, stripAnsi } from "@lando/renderer/console-layout";
 import type { InfoAppResult } from "@lando/sdk/app";
+import type { ColorMode } from "@lando/sdk/schema";
 
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
@@ -39,12 +40,12 @@ const result: InfoAppResult = {
   ],
 };
 
-const tty = (noColor = false): RenderContext => ({
+const tty = (colorMode: ColorMode = "auto"): RenderContext => ({
   mode: "lando",
   format: "text",
   columns: 80,
   isTTY: true,
-  noColor,
+  colorMode,
 });
 
 describe("renderInfoAppResult URL hyperlinks", () => {
@@ -92,6 +93,13 @@ describe("renderInfoAppResult URL hyperlinks", () => {
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
+  test("decorates a pipe under color mode always without OSC 8 hyperlinks", () => {
+    const out = renderInfoAppResult(result, { ...tty("always"), isTTY: false });
+    expect(out).toContain(`${ESC}[`);
+    expect(out).not.toContain(`${ESC}]8;`);
+    expect(stripAnsi(out)).toBe(stripAnsi(renderInfoAppResult(result, tty())));
+  });
+
   test("keeps endpoints plain under the plain renderer on a TTY", () => {
     const out = renderInfoAppResult(result, { ...tty(), mode: "plain" });
     expect(out).toContain("https://my-app.lndo.site");
@@ -99,7 +107,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
   });
 
   test("keeps endpoints plain when NO_COLOR is set", () => {
-    const out = renderInfoAppResult(result, tty(true));
+    const out = renderInfoAppResult(result, tty("never"));
     expect(out).toContain("https://my-app.lndo.site");
     expect(out).not.toContain(`${ESC}]8;`);
     expect(out).not.toMatch(
@@ -109,7 +117,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
   });
 
   test("keeps endpoints plain when TERM is dumb", () => {
-    const out = renderInfoAppResult(result, tty(true));
+    const out = renderInfoAppResult(result, tty("never"));
     expect(out).toContain("https://my-app.lndo.site");
     expect(out).not.toContain(`${ESC}]8;`);
   });
@@ -120,7 +128,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
       format: "text",
       columns: 80,
       isTTY: true,
-      noColor: true,
+      colorMode: "never",
     });
     expect(out).toContain("https://my-app.lndo.site");
     expect(out).not.toContain(`${ESC}]8;`);

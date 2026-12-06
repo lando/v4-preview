@@ -4,10 +4,10 @@
   "version": "0.0.0",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "container-runtime"
   },
   "type": "module",
@@ -21,6 +21,7 @@
     "./data-root-purge": "./src/data-root-purge.ts",
     ".": "./src/index.ts",
     "./command-output": "./src/command-output.ts",
+    "./command-supervision": "./src/command-supervision.ts",
     "./transport": "./src/transport.ts",
     "./streams": "./src/streams.ts",
     "./tar": "./src/tar.ts",
@@ -46,6 +47,7 @@
     "./testing/missing-container": "./test/support/missing-container.ts",
     "./log-file-access": "./src/log-file-access.ts",
     "./log-source-binding": "./src/log-source-binding.ts",
+    "./log-tail": "./src/log-tail.ts",
     "./data-plane": "./src/data-plane.ts",
     "./volume-archive": "./src/volume-archive.ts",
     "./provider-images": "./src/generated/provider-images.ts",
@@ -105,6 +107,7 @@
     "./podman/container-events": "./src/podman/container-events.ts",
     "./podman/version-floor": "./src/podman/version-floor.ts",
     "./provider-assembly": "./src/provider-assembly.ts",
+    "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
     "./purge-placement": "./src/purge-placement.ts"
   },

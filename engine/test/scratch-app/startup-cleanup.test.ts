@@ -24,7 +24,7 @@ const acquire = (options: { readonly keepOnFailure?: boolean; readonly detached?
   Effect.flatMap(ScratchAppService, (scratch) =>
     scratch.acquire({
       source: { kind: "fork" },
-      isolate: "none",
+      isolate: "cwd",
       detached: options.detached ?? false,
       ...(options.keepOnFailure === undefined ? {} : { keepOnFailure: options.keepOnFailure }),
     }),

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { makeTestPrivilegeService } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import { resolveTraefikPublication } from "../src/global-services/traefik.ts";
-import { defaultAcquisitionFingerprint } from "../src/port-acquisition.ts";
 import {
   AcquisitionState,
   persistPortAcquisition,
@@ -11,36 +10,16 @@ import {
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { socketProxyPolkitHeader, socketProxyUnitHeader } from "../src/socket-proxy-helper.ts";
 import { POLKIT_RULE_PATH, SOCKET_UNIT_PATHS } from "../src/socket-proxy-units.ts";
-import { makeHarness } from "./proxy-tls-harness.ts";
-
-const common = {
-  httpPort: 80,
-  httpsPort: 443,
-  notices: [],
-  fingerprint: defaultAcquisitionFingerprint(),
-};
-const activeHelper = {
-  ...common,
-  mode: "socket-helper",
-  helperInstalled: true,
-  socketsActive: true,
-  bindHttpPort: 38080,
-  bindHttpsPort: 38443,
-} as const;
-
-// Plain JSON produced by classification, helper acquisition, reuse, and confirmation.
-const currentRecords = [
-  ...(["direct", "occupied-hop", "needs-helper"] as const).flatMap((mode) =>
-    [undefined, false, true].map((helperInstalled) => ({
-      ...common,
-      mode,
-      ...(helperInstalled === undefined ? {} : { helperInstalled, socketsActive: false as const }),
-    })),
-  ),
+import {
   activeHelper,
-  { ...activeHelper, appliedFingerprint: common.fingerprint },
-  { ...common, mode: "direct", helperInstalled: false, appliedFingerprint: common.fingerprint },
-] as const;
+  common,
+  currentRecords,
+  direct,
+  fallback,
+  httpFallback,
+  needsHelper,
+} from "./port-acquisition-record-fixture.ts";
+import { makeHarness } from "./proxy-tls-harness.ts";
 
 test.each(currentRecords)("reads existing $mode records without changing their contents", async (record) => {
   const { dependencies, files } = makeHarness();
@@ -56,9 +35,9 @@ test.each([
   { ...common, mode: "socket-helper", helperInstalled: true, socketsActive: true },
   { ...activeHelper, helperInstalled: false },
   { ...activeHelper, socketsActive: false },
-  { ...common, mode: "direct", socketsActive: true },
-  { ...common, mode: "occupied-hop", bindHttpPort: 38080 },
-  { ...common, mode: "needs-helper", bindHttpsPort: 38443 },
+  { ...direct, socketsActive: true },
+  { ...fallback, bindHttpPort: 38080 },
+  { ...needsHelper, bindHttpsPort: 38443 },
 ])("rejects contradictory $mode records and safely re-acquires", async (record) => {
   const { dependencies, files } = makeHarness();
   files.set(acquisitionStateFile(dependencies.paths), JSON.stringify(record));
@@ -68,8 +47,14 @@ test.each([
   const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
   expect(previous).toBeUndefined();
-  expect(decision).toEqual({ ...common, mode: "direct" });
-  expect(state).toEqual({ ...common, mode: "direct", helperInstalled: false, socketsActive: false });
+  expect(decision).toEqual({
+    ...direct,
+    notices: [],
+    routerServing: false,
+    publishPorts: [80, 443],
+    speculative: [],
+  });
+  expect(state).toEqual({ ...direct, helperInstalled: false, socketsActive: false });
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
     http: 80,
     https: 443,
@@ -77,13 +62,53 @@ test.each([
   });
 });
 
-test.each(["direct", "occupied-hop"] as const)("round-trips fresh %s acquisition", async (mode) => {
+test.each([
+  { label: "missing reasons", record: { ...httpFallback, fallbackReasons: undefined } },
+  { label: "empty reasons", record: { ...httpFallback, fallbackReasons: {} } },
+  {
+    label: "reason for the wrong scheme",
+    record: { ...httpFallback, fallbackReasons: { https: "occupied" } },
+  },
+  {
+    label: "reason for only one of two changed schemes",
+    record: { ...fallback, fallbackReasons: { http: "occupied" } },
+  },
+  {
+    label: "reason for an unchanged scheme",
+    record: { ...httpFallback, fallbackReasons: fallback.fallbackReasons },
+  },
+  { label: "reason on direct", record: { ...direct, fallbackReasons: httpFallback.fallbackReasons } },
+  {
+    label: "reason on needs-helper",
+    record: { ...needsHelper, fallbackReasons: httpFallback.fallbackReasons },
+  },
+  {
+    label: "reason on socket-helper",
+    record: { ...activeHelper, fallbackReasons: httpFallback.fallbackReasons },
+  },
+])("reads a record with $label as absent", async ({ record }) => {
+  const { dependencies, files } = makeHarness();
+  files.set(acquisitionStateFile(dependencies.paths), JSON.stringify(record));
+
+  const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
+
+  expect(state).toBeUndefined();
+});
+
+test.each([
+  { expected: direct, denied: [], noticeKinds: [] },
+  {
+    expected: { ...fallback, fallbackReasons: { http: "permission-denied", https: "permission-denied" } },
+    denied: [80, 443],
+    noticeKinds: ["info"],
+  },
+] as const)("round-trips fresh $expected.mode acquisition", async ({ expected, denied, noticeKinds }) => {
   const harness = makeHarness();
   const dependencies = {
     ...harness.dependencies,
     probeBind: (_host: string, port: number) =>
       Effect.succeed(
-        mode === "occupied-hop" && port < 1024
+        denied.some((deniedPort) => deniedPort === port)
           ? { kind: "EACCES" as const, code: "EACCES" as const }
           : { kind: "success" as const },
       ),
@@ -92,50 +117,68 @@ test.each(["direct", "occupied-hop"] as const)("round-trips fresh %s acquisition
   const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
   const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
-  expect(decision.mode).toBe(mode);
+  expect(decision).toEqual({
+    ...expected,
+    notices: noticeKinds.map((kind) => expect.objectContaining({ kind })),
+    routerServing: false,
+    publishPorts: [expected.httpPort, expected.httpsPort],
+    speculative: [],
+  });
   expect(state).toEqual({
-    ...decision,
-    mode,
-    notices: mode === "occupied-hop" ? [expect.stringMatching(/8080.*8443.*lando info/)] : [],
+    ...expected,
     helperInstalled: false,
     socketsActive: false,
   });
+  const raw = harness.files.get(acquisitionStateFile(dependencies.paths));
+  expect(JSON.parse(raw ?? "null")).not.toHaveProperty("notices");
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
-    http: mode === "direct" ? 80 : 8080,
-    https: mode === "direct" ? 443 : 8443,
+    http: expected.httpPort,
+    https: expected.httpsPort,
     bindAddress: "127.0.0.1",
   });
 });
 
-test.each(["direct", "occupied-hop", "needs-helper"] as const)(
-  "round-trips an owned %s pair through the reuse writer",
-  async (mode) => {
+test.each([
+  { record: direct, expected: direct },
+  {
+    record: fallback,
+    expected: { ...fallback, fallbackReasons: { http: "retained", https: "retained" } },
+  },
+  { record: needsHelper, expected: needsHelper },
+] as const)(
+  "round-trips an owned $record.mode pair through the reuse writer",
+  async ({ record, expected }) => {
     const harness = makeHarness();
-    const record = { ...common, mode, httpPort: 8080, httpsPort: 8443 };
-    harness.files.set(acquisitionStateFile(harness.dependencies.paths), JSON.stringify(record));
+    const path = acquisitionStateFile(harness.dependencies.paths);
+    harness.files.set(path, JSON.stringify({ ...record, notices: ["Old port notice"] }));
+    const ownedPorts = new Set<number>([record.httpPort, record.httpsPort]);
     const dependencies = {
       ...harness.dependencies,
       probeBind: (_host: string, port: number) =>
         Effect.succeed(
-          port === 8080 || port === 8443
+          ownedPorts.has(port)
             ? { kind: "EADDRINUSE" as const, code: "EADDRINUSE" as const }
             : { kind: "success" as const },
         ),
       globalApp: {
         ...harness.dependencies.globalApp,
-        ownedPublishPorts: () => Effect.succeed([8080, 8443]),
+        ownedPublishPorts: (_service, ports) => Effect.succeed(ports.filter((port) => ownedPorts.has(port))),
       },
-    };
+    } satisfies typeof harness.dependencies;
 
     const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
     const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
-    expect(decision).toMatchObject({ mode, httpPort: 8080, httpsPort: 8443 });
+    expect(decision).toMatchObject({
+      mode: expected.mode,
+      httpPort: expected.httpPort,
+      httpsPort: expected.httpsPort,
+    });
     expect(state).toEqual({
-      ...record,
-      notices: mode === "occupied-hop" ? [expect.stringMatching(/8080.*8443.*lando info/)] : [],
+      ...expected,
       helperInstalled: false,
     });
+    expect(JSON.parse(harness.files.get(path) ?? "null")).toEqual(state);
   },
 );
 

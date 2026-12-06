@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
+import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import {
   type McpCommandEntry,
   appPathInputSchema,
@@ -8,14 +9,19 @@ import {
   validateToolInput,
 } from "@lando/mcp/registry";
 import { McpToolInputError } from "@lando/sdk/errors";
-import { ToolingInputRevision } from "@lando/sdk/schema";
+import { AbsolutePath, ToolingInputRevision } from "@lando/sdk/schema";
+import { createRedactor } from "@lando/sdk/secrets";
+import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
+import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { appConfigDescribeSpec } from "../../src/cli/command-specs/app/config/describe.ts";
 import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
 import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild.ts";
 import { listSpec as typedListSpec } from "../../src/cli/command-specs/apps/list.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta/config.ts";
 import { mcpRegistryFromBuiltIns, mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
+import { defaultIdsOf } from "../../src/cli/commands/meta/mcp-registry.ts";
+import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
 import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
@@ -415,5 +421,105 @@ describe("buildCatalog", () => {
       expect(tool.inputSchema).not.toHaveProperty("properties.flags.required");
       expect(tool.inputSchema).toHaveProperty("properties.flags.properties.source.type", "string");
     }
+  });
+});
+
+describe("scratch MCP tools", () => {
+  const registry = mcpRegistryFromBuiltIns(
+    builtInCommandEntries.filter(({ spec }) => spec.id.startsWith("apps:scratch:")),
+  );
+  const startId = "apps:scratch:start";
+  const runId = "apps:scratch:run";
+  const defaults = defaultIdsOf(registry);
+  const optedIn = computeEffectiveAllowlist({ defaults, allow: [startId] });
+
+  test("list remains public by default; start and run require opt-in", () => {
+    const catalog = (allow: readonly string[] = []) =>
+      buildCatalog({ ...registry, effective: computeEffectiveAllowlist({ defaults, allow }) }).tools.map(
+        (tool) => tool.toolId,
+      );
+    expect(catalog()).toEqual(["apps:scratch:list"]);
+    expect(catalog([startId])).toEqual(["apps:scratch:list", startId]);
+    expect(catalog([runId])).toEqual(["apps:scratch:list", runId]);
+  });
+
+  test("opted-in start publishes canonical modes and a nonempty target", () => {
+    const catalog = buildCatalog({ ...registry, effective: optedIn });
+    expect(catalog.tools.find((tool) => tool.toolId === startId)?.inputSchema).toMatchObject({
+      properties: {
+        flags: {
+          properties: {
+            isolate: { enum: ["full", "baked", "cwd"] },
+            "mount-cwd": { type: "string", minLength: 1 },
+          },
+        },
+      },
+    });
+  });
+
+  const redactor = createRedactor("secrets");
+  const deps = {
+    registry: new Map(registry.commandEntries.map((entry) => [entry.spec.id, entry])),
+    effective: optedIn.ids,
+    allowlistSource: optedIn.source,
+    redactor,
+    resultRedactor: () => Effect.succeed(redactor),
+  } satisfies McpDispatchDeps;
+
+  test.each([
+    { flags: { fork: true, detach: true, "mount-cwd": "" }, path: "flags.mount-cwd" },
+    { flags: { fork: true, detach: true, isolate: "none" }, path: "flags.isolate" },
+  ])("rejects invalid start input at $path before using the runtime", async ({ flags, path }) => {
+    const result = await Effect.runPromise(
+      dispatchTool(
+        { toolId: startId, input: { flags } },
+        { ...deps, execute: () => Effect.die(new Error("Invalid input reached the runtime")) },
+      ).pipe(Effect.result),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpToolInputError", path } });
+  });
+
+  test("named mount target reaches detached acquire without CLI argv", async () => {
+    const root = AbsolutePath.make("/tmp/scratch-named");
+    const handle = { id: "scratch-named", app: { kind: "scratch", id: "scratch-named", root } } as const;
+    const acquired: ScratchAcquireInput[] = [];
+    const unexpected = Effect.die(new Error("Expected only detached acquisition"));
+    const scratch = ScratchAppService.of({
+      kind: "scratch",
+      root: unexpected,
+      ensureRoot: unexpected,
+      synthesizeId: () => unexpected,
+      paths: () => unexpected,
+      acquire: (input) =>
+        Effect.sync(() => {
+          acquired.push(input);
+          return handle;
+        }),
+      resolveById: () => unexpected,
+      info: () => unexpected,
+      list: () => unexpected,
+      start: () => unexpected,
+      stop: () => unexpected,
+      destroy: () => unexpected,
+      gc: () => unexpected,
+    });
+    const result = await Effect.runPromise(
+      dispatchTool(
+        { toolId: startId, input: { flags: { fork: true, detach: true, "mount-cwd": "/srv/work" } } },
+        {
+          ...deps,
+          execute: (_, input) => {
+            expect(input.argv).toEqual([]);
+            return scratchStart(scratchStartOptionsFromInput(input)).pipe(
+              Effect.provideService(ScratchAppService, scratch),
+              Effect.map((value) => ({ _tag: "success", value }) as const),
+              Effect.orDie,
+            );
+          },
+        },
+      ),
+    );
+    expect(result.envelope).toMatchObject({ ok: true, result: { handle, detached: true } });
+    expect(acquired).toEqual([expect.objectContaining({ detached: true, cwdMountTarget: "/srv/work" })]);
   });
 });

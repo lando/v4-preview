@@ -10,10 +10,10 @@ export const source = {
   tags: ["jekyll", "ruby", "static"],
   config: {
     runtime: 4,
+    primary: "builder",
     services: {
       builder: {
         type: "ruby:3.3",
-        primary: true,
         framework: "none",
         build: {
           artifact: [

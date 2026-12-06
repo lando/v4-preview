@@ -1,0 +1,5 @@
+name: script-alias-conflict
+services: {}
+commandAliases:
+  disabled:
+    - version

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import { ConfigLintRuleId } from "./config-lint-rules.ts";
+import { DuplicateMappingKey } from "./duplicate-mapping-key.ts";
 import { LandofileLayer } from "./landofile-reference.ts";
 import { ValidationIssue, ValidationIssuePath } from "./validation-issue.ts";
 
@@ -33,6 +34,9 @@ export const ConfigLintViolation = Schema.Struct({
   line: Schema.optionalKey(Schema.Number),
   /** 1-based source column for diagnostics that can be located. */
   column: Schema.optionalKey(Schema.Number),
+  duplicateKey: Schema.optionalKey(DuplicateMappingKey).annotate({
+    description: "Both keys' positions when a YAML mapping repeats a key.",
+  }),
   scopes: Schema.optionalKey(
     Schema.Array(Schema.Literals(["fragment", "effective"])).annotate({
       description: "Scopes containing this defect, ordered fragment then effective without duplicates.",

@@ -61,15 +61,81 @@ The default log level is `none`. The CLI stays quiet until you ask. `LANDO_DEBUG
 
 For scripts and agents, prefer `--format=json` or `--renderer=json` and read `ok`, `error._tag`, and `remediation`.
 
-## Turn off color
+## Choose when Lando uses color
 
-Set `NO_COLOR` to any non-empty value and Lando prints its task tree, notices, summaries, and help without color:
+Lando colors what it prints to a terminal. Output to a pipe or a file stays plain unless you, or a variable such as `FORCE_COLOR` in your environment, ask for color. To change that for one command, pass `--color`. To change it for every command, set `color` in your global config:
 
-```sh
-NO_COLOR=1 lando start
+```yaml
+color: never
 ```
 
-Status still reads from the glyphs (`✓`, `✗`, `!`, `◌`), and bold and dim stay. `TERM=dumb` turns color off too and also prints one progress line per event instead of a redrawing tree. `FORCE_COLOR` does not turn Lando's color back on. Interactive prompts switch to your terminal's default colors and keep the `▶` marker on the current choice. When `lando exec`, `lando ssh`, or a service tooling task runs on your terminal, Lando also passes `NO_COLOR=1` into the container, so tools that honor the convention go plain too; a `NO_COLOR` your service already sets wins. Lando never rewrites the output of the tools you run, so a command such as `lando exec web -- ls --color=always` keeps its own colors.
+```sh
+lando config set color never
+lando start --color=never
+```
+
+Each setting takes one of three values:
+
+| Value | What Lando does |
+| --- | --- |
+| `auto` (default) | Follows the terminal, and honors `NO_COLOR` and `FORCE_COLOR` from your environment. |
+| `always` | Styles a pipe or a file the way it styles a terminal. |
+| `never` | Prints no color anywhere. |
+
+Set the value three ways. First match wins:
+
+- `--color=never`
+- `LANDO_COLOR=never`
+- `color: never` in global config
+
+`auto` defers to these environment variables:
+
+- `NO_COLOR` set to any non-empty value, including `0`, turns color off. So does `TERM=dumb`.
+- Otherwise, `FORCE_COLOR` set to any non-empty value other than `0` or `false` turns color on for pipes and files. `CLICOLOR_FORCE` is an older name for the same switch.
+- With none of those set, Lando follows the terminal.
+
+For example, `--color=always` overrides `NO_COLOR`, and `LANDO_COLOR=never` overrides `FORCE_COLOR`. Setting `FORCE_COLOR` to `0`, `false`, or an empty value does not turn color off.
+
+Like Lando's other flags, `--color` works before the command name, and after it unless the command declares a `--color` of its own. An unknown value in `--color` or `LANDO_COLOR` fails with `ColorSelectionError` and exit code `2` before the command runs. An unknown `color` in global config is reported by `lando config validate` and otherwise ignored.
+
+### Keep color in a pipe or a file
+
+From an app directory, page through a colored `lando info`:
+
+```sh
+lando info --color=always | less -R
+```
+
+When the run is already wrapped in a script, set the variable instead of editing the command:
+
+```sh
+FORCE_COLOR=1 lando start 2>&1 | tee start.log
+```
+
+With `always`, a pipe or file gets what a terminal gets from the default `lando` renderer:
+
+- colors, including colored `lando --help`
+- boxed INFO and WARNING notices on stderr
+- decorated result summaries on stdout (`lando info`, `lando doctor`, `lando start`)
+- dimmed failure details
+
+A pipe has no width, so Lando lays that output out at 80 columns. Set `COLUMNS` to a positive whole number to pick another width, as in `COLUMNS=120 lando info --color=always | less -R`.
+
+Progress stays one line per event. The redrawing task tree needs a real terminal, and so do interactive prompts, desktop notifications, clickable links, and QR codes.
+
+Machine output stays plain. `--renderer=plain`, `--renderer=json`, `--format=json`, and the other machine formats never carry color, so `lando info --color=always --format=json` prints plain JSON.
+
+### Turn color off
+
+With `never`, Lando prints its task tree, notices, summaries, and help without color. Status still reads from the glyphs (`✓`, `✗`, `!`, `◌`), and the layout, bold, and dim stay. Interactive prompts switch to your terminal's default colors and keep the `▶` marker on the current choice.
+
+`TERM=dumb` turns color off too, and also prints one progress line per event instead of a redrawing tree.
+
+### Color from tools inside a service
+
+Lando never rewrites the output of the tools you run, so `lando exec web -- ls --color=always` keeps its own colors. It does pass your choice along in one direction. When color is off and `lando exec`, `lando ssh`, or a tooling task runs on your terminal, Lando sets `NO_COLOR=1` in the container, so tools that honor the convention go plain too. A `NO_COLOR` your service already sets wins. Under `--color=always`, Lando doesn't forward a `NO_COLOR` from your shell.
+
+Lando doesn't pass `always`, `FORCE_COLOR`, or `CLICOLOR_FORCE` into a container. Piped `lando exec` output is usually data, such as a database dump, and color codes would corrupt it. To color a tool's piped output, ask the tool: `lando exec web -- env FORCE_COLOR=1 npm test | tee test.log`.
 
 <Guide>
   <Scenario id="debug-default-flip" render>
@@ -99,6 +165,106 @@ Status still reads from the glyphs (`✓`, `✗`, `!`, `◌`), and bold and dim 
     <Step name="lando-debug">
       <Run command="lando version --renderer=lando --debug" expectExit={0} />
       <Verify command="lando version --renderer=lando --debug" expect={{ stdout: { regex: "." } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="color-flag" render>
+    <Step name="color-always-and-never">
+      <Run command="lando --color=never --help" expectExit={0} />
+      <Verify command="lando --color=never --help" expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --color=always --help" expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando version --color=always --help" expect={{ stdout: { regex: "\\u001b\\[" } }} />
+    </Step>
+    <Hidden reason="The flag outranks NO_COLOR and FORCE_COLOR from the environment">
+      <Step name="flag-beats-host-conventions">
+        <Verify command="lando --color=always --help" env={{ NO_COLOR: "1", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+        <Verify command="lando --color=never --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+        <Verify command="lando --color=always --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "never", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="host-color-conventions" render={false} reason="NO_COLOR, TERM=dumb, FORCE_COLOR, and CLICOLOR_FORCE decide color when no Lando setting does">
+    <Step name="plain-pipe-by-default">
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+    </Step>
+    <Step name="no-color-opts-out">
+      <Verify command="lando --help" env={{ NO_COLOR: "1", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "0", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "dumb" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+    </Step>
+    <Step name="force-variables-color-a-pipe">
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "1", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+    </Step>
+    <Step name="zero-and-false-do-not-force">
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "0", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "false", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "0", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+    </Step>
+    <Step name="no-color-beats-force">
+      <Verify command="lando --help" env={{ NO_COLOR: "1", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "1", FORCE_COLOR: "", CLICOLOR_FORCE: "1", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="lando-color-precedence" render={false} reason="The first of --color, LANDO_COLOR, and color: decides, and auto defers to the host conventions">
+    <Step name="lando-color-beats-host-conventions">
+      <Verify command="lando --help" env={{ NO_COLOR: "1", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "always", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "never", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+    </Step>
+    <Step name="config-env-override">
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "always" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando --color=auto --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "always" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "never" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "auto", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "never" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+    </Step>
+    <Step name="config-file">
+      <Run command="lando config set color always" expectExit={0} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+      <Verify command="lando --color=auto --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Run command="lando config set color never" expectExit={0} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "auto", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\\u001b\\[" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="invalid-color-selection" render={false} reason="An unsupported --color or LANDO_COLOR fails before the command runs and a bad color: is a config issue">
+    <Step name="invalid-flag">
+      <Verify command="lando --color=bogus --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stderr: { regex: "code: ColorSelectionError" } }} />
+      <Verify command="lando --format=json --color=sometimes version" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stdout: { regex: "\"command\":\"cli:color-selection\".*\"_tag\":\"ColorSelectionError\".*\"source\":\"flag\"" } }} />
+    </Step>
+    <Step name="invalid-env">
+      <Verify command="lando version --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "sometimes", TERM: "xterm-256color" }} expectExit={2} expect={{ stdout: { regex: "\"command\":\"cli:color-selection\".*\"_tag\":\"ColorSelectionError\".*\"source\":\"env\"" } }} />
+    </Step>
+    <Step name="invalid-config-is-ignored">
+      <Verify command="lando --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "sometimes" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando config validate --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color", LANDO_CONFIG__COLOR: "sometimes" }} expectExit={1} expect={{ stdout: { regex: "color: Expected one of auto, always, never\\." } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="machine-output-stays-plain" render={false} reason="Machine formats and the plain renderer never carry color under always">
+    <Step name="json-stays-plain">
+      <Verify command="lando version --color=always --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando version --color=always --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\"command\":\"meta:version\",\"ok\":true" } }} />
+      <Verify command="lando version --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando version --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "1", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+      <Verify command="lando version --format=json" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { regex: "\"command\":\"meta:version\",\"ok\":true" } }} />
+    </Step>
+    <Step name="plain-renderer-stays-plain">
+      <Verify command="lando --renderer=plain --color=always --help" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expect={{ stdout: { not: { regex: "\\u001b\\[" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="failure-details-dim-on-styled-stderr" render={false} reason="Failure details are dimmed on a pipe only when color is always">
+    <Step name="dimmed-under-always">
+      <Verify command="lando --color=always absolutely-no-such-command" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stderr: { regex: "\\u001b\\[2mcode: UnknownCommandError" } }} />
+      <Verify command="lando absolutely-no-such-command" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stderr: { regex: "\\u001b\\[2mcode: UnknownCommandError" } }} />
+    </Step>
+    <Step name="plain-otherwise">
+      <Verify command="lando absolutely-no-such-command" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stderr: { not: { regex: "\\u001b\\[2mcode: UnknownCommandError" } } }} />
+      <Verify command="lando absolutely-no-such-command" env={{ NO_COLOR: "", FORCE_COLOR: "", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stderr: { regex: "code: UnknownCommandError" } }} />
+      <Verify command="lando --color=never absolutely-no-such-command" env={{ NO_COLOR: "", FORCE_COLOR: "1", CLICOLOR_FORCE: "", LANDO_COLOR: "", TERM: "xterm-256color" }} expectExit={2} expect={{ stderr: { not: { regex: "\\u001b\\[2mcode: UnknownCommandError" } } }} />
     </Step>
   </Scenario>
 </Guide>

@@ -4,7 +4,11 @@ import { Effect } from "effect";
 import { loadUserLandofile, userAppRef } from "../landofile/app-resolution.ts";
 import { resolveAppliedLogsTarget, validateResolvedAppTarget } from "./applied-state-target.ts";
 
-export const resolveInfoTarget = resolveAppliedLogsTarget.pipe(
+/**
+ * The applied target at this app root. When providers disagree about the root, the app this
+ * folder's Landofile names decides.
+ */
+export const resolveAppliedTarget = resolveAppliedLogsTarget.pipe(
   Effect.catchTag("AppResolveError", (error) => {
     if (error.reason !== "ambiguous") return Effect.fail(error);
     return Effect.gen(function* () {
@@ -25,6 +29,9 @@ export const resolveInfoTarget = resolveAppliedLogsTarget.pipe(
       return yield* validateResolvedAppTarget({ plan, root: plan.root, app: userAppRef(plan), landofile });
     });
   }),
+);
+
+export const resolveInfoTarget = resolveAppliedTarget.pipe(
   Effect.catchIf(
     (error) =>
       error instanceof AppliedStateVersionError ||

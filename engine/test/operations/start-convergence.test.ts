@@ -29,7 +29,6 @@ import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progre
 const adminer: ServicePlan = {
   ...web,
   name: ServiceName.make("adminer"),
-  primary: false,
   endpoints: [],
   routes: [],
   mounts: [

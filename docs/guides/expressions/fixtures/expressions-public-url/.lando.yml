@@ -1,8 +1,8 @@
 name: public-url
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     environment:
       APP_URL: "{{ services.web.url }}"

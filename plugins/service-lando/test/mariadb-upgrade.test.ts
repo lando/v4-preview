@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
@@ -43,14 +43,7 @@ test.each(["mariadb:11.4", "mariadb:10.6", `mariadb@sha256:${"a".repeat(64)}`])(
   "plans the downgrade guard without replacing the entrypoint for %s",
   async (image) => {
     const plan = await planMariadb({ image, port: 4306 });
-    expect(plan.command).toEqual([
-      "sh",
-      "-c",
-      expect.any(String),
-      "lando-mariadb",
-      "mariadbd",
-      "--port=4306",
-    ]);
+    expect(plan.command).toEqual(["sh", "-c", expect.any(String), "lando-mariadb", "--port=4306"]);
     expect(plan.entrypoint).toBeUndefined();
   },
 );
@@ -63,15 +56,7 @@ test.each([
   const extraArg = "--max-connections=10";
   const plan = await planMariadb({ ...service, extraArgs: [extraArg] });
   expect(plan.artifact).toEqual({ kind: "ref", ref });
-  expect(plan.command).toEqual([
-    "sh",
-    "-c",
-    expect.any(String),
-    "lando-mariadb",
-    "mariadbd",
-    "--port=3306",
-    extraArg,
-  ]);
+  expect(plan.command).toEqual(["sh", "-c", expect.any(String), "lando-mariadb", "--port=3306", extraArg]);
   expect(plan.entrypoint).toBeUndefined();
 });
 
@@ -107,43 +92,53 @@ test("rejects extraArgs for an official noncatalog tag", async () => {
   });
 });
 
-test.skipIf(process.platform === "win32").each([
-  ["mariadb_upgrade_info", "11.4.13-MariaDB", "10.11", "11.4", undefined],
-  ["mysql_upgrade_info", "10.11.19-MariaDB", "10.6", "10.11", undefined],
-  ["mariadb_upgrade_info", "10.11.23-MariaDB", "10.11", undefined, undefined],
-  ["mysql_upgrade_info", "10.6.19-MariaDB", "10.11", undefined, undefined],
-  [undefined, undefined, "10.11", undefined, undefined],
-  ["mariadb_upgrade_info", "garbage", "10.11", undefined, undefined],
-  ["mariadb_upgrade_info", "11.4.13-MariaDB", "10.11", "11.8", "11.8.6-MariaDB"],
+const hostSh = Bun.which("sh");
+const hostSed = Bun.which("sed");
+
+test.skipIf(process.platform === "win32" || hostSh === null || hostSed === null).each([
+  ["mariadbd", "mariadb_upgrade_info", "11.4.13-MariaDB", "10.11", "11.4", undefined],
+  ["mariadbd", "mysql_upgrade_info", "10.11.19-MariaDB", "10.6", "10.11", undefined],
+  ["mariadbd", "mariadb_upgrade_info", "10.11.23-MariaDB", "10.11", undefined, undefined],
+  ["mariadbd", "mysql_upgrade_info", "10.6.19-MariaDB", "10.11", undefined, undefined],
+  ["mariadbd", undefined, undefined, "10.11", undefined, undefined],
+  ["mariadbd", "mariadb_upgrade_info", "garbage", "10.11", undefined, undefined],
+  ["mariadbd", "mariadb_upgrade_info", "11.4.13-MariaDB", "10.11", "11.8", "11.8.6-MariaDB"],
+  ["mysqld", "mysql_upgrade_info", "10.3.39-MariaDB", "10.3", undefined, undefined],
+  ["mysqld", "mysql_upgrade_info", "10.4.34-MariaDB", "10.3", "10.4", undefined],
 ] as const)(
-  "checks datadir record %s (%s) against running %s",
-  async (record, value, running, newer, legacy) => {
+  "with only %s on PATH checks datadir record %s (%s) against running %s",
+  async (daemonName, record, value, running, newer, legacy) => {
+    if (hostSh === null || hostSed === null) throw new Error("host sh and sed are required");
     const plan = await planMariadb({ extraArgs: ["--max-connections=10", "--init-connect=SELECT 1"] });
     if (!Array.isArray(plan.command)) throw new Error("MariaDB downgrade guard requires a command argv");
 
     const datadir = await mkdtemp(join(tmpdir(), "lando-mariadb-upgrade-"));
+    const bin = join(datadir, "bin");
     try {
       if (record !== undefined) await Bun.write(join(datadir, record), `${value}\n`);
       if (legacy !== undefined) await Bun.write(join(datadir, "mysql_upgrade_info"), `${legacy}\n`);
-      const daemon = join(datadir, "mariadbd");
-      const entrypoint = join(datadir, "docker-entrypoint.sh");
+      const daemon = join(bin, daemonName);
+      const entrypoint = join(bin, "docker-entrypoint.sh");
+      const version =
+        daemonName === "mysqld"
+          ? `${running}.39-MariaDB-1:${running}.39+maria~ubu2004`
+          : `${running}.19-MariaDB-ubu2204`;
       await Bun.write(
         daemon,
-        `#!/bin/sh\n[ "$1" = --version ] || exit 99\nprintf '%s\\n' 'mariadbd  Ver ${running}.19-MariaDB-ubu2204 for debian-linux-gnu'\n`,
+        `#!/bin/sh\n[ "$1" = --version ] || exit 99\nprintf '%s\\n' '${daemonName}  Ver ${version} for debian-linux-gnu'\n`,
       );
       await Bun.write(entrypoint, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
-      await Promise.all([chmod(daemon, 0o755), chmod(entrypoint, 0o755)]);
+      await Promise.all([chmod(daemon, 0o755), chmod(entrypoint, 0o755), symlink(hostSed, join(bin, "sed"))]);
 
-      const result = Bun.spawnSync(
-        plan.command.map((arg, index) => (index === 2 ? arg.replaceAll("/var/lib/mysql", datadir) : arg)),
-        {
-          env: {
-            PATH: [datadir, "/usr/bin", "/bin"].join(delimiter),
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
+      // The private bin directory is the whole PATH, so a host-installed server cannot leak in.
+      const [, ...args] = plan.command.map((arg, index) =>
+        index === 2 ? arg.replaceAll("/var/lib/mysql", datadir) : arg,
       );
+      const result = Bun.spawnSync([hostSh, ...args], {
+        env: { PATH: bin },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
 
       if (newer !== undefined) {
         expect(result.exitCode).toBe(1);
@@ -155,7 +150,6 @@ test.skipIf(process.platform === "win32").each([
         expect(result.exitCode).toBe(0);
         expect(result.stderr.toString()).toBe("");
         expect(result.stdout.toString().trimEnd().split("\n")).toEqual([
-          "mariadbd",
           "--port=3306",
           "--max-connections=10",
           "--init-connect=SELECT 1",

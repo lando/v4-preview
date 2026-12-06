@@ -1,0 +1,7 @@
+{
+  "name": "node-stop-pnpm",
+  "private": true,
+  "engines": { "node": "22" },
+  "packageManager": "pnpm@9.15.0",
+  "scripts": { "start": "node server.mjs" }
+}

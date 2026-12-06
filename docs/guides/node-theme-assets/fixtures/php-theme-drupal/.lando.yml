@@ -1,8 +1,8 @@
 name: drupal-theme-assets
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: drupal
     webroot: web
     composer: "2"
@@ -17,7 +17,6 @@ services:
     type: mariadb:11.4
   node:
     type: "node:22"
-    primary: false
     endpoints: []
 tooling:
   drush:

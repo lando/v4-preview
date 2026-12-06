@@ -15,7 +15,7 @@ cd nextjs-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts, Postgres, and `NEXTAUTH_PROVIDER: none`. First start builds `web` and `database`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Defaults are Node lts, Postgres, and `NEXTAUTH_PROVIDER: none`. First start builds `web` and `database`. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Next.js, then run it
 

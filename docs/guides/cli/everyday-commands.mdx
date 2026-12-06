@@ -22,6 +22,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | --- | --- |
 | `lando start` | Start this app and apply changed container create configuration. Unchanged containers and named volumes stay. Pass `-s` / `--service` to start named services and their prerequisites. Alias of `app:start`. |
 | `lando info` | Print services, URLs, and connection details. Alias of `app:info`. |
+| `lando check` | Rerun the URL checks of the running app without restarting it. Alias of `app:check`. See [Re-run the checks](../services/router-and-scanner.mdx#re-run-the-checks). |
 | `lando exec -- <cmd>` | Run a one-off command in the primary service; `-s` / `--service` selects another service. Alias of `app:exec`. |
 | `lando logs` | Stream service logs. Alias of `app:logs`. |
 | `lando stop` | Stop this app. Keeps its containers and named volumes. Alias of `app:stop`. Pass `-s` / `--service` to stop only the services you name. |
@@ -34,7 +35,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | `lando doctor` | Report setup, provider, proxy, and cert health. Alias of `meta:doctor`. |
 | `lando poweroff -y` | Stop every Lando app on this host. Alias of `apps:poweroff`. |
 | `lando list` | List apps belonging to this Lando data root. Alias of `apps:list`. |
-| `lando share` | Start a public tunnel. Use `--target` for a non-primary service or extra port. Alias of `app:share`. |
+| `lando share` | Start a public tunnel. Use [`--target`](./share-target.mdx) to select a service port, route, or loopback URL. Alias of `app:share`. |
 
 ## Fix a mistyped command
 
@@ -84,7 +85,7 @@ If a `post-stop` step fails after the app stops, `lando stop` still exits zero. 
 
 All of these keep named volumes. `lando stop` and `lando restart` keep unchanged containers along with their anonymous volumes; a command that removes a container drops that container's anonymous volumes. For what counts as retained storage, how to declare it, and how to read `services[].mounts` in `lando info --format=json`, see [Keep data across stop, restart, and destroy](../tutorial/app-lifecycle.mdx#keep-data-across-stop-restart-and-destroy).
 
-The `stopped:` and `destroyed:` lines repeat how the runtime said each container ended, such as `app (exit 143)` after SIGTERM, and `--format=json` carries the same facts under `result.shutdownObservations`. Lando reports the code; it does not decide whether the stop was clean. Exit `0` is not proof your app finished its cleanup, and `137` alone is not proof Lando killed it. Only an explicit `OOMKilled` report or a failed inspection adds a warning. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports).
+The `stopped:` and `destroyed:` lines repeat how the runtime said each container ended, such as `app (exit 143)` after SIGTERM, and `--format=json` carries the same facts under `result.shutdownObservations`. Lando reports the code; it does not decide whether the stop was clean. Exit `0` is not proof your app finished its cleanup, and `137` alone is not proof Lando killed it. Only an explicit `OOMKilled` report or a failed inspection adds a warning. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) for stop order and shutdown results.
 
 ### Start one service
 
@@ -113,6 +114,8 @@ The JSON result lists newly stopped services in `result.servicesStopped` and ser
 Lando tells you why when it replaces one: `Lando replaced web's container because its configuration changed.` The reason follows what changed: `its configuration changed`, `its published ports changed`, `a mounted host path changed`, `it was missing a network`, or `its host port was taken`. If the old container had an anonymous volume, the message names the path and how to keep that data: `Its anonymous volume at /var/lib/postgresql/data went with it; declare that path under storage: to keep its data.` Services that had no container share one message, such as `web had no container, so Lando created one.` The command refuses only when the app has no applied state, because it was never started or was destroyed. Run `lando start` first. With `--format=json`, each entry in `result.servicesStarted` carries a `container` object for `lando start`, `lando restart`, and `lando rebuild` alike: `action` is `kept`, `started`, `replaced`, or `created`, `reason` says why a container was replaced, and `anonymousVolumes` lists the paths that went with it.
 
 `lando rebuild -s <name>` goes further: it refreshes the images of the named services, the services they depend on, and their sidecars, reruns their build steps, and recreates their containers. It builds before it stops anything, so a failed build leaves those services running. They rejoin the host proxy the running app already uses, so `lando` and `open` inside a rebuilt `type: lando` service still reach your host, and the services you did not rebuild keep working. Route changes on the rebuilt services publish with the rebuild; the other services' routes stay as they were published. Running `lando start` again reuses that session, socket, and credentials while the proxy is healthy and your Lando roots, provider, and Lando install are unchanged. Every call runs a fresh host Lando process that reads current global config and installed plugins, so those changes need no proxy restart. The worker retains the host environment from the start that launched it. See [host callbacks](../subsystems/host-open.mdx) for output, cancellation, and URL-scheme policy.
+
+Both commands then check the URLs of the services they relaunched, the way `lando start` checks the whole app, so `result.checks` in `--format=json` output covers only those services.
 
 ## Recover from a failed start
 
@@ -173,7 +176,7 @@ Replace `web` with the service the error names.
 
 `start`, `stop`, `restart`, `rebuild`, and `destroy` lock the app while they change it, so two commands can't apply provider state to the same app at the same time. A second command waits. If the wait lasts more than a second, it prints what it's waiting for, then continues as soon as that command finishes.
 
-Read-only commands (`info`, `logs`, `app:config:lint`) don't take the lock.
+Read-only commands (`info`, `check`, `logs`, `app:config:lint`) don't take the lock.
 
 Lando gives up after two minutes and fails with an error that names the lock, how long it waited, and, when it can tell, the process holding it. Set `LANDO_LOCK_TIMEOUT_MS` to change that limit for every Lando lock a command can wait on for a whole operation, such as the app lock, a shared volume, or the router. It takes milliseconds from `0` to `600000`; `0` fails at once instead of waiting. That name replaces the removed `LANDO_APP_LOCK_TIMEOUT_MS`; there is no alias:
 
@@ -283,7 +286,7 @@ lando poweroff -y
 | Status | Meaning |
 | --- | --- |
 | `active` | At least one container for this app is running. This does not mean every service is healthy. |
-| `stopped` | The app's provider answered discovery with no running containers, or an absent endpoint and stopped managed machine establish idle on macOS or Windows. |
+| `stopped` | The app's provider answered discovery with no running containers, or its managed runtime is positively identified as idle. |
 | `unknown` | Lando could not observe the provider or establish that it runs no workloads. Read failures and an unresponsive live runtime remain unknown. |
 
 Use `lando list --format=json` for the same `status` on each entry in `result.apps`.
@@ -321,6 +324,12 @@ even when it can't list an app from them. In JSON output these warnings
 appear in `appliedStateIssues`. They don't affect the exit status.
 The `Pruned N` line ignores `--status` and `--path`; it counts every pruned
 record, not the filtered table.
+
+`lando list` queries every installed runtime provider registered on the host,
+including third-party provider plugins. If a provider's saved applied state is
+corrupt or unreadable (rather than written by a newer Lando), the command still
+lists healthy apps, reports those failures under `inventoryFailures` with
+remediation, and exits `1`.
 
 ## Jump to an app folder
 

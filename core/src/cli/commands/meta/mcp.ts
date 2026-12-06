@@ -13,6 +13,8 @@
  * import cycle.
  */
 
+import { AppPlanCacheDrainBudget } from "@lando/engine/cache/service";
+import { RuntimeShutdownSignal } from "@lando/engine/runtime/interrupt";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
 import { mcpServeStartupError } from "@lando/mcp/stdio-limits";
@@ -216,12 +218,12 @@ export const dispatchMcpCommand = async (params: {
       const session = yield* openMcpSession(params.sessionRuntime, builtIns);
       const registry = yield* sessionAppRegistry(builtIns, session, tooling);
       return yield* mcpListResult(registry, params.flags);
-    }).pipe(Effect.scoped);
+    }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal));
     // Lazy on purpose: a static import would pull compiled-session (and its
     // renderer plugin graph) into every consumer of this command module.
     const { activeJq, activeProjectResultKeys } = await import("../../compiled-session");
     const projectResultKeys = activeProjectResultKeys();
-    const jqExpression = activeJq;
+    const jqExpression = activeJq();
     return runWithRendererHandling(listEffect, {
       setExitCode,
       context: params.context,
@@ -251,7 +253,12 @@ export const dispatchMcpCommand = async (params: {
           const sessionApp = yield* Effect.exit(sessionAppRegistry(builtIns, session, tooling));
           const registry = Exit.isSuccess(sessionApp) ? sessionApp.value : builtIns;
           yield* serveMcp(registry, params.flags, session.apps);
-        }).pipe(Effect.scoped)
+        }).pipe(
+          Effect.scoped,
+          Effect.provideService(RuntimeShutdownSignal, params.signal),
+          // Leave clients time to reap the server after stdin EOF, even if a cache write stalls.
+          Effect.provideService(AppPlanCacheDrainBudget, "2 seconds"),
+        )
       : Effect.fail(startupError);
   const signal = params.signal;
   const interrupted =

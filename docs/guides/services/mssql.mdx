@@ -25,11 +25,11 @@ lando start
 lando sqlcmd -d master -Q "SELECT name, state_desc FROM sys.databases"
 ```
 
-Lando runs the catalog image's stock entrypoint. During `lando start`, Lando applies `creds` and creates the configured database if it confirms the database is absent. In the query results, look for your database with state `ONLINE`. The default name is the app's data name (the name the folder's data was first created under).
+Lando runs the catalog image's stock entrypoint. During `lando start`, Lando applies `creds` and creates the configured database if it confirms the database is absent. In the query results, look for your database with state `ONLINE`. The default name is the app's data name (the name the folder's data was first created under). When that name is `master`, `model`, `msdb`, or `tempdb` in any letter case, the default gets a `_db` suffix, such as `model_db`.
 
 An image outside the catalog, or an override of the build or startup process, is responsible for its own database initialization. The catalog healthcheck probes `master`: a successful query or a login rejection for `sa` means the server is up. It does not prove the application database exists or the password works.
 
-A service that requires this SQL Server with `condition: service_healthy` starts after Lando has created the configured database and applied `creds`, so it can connect to that database at boot. If Lando can't do that, it doesn't start the waiting service. With `required: false`, the service may still wait for the database and credential checks, but a failure doesn't block its start. When no service requires the database to be healthy, a failure to apply `creds` is a warning and start can still finish. See [Start services that wait on the database](../tooling/db-creds-apply.mdx#start-services-that-wait-on-the-database).
+After a restart, Lando retries the login for a limited time while SQL Server opens the configured database, even if `master` already answers. A service that requires SQL Server with `condition: service_healthy` starts only after Lando verifies that its configured credentials can open that database. With `required: false`, a failed check doesn't block the waiting service. If nothing requires the database to be healthy, start can still finish, but it reports the database service as `unhealthy` and explains the credential failure. See [Start services that wait on the database](../tooling/db-creds-apply.mdx#start-services-that-wait-on-the-database).
 
 <Guide>
   <Scenario id="happy-path" render>
@@ -39,6 +39,20 @@ A service that requires this SQL Server with `condition: service_healthy` starts
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\"[\\s\\S]*\"type\":\\s*\"mssql\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a SQL Server system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mssql-demo" />
+      <Run command="lando app:config:set name model" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"model_db\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -65,6 +79,8 @@ Use `sa`; another `creds.user` fails planning rather than creating a separate lo
 must agree. Secret references must name the same reference, without reading the
 secret during planning. The launcher and generated clients read the password from
 the runtime environment, not a password argument.
+
+`creds.database` can't name a SQL Server system database (`master`, `model`, `msdb`, or `tempdb`, in any case). Lando refuses it with guidance to pick another name; see [Point `creds.database` at the right data](../tooling/db-creds-apply.mdx#point-credsdatabase-at-the-right-data).
 
 Replace `ReplaceMe!2026` with a private password before using this example. SQL Server requires at least eight characters and characters from at least three categories: uppercase letters, lowercase letters, digits, and symbols. See [Microsoft's container password requirements](https://learn.microsoft.com/sql/linux/install-upgrade/quickstart-install-docker). Alternatively, omit `rootPassword` and use `Landolando1`.
 

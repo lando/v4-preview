@@ -5,14 +5,15 @@ import { DateTime, Effect, Stream, absurd, flow } from "effect";
 // allow: SIZE_OK — This command dispatcher keeps confirmation, recovery, and result publication in one ordered action state machine; family policy, readiness, seeding, and compatibility are separate modules.
 
 import { planCredentialClassification } from "@lando/redaction/plan-values";
-import { databaseClientEnvironment } from "@lando/sdk/database-creds";
+import { databaseClientEnvironment, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import {
   SqlConfirmRequiredError,
+  SqlCredentialTargetError,
   SqlRecoveryOperationError,
   SqlSeedSourceError,
   SqlServiceNotFoundError,
 } from "@lando/sdk/errors";
-import type { DataTransferResult, PrunePolicy, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
+import type { DataTransferResult, SnapshotFilter, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
 import { snapshotHandle, snapshotInPruneBucket } from "@lando/sdk/schema";
 import type { SqlExec } from "./actions.ts";
 import { requireVolume, runExport, runImport, runReset } from "./actions.ts";
@@ -46,7 +47,7 @@ import { executeSeed } from "./seed.ts";
 import { precheckSeedEligibility } from "./seed-eligibility.ts";
 import { resolveSeedSource } from "./seed-source.ts";
 import { requireRestoreCompatibleSnapshot } from "./snapshot-compatibility.ts";
-import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
+import { DEFAULT_SNAPSHOT_KEEP_LATEST, removeConfirmedSnapshots } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { executeSqliteCommand } from "./sqlite-execute.ts";
 import { resolveSqlTarget } from "./target.ts";
@@ -87,6 +88,26 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     providerId: rawDeps.providerId,
   });
   const creds = resolveSqlCreds(connection);
+  // A reset drops the configured database, and an import or logical seed loads into it.
+  if (
+    input.action === "reset" ||
+    input.action === "import" ||
+    (input.action === "seed" && (input.file ?? input.fromApp ?? input.fromPath) !== undefined)
+  ) {
+    const refusal = systemDatabaseRefusal({
+      service: target.name,
+      family: target.family,
+      database: creds.database,
+    });
+    // These commands read the applied connection, so an edited name takes effect only after a start.
+    if (refusal !== undefined)
+      return yield* new SqlCredentialTargetError({
+        message: refusal.message,
+        reason: refusal.reason,
+        service: target.name,
+        remediation: `${refusal.remediation} Then run \`lando start\` to apply it.`,
+      });
+  }
   const env = databaseClientEnvironment(target.family, creds);
   const selectedCredentials =
     target.family === "mssql"
@@ -239,10 +260,10 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       restoreSource = yield* deps.resolveSnapshot(input.snapshotId ?? "", scope);
     }
 
-    let prunePolicy: PrunePolicy | undefined;
+    let pruneFilter: SnapshotFilter | undefined;
     let pruneCandidates: ReadonlyArray<SnapshotInfo> | undefined;
     if (action === "prune") {
-      const filter = yield* resolveSnapshotSource({
+      pruneFilter = yield* resolveSnapshotSource({
         plan: deps.plan,
         findAppliedSource: deps.findAppliedSource,
         ...(store === undefined ? {} : { store: store.store }),
@@ -257,12 +278,11 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         canonicalizePath: deps.canonicalizeSourcePath,
       });
       const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
-      const snapshots = yield* deps.listSnapshots(filter);
+      const snapshots = yield* deps.listSnapshots(pruneFilter);
       const recovery = input.recovery === true;
-      prunePolicy = { filter, keepLatest, ...(recovery ? { recovery, includeUpgrade: true } : {}) };
-      const { includeUpgrade } = prunePolicy;
+      // Explicit recovery pruning includes upgrade restore points.
       pruneCandidates = [...snapshots]
-        .filter((snapshot) => snapshotInPruneBucket(snapshot, recovery, includeUpgrade))
+        .filter((snapshot) => snapshotInPruneBucket(snapshot, recovery, recovery))
         .sort(
           (left, right) => DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
         )
@@ -403,9 +423,14 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           retentionApplied = false;
           break;
         }
-        if (prunePolicy === undefined)
-          return yield* Effect.die(new Error("retention policy was not resolved"));
-        prunedSnapshotIds = yield* deps.pruneSnapshots(prunePolicy);
+        if (pruneFilter === undefined || pruneCandidates === undefined)
+          return yield* Effect.die(new Error("retention candidates were not resolved"));
+        const recovery = input.recovery === true;
+        prunedSnapshotIds = yield* removeConfirmedSnapshots(deps, pruneFilter, {
+          snapshots: pruneCandidates,
+          recovery,
+          includeUpgrade: recovery,
+        });
         retentionApplied = true;
         break;
       }

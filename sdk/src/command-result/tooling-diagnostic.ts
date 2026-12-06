@@ -123,6 +123,13 @@ const projectDetails = <A extends RefusalSummary>(
       case "script":
       case "project-file":
         return { ...location, layer: value.layer, file: text(value.file) };
+      case "recipe":
+        return {
+          ...location,
+          layer: value.layer,
+          recipe: text(value.recipe),
+          ...(value.file === undefined ? {} : { file: text(value.file) }),
+        };
       case "env":
         return { ...location, layer: value.layer, variable: text(value.variable) };
       case "host":

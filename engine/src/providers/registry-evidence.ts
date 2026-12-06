@@ -65,6 +65,7 @@ export const makeAppliedStateProvider = Effect.fnUntraced(function* (
       Effect.flatMap((provider) => provider.getStatus),
       Effect.map((status) => status.state === "running"),
     ),
+    runtimeStatus: runtime.pipe(Effect.flatMap((provider) => provider.getStatus)),
     list: (filter) => runtime.pipe(Effect.flatMap((provider) => provider.list(filter))),
     listVolumes: (filter) => runtime.pipe(Effect.flatMap((provider) => provider.listVolumes(filter))),
   } satisfies AppliedStateProvider;

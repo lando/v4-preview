@@ -217,9 +217,7 @@ export const createPluginCommandCatalog = (
     const roots = context === undefined ? undefined : resolveLandoRoots({ env: context.env });
     const receipt = await run(
       readAppCommandCacheForCwdDetailed(
-        context === undefined || roots === undefined
-          ? {}
-          : { cwd: context.cwd, env: context.env, cacheRoot: roots.userCacheRoot, roots },
+        context === undefined || roots === undefined ? {} : { cwd: context.cwd, env: context.env, roots },
       ),
     );
     if (receipt.status === "fresh") freshCache = receipt.payload;

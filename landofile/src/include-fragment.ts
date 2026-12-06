@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import type { ValueWithOrigins } from "@lando/sdk/landofile";
 import { Effect, Predicate } from "effect";
@@ -6,7 +7,7 @@ import { composeIncludeDefaults } from "./include-compose-defaults.ts";
 import type { FragmentResult, ResolveContext } from "./include-context.ts";
 import { includeError, realpathOrSelf } from "./include-guard.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
-import { parseLandofile } from "./parser.ts";
+import { parseLandofile, withLandofileParseLayer } from "./parser.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import {
   type AuthoredDocument,
@@ -26,7 +27,7 @@ export const parseFragment = Effect.fnUntraced(function* (
     file: fragment.filePath,
     content: fragment.content,
     cwd: fragment.root,
-  });
+  }).pipe(mapFailures((error) => withLandofileParseLayer(error, layer)));
   const composeCheck = rejectComposeKeys(fragment.authoredSource, parsed);
   if (ctx.recorder === undefined) yield* composeCheck;
   else ctx.recorder.effectiveChecks.push(composeCheck);

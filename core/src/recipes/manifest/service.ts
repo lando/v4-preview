@@ -5,7 +5,6 @@ import { NotImplementedError, RecipeManifestValidationError } from "@lando/sdk/e
 import {
   RecipeManifest,
   type ValidationIssue,
-  formatValidationIssueLine,
   validationIssue,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -14,6 +13,7 @@ import type { SourceSession } from "@lando/source-acquisition";
 import { Effect, Layer, Option } from "effect";
 import { resolveRecipeSource } from "../resolved-source";
 import { retainedRecipeSourceStore } from "../runtime-sources";
+import { invalidRecipeMessage } from "../source-parse";
 import { mapSourceAcquisitionError } from "../source-session";
 import { postInitSemanticIssues } from "./action-semantics.ts";
 
@@ -101,10 +101,9 @@ const validateManifest = (
   parsed: unknown,
 ): Effect.Effect<typeof RecipeManifest.Type, RecipeManifestValidationError> =>
   decodeOrFail(RecipeManifest, (cause) => {
-    const label = recipeSourceLabel(source);
     const issues = validationIssues(source, cause);
     return new RecipeManifestValidationError({
-      message: `${label} is invalid: ${issues.map(formatValidationIssueLine).join(", ")}.`,
+      message: invalidRecipeMessage(recipeSourceLabel(source), issues),
       source,
       issues,
     });
@@ -154,10 +153,9 @@ const validateSemantics = (
   }
 
   if (issues.length === 0) return Effect.succeed(manifest);
-  const label = recipeSourceLabel(source);
   return Effect.fail(
     new RecipeManifestValidationError({
-      message: `${label} is invalid: ${issues.map(formatValidationIssueLine).join(", ")}.`,
+      message: invalidRecipeMessage(recipeSourceLabel(source), issues),
       source,
       issues,
     }),

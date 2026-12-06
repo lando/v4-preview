@@ -15,6 +15,10 @@ Read a service’s console output and declared log files from your app directory
 lando logs --service appserver
 ```
 
+`-s appserver` and `-sappserver` are short for the same thing. Whatever follows `-s` in the same token is the service name.
+
+Keep Lando's help and version flags separate: `lando logs -fv` is an unknown flag error, not a request for Lando's version.
+
 That prints a snapshot for the service, reading its native console once and
 merging any followed files. File-source lines carry their source id; unfiltered
 console lines omit it. A catalog alias does not add another copy of console
@@ -112,7 +116,7 @@ it does not substitute their console output.
 
 Without `--follow`, a file source emits a bounded snapshot and reaches EOF. Followers survive common log rotation (rename+create and copytruncate) and keep per-source order. Interrupting `lando logs` releases every follower. Lines are redacted once before they reach the CLI.
 
-Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
+Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below, an indented YAML block scalar (`private_key: |`), or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote or the end of the indented block. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
 
 For scripts, `lando logs --format=json` emits a buffered frame stream. Its
 terminal `result` frame carries the app name at `envelope.result.app` and the
@@ -162,7 +166,11 @@ With `--format=json`, each line's `source` is `build` or `build:<step id>`. To r
 
 ## Read a start-failure log tail
 
-When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs -s <service>`. A container that was created but never started may have no logs. The snapshot keeps the last 50 whole lines within 4,000 characters; an oversized line keeps its end.
+When the provider cannot apply a service, Lando tries to capture its console logs for the failure report, including in non-interactive runs. Containers stay in place so you can inspect any available logs afterward with `lando logs -s <service>`. A container that was created but never started may have no logs.
+
+The snapshot holds at most 50 lines and 4,000 characters, so it isn't always the whole log. Lando keeps lines marked as errors first, then fills the rest with the newest lines, and prints them in the order the service wrote them. That way a fatal line followed by dozens of shutdown messages still shows up when it is within the lines Lando captured. When the service's container exited, Lando draws the snapshot from up to 200 lines of that last run. Otherwise it uses the newest 50 lines, which can include output from earlier restarts. A line counts as an error when its structured level says so, such as MongoDB's `"s":"F"`, a JSON `level` of `error` or `50`, or logfmt `level=error`, or when it carries a level word such as `ERROR`, `FATAL`, `PANIC`, `CRITICAL`, `SEVERE`, or a bracketed `[error]` or `[core:emerg]`. Error lines use at most half of the snapshot, so the newest lines always get room.
+
+A line longer than 1,000 characters keeps its start, where structured loggers put the level and message, and ends with `…[truncated]`. Each run of lines left out appears as one entry, `[lando omitted N lines]` (`[lando omitted 1 line]` for one). When the snapshot isn't the whole log, read the rest with `lando logs -s <service>`.
 
 After apply succeeds, `lando start`, `lando restart`, and `lando rebuild` wait for services to stay running and pass effective readiness: authored `readiness`, otherwise a contributed type check, otherwise native `healthcheck`. Explicit `readiness: false` blocks fallback but keeps process supervision. Longer waits show per-service readiness progress. Selected-service operations follow the same rule. An unsupervised exited service or exhausted check fails non-zero with `ServiceNotReadyError`, naming the service and reason, with the stopped container's exit code and log tail when available. Running containers do not report an exit code. A failed start at any phase leaves the app, routes, and volumes in place so you can inspect the failure; the next `lando start` picks up where it stopped:
 
@@ -175,13 +183,13 @@ When a healthy dependency exits without a restart, or a completion job exits non
 
 Fix the service and run `lando start` again. For a readiness failure, correct its command or timing; set `readiness: false` only when you want process supervision without a lifecycle command gate. Native `healthcheck: false` does not disable authored or contributed readiness. A `service_healthy` dependency still requires enabled command readiness. Post-start steps run only after readiness succeeds. URL-scan warnings do not fail start.
 
-With authored `restart: always` or `unless-stopped`, an exit or observed restart delegates recovery to the container engine. `on-failure` does that only for a non-zero exit; exit 0 remains a readiness failure. Start warns with the reason, available exit code, a short redacted log tail, and app-specific logs remediation, then reports `restarting`. Exhausted readiness still fails, and completion jobs must exit 0 regardless of restart policy. Pressing Ctrl-C during user-app readiness leaves the applied app running while the command exits as interrupted.
+With authored `restart: always` or `unless-stopped`, an exit or observed restart delegates recovery to the container engine. `on-failure` does that only for a non-zero exit; exit 0 remains a readiness failure. Start warns with the reason, available exit code, a short redacted log tail (at most 5 lines and 600 characters, picked the same way as the start-failure snapshot), and app-specific logs remediation, then reports `restarting`. Exhausted readiness still fails, and completion jobs must exit 0 regardless of restart policy. Pressing Ctrl-C during user-app readiness leaves the applied app running while the command exits as interrupted.
 
 An inspection failure uses reason `inspect-failed`, not a stopped-container verdict. Run `lando doctor` to diagnose the provider. For global services, use `lando global:logs -s <service>` and retry `lando global:start`. Scratch acquisition also waits for readiness, but failure or interruption cleans up unless `--keep-on-failure` was passed. Inspect a retained scratch by its id, not with user-app `lando start`.
 
-A blocked dependency gate shows available logs from the dependency, and its remediation names that dependency's logs command. `--format=json` puts the snapshot on `error.logTail` (`service`, `lines`, `truncated`, and optional `exitCode` or `timedOut`). For a verified dependency exit, `error.details.dependencyExit` carries the process exit evidence even when there are no logs. For a missing or replaced container, Lando does not attach logs from a replacement.
+A blocked dependency gate shows available logs from the dependency, and its remediation names that dependency's logs command. `--format=json` puts the snapshot on `error.logTail` (`service`, `lines`, `truncated`, and optional `exitCode` or `timedOut`). `truncated` is `true` when any captured line was left out or cut; the `[lando omitted N lines]` and `…[truncated]` markers are part of `lines`, so a script reads the same text you see. For a verified dependency exit, `error.details.dependencyExit` carries the process exit evidence even when there are no logs. For a missing or replaced container, Lando does not attach logs from a replacement.
 
-Known secrets and credential patterns are redacted before truncation. Unregistered secrets, such as passwords generated inside a container, can still appear. Empty logs, capture failures, and the four-second capture timeout omit the tail without replacing the original start error. Starts interrupted before capture skip it.
+Known secrets and credential patterns are redacted before Lando picks and cuts lines, and a cut never ends inside a masked value. Unregistered secrets, such as passwords generated inside a container, can still appear. Empty logs, capture failures, and the four-second capture timeout omit the tail without replacing the original start error. Starts interrupted before capture skip it.
 
 <Guide>
   <Scenario id="declared-source" render>
@@ -190,6 +198,25 @@ Known secrets and credential patterns are redacted before truncation. Unregister
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"logs\":\\s*\\[\\{[^}]*\"path\":\\s*\"/tmp/app.log\"[^}]*\"id\":\\s*\"applog\"[^}]*\"timestamps\":\\s*true" } }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Hidden reason="An attached short value reaches service selection, not unknown-flag validation">
+      <Step name="attached-short-service">
+        <Verify command="lando logs -sweb --format=json" expectExit={1} expect={{ stdout: { regex: "service web is not in the app plan" } }} />
+      </Step>
+      <Step name="reject-bundled-version">
+        <Verify command="lando logs -fv --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCliFlagError\"[\\s\\S]*\"flag\":\"-v\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="start-failure-tail" layer="e2e" tags={["@smoke"]} timeout={180000} render={false} reason="Check that an exited service's error line survives the later lines in its start-failure tail">
+    <Step name="read-exited-tail">
+      <UseFixture name="start-failure-tail" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"logTail")(?=.*migration refused)(?=.*lando omitted \\d+ lines)' } }} />
+    </Step>
+    <Step name="cleanup-exited-tail">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

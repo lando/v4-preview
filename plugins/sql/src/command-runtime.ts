@@ -214,9 +214,9 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               PortablePath.make(destination ?? mount.target),
             );
       },
+      removeSnapshot: (handle) => mover.removeSnapshot(handle),
       sqlite: {
         applied: planned,
-        removeSnapshot: (handle) => mover.removeSnapshot(handle),
         inspect: (service) =>
           provider.inspect({ app: planned.id, service: ServiceName.make(service), plan: planned }).pipe(
             Effect.map((info) => ({

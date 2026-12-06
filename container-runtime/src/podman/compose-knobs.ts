@@ -1,5 +1,6 @@
 import { ComposeServiceKnobKey, ServiceConfig, type ServicePlan } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue, Struct } from "effect";
+import { ContainerPlanError } from "../container-plan-error.ts";
 import type { EngineDialect } from "../dialect.ts";
 import { extraHostEntries, realizeHostAliases } from "../host-aliases.ts";
 
@@ -221,15 +222,61 @@ const KNOB_TYPE_AST = Schema.toType(PodmanComposeKnobs).ast;
 
 /**
  * Provider-neutral knob intent as container identity, independent of the engine dialect that
- * later realizes it: inert `x-*` extension metadata does not participate.
+ * later realizes it: inert `x-*` extension metadata does not participate. `omit` drops a
+ * knob another identity term owns, so two spellings of one intent cannot drift.
  */
-export const composeKnobIdentity = (service: ServicePlan, onInvalid: InvalidKnob): unknown =>
-  withoutInertExtensions(
-    KNOB_TYPE_AST,
-    serviceKnobValues(service, (message, details) =>
-      onInvalid(message, { service: service.name, ...details }),
-    ),
+export const composeKnobIdentity = (
+  service: ServicePlan,
+  onInvalid: InvalidKnob,
+  omit: ReadonlyArray<keyof PodmanComposeKnobValues> = [],
+): unknown => {
+  const values = serviceKnobValues(service, (message, details) =>
+    onInvalid(message, { service: service.name, ...details }),
   );
+  for (const key of omit) delete values[key];
+  return withoutInertExtensions(KNOB_TYPE_AST, values);
+};
+
+type ComposeStopKnob = "stop_signal" | "stop_grace_period";
+
+interface ComposeStopKnobRead {
+  /** Authored `stop_signal` as written; canonicalization belongs to its consumer. */
+  readonly signal?: string;
+  /** Authored `stop_grace_period` in whole seconds. */
+  readonly timeoutSeconds?: number;
+  /** The stop knob that could not be read. */
+  readonly invalid?: { readonly knob: ComposeStopKnob; readonly message: string };
+}
+
+const decodeComposeStopKnobs = Schema.decodeUnknownResult(
+  Schema.Struct(Struct.pick(ServiceConfig.fields, ["stop_signal", "stop_grace_period"])),
+);
+
+/**
+ * The helper's stop contract, read with the create path's decoder and truncation. Only the
+ * stop knobs are decoded, so an invalid unrelated knob cannot hide an authored stop setting.
+ */
+export const readComposeStopKnobs = (service: Pick<ServicePlan, "extensions">): ComposeStopKnobRead => {
+  const compose = service.extensions.compose;
+  if (compose === undefined) return {};
+  const decoded = decodeComposeStopKnobs(compose);
+  if (Result.isFailure(decoded)) {
+    const issues = SchemaIssue.makeFormatterStandardSchemaV1()(decoded.failure.issue).issues;
+    const knob: ComposeStopKnob = issues.every((issue) => issue.path?.[0] === "stop_grace_period")
+      ? "stop_grace_period"
+      : "stop_signal";
+    return { invalid: { knob, message: `Compose runtime knob \`${knob}\` could not be realized.` } };
+  }
+  const { stop_signal: signal, stop_grace_period: grace } = decoded.success;
+  // The decoded period is finite, non-negative, and safe, so truncation cannot fail.
+  const timeoutSeconds = wholeSeconds("stop_grace_period", grace, (message, details) => {
+    throw new ContainerPlanError(message, details);
+  });
+  return {
+    ...(signal === undefined ? {} : { signal }),
+    ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+  };
+};
 
 export const realizePodmanComposeKnobs = (
   service: ServicePlan,

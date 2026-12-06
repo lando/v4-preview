@@ -1,11 +1,12 @@
 import { Effect } from "effect";
-import { occupiedHopNotices } from "./occupied-port-warning.ts";
 import {
   type AcquisitionDecision,
   DESIRED_HTTPS_PORT,
   DESIRED_HTTP_PORT,
+  type EngineVerdict,
   type SchemeProbe,
   chooseHelperBindPorts,
+  describePortSelection,
   isOurSocketHelperHolder,
 } from "./port-acquisition.ts";
 import {
@@ -19,12 +20,9 @@ import {
   resolveTryLists,
   stillOwnPersisted,
 } from "./port-acquisition-helpers.ts";
+import type { AcquisitionNotice, HelperNotice } from "./port-acquisition-notices.ts";
 import {
-  type AcquisitionNotice,
-  type HelperNotice,
-  noticesForPersistence,
-} from "./port-acquisition-notices.ts";
-import {
+  observeRouterPorts,
   ownedRouterPorts,
   reclaimRouterPorts,
   usableHelperHopTargets,
@@ -34,16 +32,18 @@ import {
   readAcquisitionState,
   writeAcquisitionState,
 } from "./port-acquisition-record.ts";
-import { routingStateFile } from "./proxy-paths.ts";
-import type { TraefikProxyDependencies } from "./proxy-types.ts";
+import { applyEngineVerdicts, samePublishEngine } from "./port-engine-verdicts.ts";
+import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
 import { foreignHelperNotice } from "./socket-proxy-helper.ts";
 import {
   classifySocketProxy,
+  hopsMatchTargets,
   isSocketProxyInstalled,
   readAnyHelperHopTargets,
 } from "./socket-proxy-install.ts";
 import { SOCKET_HELPER_CHANGE } from "./socket-proxy-plan.ts";
 import { resolveNeedsHelper } from "./socket-proxy-setup.ts";
+import { invalidateStaleRoutingMarker, observeTraefikState } from "./status.ts";
 
 export { AcquisitionState, readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 
@@ -100,15 +100,29 @@ const compatibleOwnedPair = (
   current.httpTryList.includes(previous.httpPort) &&
   current.httpsTryList.includes(previous.httpsPort);
 
+export type PortAcquisition = AcquisitionDecision & {
+  readonly routerServing: boolean;
+  readonly publishPorts: readonly number[];
+  readonly speculative: readonly number[];
+};
+
 export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquisition")(function* (
   dependencies: TraefikProxyDependencies,
-  options: { readonly rescan?: boolean } = {},
-): Effect.fn.Return<AcquisitionDecision, unknown> {
+  options: {
+    readonly rescan?: boolean;
+    readonly engine?: PublishEngine;
+    readonly verdicts?: ReadonlyMap<number, EngineVerdict>;
+    readonly useHelper?: boolean;
+  } = {},
+): Effect.fn.Return<PortAcquisition, unknown> {
   const lists = resolveTryLists(dependencies);
   const previous = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
+  const verdicts = options.verdicts ?? new Map<number, EngineVerdict>();
+  const sameEngine = samePublishEngine(previous?.engine, options.engine);
+  const engineChanged = previous?.engine !== undefined && options.engine !== undefined && !sameEngine;
+  const engine = options.engine === undefined ? {} : { engine: options.engine };
   const applied =
     previous?.appliedFingerprint === undefined ? {} : { appliedFingerprint: previous.appliedFingerprint };
-  const routingExists = yield* dependencies.fileSystem.exists(routingStateFile(dependencies.paths));
   const pin = dependencies.routerPin;
   const previousPair =
     previous === undefined
@@ -118,16 +132,39 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           helperInstalled: previous.helperInstalled === true,
           socketsActive: previous.mode === "socket-helper",
         };
-  if (routingExists && pin !== undefined && previousPair !== undefined && pinDiffers(previousPair, pin)) {
-    return yield* Effect.fail(pinMismatch(previousPair, pin));
+  if (
+    verdicts.size === 0 &&
+    pin !== undefined &&
+    previousPair !== undefined &&
+    pinDiffers(previousPair, pin)
+  ) {
+    const observation = yield* observeTraefikState(dependencies);
+    if (observation !== "stopped") return yield* Effect.fail(pinMismatch(previousPair, pin, observation));
   }
+  const persist = (state: AcquisitionState) =>
+    invalidateStaleRoutingMarker(dependencies, state).pipe(
+      Effect.andThen(
+        writeAcquisitionState(dependencies.fileSystem, dependencies.paths, { ...state, ...engine }),
+      ),
+    );
   let helperInstalled =
     dependencies.socketProxy === undefined ? false : yield* isSocketProxyInstalled(dependencies.socketProxy);
-  const probed = yield* probeCurrent(dependencies, lists);
+  const observed = yield* probeCurrent(dependencies, lists);
+  const { probed, speculative } = applyEngineVerdicts(observed, verdicts, options.engine?.rootless === false);
+  const trial = (
+    decision: AcquisitionDecision,
+    publishPorts: readonly number[],
+    routerServing: boolean,
+  ): PortAcquisition => ({
+    ...decision,
+    routerServing,
+    publishPorts,
+    speculative: publishPorts.filter((port) => speculative.has(port)),
+  });
   const linuxLike = dependencies.paths.platform === "linux" || dependencies.paths.platform === "wsl";
-  const canUseHelper = linuxLike && lists.bindAddress === "127.0.0.1";
-  if (canUseHelper && helperInstalled && helperOwnsPreferred(probed)) {
-    const targets = yield* usableHelperHopTargets(dependencies, probed, lists.bindAddress);
+  const canUseHelper = options.useHelper !== false && linuxLike && lists.bindAddress === "127.0.0.1";
+  if (canUseHelper && helperInstalled && helperOwnsPreferred(observed)) {
+    const targets = yield* usableHelperHopTargets(dependencies, probed, lists.bindAddress, verdicts);
     if (targets !== undefined) {
       const decision = {
         mode: "socket-helper" as const,
@@ -136,7 +173,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         notices: [],
         fingerprint: lists.fingerprint,
       };
-      yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+      yield* persist({
         ...decision,
         ...applied,
         helperInstalled: true,
@@ -144,7 +181,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         bindHttpPort: targets.httpTarget,
         bindHttpsPort: targets.httpsTarget,
       });
-      return decision;
+      return trial(decision, [targets.httpTarget, targets.httpsTarget], targets.serving && !engineChanged);
     }
   }
   const helperOwnership =
@@ -189,10 +226,13 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     const priorTargets = configureForeign
       ? yield* readAnyHelperHopTargets(dependencies.socketProxy)
       : undefined;
-    const ownedBackends = yield* ownedRouterPorts(dependencies, [
-      ...backendOccupied,
-      ...(priorTargets === undefined ? [] : [priorTargets.httpTarget, priorTargets.httpsTarget]),
-    ]);
+    const ownedBackends = yield* ownedRouterPorts(
+      dependencies,
+      [
+        ...backendOccupied,
+        ...(priorTargets === undefined ? [] : [priorTargets.httpTarget, priorTargets.httpsTarget]),
+      ].filter((port) => !verdicts.has(port)),
+    );
     const hops = yield* Effect.try({
       try: () =>
         chooseHelperBindPorts({
@@ -210,90 +250,128 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       helperInstalled = resolved.helperInstalled;
       if (resolved.decision.mode === "socket-helper" && resolved.socketsActive) {
         const decision = { ...resolved.decision, fingerprint: lists.fingerprint };
-        yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
+        yield* persist({
           ...decision,
           mode: "socket-helper",
           ...applied,
-          notices: [...noticesForPersistence(decision.notices)],
           helperInstalled: true,
           socketsActive: true,
           bindHttpPort: hops.success.bindHttpPort,
           bindHttpsPort: hops.success.bindHttpsPort,
         });
-        return decision;
+        return trial(decision, [hops.success.bindHttpPort, hops.success.bindHttpsPort], false);
       }
       helperFallbackNotices = resolved.decision.notices;
     }
   }
+  const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
+  const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
+  const selectionProbes = (observed: ProbedAcquisition, retained?: AcquisitionState) => {
+    const http = { ...observed.http, bind: observed.httpBinds[preferredHttp] ?? observed.http.bind };
+    const https = { ...observed.https, bind: observed.httpsBinds[preferredHttps] ?? observed.https.bind };
+    const hasHelperNotice = helperFallbackNotices.length > 0;
+    const httpRefusal =
+      verdicts.get(preferredHttp) ??
+      (retained?.refusedBy?.http === "engine" ? retained.fallbackReasons?.http : undefined);
+    const httpsRefusal =
+      verdicts.get(preferredHttps) ??
+      (retained?.refusedBy?.https === "engine" ? retained.fallbackReasons?.https : undefined);
+    return {
+      platform: dependencies.paths.platform,
+      http: {
+        ...http,
+        ...(httpRefusal === undefined || httpRefusal === "retained" ? {} : { engineRefusal: httpRefusal }),
+        socketProxyMarked: helperMarked,
+        skipPermissionDetail: hasHelperNotice && helperBlocksPreferred("http", preferredHttp, http),
+      },
+      https: {
+        ...https,
+        ...(httpsRefusal === undefined || httpsRefusal === "retained" ? {} : { engineRefusal: httpsRefusal }),
+        socketProxyMarked: helperMarked,
+        skipPermissionDetail: hasHelperNotice && helperBlocksPreferred("https", preferredHttps, https),
+      },
+    };
+  };
   if (
     options.rescan !== true &&
+    !engineChanged &&
     previous !== undefined &&
     previousPair !== undefined &&
     (previous.mode !== "socket-helper" || (canUseHelper && helperInstalled)) &&
-    compatibleOwnedPair(previous, lists) &&
-    (yield* stillOwnPersisted(dependencies, previousPair, probed, lists.bindAddress))
+    compatibleOwnedPair(previous, lists)
   ) {
-    const notices = [
-      ...(helperForcesFallback(probed, lists, previous) ? helperFallbackNotices : []),
-      ...(previous.mode === "occupied-hop"
-        ? occupiedHopNotices({
-            preferredHttp: lists.httpTryList[0] ?? previous.httpPort,
-            preferredHttps: lists.httpsTryList[0] ?? previous.httpsPort,
-            httpPort: previous.httpPort,
-            httpsPort: previous.httpsPort,
-            http: {
-              ...probed.http,
-              occupied:
-                (probed.httpBinds[lists.httpTryList[0] ?? previous.httpPort] ?? probed.http.bind).kind ===
-                "EADDRINUSE",
-              socketProxyMarked: helperMarked,
-            },
-            https: {
-              ...probed.https,
-              occupied:
-                (probed.httpsBinds[lists.httpsTryList[0] ?? previous.httpsPort] ?? probed.https.bind).kind ===
-                "EADDRINUSE",
-              socketProxyMarked: helperMarked,
-            },
-          })
-        : []),
+    const publishPorts = [
+      previous.bindHttpPort ?? previous.httpPort,
+      previous.bindHttpsPort ?? previous.httpsPort,
     ];
-    const persistedNotices = noticesForPersistence(notices);
+    const observation = observeRouterPorts(dependencies, publishPorts, lists.bindAddress);
+    const evidence = observation === undefined ? undefined : yield* observation;
+    const owned =
+      evidence === undefined
+        ? yield* stillOwnPersisted(dependencies, previousPair, probed, lists.bindAddress)
+        : publishPorts.every((port) => evidence.owned.includes(port));
     if (
-      !fingerprintsEqual(previous.fingerprint, lists.fingerprint) ||
-      previous.helperInstalled !== helperInstalled ||
-      JSON.stringify(previous.notices) !== JSON.stringify(persistedNotices)
+      owned &&
+      (previous.mode !== "socket-helper" ||
+        (dependencies.socketProxy !== undefined &&
+          [observed.http, observed.https].every(
+            (scheme) => scheme.bind.kind !== "EADDRINUSE" || isOurSocketHelperHolder(scheme),
+          ) &&
+          (yield* hopsMatchTargets(dependencies.socketProxy, previous.bindHttpPort, previous.bindHttpsPort))))
     ) {
-      const refreshed = {
-        fingerprint: lists.fingerprint,
-        notices: persistedNotices,
-      };
-      yield* writeAcquisitionState(
-        dependencies.fileSystem,
-        dependencies.paths,
-        previous.mode === "socket-helper"
-          ? { ...previous, ...refreshed }
-          : { ...previous, ...refreshed, helperInstalled },
+      const pair = { httpPort: previous.httpPort, httpsPort: previous.httpsPort };
+      const selection: AcquisitionDecision =
+        previous.mode === "fallback"
+          ? describePortSelection(
+              pair,
+              lists.fingerprint,
+              selectionProbes(probed, sameEngine ? previous : undefined),
+            )
+          : { ...pair, mode: previous.mode, fingerprint: lists.fingerprint, notices: [] };
+      const notices = [
+        ...(helperForcesFallback(probed, lists, previous) ? helperFallbackNotices : []),
+        ...selection.notices,
+      ];
+      if (
+        !fingerprintsEqual(previous.fingerprint, lists.fingerprint) ||
+        previous.helperInstalled !== helperInstalled ||
+        (previous.engine === undefined && options.engine !== undefined) ||
+        selection.fallbackReasons?.http !== previous.fallbackReasons?.http ||
+        selection.fallbackReasons?.https !== previous.fallbackReasons?.https ||
+        selection.refusedBy?.http !== previous.refusedBy?.http ||
+        selection.refusedBy?.https !== previous.refusedBy?.https
+      ) {
+        const refreshed = { fingerprint: lists.fingerprint };
+        yield* persist(
+          previous.mode === "socket-helper"
+            ? { ...previous, ...refreshed }
+            : selection.mode === "fallback"
+              ? {
+                  ...applied,
+                  ...selection,
+                  helperInstalled,
+                  ...(previous.socketsActive === false ? { socketsActive: false } : {}),
+                }
+              : { ...previous, ...refreshed, helperInstalled },
+        );
+      } else yield* invalidateStaleRoutingMarker(dependencies, previous);
+      return trial(
+        { ...selection, notices },
+        publishPorts,
+        evidence !== undefined && publishPorts.every((port) => evidence.running.includes(port)),
       );
     }
-    return {
-      mode: previous.mode,
-      httpPort: previous.httpPort,
-      httpsPort: previous.httpsPort,
-      notices,
-      fingerprint: lists.fingerprint,
-    };
   }
-  const available = yield* reclaimRouterPorts(dependencies, probed, {
-    http: lists.httpTryList[0] ?? DESIRED_HTTP_PORT,
-    https: lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT,
-  });
+  const available = yield* reclaimRouterPorts(
+    dependencies,
+    probed,
+    { http: preferredHttp, https: preferredHttps },
+    verdicts,
+  );
   const classified = yield* classifyOrFail({
-    platform: dependencies.paths.platform,
     helperInstalled,
     socketsActive: false,
-    http: { ...available.http, socketProxyMarked: helperMarked },
-    https: { ...available.https, socketProxyMarked: helperMarked },
+    ...selectionProbes(available),
     httpBinds: available.httpBinds,
     httpsBinds: available.httpsBinds,
     httpTryList: lists.httpTryList,
@@ -308,12 +386,12 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     ...classified,
     notices,
   };
-  yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
-    ...decision,
+  const { refusedBy: _refusedBy, ...selection } = decision;
+  yield* persist({
+    ...(options.engine === undefined ? selection : decision),
     ...applied,
-    notices: [...noticesForPersistence(notices)],
     helperInstalled,
     socketsActive: false,
   });
-  return decision;
+  return trial(decision, [decision.httpPort, decision.httpsPort], false);
 });

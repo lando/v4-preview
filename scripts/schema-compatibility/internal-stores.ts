@@ -19,6 +19,11 @@ import {
   hostChangeReceiptTransitions,
 } from "../../engine/src/host-changes/receipts.ts";
 import {
+  CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
+  CredentialConvergenceFailures,
+  credentialConvergenceFailureTransitions,
+} from "../../engine/src/lifecycle/credential-convergence-failures.ts";
+import {
   PENDING_START_VERSION,
   PendingStart,
   pendingStartTransitions,
@@ -30,6 +35,11 @@ import {
   scratchRegistryTransitions,
 } from "../../engine/src/scratch-app/registry.ts";
 import { PULL_CHECK_VERSION, PullChecks } from "../../engine/src/services/artifact-refresh.ts";
+import {
+  TEMPLATE_RUN_JOURNAL_VERSION,
+  TemplateRunJournal,
+  templateRunTransitions,
+} from "../../engine/src/template-run/journal-state.ts";
 import { TUNNEL_REGISTRY_VERSION, TunnelRegistryEntries } from "../../engine/src/tunnel/registry-migrate.ts";
 import {
   UPDATE_HANDOFF_RECEIPT_VERSION,
@@ -103,6 +113,8 @@ export type LifecycleDeclaration = TransitionTable | ObligationTable | "observed
 export type StoreLifecycle =
   | LifecycleDeclaration
   | { readonly presence: TransitionTable }
+  /** Presence of one key in a keyed collection field (`of`), rather than of the whole record. */
+  | { readonly membership: { readonly of: string; readonly transitions: TransitionTable } }
   | { readonly fields: Readonly<Record<string, LifecycleDeclaration>> };
 
 /** Where the bucket spec is written: repo-relative file and the `schema:` expression text. */
@@ -124,6 +136,13 @@ interface InternalPersistedStore {
 // not a versioned StateStore bucket, so it does not belong in this registry.
 export const INTERNAL_PERSISTED_STORES = [
   {
+    id: "template-run",
+    schema: TemplateRunJournal,
+    version: TEMPLATE_RUN_JOURNAL_VERSION,
+    source: { file: "engine/src/template-run/journal.ts", schema: "TemplateRunJournal" },
+    lifecycle: templateRunTransitions,
+  },
+  {
     id: "runtime-shutdown",
     schema: RuntimeShutdownReceipt,
     version: RUNTIME_SHUTDOWN_VERSION,
@@ -143,6 +162,16 @@ export const INTERNAL_PERSISTED_STORES = [
     version: 1,
     source: { file: "engine/src/planner/data-identity.ts", schema: "AppDataIdentityRecord" },
     lifecycle: { presence: appDataIdentityTransitions },
+  },
+  {
+    id: "credential-convergence-failures",
+    schema: CredentialConvergenceFailures,
+    version: CREDENTIAL_CONVERGENCE_FAILURES_VERSION,
+    source: {
+      file: "engine/src/lifecycle/credential-convergence-failures.ts",
+      schema: "CredentialConvergenceFailures",
+    },
+    lifecycle: { membership: { of: "services[]", transitions: credentialConvergenceFailureTransitions } },
   },
   {
     id: "managed-file-journal",
@@ -309,12 +338,7 @@ export const UNREGISTERED_DURABLE_BUCKETS: ReadonlyArray<BucketSite & { readonly
     reason: "Record of AppliedAppPlan values; guarded as the published applied-state store.",
   },
   {
-    file: "core/src/cli/commands/list-prune-state.ts",
-    schema: "AppliedPlanIdentity",
-    reason: "Prune-only identity read of per-app applied-state records owned by container-runtime.",
-  },
-  {
-    file: "core/src/cli/commands/list-prune-state.ts",
+    file: "engine/src/operations/list-apps-legacy-prune.ts",
     schema: "LegacyAppliedPlan",
     reason: "Frozen legacy inventory format that is only read so it can be deleted.",
   },

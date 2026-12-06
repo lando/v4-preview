@@ -521,14 +521,18 @@ describe("executeDbCommand", () => {
         },
       }),
     ];
-    const policies: unknown[] = [];
+    const filters: unknown[] = [];
+    const removed: unknown[] = [];
     const deps = {
       ...harness.deps,
-      listSnapshots: () => Effect.succeed(snapshots),
-      pruneSnapshots: (policy: unknown) =>
+      listSnapshots: (filter: unknown) =>
         Effect.sync(() => {
-          policies.push(policy);
-          return ["manual-old"];
+          filters.push(filter);
+          return snapshots;
+        }),
+      removeSnapshot: (handle: unknown) =>
+        Effect.sync(() => {
+          removed.push(handle);
         }),
     };
 
@@ -536,7 +540,7 @@ describe("executeDbCommand", () => {
     const preview = await run(deps, { action: "prune", keepLatest: 1, preview: true, yes: false });
     const confirmed = await run(deps, { action: "prune", keepLatest: 1, preview: false, yes: true });
 
-    // Then: preview is read-only, confirmed prune uses the same root/service filter, and recovery is excluded.
+    // Then: preview is read-only, every listing uses the root/service filter, and recovery is excluded.
     expect(Exit.isSuccess(preview)).toBe(true);
     expect(Exit.isSuccess(confirmed)).toBe(true);
     if (Exit.isFailure(preview) || Exit.isFailure(confirmed)) throw new Error("expected retention success");
@@ -546,19 +550,25 @@ describe("executeDbCommand", () => {
     expect(confirmed.value.pruneCandidates).toEqual(["manual-old"]);
     expect(confirmed.value.prunedSnapshotIds).toEqual(["manual-old"]);
     expect(confirmed.value.retentionApplied).toBe(true);
-    expect(policies).toEqual([
+    expect(removed).toEqual([
       {
-        filter: {
+        ownerKey: owner.ownerKey,
+        id: "manual-old",
+        store: { app: AppId.make("sql-app"), store: "sql-app_database_data" },
+      },
+    ]);
+    expect(new Set(filters.map((filter) => JSON.stringify(filter)))).toEqual(
+      new Set([
+        JSON.stringify({
           app: AppId.make("sql-app"),
           store: "sql-app_database_data",
           ownerKey: appIdentityKey("owner", harness.root),
-        },
-        keepLatest: 1,
-      },
-    ]);
+        }),
+      ]),
+    );
   });
 
-  test("prune previews exactly the bucket the confirmed policy deletes", async () => {
+  test("prune previews exactly the bucket the confirmation deletes", async () => {
     // Given: manual, unclassified, and automatic recovery snapshots for the selected database.
     const harness = makeSqlTestDeps({ password: SECRET });
     const owner = planAppIdentity({ root: AbsolutePath.make(harness.root) });
@@ -590,7 +600,6 @@ describe("executeDbCommand", () => {
       snapshot("import-old", 2, "import"),
       snapshot("manual-old", 1, "manual"),
     ];
-    const policies: unknown[] = [];
     const confirmations: string[] = [];
     const deps = {
       ...harness.deps,
@@ -600,23 +609,18 @@ describe("executeDbCommand", () => {
           confirmations.push(message);
           return true;
         }),
-      pruneSnapshots: (policy: unknown) =>
-        Effect.sync(() => {
-          policies.push(policy);
-          return [];
-        }),
     };
 
     // When: each bucket is pruned down to its newest snapshot.
     const manual = await run(deps, { action: "prune", keepLatest: 1, yes: false });
     const recovery = await run(deps, { action: "prune", keepLatest: 1, recovery: true, yes: false });
 
-    // Then: unclassified snapshots count as manual, and the policy names the same bucket.
+    // Then: unclassified snapshots count as manual, and deletion removes the same bucket.
     if (!Exit.isSuccess(manual) || !Exit.isSuccess(recovery)) throw new Error("expected retention success");
     expect(manual.value.pruneCandidates).toEqual(["unclassified", "manual-old"]);
+    expect(manual.value.prunedSnapshotIds).toEqual(["unclassified", "manual-old"]);
     expect(recovery.value.pruneCandidates).toEqual(["import-old"]);
-    expect(policies).toMatchObject([{ keepLatest: 1 }, { keepLatest: 1, recovery: true }]);
-    expect(policies[0]).not.toHaveProperty("recovery");
+    expect(recovery.value.prunedSnapshotIds).toEqual(["import-old"]);
     expect(confirmations).toHaveLength(2);
     expect(confirmations[0]).toContain("delete 2 manual snapshot(s)");
     expect(confirmations[1]).toContain("delete 1 recovery snapshot(s)");

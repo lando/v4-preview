@@ -18,6 +18,7 @@ import { resolveScanRedactor } from "../subsystems/scanner/redactor.ts";
 import { failedScanEndpoint } from "../subsystems/scanner/scan-target.ts";
 import {
   type ScanTargetUrl,
+  keyScanTargets,
   needsListenerEvidence,
   planScanOutcome,
   selectScanTargets,
@@ -33,6 +34,8 @@ export interface PostStartScanInput {
   readonly events: Pick<EventServiceShape, "publish">;
   readonly observeListener?: (service: ServicePlan) => Effect.Effect<ListenerObservation | undefined>;
   readonly urls: ReadonlyArray<ScanTargetUrl>;
+  /** Progress tree id; start's scan tree unless the caller owns another. */
+  readonly treeId?: string;
 }
 export const startupScanUrls = (
   plan: AppPlan,
@@ -58,10 +61,11 @@ export const startupScanUrls = (
 export const runPostStartScan = Effect.fnUntraced(function* (
   input: PostStartScanInput,
 ): Effect.fn.Return<ReadonlyArray<CheckResult>> {
-  const targets = selectScanTargets(input.urls, input.plan);
-  if (targets.length === 0) return [];
+  const selected = selectScanTargets(input.urls, input.plan);
+  if (selected.length === 0) return [];
   const redactor = yield* resolveScanRedactor;
   const redact = (value: string): string => redactor.redactString(value);
+  const targets = keyScanTargets(selected, redact);
   const defaultDomain = yield* resolveProxyDefaultDomain;
   const listeners = new Map(
     yield* Effect.forEach(Object.values(input.plan.services), (service) =>
@@ -75,9 +79,9 @@ export const runPostStartScan = Effect.fnUntraced(function* (
       Effect.suspend(() => input.events.publish(event)).pipe(Effect.catchCause(() => Effect.void)),
   };
   const tree = makeTaskTree(events, {
-    parentId: startScanTreeId(input.plan.id),
+    parentId: input.treeId ?? startScanTreeId(input.plan.id),
     label: redact(`Checking ${input.plan.name}`),
-    children: targets.map((target) => ({ id: target.id, label: redact(target.label) })),
+    children: targets.map((target) => ({ id: target.key, label: redact(target.label) })),
     prefixChildIds: true,
   });
   return yield* tree.start.pipe(
@@ -85,7 +89,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
       Effect.forEach(
         targets,
         Effect.fnUntraced(function* (target) {
-          yield* tree.startTask(target.id);
+          yield* tree.startTask(target.key);
           const settled: { readonly endpoint: ScanEndpoint; readonly reported: boolean } =
             target.problem !== undefined
               ? {
@@ -108,7 +112,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
                       attempt.attempt >= attempt.maxAttempts
                         ? Effect.void
                         : tree.detail(
-                            target.id,
+                            target.key,
                             "stderr",
                             redact(
                               `attempt ${attempt.attempt}/${attempt.maxAttempts}: ${attempt.detail ?? "no response"}`,
@@ -153,23 +157,23 @@ export const runPostStartScan = Effect.fnUntraced(function* (
           switch (verdict) {
             case "ready":
               message = `${target.label} · ${endpoint.detail ?? status}`;
-              yield* tree.completeTask(target.id, redact(message));
+              yield* tree.completeTask(target.key, redact(message));
               break;
             case "expected":
               message = `${target.label} · expected: ${detail}${nextStep === undefined ? "" : `; ${nextStep.charAt(0).toLowerCase()}${nextStep.slice(1)}`}`;
-              yield* tree.infoTask(target.id, redact(message));
+              yield* tree.infoTask(target.key, redact(message));
               break;
             case "app-error":
               message = `${target.label} · ${typeof status === "number" && status >= 300 && status < 400 && endpoint.detail !== undefined ? detail : `your app returned ${status}`}`;
-              yield* tree.infoTask(target.id, redact(message));
+              yield* tree.infoTask(target.key, redact(message));
               break;
             case "service-error":
               message = `${target.label} · web server returned ${status}`;
-              yield* tree.warnTask(target.id, redact(message));
+              yield* tree.warnTask(target.key, redact(message));
               break;
             case "lando-error":
               message = `${target.label} · unreachable: ${detail}`;
-              yield* tree.warnTask(target.id, redact(message));
+              yield* tree.warnTask(target.key, redact(message));
               yield* publishCommandWarnings(
                 [
                   {
@@ -193,7 +197,7 @@ export const runPostStartScan = Effect.fnUntraced(function* (
             }
           }
           return {
-            id: redact(`http:${target.service}:${target.url}`),
+            id: target.id,
             kind: "http" as const,
             service: target.service,
             url: redact(target.url),

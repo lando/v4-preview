@@ -16,7 +16,7 @@ services:
     type: mysql
 ```
 
-Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. By default, the username, password, and root password are `lando`, and the database is named after the app. `lando info` prints those published defaults. `creds.user` is the database username. Container `user:` is not.
+Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. By default, the username, password, and root password are `lando`, and the database is named after the app. An app named after a MySQL system database, such as `sys`, gets `sys_db` instead. `lando info` prints those published defaults. `creds.user` is the database username. Container `user:` is not.
 
 ```yaml
 services:
@@ -39,6 +39,20 @@ Start it. Lando puts the database on the app network:
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a MySQL system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mysql-demo" />
+      <Run command="lando app:config:set name sys" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"sys_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 

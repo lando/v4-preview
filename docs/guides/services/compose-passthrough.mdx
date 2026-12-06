@@ -148,7 +148,7 @@ services:
     command: sleep infinity
 ```
 
-Init forwards the signal to the process it started, which is the first word of your argv. With `sh -c '...'` that is the shell; use `exec` so your program takes its place. Catalog services such as `type: node` already default to `init: true`; see [Stop cleanly](./node.mdx#stop-cleanly).
+Init forwards the stop signal to the process it started. With `sh -c '...'`, that process is the shell; use `exec` so your program takes its place. Compose services don't get the command supervision that Lando services do. See [Stop a service cleanly](./stop-cleanly.mdx).
 
 ## Control when the image is pulled
 

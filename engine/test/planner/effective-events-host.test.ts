@@ -60,7 +60,8 @@ describe("compileEffectiveEvents host steps", () => {
     const compiled = compileEffectiveEvents({
       landofile: { events: { "post-start": [{ cmd: "echo hi" }] } },
       hostEvents: { "post-start": ["echo hi", { cmd: "echo host", service: ":host" }] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     const steps = compiled["post-start"] ?? [];
     expect(steps.map((step) => [step.source, step.status])).toEqual([
@@ -80,7 +81,8 @@ describe("compileEffectiveEvents host steps", () => {
       hostEvents: {
         "pre-stop": ["echo x", { cmd: "echo x", service: ":host" }],
       },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     expect((compiled["pre-stop"] ?? []).map((step) => step.status)).toEqual(["deduped", "active", "active"]);
   });
@@ -90,7 +92,8 @@ describe("compileEffectiveEvents host steps", () => {
     const input = {
       landofile: { events: { "post-start": [{ cmd: "echo hi", if: false }] } },
       hostEvents: { "post-start": ["echo hi"] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     };
     // When
     const compiled = compileEffectiveEvents(input);
@@ -102,7 +105,8 @@ describe("compileEffectiveEvents host steps", () => {
     const compiled = compileEffectiveEvents({
       landofile: { events: {} },
       hostEvents: { "post-start": [{ cmd: "echo db", service: "db" }, { cmd: "echo web" }] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     const statuses = hostEventStatusesForApp(compiled);
     expect(statuses).toEqual([
@@ -147,7 +151,8 @@ describe("compileEffectiveEvents host steps", () => {
     const compiled = compileEffectiveEvents({
       landofile: { events: { "pre-stop": ["echo project"] } },
       hostEvents: { "pre-stop": [{ cmd: "echo host", service: ":host" }] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     const fresh = withEventsPlan(plan(), compiled);
     const spread = { ...fresh, fileSync: [] };

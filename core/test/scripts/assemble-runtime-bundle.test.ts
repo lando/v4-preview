@@ -172,7 +172,7 @@ describe("assembleBundle", () => {
     try {
       const sources = parseRuntimeBundleSources(fixtureSources());
       const first = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirA,
@@ -181,7 +181,7 @@ describe("assembleBundle", () => {
         verifyCommand: acceptVerification,
       });
       const second = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirB,
@@ -211,7 +211,7 @@ describe("assembleBundle", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources,
           outDir: dir,
@@ -256,7 +256,7 @@ describe("assembleBundle", () => {
       });
       const fetchGz = async (): Promise<Uint8Array> => gz;
       const first = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirA,
@@ -265,7 +265,7 @@ describe("assembleBundle", () => {
         verifyCommand: acceptVerification,
       });
       const second = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirB,
@@ -287,7 +287,7 @@ describe("assembleBundle", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "darwin-arm64",
           sources,
           outDir: dir,

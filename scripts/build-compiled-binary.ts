@@ -157,14 +157,17 @@ export const buildCompiledBinary = async (
         resolve(REPO_ROOT, "core/bin/lando.ts"),
         ...helperAssets,
       ]),
-      // Bun 1.4 compiled binaries no longer auto-load tsconfig.json / package.json.
       compile: {
         target: bunTargetFor(platform),
         outfile: options.outfile,
-        // Lando runs inside user projects: their .env and bunfig.toml must not configure Lando
-        // itself or run their preload scripts in its process.
+        // External author imports need package manifests, read on demand at import time.
+        // With dotenv autoload on, Bun 1.4 also reads the cwd's package.json at startup and
+        // prints parse errors for a malformed one, so these flags must change together;
+        // compiled-project-isolation.integration.test.ts fails if that coupling returns.
+        autoloadPackageJson: true,
         autoloadDotenv: false,
         autoloadBunfig: false,
+        autoloadTsconfig: false,
         // Baked into the executable: eval(), new Function(), node:vm, data: imports, eval Workers
         // and source-returning plugins all throw. Lando has none; the jq engine is an AST
         // interpreter and .lando.ts / recipe.ts load through file-path import(). BUN_BE_BUN=1

@@ -118,6 +118,7 @@ export const doctor = Effect.fn("Doctor.collect")(
     const selection = buildSelectionRecord(resolution);
     const providerId = String(resolution.providerId);
     const stateDir = yield* resolveStateDir(configService);
+    const routerPortHelper = (yield* configService.get("router"))?.portHelper;
     const userDataRootRaw = yield* configService.get("userDataRoot");
     const userDataRoot =
       typeof userDataRootRaw === "string" && userDataRootRaw.length > 0 ? userDataRootRaw : undefined;
@@ -169,6 +170,7 @@ export const doctor = Effect.fn("Doctor.collect")(
         stateDir,
         env: sourceEnv,
         userDataRoot,
+        ...(routerPortHelper === undefined ? {} : { routerPortHelper }),
         binDir: userDataRoot === undefined ? undefined : paths.binDir,
       },
       redactor,

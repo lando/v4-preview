@@ -321,6 +321,46 @@ describe("buildBugReport: envelope extraction", () => {
     expect(env.extra.map(([key]) => key)).not.toContain("logTail");
   });
 
+  test("renders tabs in log tails and output tails as spaces, not escapes", () => {
+    const plain = renderPlainBugReport(
+      buildBugReport({
+        error: new ServiceStartError({
+          providerId: "lando",
+          operation: "bringUp.start",
+          service: "db",
+          message: "Service db could not start.",
+          logTail: {
+            service: "db",
+            lines: ["\tcommand was: mariadbd --port=3306", "ab\tcd\u001b[31m"],
+            truncated: false,
+          },
+          remediation: "Run `lando logs -s db`.",
+        }),
+        context: ctx({ commandId: "app:start" }),
+      }),
+    );
+    const step = renderPlainBugReport(
+      buildBugReport({
+        error: new LandofileEventStepFailedError({
+          message: "Event post-start step 1 failed.",
+          event: "post-start",
+          index: 0,
+          kind: "cmd",
+          exitCode: 1,
+          outputTail: "make:\terror",
+          remediation: "Fix post-start step 1, then rerun the lifecycle command.",
+        }),
+        context: ctx(),
+      }),
+    );
+
+    expect(plain).toContain("        command was: mariadbd --port=3306");
+    expect(plain).toContain("ab      cd\\u001b[31m");
+    expect(plain).not.toContain("\\u0009");
+    expect(step).toContain("make:   error");
+    expect(step).not.toContain("\\u0009");
+  });
+
   test("omits an empty ServiceStartError log tail", () => {
     const env = buildBugReport({
       error: new ServiceStartError({

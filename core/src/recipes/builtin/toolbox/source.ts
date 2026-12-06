@@ -10,7 +10,8 @@ export const source = {
   tags: ["tools", "starter"],
   config: {
     runtime: 4,
-    services: { toolbox: { type: "lando", primary: true, image: TOOLBOX_IMAGE, command: "sleep infinity" } },
+    primary: "toolbox",
+    services: { toolbox: { type: "lando", image: TOOLBOX_IMAGE, command: "sleep infinity" } },
   },
   postInit: [
     {

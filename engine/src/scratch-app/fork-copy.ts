@@ -1,71 +1,140 @@
-import { readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { HostTreeCopyGuard } from "@lando/data-mover/host-tree-copy-guard";
+import { basename, join, relative } from "node:path";
+import { type HostTreeCopyEntry, HostTreeCopyGuard } from "@lando/data-mover/host-tree-copy-guard";
 import { isLocalOverrideLayer, landofileLayerPaths } from "@lando/landofile/layers";
 import { OperationDiscovery, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
+import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import type { selectLandofileRoot } from "@lando/landofile/service";
-import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
+import { makeExclusionMatcher } from "@lando/paths/exclusion-matcher";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { DataTransferError, ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
-import type { DataMover } from "@lando/sdk/services";
+import type { DataMover, EventService, ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import type { prepareForkAuthorDependencies } from "./fork-author-dependencies.ts";
+import { DEFAULT_SCRATCH_EXCLUDES } from "./fork-author-layout.ts";
+import { scratchForkCopyWarnings } from "./fork-copy-warning.ts";
+import { explainExcludedForkInputs } from "./fork-input-exclusions.ts";
+import { type ForkExcludeRule, type ForkPolicy, verifyScratchForkPolicy } from "./fork-policy.ts";
 import type { AdmittedFork } from "./fork-source.ts";
+import { compileScratchForkRoot, selectCopiedScratchRoot } from "./landofile.ts";
 
-const DEFAULT_SCRATCH_EXCLUDES = [".git/", "node_modules/", "vendor/", ".lando/cache/", ".DS_Store"] as const;
-
-export const copyScratchFork = (
+const copyScratchFork = Effect.fnUntraced(function* (
   source: Effect.Success<ReturnType<typeof selectLandofileRoot>>,
   target: {
     readonly root: AbsolutePath;
+    readonly policy: ForkPolicy;
     readonly excludes: readonly string[];
     readonly omitLocalOverrides: boolean;
-    readonly admitted?: AdmittedFork | undefined;
+    readonly admitted: AdmittedFork | undefined;
+    readonly verify: Effect.Effect<void, ScratchAppError>;
   },
-  mover: typeof DataMover.Service,
-) => {
+  services: {
+    readonly mover: typeof DataMover.Service;
+    readonly runner: typeof ProcessRunner.Service | undefined;
+  },
+) {
   const { appRoot, lockfile, layers } = source;
   const { root, admitted } = target;
   const omitted = new Set(
     target.omitLocalOverrides
       ? landofileLayerPaths(root)
           .filter(isLocalOverrideLayer)
-          .flatMap(({ yamlPath, typescriptPath }) => [yamlPath, typescriptPath])
+          .flatMap(({ yamlPath, typescriptPath }) => [basename(yamlPath), basename(typescriptPath)])
       : [],
   );
-  const protectedFiles = new Set([basename(lockfile), ...layers.map(({ filePath }) => basename(filePath))]);
+  const selectedFiles = [basename(lockfile), ...layers.map(({ filePath }) => basename(filePath))];
+  const protectedFiles = new Set(selectedFiles);
+  const explicitRules: readonly ForkExcludeRule[] = [
+    ...target.policy.rules,
+    ...target.excludes.map((pattern, index) => ({ pattern, origin: { kind: "flag" as const, index } })),
+  ];
+  const defaults = makeExclusionMatcher(DEFAULT_SCRATCH_EXCLUDES);
+  const explicit = makeExclusionMatcher(explicitRules, ({ pattern }) => pattern);
+  const excludes = (path: string, directory: boolean) =>
+    defaults(path, directory) !== undefined || explicit(path, directory) !== undefined;
+  const excludedAliases = new Map<string, ForkExcludeRule>();
+  const tsLayers = layers.flatMap(({ filePath }) => (filePath.endsWith(".ts") ? [filePath] : []));
+  const projectedPaths = new Set<string>();
+  let prepared: Effect.Success<ReturnType<typeof prepareForkAuthorDependencies>> | undefined;
+  const prepareProjection =
+    tsLayers.length === 0
+      ? undefined
+      : Effect.gen(function* () {
+          if (services.runner === undefined)
+            return yield* new DataTransferError({
+              operation: "prepare-fork-author-dependencies",
+              message: "TypeScript fork dependency discovery needs a host process runner.",
+              remediation: "Use a Lando runtime with ProcessRunner configured.",
+            });
+          const author = yield* Effect.promise(() => import("./fork-author-dependencies.ts"));
+          prepared = yield* author.prepareForkAuthorDependencies(
+            {
+              tsLayers,
+              appRoot,
+              destinationRoot: root,
+              explicitExcludes: explicitRules,
+              omittedLayers: [...omitted],
+              selectedFiles,
+            },
+            services.runner,
+          );
+          for (const entry of prepared.projection.entries) projectedPaths.add(entry.destination);
+          return prepared.projection;
+        });
+  const excludeByName = (path: string) =>
+    !protectedFiles.has(path) && (omitted.has(path) || excludes(path, false));
+  const filter = ({ relativePath, physicalRelativePath, kind }: HostTreeCopyEntry): boolean => {
+    if (projectedPaths.has(relativePath)) return false;
+    if (physicalRelativePath !== undefined && omitted.has(physicalRelativePath)) return false;
+    if (protectedFiles.has(relativePath)) return true;
+    const directory = kind === "directory" || kind === "directory-link";
+    if (physicalRelativePath !== undefined && relativePath !== physicalRelativePath) {
+      const rule = explicit(physicalRelativePath, directory);
+      if (rule !== undefined) excludedAliases.set(relativePath, rule);
+    }
+    return (
+      !omitted.has(relativePath) &&
+      !excludes(relativePath, directory) &&
+      (physicalRelativePath === undefined || !excludes(physicalRelativePath, directory))
+    );
+  };
   const transfer: DataTransferSpec = {
     from: { _tag: "hostPath", path: AbsolutePath.make(appRoot) },
     to: { _tag: "hostPath", path: root },
     overwrite: true,
   };
-  const copy = Effect.scoped(mover.transfer(transfer));
+  // The transfer's first guard runs after pre-transfer subscribers, before opening the tree.
+  const verifyPolicy = verifyScratchForkPolicy(appRoot, target.policy);
+  const copy = Effect.scoped(services.mover.transfer(transfer)).pipe(
+    Effect.provideService(HostTreeCopyGuard, {
+      transfer,
+      ...(prepareProjection === undefined ? {} : { prepareProjection }),
+      excludeByName,
+      filter,
+      verify: target.verify.pipe(
+        Effect.andThen(verifyPolicy),
+        mapFailures(
+          (cause) =>
+            new DataTransferError({
+              operation: "verify-host-tree-source",
+              message: cause.message,
+              remediation: cause.remediation,
+              cause,
+            }),
+        ),
+      ),
+    }),
+  );
   const guarded =
     admitted === undefined
       ? withDiscoveryCwd(appRoot, copy)
-      : admitted.verify.pipe(
-          Effect.andThen(
-            copy.pipe(
-              Effect.provideService(HostTreeCopyGuard, {
-                transfer,
-                verify: admitted.verify.pipe(
-                  mapFailures(
-                    (cause) =>
-                      new DataTransferError({
-                        operation: "verify-host-tree-source",
-                        message: cause.message,
-                        remediation: cause.remediation,
-                        cause,
-                      }),
-                  ),
-                ),
-              }),
-            ),
-          ),
-          Effect.andThen(admitted.verify),
-          Effect.provideService(OperationDiscovery, admitted.discovery),
-        );
-  const materialize = guarded.pipe(
+      : copy.pipe(Effect.provideService(OperationDiscovery, admitted.discovery));
+  const result = yield* target.verify.pipe(
+    Effect.andThen(guarded),
+    Effect.tap(target.verify),
+    Effect.tap(verifyPolicy),
+    Effect.tap(() => prepared?.projection.verify ?? Effect.void),
     mapFailures((cause) => {
       if (cause instanceof ScratchAppError) return cause;
       if (
@@ -76,44 +145,77 @@ export const copyScratchFork = (
         return cause.cause;
       return new ScratchAppError({
         operation: "materialize",
-        message: `Unable to copy the source app root into the scratch app at ${root}.`,
-        cause,
+        message: `Unable to copy the source app root into the scratch app at ${root}: ${cause.message}`,
+        cause:
+          cause instanceof DataTransferError && cause.operation === "prepare-fork-author-dependencies"
+            ? (cause.cause ?? cause)
+            : cause,
         remediation: causeRemediation(cause) ?? "Check that the source app is readable, then retry.",
       });
     }),
   );
-  const prune = tryPromiseSettled({
-    try: async (signal) => {
-      const patterns = [...DEFAULT_SCRATCH_EXCLUDES, ...target.excludes].map((pattern) =>
-        pattern.replace(/^\.\//u, ""),
-      );
-      const visit = async (directory: string, relativeDirectory: string): Promise<void> => {
-        for (const entry of await readdir(directory, { withFileTypes: true })) {
-          if (signal.aborted) return;
-          const relative = relativeDirectory === "" ? entry.name : `${relativeDirectory}/${entry.name}`;
-          const path = join(directory, entry.name);
-          if (protectedFiles.has(relative)) continue;
-          const excluded = patterns.some((pattern) => {
-            const directoryOnly = pattern.endsWith("/");
-            const normalized = directoryOnly ? pattern.slice(0, -1) : pattern;
-            if (directoryOnly && normalized === ".git") return entry.name === ".git";
-            if (directoryOnly && !entry.isDirectory()) return false;
-            if (!normalized.includes("/") && !normalized.includes("*")) return entry.name === normalized;
-            return new Bun.Glob(normalized).match(relative);
-          });
-          if (omitted.has(path) || excluded) await rm(path, { recursive: true, force: true });
-          else if (entry.isDirectory()) await visit(path, relative);
-        }
-      };
-      await visit(root, "");
-    },
-    catch: (cause) =>
-      new ScratchAppError({
-        operation: "materialize",
-        message: `Unable to apply scratch copy exclusions under ${root}.`,
-        cause,
-        remediation: "Check that the scratch copy is writable, then retry.",
-      }),
+  const findRule = (path: string) => {
+    const direct = explicit(path, false);
+    if (direct !== undefined) return direct;
+    let ancestor = "";
+    for (const name of path.split("/")) {
+      ancestor = ancestor === "" ? name : `${ancestor}/${name}`;
+      const alias = excludedAliases.get(ancestor);
+      if (alias !== undefined) return alias;
+    }
+  };
+  return { edges: prepared?.edges, findRule, result };
+});
+
+export const materializeScratchFork = Effect.fnUntraced(function* (
+  request: {
+    readonly source: Parameters<typeof copyScratchFork>[0];
+    readonly copy: Parameters<typeof copyScratchFork>[1];
+    readonly inputs: LandofileRuntimeInputs;
+  },
+  services: Parameters<typeof copyScratchFork>[2] & {
+    readonly events: Pick<typeof EventService.Service, "publish">;
+  },
+) {
+  const { source, copy, inputs } = request;
+  const { edges, findRule, result } = yield* copyScratchFork(source, copy, services);
+  yield* publishCommandWarnings(scratchForkCopyWarnings(result), { events: services.events });
+  const copied = yield* selectCopiedScratchRoot({
+    source,
+    appRoot: copy.root,
+    inputs,
+    omitLocalOverrides: copy.omitLocalOverrides,
   });
-  return materialize.pipe(Effect.andThen(prune));
-};
+  const compile = compileScratchForkRoot(copied, inputs, "publish").pipe(
+    mapFailures((error) => explainExcludedForkInputs(error, copied.appRoot, findRule)),
+  );
+  if (edges === undefined) return yield* compile;
+  const { withVerifiedAuthorEdges } = yield* Effect.promise(
+    () => import("@lando/landofile/author-dependency-closure"),
+  );
+  const inCopy = (path: string) => join(copied.appRoot, relative(copy.root, path));
+  const managedEdges = edges.map((edge) => ({
+    ...edge,
+    importer: inCopy(edge.importer),
+    target: inCopy(edge.target),
+  }));
+  return yield* withVerifiedAuthorEdges(
+    {
+      root: copied.appRoot,
+      edges: managedEdges,
+      tsLayers: copied.layers.flatMap(({ filePath }) => (filePath.endsWith(".ts") ? [filePath] : [])),
+    },
+    compile,
+  ).pipe(
+    mapFailures((cause) =>
+      cause instanceof ScratchAppError
+        ? cause
+        : new ScratchAppError({
+            operation: "materialize",
+            message: cause.message,
+            remediation: cause.remediation,
+            cause,
+          }),
+    ),
+  );
+});

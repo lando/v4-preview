@@ -1,0 +1,67 @@
+name: node-stop-matrix
+primary: compound
+services:
+  compound:
+    type: node:22
+    command: "cd /app && node server.mjs"
+    environment:
+      STOP_NAME: compound
+    readiness: test -f /app/ready-compound.txt
+  local:
+    type: node:22
+    command: [":node-local", "npm", "run", "start"]
+    environment:
+      STOP_NAME: local
+    readiness: test -f /app/ready-local.txt
+  install:
+    type: node:22
+    command: [":node-install-run", "start"]
+    environment:
+      STOP_NAME: install
+    readiness: test -f /app/ready-install.txt
+  usr1:
+    type: node:22
+    command: node server.mjs
+    stop_signal: SIGUSR1
+    environment:
+      STOP_NAME: usr1
+      STOP_SIGNAL_NAME: SIGUSR1
+    readiness: test -f /app/ready-usr1.txt
+  grace:
+    type: node:22
+    command: node server.mjs
+    stop_grace_period: 2s
+    environment:
+      STOP_NAME: grace
+      STOP_DELAY_MS: "5000"
+    readiness: test -f /app/ready-grace.txt
+  entrypoint:
+    type: node:22
+    entrypoint: ["/usr/bin/env"]
+    command: ["node", "server.mjs"]
+    environment:
+      STOP_NAME: entrypoint
+    readiness: test -f /app/ready-entrypoint.txt
+  apache:
+    type: lando
+    image: php:8.3-apache
+    command: bash /app/trap.sh
+    environment:
+      STOP_NAME: apache
+    readiness: test -f /app/ready-apache.txt
+  shell:
+    type: lando
+    image: php:8.3-cli
+    command: bash /app/trap.sh
+    environment:
+      STOP_NAME: shell
+    readiness: test -f /app/ready-shell.txt
+  stuck:
+    type: node:22
+    command: bash /app/stuck.sh
+    stop_grace_period: 4s
+    environment:
+      STOP_NAME: stuck
+      # The handler must finish inside the 1 s left after the rescue.
+      STOP_DELAY_MS: "200"
+    readiness: test -f /app/ready-stuck.txt

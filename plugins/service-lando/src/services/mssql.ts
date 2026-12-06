@@ -40,12 +40,11 @@ const ARTIFACTS = {
 const AMD64_HOST_ARCHES = new Set(["x64", "amd64", "x86_64"]);
 export const MSSQL_FEATURE_ID = "service-lando.mssql";
 
-const defaultCreds = (appName: string) => ({
+const DEFAULT_CREDS = {
   user: "sa",
   password: MSSQL_DEFAULT_PASSWORD,
-  database: appName,
   rootPassword: MSSQL_DEFAULT_PASSWORD,
-});
+} as const;
 
 const sqlcmdToolingArgv = (port: number): readonly string[] => [
   SQLCMD,
@@ -142,13 +141,13 @@ const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
       );
     }
 
-    const appName = dataNameFor(input);
     const authoredEnv = input.service.environment ?? {};
     return serviceTypeResolve(id, "mssql service type failed to resolve", () => {
       const creds = resolveServiceCreds({
         family: "mssql",
         environment: authoredEnv,
-        defaults: defaultCreds(appName),
+        dataName: dataNameFor(input),
+        defaults: DEFAULT_CREDS,
         ...(input.service.creds === undefined ? {} : { authored: input.service.creds }),
       });
       const port = selectPort(input.service);

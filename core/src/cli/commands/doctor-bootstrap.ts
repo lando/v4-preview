@@ -3,8 +3,10 @@ import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoConfigService from "@lando/engine/services/config";
+import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import { CORE_VERSION } from "@lando/engine/version";
 import { ConfigError } from "@lando/sdk/errors";
+import { HostEnvironment } from "@lando/sdk/services";
 import * as StateStore from "@lando/state-store/service";
 import { Context, Effect, Layer, Option, Result, Schema, type Scope } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -67,8 +69,20 @@ const withSection = (section: DoctorSectionId, finding: DoctorFinding): DoctorSe
 const collectResilientDoctorReport = Effect.fnUntraced(function* (
   options: DoctorOptions,
 ): Effect.fn.Return<DoctorReport, never, RuntimeLayerFactory | Scope.Scope> {
-  const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv });
+  const cliInvocation = yield* CliInvocation;
+  const sourceEnv = { ...(options.env ?? cliInvocation.env) };
+  const withInvocationEnv = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    const withEnv = effect.pipe(Effect.provideService(HostEnvironment, sourceEnv));
+    if (options.env === undefined) return withEnv;
+    return withEnv.pipe(
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: cliInvocation.cwd,
+        env: sourceEnv,
+        platform: process.platform,
+      }),
+    );
+  };
+  const { redactor } = yield* withInvocationEnv(resolveSecretsRedactor({ sourceEnv }));
   const redact = redactor.redactString;
   const budgetMs = doctorSectionBudgetMs(sourceEnv);
   const table = doctorSections({ options, sourceEnv, budgetMs, redact });
@@ -78,7 +92,7 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
     : LandoConfigService.layer;
   const config = yield* isolateDoctorSection({
     section: "global-config",
-    effect: Effect.result(Layer.build(configLayer)),
+    effect: withInvocationEnv(Effect.result(Layer.build(configLayer))),
     fallback: undefined,
     budgetMs,
     redact,
@@ -123,7 +137,7 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
         const built = yield* isolateDoctorSection({
           section: "provider",
           probe: "provider-bootstrap",
-          effect: Layer.build(runtime).pipe(Effect.provide(configContext)),
+          effect: withInvocationEnv(Layer.build(runtime).pipe(Effect.provide(configContext))),
           fallback: undefined,
           budgetMs,
           redact,
@@ -143,7 +157,7 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
           const built = yield* isolateDoctorSection({
             section: "state-compatibility",
             probe: "applied-state-inventory",
-            effect: Layer.build(inventory).pipe(Effect.provide(configContext)),
+            effect: withInvocationEnv(Layer.build(inventory).pipe(Effect.provide(configContext))),
             fallback: undefined,
             budgetMs,
             redact,
@@ -154,5 +168,5 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
       }
     }
   }
-  return yield* collectDoctorReport({ options, contexts, initialChecks });
+  return yield* withInvocationEnv(collectDoctorReport({ options, contexts, initialChecks }));
 }, Effect.scoped);

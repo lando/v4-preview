@@ -47,7 +47,7 @@ export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")
       if (state !== undefined && Result.isSuccess(state))
         snapshots.push({
           providerId: id,
-          runtimeObserved: false,
+          runtimeObservation: { state: "unobserved" },
           appliedPlans: state.success.plans,
           services: [],
           volumes: [],
@@ -64,7 +64,7 @@ export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")
     } else {
       const providerSnapshots = result.success.filter((item) => item.providerId === id);
       snapshots.push(...providerSnapshots);
-      const observed = providerSnapshots[0]?.runtimeObserved === true;
+      const observed = providerSnapshots[0]?.runtimeObservation.state === "running";
       const stateFailure = Result.isFailure(state) ? state.failure : undefined;
       const issues = Result.isSuccess(state) ? state.success.unreadable : [];
       const unreadable = issues.length;

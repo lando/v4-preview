@@ -164,6 +164,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 
 The versions that convert are exactly the ones listed in [Service type versions](../../reference/service-types.mdx). Lando 4 never builds an image for a version it doesn't ship. Bump the version in your Lando 3 file first, check the app still works on Lando 3, then convert.
 
+To keep an older MariaDB, such as 10.3, convert with a shipped version and then set `type: mariadb` with `image: mariadb:10.3` on that service. See [Pin a version](../services/mariadb.mdx#pin-a-version).
+
 ### Service versions
 
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.

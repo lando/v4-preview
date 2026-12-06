@@ -91,6 +91,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
       plan: runtimePlan,
       id,
       services: Object.values(runtimePlan.services).map((service) => service.name),
+      credentialUnready: applied.credentialUnready,
       router: services.router,
       ...(request.landofileRouter === undefined ? {} : { landofileRouter: request.landofileRouter }),
     }).pipe(

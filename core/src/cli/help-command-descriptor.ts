@@ -48,6 +48,9 @@ export const HelpCommandInput = Schema.Struct({
       aliases: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
         description: "Alternate long flag spellings.",
       }),
+      attachedValue: Schema.optionalKey(Schema.Struct({ remediation: Schema.String })).annotate({
+        description: "When present, the flag takes a nonempty value in the same token after =.",
+      }),
       sensitive: Schema.optionalKey(Schema.Boolean).annotate({
         description: "Sensitivity marker shown in help when declared.",
       }),
@@ -101,6 +104,9 @@ const builtInDescriptor = Schema.Struct({
   ...fields,
   source: Schema.Literal("built-in"),
   input: Schema.optionalKey(HelpCommandInput),
+  examples: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Example invocations declared by the command.",
+  }),
 });
 
 const toolingDescriptor = Schema.Struct({

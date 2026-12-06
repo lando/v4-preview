@@ -83,7 +83,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           if (scanFailures.has(snapshot.providerId)) continue;
           scanFailures.set(snapshot.providerId, {
             providerId: snapshot.providerId,
-            runtimeObserved: snapshot.runtimeObserved,
+            runtimeObserved: snapshot.runtimeObservation.state === "running",
             recordedState: true,
             complete: false,
             message: ownership.failure.message,
@@ -103,6 +103,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
       receipts.filter((receipt) => receipt.providerId === snapshot.providerId),
     ),
   )) {
+    const snapshotObserved = snapshot.runtimeObservation.state === "running";
     for (const plan of snapshot.appliedPlans) {
       // Teardown only targets plans by their recorded identity, so report nothing it cannot act on.
       if (
@@ -112,7 +113,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
         plan.extensions["@lando/core/scratch"] !== undefined
       )
         continue;
-      const group = groupFor(plan.identity.appRoot, plan.id, snapshot.providerId, snapshot.runtimeObserved);
+      const group = groupFor(plan.identity.appRoot, plan.id, snapshot.providerId, snapshotObserved);
       group.appliedState = true;
       group.observations.add(digest(plan));
     }
@@ -124,7 +125,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
         service.labels?.["dev.lando.scratch"] === "TRUE"
       )
         continue;
-      const group = groupFor(service.appRoot, service.app, snapshot.providerId, snapshot.runtimeObserved);
+      const group = groupFor(service.appRoot, service.app, snapshot.providerId, snapshotObserved);
       group.services.add(`${service.app}/${service.service}`);
       group.observations.add(digest(service));
     }
@@ -140,7 +141,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
         volume.identity.ownerRoot,
         volume.ref.app,
         snapshot.providerId,
-        snapshot.runtimeObserved,
+        snapshotObserved,
       );
       const names = volumeClassFromLabels(volume.labels) === "cache" ? group.cacheVolumes : group.dataVolumes;
       names.add(volume.identity.nativeName);
@@ -157,7 +158,8 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
     // The filename binds app kind and root; scratch journals cannot claim a user root.
     if (!path.endsWith(`${digest(appRootIdentityKey({ kind: "user" }, journal.appRoot))}.json`)) continue;
     const observed =
-      snapshots.find((snapshot) => snapshot.providerId === journal.providerId)?.runtimeObserved ?? false;
+      snapshots.find((snapshot) => snapshot.providerId === journal.providerId)?.runtimeObservation.state ===
+      "running";
     groupFor(
       AbsolutePath.make(journal.appRoot),
       AppId.make(journal.appId),
@@ -190,7 +192,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
               scanFailures.set(providerId, {
                 providerId,
                 runtimeObserved: snapshots.some(
-                  (snapshot) => snapshot.providerId === id && snapshot.runtimeObserved,
+                  (snapshot) => snapshot.providerId === id && snapshot.runtimeObservation.state === "running",
                 ),
                 recordedState: true,
                 complete: false,

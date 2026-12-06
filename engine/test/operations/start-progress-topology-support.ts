@@ -1,4 +1,6 @@
+import { onTestFinished } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -43,6 +45,7 @@ import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import { terminateOwnedHostProxyWorkersInRoot } from "../../src/subsystems/host-proxy/worker-ownership.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { admitPublishedEvent } from "../_support/event-service-double.ts";
 import * as TestLandofileLayers from "../services/landofile-layer.ts";
@@ -72,7 +75,6 @@ export const web: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},
@@ -93,10 +95,6 @@ export const web: ServicePlan = {
   extensions: {},
 };
 
-const harnessRoots: string[] = [];
-process.once("exit", () => {
-  for (const root of harnessRoots) rmSync(root, { recursive: true, force: true });
-});
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
 process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
 
@@ -112,6 +110,7 @@ export const plan: AppPlan = {
     dataName: "test-start",
   },
   provider: providerId,
+  primaryService: web.name,
   services: { [web.name]: web },
   routes: [],
   stores: [],
@@ -193,7 +192,17 @@ export const makeHarness = (
   const plannedApp = options.plannedApp ?? plan;
   const stateStore = options.stateStore ?? makeTestStateStore();
   const userDataRoot = mkdtempSync(join(tmpdir(), "lando-start-harness-"));
-  harnessRoots.push(userDataRoot);
+  onTestFinished(async () => {
+    try {
+      await Effect.runPromise(
+        Effect.flatMap(PrivateFileAccessService, (privateFileAccess) =>
+          terminateOwnedHostProxyWorkersInRoot(userDataRoot, { privateFileAccess }),
+        ).pipe(Effect.provide(PrivateFileAccessService.layer)),
+      );
+    } finally {
+      await rm(userDataRoot, { recursive: true, force: true });
+    }
+  });
   const fixtureStore = StateStore.of({
     ...stateStore.service,
     withLock: (key, body) =>

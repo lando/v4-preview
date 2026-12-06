@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/services";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Exit, Layer, Schema, Stream } from "effect";
 import { dataHelperImage } from "../src/data-plane.ts";
 import {
   bindResolvedProviderOps,
@@ -48,6 +48,35 @@ const plan = Schema.decodeSync(AppPlan)({
   metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
 });
 const ctx = { providerId: "lando", remediation: "Retry.", env: {} };
+
+const failingPlan = Schema.decodeSync(AppPlan)({
+  id: "app",
+  name: "app",
+  slug: "app",
+  root: "/app",
+  provider: "lando",
+  services: {
+    web: {
+      name: "web",
+      type: "generic",
+      provider: "lando",
+      artifact: { kind: "ref", ref: "node:22" },
+      environment: {},
+      mounts: [],
+      endpoints: [],
+      routes: [],
+      dependsOn: [],
+      hostAliases: [],
+      extensions: {},
+      metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
+    },
+  },
+  routes: [],
+  stores: [],
+  fileSync: [],
+  extensions: {},
+  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "/app/.lando.yml", runtime: 4 },
+});
 
 test.each(["missing", "lock-only", "record"] as const)(
   "recorded ownership detects %s state",
@@ -335,6 +364,59 @@ describe("provider assembly", () => {
     expect(pulled).toEqual([dataHelperImage.ref]);
     expect(result._tag).toBe("Failure");
     expect(requests.some((path) => path.startsWith("/containers/create"))).toBe(false);
+  });
+
+  test("a partial bring-down never runs afterContainers and keeps applied state for both dispositions", async () => {
+    // Given an applied plan whose one container refuses to stop.
+    const state = makeProviderPlanState(stateOptions);
+    await Effect.runPromise(rememberAppliedPlan(state.appliedPlans, failingPlan, { complete: true }));
+    const api = {
+      request: (input: { readonly method: string; readonly path: string }) =>
+        Effect.sync(() => {
+          if (input.method === "GET" && input.path.startsWith("/containers/json?"))
+            return { status: 200, body: "[]" };
+          if (input.method === "POST") return { status: 500, body: "stop failed" };
+          if (input.path.endsWith("/json"))
+            return {
+              status: 200,
+              body: JSON.stringify({
+                Id: "id-web",
+                Config: {
+                  Labels: {
+                    "dev.lando.app": failingPlan.id,
+                    "dev.lando.app-root": failingPlan.root,
+                    "dev.lando.service": "web",
+                  },
+                },
+                State: { Status: "running", Running: true, ExitCode: 0 },
+              }),
+            };
+          return { status: 404, body: "" };
+        }),
+    };
+
+    for (const options of [
+      { containers: "stop" as const },
+      { containers: "remove" as const, volumes: false },
+    ]) {
+      let afterContainers = false;
+      // When
+      const exit = await Effect.runPromise(
+        Effect.exit(
+          state.bringDownWith({ api }).app(
+            { app: failingPlan.id, plan: failingPlan, options },
+            Effect.sync(() => {
+              afterContainers = true;
+            }),
+          ),
+        ),
+      );
+
+      // Then the barriered cleanup and state removal never ran.
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(afterContainers).toBe(false);
+      expect(await Effect.runPromise(state.appliedPlans.resolveMutationPlan(failingPlan.id))).toBeDefined();
+    }
   });
 
   test("binds execution-specific before callbacks to shared plan state", async () => {

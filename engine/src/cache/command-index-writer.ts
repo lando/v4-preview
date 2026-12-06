@@ -88,7 +88,7 @@ const readAppCommandCacheTask = async (
   const source = options.source;
   if (source === undefined) return null;
   const { filePath, stats } = source;
-  const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot();
+  const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot(options.env);
   const appName = options.landofile.name ?? "unnamed";
   const cachePath = appCommandCachePath(cacheRoot, appName, dirname(filePath));
   try {
@@ -146,7 +146,7 @@ const writeAppCommandCacheTask = async (
   source: AppCommandCacheSource,
 ): Promise<string | undefined> => {
   const { filePath, stats } = source;
-  const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot();
+  const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot(options.env);
   const appName = options.landofile.name ?? "unnamed";
   const appRoot = dirname(filePath);
   const cachePath = appCommandCachePath(cacheRoot, appName, appRoot);

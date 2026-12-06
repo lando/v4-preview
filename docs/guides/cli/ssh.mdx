@@ -48,7 +48,7 @@ Lando does this with a small read-only file it mounts at `/etc/profile.d/zz-land
 
 ## Pick a service or user
 
-The primary service is the default target.
+The [primary service](../landofile/your-landofile.mdx#choose-the-default-service) is the default target. If your app has no primary service, select one with `--service`.
 
 ```sh
 lando ssh --service db
@@ -78,7 +78,7 @@ If the stream ends without an exit status, Lando [reports a failure rather than 
 
 ## SSH identities
 
-By default the bundled SSH-agent sidecar loads keys from the host `~/.ssh` directory (`id_rsa`, `id_ed25519`, and the other `ssh-add` defaults). Passphrase-protected keys are skipped. Every service sees the agent at `SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock`.
+By default the bundled SSH-agent sidecar loads keys from the host `~/.ssh` directory when it exists (`id_rsa`, `id_ed25519`, and the other `ssh-add` defaults). Passphrase-protected keys are skipped. Every service sees the agent at `SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock`.
 
 To use your own agent instead (1Password, YubiKey, gpg-agent), set `sshAgent.sidecar: false` in the Landofile or global config. The host agent is forwarded through a per-app relay and signs on the host. See [Use your host SSH agent](../subsystems/ssh-host-agent.mdx).
 

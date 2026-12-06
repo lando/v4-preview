@@ -51,3 +51,59 @@ test.each([
   expect(Result.isFailure(resolved) && resolved.failure.message).toContain(message);
   expect(Result.isSuccess(resolveConfigPath(tree, "tooling.test.cmds[1]", "/app/.lando.yml"))).toBe(true);
 });
+
+test.each([
+  [
+    "services.web.environment[0]",
+    "`services.web.environment` is a map",
+    ["services", "web", "environment", 0],
+  ],
+  [
+    "services.web.environment[0].x",
+    "`services.web.environment` is a map",
+    ["services", "web", "environment", 0],
+  ],
+  ["services.web.image[0]", "`services.web.image` is a string", ["services", "web", "image", 0]],
+  ["[0]", "The config root is a map", [0]],
+] as const)("refuses %s instead of replacing what it meets with a list", (selector, message, issuePath) => {
+  const tree = {
+    services: { web: { image: "nginx", environment: { DB_HOST: "database", DB_PASSWORD: "x" } } },
+  };
+  const resolved = resolveConfigPath(tree, selector, "/app/.lando.yml");
+  expect(Result.isFailure(resolved) && resolved.failure.message).toContain(message);
+  expect(Result.isFailure(resolved) && resolved.failure.issues.map((issue) => issue.path)).toEqual([
+    [...issuePath],
+  ]);
+});
+
+test.each([
+  ["./app", "string"],
+  [0, "number"],
+  [false, "boolean"],
+] as const)("refuses a key on the scalar %p instead of replacing it with a map", (value, kind) => {
+  const resolved = resolveConfigPath({ build: value }, "build.context", "/app/.lando.yml");
+  expect(Result.isFailure(resolved) && resolved.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    path: "build.context",
+    issues: [{ path: ["build", "context"] }],
+  });
+  expect(Result.isFailure(resolved) && resolved.failure.message).toContain(`\`build\` is a ${kind}`);
+  expect(Result.isFailure(resolved) && resolved.failure.remediation).toMatch(/`build`.*\bmap\b/u);
+});
+
+test.each([
+  ["services.web.environment.APP_ENV", ["services", "web", "environment", "APP_ENV"]],
+  ["services.web.environment.0", ["services", "web", "environment", "0"]],
+  ["services.web.build.context", ["services", "web", "build", "context"]],
+  ["services.web.command.first", ["services", "web", "command", "first"]],
+  ["services.web.ports[0]", ["services", "web", "ports", 0]],
+  ["services.web.command[0]", ["services", "web", "command", 0]],
+  ["tooling.test.cmds[2]", ["tooling", "test", "cmds", 2]],
+] as const)("resolves %s across matching containers, missing values, and null", (selector, path) => {
+  const tree = {
+    services: { web: { environment: { DB_HOST: "database" }, command: null } },
+    tooling: { test: { cmds: ["first"] } },
+  };
+  const resolved = resolveConfigPath(tree, selector, "/app/.lando.yml");
+  expect(Result.isSuccess(resolved) && resolved.success).toEqual([...path]);
+});

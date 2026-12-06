@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -534,6 +534,49 @@ provider: test
       expect(second).toEqual(first);
       const rewritten = await readFile(join(root, "recipes/sample-recipe/.scaffold/default.md"), "utf8");
       expect(rewritten).toBe(written);
+    });
+  });
+
+  test("regeneration removes old scaffold files, nested directories, and links without following them", async () => {
+    await withTempRoot(async (root) => {
+      await writeRecipe(root, "sample-recipe", HAPPY_MDX);
+      const scaffold = join(root, "recipes", "sample-recipe", ".scaffold");
+      const outside = join(root, "outside");
+      await mkdir(join(scaffold, "nested"), { recursive: true });
+      await mkdir(outside);
+      await writeFile(join(scaffold, "obsolete.md"), "old draft");
+      await writeFile(join(scaffold, "nested", "old.md"), "old draft");
+      await writeFile(join(outside, "sentinel.txt"), "leave this alone");
+      await symlink(outside, join(scaffold, "linked"), "junction");
+
+      await expect(buildRecipeReadmes(root)).resolves.toEqual(["recipes/sample-recipe/.scaffold/default.md"]);
+
+      expect(await readdir(scaffold)).toEqual(["default.md"]);
+      expect(await readFile(join(outside, "sentinel.txt"), "utf8")).toBe("leave this alone");
+    });
+  });
+
+  test("regenerating one recipe replaces a linked scaffold root and leaves other recipes alone", async () => {
+    await withTempRoot(async (root) => {
+      await writeRecipe(root, "sample-recipe", HAPPY_MDX);
+      await writeRecipe(root, "another-recipe", HAPPY_MDX.replace("id: sample-recipe", "id: another-recipe"));
+      const scaffold = join(root, "recipes", "sample-recipe", ".scaffold");
+      const otherScaffold = join(root, "recipes", "another-recipe", ".scaffold");
+      const outside = join(root, "outside");
+      await mkdir(outside);
+      await mkdir(otherScaffold);
+      await writeFile(join(outside, "sentinel.txt"), "leave this alone");
+      await writeFile(join(otherScaffold, "sentinel.txt"), "leave this alone");
+      await symlink(outside, scaffold, "junction");
+
+      await expect(buildRecipeReadmes(root, { onlyRecipe: "sample-recipe" })).resolves.toEqual([
+        "recipes/sample-recipe/.scaffold/default.md",
+      ]);
+
+      expect((await lstat(scaffold)).isDirectory()).toBe(true);
+      expect(await readdir(scaffold)).toEqual(["default.md"]);
+      expect(await readdir(outside)).toEqual(["sentinel.txt"]);
+      expect(await readdir(otherScaffold)).toEqual(["sentinel.txt"]);
     });
   });
 });

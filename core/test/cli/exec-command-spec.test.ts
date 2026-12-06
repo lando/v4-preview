@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TestRuntimeProvider, makeTestRuntime } from "@lando/core/testing";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Layer, Stream } from "effect";
@@ -8,6 +9,7 @@ import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
 import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL } from "../../src/cli/service-login-shell.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 const providerId = ProviderId.make("test");
 const serviceName = ServiceName.make("appserver");
@@ -22,12 +24,12 @@ const plan: CurrentExecutableAppPlan = {
   slug: "exec-command-spec",
   root: AbsolutePath.make("/test-runtime/app"),
   provider: providerId,
+  primaryService: serviceName,
   services: {
     [serviceName]: {
       name: serviceName,
       type: "node",
       provider: providerId,
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],
@@ -340,5 +342,197 @@ describe("exec command spec", () => {
     );
 
     expect(commands).toEqual([["zsh", "-l"]]);
+  });
+
+  test.each([
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      expectedTty: true,
+      expectedStdinStream: false,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: false,
+      interactiveFlag: false,
+      expectedTty: false,
+      expectedStdinStream: false,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: true,
+      stdoutIsTTY: false,
+      interactiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      format: "json",
+      expectedTty: false,
+      expectedStdinStream: false,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      format: "ndjson",
+      expectedTty: false,
+      expectedStdinStream: false,
+    },
+  ] as const)("applies injected IO PTY and stdin rules for %j", async (scenario) => {
+    const captured: Array<{
+      readonly tty?: boolean;
+      readonly stdin?: string;
+      readonly stdinStream?: AsyncIterable<Uint8Array>;
+    }> = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      execStream: (_target, command) => {
+        captured.push(command);
+        return Stream.fromIterable([{ exitCode: 0 }]);
+      },
+    };
+    const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
+    const io = createBufferedRendererIO({
+      stdinIsTTY: scenario.stdinIsTTY,
+      stdoutIsTTY: scenario.stdoutIsTTY,
+      stdin: "input",
+    });
+    const invocation = { ...processInvocationContext(), io };
+    const spec = scenario.command === "ssh" ? sshSpec : execSpec;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Layer.build(runtime.layer).pipe(
+          Effect.map((context) => Context.add(context, AppPlanner, { plan: () => Effect.succeed(plan) })),
+          Effect.flatMap(
+            (context) =>
+              spec
+                .run({
+                  hostIo: "cli",
+                  argv: [],
+                  parsedArgv: ["cat"],
+                  flags: {
+                    interactive: scenario.interactiveFlag,
+                    ...("format" in scenario ? { format: scenario.format } : {}),
+                  },
+                  args: {},
+                })
+                .pipe(Effect.provide(Context.add(context, CliInvocation, invocation))) as Effect.Effect<
+                unknown,
+                unknown
+              >,
+          ),
+        ),
+      ),
+    );
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.tty === true).toBe(scenario.expectedTty);
+    expect(captured[0]?.stdin).toBe(scenario.expectedStdinStream ? "inherit" : undefined);
+    expect(captured[0]?.stdinStream).toBe(scenario.expectedStdinStream ? io.stdin : undefined);
+  });
+
+  test("forwards injected invocation.env terminal metadata without reading ambient process.env", async () => {
+    const captured: Array<{ readonly env?: Readonly<Record<string, string>> }> = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      execStream: (_target, command) => {
+        captured.push(command);
+        return Stream.fromIterable([{ exitCode: 0 }]);
+      },
+    };
+    const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
+    const io = createBufferedRendererIO({
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      terminalColumns: 110,
+      terminalRows: 33,
+      stdin: "hi",
+    });
+    const invocation = {
+      ...processInvocationContext(),
+      env: { TERM: "xterm-invocation", COLORTERM: "24bit", NO_COLOR: "1" },
+      io,
+    };
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Layer.build(runtime.layer).pipe(
+          Effect.map((context) => Context.add(context, AppPlanner, { plan: () => Effect.succeed(plan) })),
+          Effect.flatMap(
+            (context) =>
+              execSpec
+                .run({
+                  hostIo: "cli",
+                  argv: [],
+                  parsedArgv: ["cat"],
+                  flags: { interactive: false },
+                  args: {},
+                })
+                .pipe(Effect.provide(Context.add(context, CliInvocation, invocation))) as Effect.Effect<
+                unknown,
+                unknown
+              >,
+          ),
+        ),
+      ),
+    );
+
+    expect(captured[0]?.env).toMatchObject({
+      TERM: "xterm-invocation",
+      COLORTERM: "24bit",
+      NO_COLOR: "1",
+      COLUMNS: "110",
+      LINES: "33",
+    });
   });
 });

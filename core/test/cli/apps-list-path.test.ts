@@ -2,15 +2,28 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { RuntimeCwd } from "@lando/engine/runtime/cwd";
+import { makeLandoPaths } from "@lando/paths";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
-import { GlobalConfig } from "@lando/sdk/schema";
-import { ConfigService } from "@lando/sdk/services";
+import {
+  AbsolutePath,
+  AppId,
+  GlobalConfig,
+  LANDO_DATA_ROOT_LABEL,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
+import { ConfigService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { appsListPathFromInput } from "../../src/cli/command-specs/apps/list.ts";
 import { appliedPlansDirectory, listServices } from "../../src/cli/commands/list.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 describe("apps:list --path extraction seam", () => {
@@ -42,7 +55,28 @@ const makePlan = (id: string, root: string) => ({
     slug: id,
     root,
     provider: "lando",
-    services: { web: { name: "web", type: "lando.app", primary: false, env: {} } },
+    services: {
+      web: {
+        name: "web",
+        type: "lando.app",
+        provider: "lando",
+        primary: false,
+        artifact: { kind: "ref", ref: "nginx:alpine" },
+        environment: {},
+        mounts: [],
+        endpoints: [],
+        routes: [],
+        dependsOn: [],
+        hostAliases: [],
+        metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-path.test", runtime: 4 },
+        extensions: {},
+      },
+    },
+    routes: [],
+    stores: [],
+    fileSync: [],
+    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-path.test", runtime: 4 },
+    extensions: {},
   },
 });
 
@@ -73,38 +107,64 @@ describe("apps:list --path resolved matching", () => {
   });
 
   const list = async (path: string, status?: ReadonlyArray<"active" | "stopped" | "unknown">) => {
-    const config = Schema.decodeUnknownSync(GlobalConfig)({});
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot: dataRoot });
+    const paths = makeLandoPaths({ userDataRoot: dataRoot });
+    const stateStore = makePluginStateStore(
+      makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+      AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando")),
+      ownerOnlyFileAccess,
+    );
+    const appliedPlans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+    const providerId = ProviderId.make("lando");
+    const canonicalDataRoot = await realpath(dataRoot);
     let discoveries = 0;
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([providerId]),
+      appliedStateInventory: () =>
+        appliedPlans.listAppliedPlans(stateStore, paths.pluginStateDir("@lando/provider-lando")),
+      observeRuntime: Effect.sync(() => {
+        discoveries += 1;
+        return [
+          {
+            providerId,
+            runtimeObservation: { state: "running" },
+            appliedPlans: [],
+            volumes: [],
+            services: [
+              {
+                app: AppId.make("canonical"),
+                appRoot: AbsolutePath.make(app),
+                service: ServiceName.make("web"),
+                providerId,
+                status: "running",
+                labels: { [LANDO_DATA_ROOT_LABEL]: canonicalDataRoot },
+                publications: { status: "unknown" },
+              },
+              {
+                app: AppId.make("container-only"),
+                service: ServiceName.make("web"),
+                providerId,
+                status: "running",
+                labels: { [LANDO_DATA_ROOT_LABEL]: canonicalDataRoot },
+                publications: { status: "unknown" },
+              },
+            ],
+          },
+        ];
+      }),
+    });
     const result = await Effect.runPromise(
       listServices({
         userDataRoot: dataRoot,
         userCacheRoot: join(root, "cache"),
         path,
         ...(status === undefined ? {} : { status }),
-        discoverContainers: async () => {
-          discoveries += 1;
-          return [
-            {
-              appId: "canonical",
-              appName: "canonical",
-              providerId: "lando",
-              appRoot: app,
-              services: ["web"],
-            },
-            {
-              appId: "container-only",
-              appName: "container-only",
-              providerId: "lando",
-              appRoot: "",
-              services: ["web"],
-            },
-          ];
-        },
       }).pipe(
         Effect.provideService(ConfigService, {
           load: Effect.succeed(config),
           get: (key) => Effect.succeed(config[key]),
         }),
+        Effect.provideService(RuntimeProviderRegistry, registry),
         Effect.provideService(RuntimeCwd, root),
       ),
     );

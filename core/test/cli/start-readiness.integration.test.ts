@@ -306,7 +306,7 @@ live(
         expect(result.failure.details).toEqual({
           dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
         });
-        expect(result.failure.logTail?.lines.join("\n")).toContain("readiness-fixture-exit");
+        expect(result.failure.logTail?.lines).toContain("readiness-fixture-exit");
         const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
         expect(observed.map((service) => [service.service, service.status])).toEqual([[db, "exited"]]);
       }),
@@ -345,7 +345,7 @@ live(
         expect(result.failure.details).toEqual({
           dependencyExit: { service: "init", gate: "init:completed", status: "exited", exitCode: 7 },
         });
-        expect(result.failure.logTail?.lines.join("\n")).toContain("oneshot-fixture-exit");
+        expect(result.failure.logTail?.lines).toContain("oneshot-fixture-exit");
         const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
         expect(observed.map((service) => [service.service, service.status])).toEqual([
           [ServiceName.make("init"), "exited"],
@@ -392,7 +392,7 @@ live(
         expect(result.failure.details).toEqual({
           dependencyExit: { service: "db", gate: "db:healthy", status: "exited", exitCode: 7 },
         });
-        expect(result.failure.logTail?.lines.join("\n")).toContain("watcher-fail-fast-exit");
+        expect(result.failure.logTail?.lines).toContain("watcher-fail-fast-exit");
         // Fail-fast must beat the 30s interval; record the observed settle time.
         expect(elapsedMs).toBeLessThan(15_000);
         // Surface timing in the assertion message for live logs without a fixed sleep.

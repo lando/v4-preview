@@ -1,8 +1,4 @@
-import {
-  evaluateTemplateEither,
-  expressionInterpolationsTouchOnlyScopes,
-  parseExpressionEither,
-} from "@lando/sdk/expressions";
+import { evaluateTemplateEither, parseExpressionEither } from "@lando/sdk/expressions";
 import {
   composeServiceDispositions,
   composeTopLevelDispositions,
@@ -21,6 +17,7 @@ import {
 } from "@lando/sdk/schema";
 import { yamlMappingKeyText } from "@lando/sdk/yaml";
 import { Result, type SchemaIssue } from "effect";
+import { deferredTemplateCause, planTimeTemplateSuggestion } from "./plan-time-template-issues.ts";
 import { exactSecretReferenceId } from "./secret-reference.ts";
 
 const SERVICE_KEYS = [...Object.keys(ServiceConfig.fields), "working_dir", "env_file", "depends_on"];
@@ -44,16 +41,6 @@ export const valueAtPath = (value: unknown, path: ValidationIssuePath): unknown 
     else return undefined;
   }
   return current;
-};
-
-const plannerScopeSuggestion = (value: unknown, path: ValidationIssuePath): string | undefined => {
-  const site = valueAtPath(value, path);
-  if (typeof site !== "string" || !site.includes("{{")) return undefined;
-  const parsed = parseExpressionEither(site, { filePath: "<landofile>", bareShellParameters: "preserve" });
-  return Result.isSuccess(parsed) &&
-    !expressionInterpolationsTouchOnlyScopes(parsed.success, ["recipe", "env"])
-    ? "This value uses plan-time scopes, which resolve to text after validation. Use a literal or a recipe/env expression here."
-    : undefined;
 };
 
 const DATABASE_SERVICE_TYPES = ["mysql", "mariadb", "postgres", "mongodb", "mssql"];
@@ -205,7 +192,8 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
       return `Add the required "${key === undefined ? formatted : String(key)}" field.`;
     case "Type":
       return (
-        plannerScopeSuggestion(parsed, path) ??
+        issue.suggestion ??
+        planTimeTemplateSuggestion(valueAtPath(parsed, path)) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
           : undefined) ??
@@ -224,13 +212,14 @@ export const landofileIssuesFromSchema = (
     extraAllowedKeys: (path) => (path[0] === "services" && path.length >= 3 ? SERVICE_KEYS : []),
     input: parsed,
   }).map((leaf) => {
-    const suggestion = suggestionForLeaf(leaf, parsed);
     const path = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
+    const deferred = deferredTemplateCause(leaf, valueAtPath(parsed, path));
+    const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed);
     const key = path.at(-1);
     const message =
       typeof key === "string" && leaf.reason === "environment.null-value"
         ? `For environment key ${JSON.stringify(key)}, supply a concrete value; use an empty string for an empty value.`
-        : leaf.message;
+        : (deferred?.message ?? leaf.message);
     return {
       path,
       message,

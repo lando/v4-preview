@@ -13,7 +13,6 @@ test("publishes paired stop events for each service when containers are already 
     name,
     type: "node",
     provider,
-    primary: name === "web",
     artifact: { kind: "ref" as const, ref: "node:22" },
     environment: {},
     mounts: [],
@@ -64,13 +63,8 @@ test("publishes paired stop events for each service when containers are already 
     }),
   );
 
-  // Then
-  expect(events.map((event) => event._tag)).toEqual([
-    "pre-service-stop",
-    "post-service-stop",
-    "pre-service-stop",
-    "post-service-stop",
-  ]);
+  // Then each service publishes one paired stop lifecycle; the two services may interleave.
+  expect(events).toHaveLength(4);
   for (const service of services) {
     expect(
       events
@@ -93,10 +87,12 @@ test("publishes paired stop events for each service when containers are already 
       reason: "container-absent",
     })),
   });
-  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
-    "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dabsent%22%5D%7D",
-    "GET /containers/lando-absent--database/json",
-    "GET /containers/lando-absent--web/json",
-    "GET /networks/lando-absent",
-  ]);
+  expect(requests.map((request) => `${request.method} ${request.path}`).sort()).toEqual(
+    [
+      "GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3Dabsent%22%5D%7D",
+      "GET /containers/lando-absent--database/json",
+      "GET /containers/lando-absent--web/json",
+      "GET /networks/lando-absent",
+    ].sort(),
+  );
 });

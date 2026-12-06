@@ -5,7 +5,7 @@ import { acquireBuildTrees } from "@lando/engine/services/build-source-store";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { withRegistryBuildSources } from "@lando/engine/testing/build-source-store";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { makePodmanApiClient, layer as makeProviderLayer } from "@lando/provider-lando";
+import { layer as makeProviderLayer } from "@lando/provider-lando";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
@@ -36,6 +36,7 @@ import {
 } from "../src/services/node.ts";
 import { PHP_FEATURE_ID, php83ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { liveBuildLabels, makeLiveBuildApi } from "./support/live-build-cache.ts";
 import {
   BUILD_TEST_REF_PREFIX,
   NODE_PM_ARTIFACT_REF_SUFFIX,
@@ -112,7 +113,7 @@ const liveProvider = async (socketPath: string) =>
       Effect.provide(
         makeProviderLayer({
           platform: "linux",
-          podmanApi: makePodmanApiClient(socketPath),
+          podmanApi: makeLiveBuildApi(socketPath),
           sanitizeAppliedPlan: stripHostProxyRunLando,
         }),
       ),
@@ -141,7 +142,7 @@ describe("catalog package installs — live provider", () => {
       const artifact = await Effect.runPromise(
         Effect.scoped(
           provider.buildArtifact({
-            labels: { "dev.lando.test": crypto.randomUUID() },
+            labels: liveBuildLabels(),
             app: plan.id,
             service: serviceName,
             plan,
@@ -150,20 +151,14 @@ describe("catalog package installs — live provider", () => {
           }),
         ),
       );
-      try {
-        const listed = await runBuiltImage(socket.socketPath, artifact.ref, ["npm", "ls", "-g", "--depth=0"]);
-        const invoked = await runBuiltImage(socket.socketPath, artifact.ref, ["cowsay", "moo"]);
+      const listed = await runBuiltImage(socket.socketPath, artifact.ref, ["npm", "ls", "-g", "--depth=0"]);
+      const invoked = await runBuiltImage(socket.socketPath, artifact.ref, ["cowsay", "moo"]);
 
-        // Then the package is installed and callable by name.
-        expect(listed.exitCode, listed.stderr).toBe(0);
-        expect(listed.stdout).toContain("cowsay@1.6.0");
-        expect(invoked.exitCode, invoked.stderr).toBe(0);
-        expect(invoked.stdout).toContain("moo");
-      } finally {
-        expect(
-          (await Effect.runPromise(provider.removeArtifact({ ...artifact, pruneParents: true }))).kind,
-        ).toBe("removed");
-      }
+      // Then the package is installed and callable by name.
+      expect(listed.exitCode, listed.stderr).toBe(0);
+      expect(listed.stdout).toContain("cowsay@1.6.0");
+      expect(invoked.exitCode, invoked.stderr).toBe(0);
+      expect(invoked.stdout).toContain("moo");
     },
     600_000,
   );
@@ -192,7 +187,7 @@ describe("catalog package installs — live provider", () => {
       const artifact = await Effect.runPromise(
         Effect.scoped(
           provider.buildArtifact({
-            labels: { "dev.lando.test": crypto.randomUUID() },
+            labels: liveBuildLabels(),
             app: plan.id,
             service: serviceName,
             plan,
@@ -201,24 +196,18 @@ describe("catalog package installs — live provider", () => {
           }),
         ),
       );
-      try {
-        const version = await runBuiltImage(socket.socketPath, artifact.ref, ["phpcs", "--version"]);
-        const shown = await runBuiltImage(socket.socketPath, artifact.ref, [
-          "sh",
-          "-c",
-          "COMPOSER_HOME=/usr/local/composer COMPOSER_ALLOW_SUPERUSER=1 composer global show",
-        ]);
+      const version = await runBuiltImage(socket.socketPath, artifact.ref, ["phpcs", "--version"]);
+      const shown = await runBuiltImage(socket.socketPath, artifact.ref, [
+        "sh",
+        "-c",
+        "COMPOSER_HOME=/usr/local/composer COMPOSER_ALLOW_SUPERUSER=1 composer global show",
+      ]);
 
-        // Then the tool is on PATH and recorded in the global Composer home.
-        expect(version.exitCode, version.stderr).toBe(0);
-        expect(version.stdout).toContain("PHP_CodeSniffer");
-        expect(shown.exitCode, shown.stderr).toBe(0);
-        expect(shown.stdout).toContain("squizlabs/php_codesniffer");
-      } finally {
-        expect(
-          (await Effect.runPromise(provider.removeArtifact({ ...artifact, pruneParents: true }))).kind,
-        ).toBe("removed");
-      }
+      // Then the tool is on PATH and recorded in the global Composer home.
+      expect(version.exitCode, version.stderr).toBe(0);
+      expect(version.stdout).toContain("PHP_CodeSniffer");
+      expect(shown.exitCode, shown.stderr).toBe(0);
+      expect(shown.stdout).toContain("squizlabs/php_codesniffer");
     },
     600_000,
   );
@@ -281,7 +270,7 @@ const buildNodeArtifact = async (provider: LiveProvider, scenario: NodeManagerSc
         });
         return yield* provider.buildArtifact({
           contextTrees,
-          labels: { "dev.lando.test": crypto.randomUUID() },
+          labels: liveBuildLabels(),
           app: appPlan.id,
           service: serviceName,
           plan: appPlan,
@@ -299,35 +288,29 @@ const runScenario = async (scenario: NodeManagerScenario) => {
   if (socket === undefined) return;
   const provider = await liveProvider(socket.socketPath);
   const artifact = await buildNodeArtifact(provider, scenario);
-  try {
-    const check = async (cwd: string) => {
-      const shown = await runWithProject({
-        socketPath: socket.socketPath,
-        image: artifact.ref,
-        files: scenario.files,
-        command: scenario.command,
-        cwd,
-        ...(scenario.user === undefined ? {} : { user: scenario.user }),
-      });
-      expect(shown.exitCode, `${shown.stdout}\n${shown.stderr}`).toBe(0);
-      for (const expected of scenario.expected) expect(shown.stdout).toContain(expected);
-      for (const forbidden of scenario.forbidden ?? []) {
-        expect(`${shown.stdout}\n${shown.stderr}`).not.toContain(forbidden);
-      }
-      return shown;
-    };
-
-    const shown = await check("/app");
-    if (scenario.alsoCwd !== undefined) {
-      const nestedCwd = scenario.alsoCwd.startsWith("/") ? scenario.alsoCwd : `/app/${scenario.alsoCwd}`;
-      await check(nestedCwd);
+  const check = async (cwd: string) => {
+    const shown = await runWithProject({
+      socketPath: socket.socketPath,
+      image: artifact.ref,
+      files: scenario.files,
+      command: scenario.command,
+      cwd,
+      ...(scenario.user === undefined ? {} : { user: scenario.user }),
+    });
+    expect(shown.exitCode, `${shown.stdout}\n${shown.stderr}`).toBe(0);
+    for (const expected of scenario.expected) expect(shown.stdout).toContain(expected);
+    for (const forbidden of scenario.forbidden ?? []) {
+      expect(`${shown.stdout}\n${shown.stderr}`).not.toContain(forbidden);
     }
     return shown;
-  } finally {
-    expect((await Effect.runPromise(provider.removeArtifact({ ...artifact, pruneParents: true }))).kind).toBe(
-      "removed",
-    );
+  };
+
+  const shown = await check("/app");
+  if (scenario.alsoCwd !== undefined) {
+    const nestedCwd = scenario.alsoCwd.startsWith("/") ? scenario.alsoCwd : `/app/${scenario.alsoCwd}`;
+    await check(nestedCwd);
   }
+  return shown;
 };
 
 const yarnModernProject = {
@@ -537,22 +520,16 @@ describe("node packageManager provisioning — live provider", () => {
         command: "pnpm --version",
         expected: [],
       });
-      try {
-        const shown = await runWithProject({
-          socketPath: socket.socketPath,
-          image: artifact.ref,
-          files: pnpmProject,
-          command: "mv /usr/local/lib/lando/package-managers/pnpm/9.15.0 /tmp/removed-pnpm && pnpm --version",
-          asRoot: true,
-        });
-        expect(shown.exitCode).not.toBe(0);
-        expect(shown.stdout).not.toContain("9.15.0");
-        expect(shown.stderr).toContain("MODULE_NOT_FOUND");
-      } finally {
-        expect(
-          (await Effect.runPromise(provider.removeArtifact({ ...artifact, pruneParents: true }))).kind,
-        ).toBe("removed");
-      }
+      const shown = await runWithProject({
+        socketPath: socket.socketPath,
+        image: artifact.ref,
+        files: pnpmProject,
+        command: "mv /usr/local/lib/lando/package-managers/pnpm/9.15.0 /tmp/removed-pnpm && pnpm --version",
+        asRoot: true,
+      });
+      expect(shown.exitCode).not.toBe(0);
+      expect(shown.stdout).not.toContain("9.15.0");
+      expect(shown.stderr).toContain("MODULE_NOT_FOUND");
     },
     600_000,
   );

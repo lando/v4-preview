@@ -27,9 +27,15 @@ export const SECRET_ASSIGNMENT_LEFT_BOUNDARY_SOURCE = "(?<![?&A-Za-z0-9_.-])";
  * accept it only as the complete name.
  */
 const SECRET_WHOLE_NAME_SOURCE = "auth(?:token|orization)?";
+/**
+ * A qualified `key` at the end of a name (`private_key`, `accessKey`), so every
+ * name the structural recognizer accepts is a field name too. It must end the
+ * name: `private_key_id` and `key_file` name a key rather than hold one.
+ */
+const QUALIFIED_KEY_SOURCE = `(?:${[...KEY_QUALIFIERS].join("|")})[._-]*keys?[._-]*$`;
 
 export const SECRET_FIELD_PATTERN = new RegExp(
-  `(?:${SECRET_WORD_SOURCE})|^(?:${SECRET_WHOLE_NAME_SOURCE})$`,
+  `(?:${SECRET_WORD_SOURCE})|${QUALIFIED_KEY_SOURCE}|^(?:${SECRET_WHOLE_NAME_SOURCE})$`,
   "iu",
 );
 
@@ -60,7 +66,10 @@ const segments = (name: string): readonly string[] =>
     .split(/[._-]+/u)
     .filter((segment) => segment.length > 0);
 
-/** Broad substring matching: a false positive masks only its own structured field. */
+/**
+ * Broad substring matching plus a qualified trailing `key`: a false positive
+ * masks only its own structured field.
+ */
 export const isSecretFieldName = (name: string): boolean => SECRET_FIELD_PATTERN.test(name);
 
 /**

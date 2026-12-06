@@ -163,9 +163,15 @@ test("app cache refresh rejects canonical alias collisions before writing", asyn
   });
 });
 
-test.each(["info", "version", "help", "run", "scratch", "cache/refresh"])(
-  "app cache refresh rejects the script %s before writing command caches",
-  async (name) => {
+// Only an ordinary built-in alias (version) can be handed to the script through commandAliases.
+test.each([
+  { name: "info", aliasFixes: false },
+  { name: "version", aliasFixes: true },
+  { name: "help", aliasFixes: false },
+  { name: "cache/refresh", aliasFixes: false },
+])(
+  "app cache refresh rejects the script $name before writing command caches",
+  async ({ name, aliasFixes }) => {
     // Given
     await withRefreshFixture(
       {},
@@ -174,6 +180,9 @@ test.each(["info", "version", "help", "run", "scratch", "cache/refresh"])(
         const error = await Effect.runPromise(Effect.flip(refresh));
         // Then
         expect(error).toBeInstanceOf(CommandAliasConflictError);
+        const remediation = error instanceof CommandAliasConflictError ? error.remediation : "";
+        expect(remediation.includes("commandAliases.disabled")).toBe(aliasFixes);
+        expect(remediation.includes("commandAliases.custom")).toBe(aliasFixes);
         expect(await Bun.file(cachePath).exists()).toBe(false);
         expect(await Bun.file(toolingCachePath).exists()).toBe(false);
       },
@@ -181,6 +190,50 @@ test.each(["info", "version", "help", "run", "scratch", "cache/refresh"])(
     );
   },
 );
+
+// A reserved scratch name breaks only its own script: invocation refuses it, siblings keep working.
+test.each([{}, { enabled: false }, { disabled: ["run"] }, { custom: { run: "app:run" } }])(
+  "reserved scratch-name scripts index beside their siblings under alias policy %j",
+  async (policy) => {
+    // Given
+    await withRefreshFixture(
+      policy,
+      async ({ refresh, root, cacheRoot }) => {
+        // When
+        await Effect.runPromise(refresh);
+        const cache = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: root, cacheRoot }));
+        // Then
+        expect(cache?.entries.map(({ id }) => id)).toEqual([
+          "app:hello",
+          "app:run",
+          "app:scratch",
+          "app:scratch:clean",
+        ]);
+      },
+      ["run.bun.sh", "scratch.bun.sh", "scratch/clean.bun.sh"],
+    );
+  },
+);
+
+test("the built-in keeps a reserved name a script also claims", async () => {
+  // Given
+  await withRefreshFixture(
+    {},
+    async ({ refresh, root, cacheRoot }) => {
+      await Effect.runPromise(refresh);
+      // When
+      const [bare, canonical] = await Promise.all(
+        ["run", "app:run"].map((token) =>
+          Effect.runPromise(resolveToolingRoute(token, { cwd: root, cacheRoot })),
+        ),
+      );
+      // Then
+      expect(bare).toMatchObject({ _tag: "built-in", commandId: "apps:scratch:run" });
+      expect(canonical).toMatchObject({ _tag: "bun-script", commandId: "app:run" });
+    },
+    ["run.bun.sh"],
+  );
+});
 
 test.each([{ enabled: false }, { disabled: ["info"] }, { custom: { info: "app:hello" } }])(
   "canonical script collisions still fail under alias policy %j",

@@ -140,7 +140,7 @@ const makeHarness = async (input: {
   services.push(...globalServices);
   const snapshot: ProviderRuntimeSnapshot = {
     providerId,
-    runtimeObserved: input.runtimeObserved ?? true,
+    runtimeObservation: { state: input.runtimeObserved === false ? "unobserved" : "running" },
     appliedPlans: [...(input.holdingPlans ?? []), ...(input.globalPlans ?? [])],
     services,
     volumes: [],

@@ -5,8 +5,14 @@ import { executeDbCommand } from "../src/execute.ts";
 import { makeSqlTestDeps, sqlResult } from "./support/fakes.ts";
 
 const harnesses: ReturnType<typeof makeSqlTestDeps>[] = [];
-const setup = () => {
-  const harness = makeSqlTestDeps({ password: "test-only", countStdout: "0" });
+const setup = (type = "mysql:8.0", version = "8.0") => {
+  const harness = makeSqlTestDeps({
+    type,
+    password: "test-only",
+    countStdout: "0",
+    observedVersion: version,
+    snapshotVersion: version,
+  });
   harnesses.push(harness);
   return harness;
 };
@@ -129,8 +135,11 @@ test("replacement after claim prevents all database mutation", async () => {
   expect(harness.lifecycle()).toEqual(["lock"]);
 });
 
-test("a snapshot seed returns only after the resumed database answers", async () => {
-  const harness = setup();
+test.each([
+  ["mysql:8.0", "8.0"],
+  ["postgres:16", "16.6"],
+])("a snapshot seed waits for the empty %s database", async (type, version) => {
+  const harness = setup(type, version);
   const steps: string[] = [];
   let notReady = 2;
   const deps = {
@@ -144,7 +153,7 @@ test("a snapshot seed returns only after the resumed database answers", async ()
       if (notReady > 0) {
         notReady -= 1;
         steps.push("not-ready");
-        return sqlResult({ exitCode: 1, stdout: "", stderr: "Can't connect to MySQL server" });
+        return sqlResult({ exitCode: 1, stdout: "", stderr: "Connection refused" });
       }
       steps.push("ready");
       return harness.deps.exec(...args);

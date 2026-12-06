@@ -1,8 +1,8 @@
 name: vendor-shadow-build-demo
+primary: app
 services:
   app:
     type: "php:8.4"
-    primary: true
     appMount:
       target: /app
       excludes:

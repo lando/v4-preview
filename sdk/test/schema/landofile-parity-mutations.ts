@@ -227,9 +227,9 @@ export const publicationCases: readonly PublicationCase[] = [
 
   // typed expression slots (authoring-only)
   {
-    id: "typed-expr-primary",
+    id: "typed-expr-allow-override",
     kind: "typed-expression",
-    input: service({ primary: "{{ recipe.flag }}" }),
+    input: service({ allowOverride: "{{ recipe.flag }}" }),
     authoring: true,
     runtime: false,
   },
@@ -271,9 +271,9 @@ export const publicationCases: readonly PublicationCase[] = [
     runtime: false,
   },
   {
-    id: "wrong-primary-type",
+    id: "wrong-allow-override-type",
     kind: "wrong-literal-type",
-    input: service({ primary: "maybe" }),
+    input: service({ allowOverride: "maybe" }),
     authoring: false,
     runtime: false,
   },

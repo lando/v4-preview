@@ -109,7 +109,7 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
     observeRuntime: Effect.sync((): readonly ProviderRuntimeSnapshot[] => [
       {
         providerId,
-        runtimeObserved: running,
+        runtimeObservation: { state: running ? "running" : "idle" },
         appliedPlans: plans,
         // The idle runtime's containers are only listed once it runs.
         services: running
@@ -479,7 +479,7 @@ test("an owner that cannot start does not block another owner's confirmation", a
         const observed = id === healthy && running;
         return {
           providerId: id,
-          runtimeObserved: observed,
+          runtimeObservation: { state: observed ? "running" : "unobserved" },
           appliedPlans: owned,
           services: observed
             ? owned.map((plan) => ({

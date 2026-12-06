@@ -15,7 +15,7 @@ import {
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 
 const LOOPBACK_HOST = "127.0.0.1" as const;
-const OCCUPIED_HOP = { mode: "occupied-hop", httpPort: 8080, httpsPort: 8443 } as const;
+const FALLBACK = { mode: "fallback", httpPort: 8080, httpsPort: 8443 } as const;
 
 const snapshot = (
   port: number,
@@ -76,8 +76,8 @@ const joinedSolutions = (
 
 describe("makePreferredHostPortsCheck", () => {
   test("warns when DDEV occupies preferred HTTP", async () => {
-    // Given: 80 is listening as ddev-router and acquisition is occupied-hop 8080/8443.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is listening as ddev-router and acquisition falls back to 8080/8443.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "ddev-router" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -107,8 +107,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("warns when Apache occupies preferred HTTP", async () => {
-    // Given: 80 is listening as httpd and acquisition is occupied-hop 8080/8443.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is listening as httpd and acquisition falls back to 8080/8443.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "httpd" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -129,8 +129,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("warns when an unknown process occupies preferred HTTP", async () => {
-    // Given: 80 is listening as python pid 4242 and acquisition is occupied-hop.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is listening as python pid 4242 and acquisition uses fallback ports.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
         listening: true,
@@ -208,8 +208,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("skips leftover-rootlessport occupancy", async () => {
-    // Given: 80 is leftover-rootlessport and acquisition is occupied-hop 8080/8443.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is leftover-rootlessport and acquisition falls back to 8080/8443.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
         listening: true,
@@ -231,8 +231,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("collapses occupied HTTP and TLS into one report using HTTP holder", async () => {
-    // Given: nginx on 80 and caddy on 443 with occupied-hop acquisition.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: nginx on 80 and caddy on 443 with fallback acquisition.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "nginx" }),
       [DESIRED_HTTPS_PORT]: snapshot(DESIRED_HTTPS_PORT, { listening: true, comm: "caddy" }),
@@ -279,8 +279,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("still warns on darwin when preferred HTTP is occupied", async () => {
-    // Given: unknown listener on 80 with occupied-hop acquisition on darwin.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: unknown listener on 80 with fallback acquisition on darwin.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "python" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -300,8 +300,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("warns with IIS solutions when w3wp occupies preferred HTTP on win32", async () => {
-    // Given: w3wp listening on 80 with occupied-hop acquisition on win32.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: w3wp listening on 80 with fallback acquisition on win32.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "w3wp" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -338,8 +338,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("classifies Traefik with ddev cmdline as ddev occupancy", async () => {
-    // Given: traefik on 80 whose cmdline mentions ddev, occupied-hop acquisition.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: traefik on 80 whose cmdline mentions ddev, fallback acquisition.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
         listening: true,

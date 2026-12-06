@@ -2,6 +2,7 @@ import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
 import { PreDestroyEvent } from "@lando/sdk/events";
 import {
+  type ContainerBringDownReceipt,
   type ServiceShutdownObservation,
   type VolumeRemovalCounts,
   addVolumeRemovalCounts,
@@ -12,6 +13,7 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
+import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
@@ -35,6 +37,7 @@ import { confirmDestroyWithoutLandofileEvents } from "./landofile-events.ts";
 import { tearDownOrphans } from "./orphan-teardown.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanupFrom } from "./owned-resource-teardown.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
+import { servicesTakenDown, withContainerReceipts } from "./stop-receipts.ts";
 
 const unchanged = (app: string): DestroyAppResult => ({
   app,
@@ -63,8 +66,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       });
     }
     // A start that failed after certificate preparation leaves only host-side leaf material.
-    if ((yield* TeardownProvider) === undefined)
+    if ((yield* TeardownProvider) === undefined) {
       yield* removeServiceCertificates(appIdentityKey("owner", plan.root));
+      yield* forgetCredentialConvergenceFailures(appIdentityKey("owner", plan.root));
+    }
     const builtImages = yield* removeBuildOutput;
     return { ...unchanged(plan.name), builtImages };
   }
@@ -153,6 +158,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           : yield* fileSync.dispose.pipe(Effect.tapError(() => tree.failTask("file-sync")));
       if (fileSync?.applicable === true) yield* tree.completeTask("file-sync");
       const services = new Set<string>(retired?.servicesRemoved);
+      const receiptSources: Array<readonly ContainerBringDownReceipt[] | undefined> = [
+        retired?.containers,
+        quiesced?.containers,
+      ];
       const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [
         retired?.shutdownObservations,
         quiesced?.shutdownObservations,
@@ -178,8 +187,12 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         yield* tree.startTask("provider");
         const remove = Effect.gen(function* () {
           if (target !== undefined && provider !== undefined && !targetRetired) {
-            const outcome = yield* destroyPlannedProvider({ ...plan, target }, provider);
-            observationSources.push(outcome.shutdownObservations);
+            const { outcome, containers, shutdownObservations } = yield* destroyPlannedProvider(
+              { ...plan, target },
+              provider,
+            );
+            receiptSources.push(containers);
+            observationSources.push(shutdownObservations);
             switch (outcome.kind) {
               case "removed":
                 skipped = [...skipped, ...(outcome.skipped ?? [])];
@@ -196,6 +209,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
                 return unreachable;
               }
             }
+            for (const service of servicesTakenDown(containers)) {
+              changed = true;
+              services.add(service);
+            }
           }
           if (plan.groups.length > 0) {
             const removed = yield* tearDownOrphans({
@@ -208,6 +225,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
               ownedCleanup,
             });
             observationSources.push(removed.shutdownObservations);
+            receiptSources.push(removed.containers);
             for (const service of removed.services) services.add(service);
             volumesRemoved = addVolumeRemovalCounts(volumesRemoved, removed.volumesRemoved);
             changed ||=
@@ -251,6 +269,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
             },
           });
           observationSources.push(removed.shutdownObservations);
+          receiptSources.push(removed.containers);
           for (const service of removed.services) services.add(service);
           volumesRemoved = addVolumeRemovalCounts(volumesRemoved, removed.volumesRemoved);
           changed ||=
@@ -259,22 +278,27 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       }
       // Reached only when every removal step succeeded; a failed teardown keeps the leaf material.
       // A provider-scoped destroy keeps it: another provider's realization may still mount it.
-      if ((yield* TeardownProvider) === undefined)
-        yield* removeServiceCertificates(
+      if ((yield* TeardownProvider) === undefined) {
+        const ownerKey =
           target === undefined
             ? appIdentityKey("owner", plan.root)
-            : routeOwnerFromPlan(target.plan).ownerKey,
-        );
+            : routeOwnerFromPlan(target.plan).ownerKey;
+        yield* removeServiceCertificates(ownerKey);
+        yield* forgetCredentialConvergenceFailures(ownerKey);
+      }
       const result = withShutdownObservations(
-        {
-          app: plan.name,
-          outcome: changed ? ("destroyed" as const) : ("unchanged" as const),
-          servicesDestroyed: [...services],
-          dataVolumesRemoved: volumesRemoved.data > 0,
-          cacheVolumesRemoved: volumesRemoved.cache > 0,
-          snapshotsRemoved,
-          ...(skipped.length === 0 ? {} : { skipped }),
-        },
+        withContainerReceipts(
+          {
+            app: plan.name,
+            outcome: changed ? ("destroyed" as const) : ("unchanged" as const),
+            servicesDestroyed: [...services],
+            dataVolumesRemoved: volumesRemoved.data > 0,
+            cacheVolumesRemoved: volumesRemoved.cache > 0,
+            snapshotsRemoved,
+            ...(skipped.length === 0 ? {} : { skipped }),
+          },
+          ...receiptSources.filter((receipts) => receipts !== undefined && receipts.length > 0),
+        ),
         ...observationSources,
       );
       // Never trust the removal booleans: clear only with complete evidence volumes are gone.

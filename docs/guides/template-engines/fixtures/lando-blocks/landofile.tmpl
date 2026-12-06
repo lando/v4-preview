@@ -1,0 +1,9 @@
+template: lando
+name: template-demo
+{{ if eq(default(env.LANDO_TEMPLATE_DEMO, "on"), "on") }}
+services:
+{{ for version, index in ["22", "24"] }}
+  node-{{ index }}:
+    type: "node:{{ version }}"
+{{ end }}
+{{ end }}

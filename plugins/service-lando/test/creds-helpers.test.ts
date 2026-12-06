@@ -4,12 +4,8 @@ import type { ServiceCreds } from "@lando/sdk/schema";
 
 import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "../src/services/_creds-helpers.ts";
 
-const LANDO_DEFAULTS = {
-  user: "lando",
-  password: "lando",
-  database: "myapp",
-  rootPassword: "lando-root",
-} as const satisfies ServiceCreds;
+const LANDO_DEFAULTS = { user: "lando", password: "lando", rootPassword: "lando-root" } as const;
+const DATA_NAME = "myapp";
 
 describe("resolveServiceCreds", () => {
   test("rejects conflicting authored user and MYSQL_USER", () => {
@@ -18,6 +14,7 @@ describe("resolveServiceCreds", () => {
       family: "mysql" as const,
       authored: { user: "bob" },
       environment: { MYSQL_USER: "alice" },
+      dataName: DATA_NAME,
       defaults: LANDO_DEFAULTS,
     };
 
@@ -30,6 +27,7 @@ describe("resolveServiceCreds", () => {
     const input = {
       family: "mysql" as const,
       environment: { MYSQL_USER: "alice" },
+      dataName: DATA_NAME,
       defaults: LANDO_DEFAULTS,
     };
 
@@ -44,6 +42,7 @@ describe("resolveServiceCreds", () => {
     // Given
     const input = {
       family: "mysql" as const,
+      dataName: DATA_NAME,
       defaults: LANDO_DEFAULTS,
     };
 
@@ -51,7 +50,7 @@ describe("resolveServiceCreds", () => {
     const creds = resolveServiceCreds(input);
 
     // Then
-    expect(creds).toEqual(LANDO_DEFAULTS);
+    expect(creds).toEqual({ ...LANDO_DEFAULTS, database: DATA_NAME });
   });
 
   test("rejects conflicting authored database and MYSQL_DATABASE", () => {
@@ -60,6 +59,7 @@ describe("resolveServiceCreds", () => {
       family: "mysql" as const,
       authored: { database: "authored-db" },
       environment: { MYSQL_DATABASE: "env-db" },
+      dataName: DATA_NAME,
       defaults: LANDO_DEFAULTS,
     };
 
@@ -74,6 +74,7 @@ describe("resolveServiceCreds", () => {
     const input = {
       family: "mysql" as const,
       environment: { MYSQL_DATABASE: "env-db" },
+      dataName: DATA_NAME,
       defaults: LANDO_DEFAULTS,
     };
 
@@ -88,6 +89,7 @@ describe("resolveServiceCreds", () => {
     // Given
     const input = {
       family: "mysql" as const,
+      dataName: DATA_NAME,
       defaults: LANDO_DEFAULTS,
     };
 
@@ -103,7 +105,8 @@ describe("resolveServiceCreds", () => {
     const hashed = "lando-a1b2c3d4e5f67890";
     const input = {
       family: "postgres" as const,
-      defaults: { user: "lando", password: hashed, database: "myapp" },
+      dataName: DATA_NAME,
+      defaults: { user: "lando", password: hashed },
     };
 
     // When
@@ -167,7 +170,12 @@ describe("landoDbEnvFor", () => {
     "%s preserves root password bindings in every owned projection",
     (family) => {
       const rootPassword = { _tag: "SecretRef", reference: "ROOT_PASSWORD" } as const;
-      const creds = resolveServiceCreds({ family, authored: { rootPassword }, defaults: LANDO_DEFAULTS });
+      const creds = resolveServiceCreds({
+        family,
+        authored: { rootPassword },
+        dataName: DATA_NAME,
+        defaults: LANDO_DEFAULTS,
+      });
       const environment = familyEnvFor(family, creds);
       expect(creds.rootPassword).toEqual(rootPassword);
       expect(landoDbEnvFor(creds, 5544).LANDO_DB_ROOT_PASSWORD).toEqual(rootPassword);
@@ -184,6 +192,7 @@ describe("landoDbEnvFor", () => {
     expect(() =>
       resolveServiceCreds({
         family: "mssql",
+        dataName: DATA_NAME,
         defaults: LANDO_DEFAULTS,
         environment: {
           SA_PASSWORD: { _tag: "SecretRef", reference: "FIRST" },

@@ -1,3 +1,4 @@
+import { type MysqlFamily, mysqlFamilyToolShellWord } from "@lando/sdk/database-creds";
 import type { DatabaseConnection } from "@lando/sdk/schema";
 import { containerAddress } from "./container-address.ts";
 import { mongoAdminProof } from "./mongodb-admin-proof.ts";
@@ -27,11 +28,10 @@ if denied=$(PGPASSWORD="$PASSWORD.lando-negative-control" pg -h "$addr" -U "$USE
 case "$denied" in *'password authentication failed'*) ;; *) exit 1 ;; esac
 `;
 
-const mysql =
+const mysqlFamily = (family: MysqlFamily) =>
   ipv4 +
+  `\nclient=${mysqlFamilyToolShellWord(family, "client")}` +
   String.raw`
-client=mysql
-[ "$FAMILY" != mariadb ] || client=mariadb
 localdb() { "$client" --no-defaults --batch --raw --skip-column-names --connect-timeout=2 --protocol=SOCKET "$@"; }
 remotedb() { "$client" --no-defaults --batch --raw --skip-column-names --connect-timeout=2 --protocol=TCP -h "$addr" -P "$PORT" "$@"; }
 if [ "$FAMILY" = mysql ]; then
@@ -86,7 +86,13 @@ admin=$(SQLCMDPASSWORD="$ADMIN_PASSWORD" sqlcmd lando_admin master "SET NOCOUNT 
 [ "$(SQLCMDPASSWORD="$PASSWORD" sqlcmd sa "$DATABASE" 'SET NOCOUNT ON; SELECT 1;')" = 1 ]
 `;
 
-const batches = { postgres, mysql, mariadb: mysql, mongodb, mssql };
+const batches = {
+  postgres,
+  mysql: mysqlFamily("mysql"),
+  mariadb: mysqlFamily("mariadb"),
+  mongodb,
+  mssql,
+};
 
 export const matchedBatch = (input: {
   readonly family: DatabaseConnection["family"];

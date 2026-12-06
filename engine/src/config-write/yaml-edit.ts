@@ -1,5 +1,6 @@
 import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
+import { yamlScalarText } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
 import {
@@ -10,12 +11,11 @@ import {
   unsupported,
 } from "./yaml-locate";
 
-export interface YamlEdit {
+export type YamlEdit = {
   readonly source: string;
   readonly path: ValidationIssuePath;
   readonly next: unknown;
-  readonly operation: "set" | "unset";
-}
+} & ({ readonly operation: "set" | "unset" } | { readonly operation: "append"; readonly value: string });
 
 const fragment = (key: string, value: unknown, indent: number, ending: string) => {
   const emitted = emitLandofileYamlEither({ [key]: value });
@@ -45,6 +45,12 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
         : next,
     );
   };
+  const insertLine = (offset: number, text: string) => {
+    const lead = offset > 0 && !/[\r\n]$/.test(input.source.slice(0, offset)) ? ending : "";
+    const tail =
+      offset < input.source.length || /[\r\n]$/.test(input.source) || input.source === "" ? ending : "";
+    return splice(offset, offset, lead + text + tail);
+  };
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(input.source);
     const first = remaining[0];
@@ -64,10 +70,20 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
       );
     }
     const offset = entries.at(-1)?.regionEnd ?? parent?.line.end ?? input.source.length;
-    const lead = offset > 0 && !/[\r\n]$/.test(input.source.slice(0, offset)) ? ending : "";
-    const tail =
-      offset < input.source.length || /[\r\n]$/.test(input.source) || input.source === "" ? ending : "";
-    return splice(offset, offset, lead + emitted.success + tail);
+    return insertLine(offset, emitted.success);
+  }
+  if (input.operation === "append") {
+    const item = yamlScalarText(input.value);
+    if (entry.value.startsWith("[") && entry.value.endsWith("]")) {
+      const inner = entry.value.slice(1, -1).trimEnd();
+      const hasTrailingComma = inner.endsWith(",");
+      const offset = entry.valueStart + 1 + inner.length - Number(hasTrailingComma);
+      return splice(offset, offset, inner === "" ? item : `, ${item}`);
+    }
+    const firstItem = entry.children.find((line) => line.code.trim() !== "");
+    if (entry.value !== "" || firstItem === undefined || !/^-\s/.test(firstItem.code))
+      return unsupported("Expected a block list or a single-line flow list to append to.");
+    return insertLine(entry.regionEnd, `${" ".repeat(firstItem.indent)}- ${item}`);
   }
   if (subtreeHasAnchor(entry))
     return unsupported("An anchor is defined inside the replaced or removed subtree.");

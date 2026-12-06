@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { ContainerHelperAssets, PathsService } from "@lando/sdk/services";
+import { ContainerHelperAssets, HostEnvironment, PathsService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import {
   type EmbeddedHelperFile,
@@ -237,6 +237,38 @@ describe("resolveContainerHelper", () => {
     expect((await readdir(join(arch, "engines"))).filter((name) => name.includes(".lando-stage"))).toEqual(
       [],
     );
+  });
+  test("layerWith resolves HostEnvironment per invocation instead of caching process.env", async () => {
+    const dirA = await tempRoot();
+    const dirB = await tempRoot();
+    const cacheRoot = join(await tempRoot(), "cache");
+    const paths = makeLandoPaths({ userCacheRoot: join(await tempRoot(), "user-cache") });
+    await mkdir(join(dirA, "linux-x64"), { recursive: true });
+    await mkdir(join(dirB, "linux-x64"), { recursive: true });
+    await writeFile(join(dirA, "linux-x64", "lando-container-helper"), "helper-from-a");
+    await writeFile(join(dirB, "linux-x64", "lando-container-helper"), "helper-from-b");
+    const prev = process.env.LANDO_CONTAINER_HELPER_DIR;
+    process.env.LANDO_CONTAINER_HELPER_DIR = join(cacheRoot, "missing-process-dir");
+    try {
+      const assetsLayer = layerWith({ cacheRoot }).pipe(Layer.provide(Layer.succeed(PathsService, paths)));
+      const [first, second] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const assets = yield* ContainerHelperAssets;
+          const a = yield* assets
+            .resolve(target)
+            .pipe(Effect.provideService(HostEnvironment, { LANDO_CONTAINER_HELPER_DIR: dirA }));
+          const b = yield* assets
+            .resolve(target)
+            .pipe(Effect.provideService(HostEnvironment, { LANDO_CONTAINER_HELPER_DIR: dirB }));
+          return [a, b] as const;
+        }).pipe(Effect.provide(assetsLayer)),
+      );
+      expect(await readFile(first.path, "utf8")).toBe("helper-from-a");
+      expect(await readFile(second.path, "utf8")).toBe("helper-from-b");
+    } finally {
+      if (prev === undefined) delete process.env.LANDO_CONTAINER_HELPER_DIR;
+      else process.env.LANDO_CONTAINER_HELPER_DIR = prev;
+    }
   });
 });
 

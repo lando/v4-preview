@@ -88,8 +88,9 @@ export const resolveProcessAccount = (env: ProcessEnvironment = process.env): Us
 export const makeSystemUserManagerHost = (
   exists: (path: string) => boolean,
   runner: Context.Service.Shape<typeof ProcessRunner> | undefined,
+  env: ProcessEnvironment = process.env,
 ): UserManagerHost => ({
-  account: () => resolveProcessAccount(),
+  account: () => resolveProcessAccount(env),
   managerRunning: (uid) => exists(`/run/user/${uid}/systemd/private`),
   pathExists: exists,
   showUnit: (uid) =>

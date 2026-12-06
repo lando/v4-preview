@@ -137,15 +137,23 @@ describe("container plan helpers", () => {
           Source: realization === "accelerated" ? "myapp-web-app-mount" : "/host/app",
           Target: target,
           ReadOnly: true,
+          ...(realization === "accelerated" ? {} : { BindOptions: { CreateMountpoint: true } }),
         },
         {
           Type: realization === "accelerated" ? "volume" : "bind",
           Source: realization === "accelerated" ? "myapp-web-mount-deadbeef" : "/host/cache",
           Target: "/cache:v1",
           ReadOnly: false,
+          ...(realization === "accelerated" ? {} : { BindOptions: { CreateMountpoint: true } }),
         },
         { Type: "volume", Source: "data", Target: "/data:v1", ReadOnly: true },
-        { Type: "bind", Source: "/host/config", Target: "/etc/config:v1", ReadOnly: true },
+        {
+          Type: "bind",
+          Source: "/host/config",
+          Target: "/etc/config:v1",
+          ReadOnly: true,
+          BindOptions: { CreateMountpoint: true },
+        },
       ]);
       expect(host).not.toHaveProperty("Binds");
     },

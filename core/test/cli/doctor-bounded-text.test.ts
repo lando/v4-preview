@@ -11,9 +11,10 @@ import { DoctorReportSchema } from "../../src/cli/commands/doctor-contract";
 import { buildDoctorReportSummary, renderDoctorReport } from "../../src/cli/commands/doctor-render-text";
 import { makeDoctorReport } from "../../src/cli/commands/doctor-report";
 import { type RenderContext, runWithRendererHandling } from "../../src/cli/renderer-boundary";
+import { renderedText } from "../_support/rendered-text.ts";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
-const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 80, noColor: true };
+const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 80, colorMode: "never" };
 const check = (overrides: Partial<DoctorSectionFinding> = {}): DoctorSectionFinding => ({
   section: "provider",
   name: "selected-provider",
@@ -210,7 +211,7 @@ describe("bounded doctor text", () => {
   });
 
   test("plain header prints provider identity and selection once and flag plumbing enables full output", () => {
-    const text = metaDoctorSpec.render?.(leftovers, { flags: {} });
+    const text = renderedText(metaDoctorSpec.render?.(leftovers, { flags: {} }));
     const full = metaDoctorSpec.render?.(leftovers, { flags: { all: true } });
     expect(text).toContain("version: 4.2.0");
     for (const key of ["providerName", "providerVersion", "providerKind", "runtimeStatus", "selectionSource"])

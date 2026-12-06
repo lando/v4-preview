@@ -1,7 +1,7 @@
+import { truncateLogLine } from "@lando/container-runtime/log-tail";
 import { type OutputLineRedactor, createOutputLineRedactor } from "@lando/redaction/line-stream";
 import type { EventError, ProviderInternalError } from "@lando/sdk/errors";
 import { TaskDetailEvent } from "@lando/sdk/events";
-import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import type { EventService } from "@lando/sdk/services";
 import { type Context, DateTime, Effect } from "effect";
@@ -13,16 +13,6 @@ const TAIL_LINES = 20;
 const TAIL_CHARS = 4096;
 const DISPLAY_LINE_CHARS = 512;
 const encoder = new TextEncoder();
-
-/** Bound one line for display; the transcript keeps the full, redacted line. */
-const truncateForDisplay = (line: string): string => {
-  if (line.length <= DISPLAY_LINE_CHARS) return line;
-  let end = DISPLAY_LINE_CHARS;
-  const last = line.charCodeAt(end - 1);
-  // Never split a surrogate pair: the published line stays valid text.
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${line.slice(0, end)}${LOG_LINE_TRUNCATED_MARKER}`;
-};
 
 export type BuildStepOutputStream = "stdout" | "stderr";
 
@@ -68,7 +58,8 @@ export const openBuildStepOutput = Effect.fnUntraced(function* (
   let ended = false;
 
   const emit = Effect.fnUntraced(function* (stream: BuildStepOutputStream, safe: string) {
-    const displayed = truncateForDisplay(safe);
+    // The transcript keeps the full, redacted line; the published line keeps its head.
+    const displayed = truncateLogLine(safe, DISPLAY_LINE_CHARS);
     tail.push(displayed);
     if (tail.length > TAIL_LINES) tail.shift();
     yield* transcript.append(encoder.encode(`${safe}\n`));

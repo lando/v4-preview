@@ -1,36 +1,11 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { ScenarioCliProcess, ScenarioRunResult, ScenarioTranscriptFrame } from "./scenario-context";
+import { ScenarioProcessError, processError, timeoutError } from "./scenario-process-error";
 
 const outputLimit = 8 * 1024 * 1024;
 const timeoutMs = 20_000;
-const expectedReply = "Check the command and the expected reply.";
-const failureDetails = {
-  "input-closed": ["The CLI child's stdin is closed.", "Start a new CLI child with piped stdin."],
-  "line-timeout": ["Timed out waiting for a matching stdout line.", expectedReply],
-  "exited-before-match": ["CLI stdout closed before a matching line.", expectedReply],
-  "exit-timeout": ["Timed out waiting for the CLI child to exit.", "Close stdin before waiting for exit."],
-  "output-limit": ["Stdout capture limit reached before a matching line.", "Reduce the child's output."],
-  "output-failed": [
-    "Could not read the CLI child's output.",
-    "Check the child process and its output pipes.",
-  ],
-} as const;
-
-export class ScenarioProcessError extends Schema.TaggedError<ScenarioProcessError>()("ScenarioProcessError", {
-  reason: Schema.Literals([
-    "missing-binary",
-    "spawn-failed",
-    "input-closed",
-    "line-timeout",
-    "exited-before-match",
-    "exit-timeout",
-    "output-limit",
-    "output-failed",
-  ]),
-  message: Schema.String,
-  remediation: Schema.String,
-  stderr: Schema.String,
-}) {}
+// A first reply can include app planning and a cold Windows private-file ACL worker request.
+const firstLineTimeoutMs = 60_000;
 
 export const errorTagFromStderr = (stderr: string): string | undefined => {
   const match = /code:\s*([A-Za-z0-9_]+)/.exec(stderr) ?? /"code"\s*:\s*"([A-Za-z0-9_]+)"/.exec(stderr);
@@ -138,11 +113,6 @@ type SpawnInput = ReturnType<typeof scenarioChild>;
 const stillRunning = (proc: Pick<Bun.Subprocess, "exitCode" | "signalCode">) =>
   proc.exitCode === null && proc.signalCode === null;
 
-const processError = (reason: keyof typeof failureDetails, stderr: string) => {
-  const [message, remediation] = failureDetails[reason];
-  return new ScenarioProcessError({ reason, message, remediation, stderr });
-};
-
 export const startScenarioProcess = Effect.fnUntraced(function* (
   launch: SpawnInput,
   input: {
@@ -203,8 +173,43 @@ export const startScenarioProcess = Effect.fnUntraced(function* (
 
   const { proc, stdout, stderr, settled } = child;
   let stdin = proc.stdin;
-  const failure = (reason: keyof typeof failureDetails) => processError(reason, stderr.output());
-  return {
+  let receivedMatch = false;
+  const failure = (reason: Parameters<typeof processError>[0]) => processError(reason, stderr.output());
+  const onTimeout = (reason: Parameters<typeof timeoutError>[0], started: number) =>
+    Effect.fail(
+      timeoutError(
+        reason,
+        {
+          elapsedMs: Math.round(performance.now() - started),
+          running: stillRunning(proc),
+          stdout: stdout.output(),
+          stderr: stderr.output(),
+        },
+        launch.env,
+      ),
+    );
+  const waitForLine = Effect.fnUntraced(function* (matches: (line: string) => boolean) {
+    let start = 0;
+    let scan = 0;
+    while (true) {
+      const { text, done, truncated, failed, revision } = stdout.snapshot();
+      for (let end = text.indexOf("\n", scan); end !== -1; end = text.indexOf("\n", start)) {
+        const line = text.slice(start, end).replace(/\r$/u, "");
+        if (matches(line)) return line;
+        start = end + 1;
+      }
+      scan = text.length;
+      if (truncated) return yield* failure("output-limit");
+      if (failed) return yield* failure("output-failed");
+      if (done) {
+        const last = text.slice(start);
+        if (last !== "" && matches(last)) return last;
+        return yield* failure("exited-before-match");
+      }
+      yield* stdout.awaitChange(revision);
+    }
+  });
+  const scenarioProcess: ScenarioCliProcess = {
     command: input.command,
     write: (text) =>
       Effect.suspend(() => {
@@ -224,40 +229,32 @@ export const startScenarioProcess = Effect.fnUntraced(function* (
       if (pipe !== undefined && stillRunning(proc)) await pipe.end();
     }),
     stdoutLine: (matches, options) =>
-      Effect.gen(function* () {
-        let start = 0;
-        let scan = 0;
-        while (true) {
-          const { text, done, truncated, failed, revision } = stdout.snapshot();
-          for (let end = text.indexOf("\n", scan); end !== -1; end = text.indexOf("\n", start)) {
-            const line = text.slice(start, end).replace(/\r$/u, "");
-            if (matches(line)) return line;
-            start = end + 1;
-          }
-          scan = text.length;
-          if (truncated) return yield* failure("output-limit");
-          if (failed) return yield* failure("output-failed");
-          if (done) {
-            const last = text.slice(start);
-            if (last !== "" && matches(last)) return last;
-            return yield* failure("exited-before-match");
-          }
-          yield* stdout.awaitChange(revision);
-        }
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: options?.timeoutMs ?? timeoutMs,
-          orElse: () => Effect.fail(failure("line-timeout")),
-        }),
-      ),
-    result: Effect.promise(() => settled).pipe(
-      Effect.flatMap((result) =>
-        result instanceof ScenarioProcessError ? Effect.fail(result) : Effect.succeed(result),
-      ),
-      Effect.timeoutOrElse({
-        duration: timeoutMs,
-        orElse: () => Effect.fail(failure("exit-timeout")),
+      Effect.suspend(() => {
+        const started = performance.now();
+        return waitForLine(matches).pipe(
+          Effect.timeoutOrElse({
+            duration: options?.timeoutMs ?? (receivedMatch ? timeoutMs : firstLineTimeoutMs),
+            orElse: () => onTimeout("line-timeout", started),
+          }),
+          Effect.tap(
+            Effect.sync(() => {
+              receivedMatch = true;
+            }),
+          ),
+        );
       }),
-    ),
-  } satisfies ScenarioCliProcess;
+    result: Effect.suspend(() => {
+      const started = performance.now();
+      return Effect.promise(() => settled).pipe(
+        Effect.flatMap((result) =>
+          result instanceof ScenarioProcessError ? Effect.fail(result) : Effect.succeed(result),
+        ),
+        Effect.timeoutOrElse({
+          duration: timeoutMs,
+          orElse: () => onTimeout("exit-timeout", started),
+        }),
+      );
+    }),
+  };
+  return scenarioProcess;
 });

@@ -33,7 +33,7 @@ describe("traefik global service ServiceConfig", () => {
   test("uses a pinned Traefik v3 image", async () => {
     const config = await decodeConfig();
     expect(config.image).toBe(TRAEFIK_IMAGE);
-    expect(TRAEFIK_IMAGE.startsWith("traefik:v3")).toBe(true);
+    expect(TRAEFIK_IMAGE).toMatch(/^traefik:v3\.\d+$/);
   });
 
   test("opts out of the per-app source mount", async () => {
@@ -276,11 +276,12 @@ describe("buildTraefikServiceConfig", () => {
     writeFileSync(
       stateFile,
       `${JSON.stringify({
-        mode: "occupied-hop",
+        mode: "fallback",
         httpPort: 8080,
         httpsPort: 8443,
+        fallbackReasons: { http: "occupied", https: "occupied" },
         notices: [],
-        fingerprint: { http: [8080], https: [8443], bindAddress: "10.0.0.8" },
+        fingerprint: { http: [80, 8080], https: [443, 8443], bindAddress: "10.0.0.8" },
       })}\n`,
     );
     const loaded = Schema.decodeUnknownSync(GlobalConfig)({ router: { bindAddress: "0.0.0.0" } });
@@ -367,8 +368,8 @@ describe("resolveTraefikPublishPorts", () => {
     expect(ports).toEqual({ http: 38080, https: 38443 });
   });
 
-  test("uses occupied-hop httpPort and httpsPort as publish ports", () => {
-    // Given: occupied-hop-like state with 8080/8443.
+  test("uses fallback httpPort and httpsPort as publish ports", () => {
+    // Given: fallback-like state with 8080/8443.
     const state = { httpPort: 8080, httpsPort: 8443 };
 
     // When: publish ports are resolved.

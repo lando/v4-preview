@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AppRemoteEntry,
   AppRemoteMutationResult,
+  CheckAppResult,
   DestroyAppResult,
   ExecAppResult,
   InfoAppResult,
@@ -267,6 +268,30 @@ describe("InfoAppResult", () => {
   });
 });
 
+describe("CheckAppResult", () => {
+  const check = {
+    id: "http:web:http://localhost:3000/",
+    kind: "http" as const,
+    service: ServiceName.make("web"),
+    url: "http://localhost:3000/",
+    verdict: "lando-error" as const,
+    cause: "upstream" as const,
+    next: "Bind it to all interfaces (0.0.0.0) instead of loopback.",
+  };
+
+  test("preserves checks and servicesDown through encode→decode", () => {
+    const encoded = { app: "demo", checks: [check], servicesDown: ["db"] };
+    expect(roundTrip(CheckAppResult, encoded)).toEqual(encoded);
+    expect(roundTrip(CheckAppResult, { app: "demo", checks: [] })).toEqual({ app: "demo", checks: [] });
+  });
+
+  test("rejects excess properties", () => {
+    expect(Result.isFailure(decode(CheckAppResult, { app: "demo", checks: [], servicesStarted: [] }))).toBe(
+      true,
+    );
+  });
+});
+
 describe("ShareStopAppResult", () => {
   test("round-trips session acknowledgement without a redundant status", () => {
     const withProvider = { sessionId: "sess-1", provider: "ngrok" };
@@ -294,6 +319,14 @@ describe("execution result capture", () => {
       const value = { ...metadata, ...output };
       expect(roundTrip<unknown, unknown>(schema, value)).toStrictEqual(value);
     }
+  });
+
+  test("tooling started names round-trip and an empty list is rejected", () => {
+    const value = { tool: "check", service: "web", exitCode: 0, started: ["cache", "web"] as const };
+    expect(roundTrip(ToolingResult, value)).toEqual(value);
+    expect(
+      Result.isFailure(decode(ToolingResult, { tool: "check", service: "web", exitCode: 0, started: [] })),
+    ).toBe(true);
   });
 });
 

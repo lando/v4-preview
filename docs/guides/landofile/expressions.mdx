@@ -12,7 +12,7 @@ Load-time `{{ recipe.<option> }}` and `{{ env.* }}` sites resolve when Lando rea
 A whole-file template, includes, and env overlays still exist for the jobs expressions don't cover.
 
 ```yaml
-template: handlebars
+template: lando
 ```
 
 Use the documented `{{ ... }}` expressions rather than shell-style `${VARS}` interpolation; Lando rejects the latter anywhere in a Landofile. To read a host variable into the Landofile, write `{{ env.VAR }}`. To hand `${VAR}` to a container shell untouched, see [Keep `${VAR}` and `{{` as text](#keep-var-and--as-text).
@@ -29,7 +29,7 @@ The `recipe:` block itself is provenance. Lando does not rewrite expressions ins
 
 ### Whole-value expressions keep their type
 
-A value that is one `{{ ... }}` and nothing else resolves to whatever the expression returns. `{{-` and `-}}` inside the braces are still that one expression. Spaces or any other text around it are not: `"  {{ recipe.flag }}  "` stays a string and fails at a boolean, number, list, or object field. Recipe option `primary: false` makes `primary: "{{ recipe.primary }}"` a real boolean `false`, not the string `"false"`. Numbers, lists, and objects work the same way at fields of those types. Validation then runs on the resolved value, so a wrong type is still a schema violation at that path.
+A value that is one `{{ ... }}` and nothing else resolves to whatever the expression returns. `{{-` and `-}}` inside the braces are still that one expression. Spaces or any other text around it are not: `"  {{ recipe.flag }}  "` stays a string and fails at a boolean, number, list, or object field. Recipe option `packageCache: false` makes `packageCache: "{{ recipe.packageCache }}"` a real boolean `false`, not the string `"false"`. Numbers, lists, and objects work the same way at fields of those types. Validation then runs on the resolved value, so a wrong type is still a schema violation at that path.
 
 To inspect whole-value types, save this example as `.lando.yml` in a separate app directory, then run `lando app:config --format=json` there:
 
@@ -45,31 +45,31 @@ recipe:
     manifestVersion: 0.1.0
     contentDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
   options:
-    primary: false
+    packageCache: false
     port: 8088
     mode: development
 services:
   app:
     type: "node:22"
-    primary: "{{ recipe.primary }}"
+    packageCache: "{{ recipe.packageCache }}"
     environment: "{{ { NODE_ENV: recipe.mode } }}"
   worker:
     type: "node:22"
-    primary: "{{ boolean(default(env.LANDO_EXPRESSIONS_UNSET_XDEBUG, 'on')) }}"
+    packageCache: "{{ boolean(default(env.LANDO_EXPRESSIONS_UNSET_XDEBUG, 'on')) }}"
 router:
   httpPort: "{{ recipe.port }}"
   httpsPort: "{{ number(default(env.LANDO_EXPRESSIONS_UNSET_PORT, '8443')) }}"
 ```
 
-`app.primary` is `false`, `httpPort` is the number `8088`, and `environment` is the object `{ NODE_ENV: development }`. Mix text with an expression and you get text: `"flag={{ recipe.primary }}"` is `"flag=false"`.
+`app.packageCache` is `false`, `httpPort` is the number `8088`, and `environment` is the object `{ NODE_ENV: development }`. Mix text with an expression and you get text: `"flag={{ recipe.packageCache }}"` is `"flag=false"`.
 
 A whole-value result replaces its expression site. If a local layer sets `environment:` to an expression returning an object, that object does not merge back into the inherited environment. Lando does not discover new app fragments or evaluate expression-looking text inside that result a second time.
 
 ### Convert env text with `number()` and `boolean()`
 
-Env values are always text, so `{{ env.PORT }}` at a number field is a schema violation even when `PORT=8080`. Wrap it: `number(value)` turns `8080`, `-1.5`, or `2e3` into a number, and `boolean(value)` turns `1`/`0` or `true|false|yes|no|on|off` (any case) into a boolean. Both also work as pipes, `{{ env.PORT | number }}`. In the Landofile above, `worker.primary` is `true` and `httpsPort` is the number `8443`.
+Env values are always text, so `{{ env.PORT }}` at a number field is a schema violation even when `PORT=8080`. Wrap it: `number(value)` turns `8080`, `-1.5`, or `2e3` into a number, and `boolean(value)` turns `1`/`0` or `true|false|yes|no|on|off` (any case) into a boolean. Both also work as pipes, `{{ env.PORT | number }}`. In the Landofile above, `worker.packageCache` is `true` and `httpsPort` is the number `8443`.
 
-Anything they can't read (`number('eight')`, `boolean('maybe')`) comes back as `null`, so the field's own validation reports it: `boolean(default(env.XDEBUG, 'maybe'))` at `primary` lints as `Expected boolean` at `["services", "app", "primary"]`. You won't get a silent `false`.
+Anything they can't read (`number('eight')`, `boolean('maybe')`) comes back as `null`, so the field's own validation reports it: `boolean(default(env.XDEBUG, 'maybe'))` at `packageCache` lints as `Expected boolean` at `["services", "app", "packageCache"]`. You won't get a silent `false`.
 
 ### A load-time result that contains `{{` stays text
 
@@ -77,7 +77,7 @@ An env var, a recipe option, or data read with `load()` or `import()` whose valu
 
 Lando parses expression sites once, when it reads your files, and keeps a record of where they were. A string an expression produced is not on that list, so later passes never scan it for `{{` or `${`. The bytes stay as produced: a loaded `{{ app.name }}` is the text `{{ app.name }}`, a loaded `$${HOME}` is the text `$${HOME}`, and `lando app:config --format=json` shows them that way. Config output can still redact sensitive values.
 
-Use plan-time scopes such as `app.*`, `proxy.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path, with a suggestion to use a literal or a recipe/env expression. At a text field, a finite number renders as text. A standalone boolean, like `{{ eq(app.name, 'x') }}` in `creds.database`, still fails when the plan is built.
+Use plan-time scopes such as `app.*`, `proxy.*`, and `services.<name>.*` in text fields. Put `{{ app.name }}` at a boolean, number, list, or object field and validation fails at that path with `Plan-time scope "app" can only fill text fields.` The suggestion says to use a literal, or an expression that reads only recipe and env. At a text field, a finite number renders as text, so `NAME_LENGTH: "{{ length(app.name) }}"` in `environment` passes. A boolean, list, or object result fails there too: `IS_DEMO: "{{ eq(app.name, 'demo') }}"` reports `Plan-time scope "app" can only fill text fields, but the expression returns a boolean.`
 
 ```sh
 lando app:config --format=json
@@ -93,10 +93,10 @@ Route hostnames, `environment:` values, service config such as `creds.database`,
 
 ```yaml
 name: Expressions Demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       CACHE_PREFIX: "{{ app.name }}:"
       APP_LABEL: "{{ default(env.LANDO_EXPRESSIONS_UNSET, 'dflt') }}-{{ app.name }}"
@@ -136,14 +136,14 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ## Plan-time service credentials
 
-`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
+`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
 
 ```yaml
 name: Creds Demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
   database:
@@ -277,10 +277,10 @@ A tooling task or an event step reads the URL when it runs, so a command can tak
 
 ```yaml
 name: url-tooling
+primary: web
 services:
   web:
     type: nginx
-    primary: true
     routes:
       - hostname: url-tooling.lndo.site
         scheme: both
@@ -386,14 +386,18 @@ The invocation scopes `service`, `sources`, `generates`, `checksum`, and `timest
 
 ## Keep `${VAR}` and `{{` as text
 
-Double the opener. `$${HOME}` reaches the container as `${HOME}`, and `{{{{ app.name }}` reaches it as `{{ app.name }}`. Use this for a `command:`, an `environment:` value, or a container tooling `cmd` that needs literal expression-looking text. To expand a variable, invoke a shell explicitly, as the `sh -c` commands below do. An environment value itself is not a shell command and stays literal.
+Paste `${{ github.sha }}` as-is into a Landofile value or [recipe configuration](../recipes/remote-sources.mdx). Lando keeps it as text through the first `}}` outside single quotes, so `${{ fromJSON('a''}}b') }}` stays intact. Put any Lando expression beside the span, not inside it.
+
+This applies to value expressions. A `template: lando` whole-file pass still reads `$` followed by `{{ … }}` as a dollar sign and a Lando tag; use its `{{{{` escape for a literal opener at that stage.
+
+For other literal openers, double the opener. `$${HOME}` reaches the container as `${HOME}`, and `{{{{ app.name }}` reaches it as `{{ app.name }}`. To expand a variable, invoke a shell explicitly, as the `sh -c` commands below do. An environment value itself is not a shell command and stays literal.
 
 ```yaml
 name: escaped-literals
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     command: 'sh -c "echo $${HOME}"'
     environment:
       GREETING: "pre-$${HOME}-post"
@@ -412,9 +416,23 @@ lando app:config --format=json
 lando app:cache:refresh
 ```
 
-An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outside that one secret shape is not supported. Lando does not guess whether you meant your host's value or the container's, so loading fails with `LandofileValidationError` naming the value path, for example `services.app.environment.GREETING`, and the layer file that wrote it. Write `$${HOME}` for the container's value or `{{ env.HOME }}` for your host's. In a tooling or event command, the error also covers host commands: `` `${HOME}` at tooling.home.cmd is shell syntax Lando does not expand. `` with the suggestion ``Write $${HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host's value.``
+An unescaped `${HOME}`, `${HOME:-/root}`, or any other `${...}` shell form outside that one secret shape is not supported. Lando does not guess whether you meant your host's value or the container's, so loading fails with `LandofileValidationError` at the value's path, for example `services.app.environment.GREETING`, and names the layer file that wrote it. Write `$${HOME}` for the container's value or `{{ env.HOME }}` for your host's. In a tooling or event command, the suggestion also covers host commands: `${HOME}` in `tooling.home.cmd` reports `` `${HOME}` is shell syntax Lando does not expand. `` with the suggestion ``Write $${HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host's value.``
 
 A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, which doesn't expand `${HOME}`, so an escaped `$${HOME}` would reach it as literal text. Write `$HOME` there instead. `lando app:config:lint` reports `$${HOME}` in a host command as `landofile.host-shell`; see [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax).
+
+## Write text inside an expression
+
+Put text inside `{{ }}` in single or double quotes: `{{ default(env.GREETING, 'hello') }}`. A backslash in that text starts an escape, and Lando accepts the JSON set: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX`. Inside single quotes, `\'` is an apostrophe. Any other escape, such as `\q` or `\x41`, fails the load with `LandofileValidationError`, the message `Invalid escape in expression string.`, and the path of the value. Write `\\` for a literal backslash.
+
+The expression sits inside a YAML value, and YAML decodes its own quotes first. See [Type and quote values](./your-landofile.mdx#type-and-quote-values) for those rules. Single-quoted YAML passes backslashes through untouched, so it pairs well with a double-quoted expression string. Inside double-quoted YAML, write each backslash twice. Both of these produce `a`, a tab, then `b`:
+
+```yaml
+environment:
+  ONE: '{{ default(env.LANDO_EXPRESSIONS_UNSET, "a\tb") }}'
+  TWO: "{{ default(env.LANDO_EXPRESSIONS_UNSET, 'a\\tb') }}"
+```
+
+Write a number in an expression as plain decimal digits, like `8080`, `-1`, or `0.5`.
 
 ## Find a bad expression
 
@@ -425,6 +443,12 @@ lando app:config:lint --format=json
 ```
 
 That returns `valid: false` and a violation whose `path` walks to the bad site, for example `["tooling", "probe", "cmds", 0]`. An unescaped `${HOME}` lints the same way, with its `path` at the value, for example `["services", "app", "environment", "GREETING"]`.
+
+A malformed expression is one violation at its path too. The message names what the parser hit, not the text you quoted: `GREETING: "{{ app.name 'keep-this-private' }}"` reports `Unexpected string literal after expression.`
+
+An expression that parses but names a helper or scope Lando doesn't have is one violation, and the suggestion names the closest real name when one is close. `{{ lowr(env.USER) }}` reports `Expression calls unknown helper "lowr".` with `Did you mean "lower"?`, and `{{ srvices.db.url }}` suggests `"services"`. Lint finds these in the file and in the composed app, so the violation lists both scopes.
+
+A real scope or helper can still be off limits at a field. In an `environment` value, `{{ host.os }}` reports `Expression scope "host" is not available at this field.` and the suggestion lists the scopes that field can read. `{{ which('git') }}` reports `Expression helper "which" does not run at this field.`, because Landofile values run only pure helpers. Lint reports these as `landofile.load` with `"reason": "unsupported-expression"`.
 
 <Guide>
   <Scenario id="public-service-url-live" layer="e2e" render={false} reason="Verify injected URL and warm container reuse">
@@ -529,7 +553,7 @@ That returns `valid: false` and a violation whose `path` walks to the bad site, 
     <Step name="scaffold-info-scope"><UseFixture name="expressions-info-scope" /></Step>
     <Step name="lint-info-scope">
       <Run command="lando app:config:lint --format=json" expectExit={1} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "`info` scope" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "Expression scope .{1,2}info.{1,2} is not available at this field" } }} />
     </Step>
     <Step name="cleanup-info-scope"><Cleanup /></Step>
   </Scenario>
@@ -576,13 +600,13 @@ That returns `valid: false` and a violation whose `path` walks to the bad site, 
     </Step>
     <Step name="read-typed-values">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"primary\":\\s*false" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"packageCache\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"environment\":\\s*\\{\\s*\"NODE_ENV\":\\s*\"development\"\\s*\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpPort\":\\s*8088" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsPort\":\\s*8443" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"primary\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[^}]*\"packageCache\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "(number|boolean)\\(default\\(env\\." } } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "recipe\\.(primary|port|mode) \\}\\}\"" } } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "recipe\\.(packageCache|port|mode) \\}\\}\"" } } }} />
     </Step>
     <Step name="cleanup-typed-values">
       <Cleanup />
@@ -599,13 +623,95 @@ const run = yield* context.runCli("lando app:config:lint --format=json");
 expect(run.exitCode).toBe(1);
 const { valid, violations } = JSON.parse(run.stdout).result;
 expect(valid).toBe(false);
-expect(violations).toContainEqual(expect.objectContaining({
-  path: ["services", "app", "primary"],
-  suggestion: expect.stringContaining("Use a literal or a recipe/env expression here."),
-}));
+expect(violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "app", "packageCache"],
+    message: 'Plan-time scope "app" can only fill text fields.',
+    suggestion: "Use a literal, or an expression that reads only recipe and env.",
+    scopes: ["fragment", "effective"],
+  }),
+]);
 }`} />
     </Step>
     <Step name="cleanup-plan-time-typed-field">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="plan-time-results-at-text-fields" render={false} reason="A plan-time number fills a text field; a boolean result is refused at validation">
+    <Step name="scaffold-plan-time-text-results">
+      <UseFixture name="expressions-plan-time-text-results" />
+    </Step>
+    <Step name="lint-plan-time-text-results">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toContainEqual(expect.objectContaining({
+  rule: "landofile.validation",
+  path: ["services", "app", "environment", "IS_DEMO"],
+  message: 'Plan-time scope "app" can only fill text fields, but the expression returns a boolean.',
+}));
+expect(violations.filter((violation: { path: unknown[] }) => violation.path.includes("NAME_LENGTH"))).toEqual([]);
+}`} />
+    </Step>
+    <Step name="cleanup-plan-time-text-results">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="refused-expression-causes" render={false} reason="Each refused expression is one violation worded by its cause, with both scopes when the file decode sees it too">
+    <Step name="scaffold-refused-causes">
+      <UseFixture name="expressions-refused-causes" />
+    </Step>
+    <Step name="lint-refused-causes">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+const tick = String.fromCharCode(96);
+const dollar = "$";
+const refused = (path: readonly (string | number)[], message: string, suggestion: unknown) =>
+  expect.objectContaining({ rule: "landofile.load", reason: "unsupported-expression", path, message, suggestion, scopes: ["effective"] });
+expect(JSON.parse(run.stdout).result.violations).toEqual([
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "app", "environment", "CASE"],
+    message: 'Expression calls unknown helper "lowr".',
+    suggestion: 'Did you mean "lower"?',
+    scopes: ["fragment", "effective"],
+  }),
+  expect.objectContaining({
+    rule: "landofile.validation",
+    path: ["services", "app", "environment", "DB"],
+    message: 'Expression references unknown scope "srvices".',
+    suggestion: 'Did you mean "services"?',
+    scopes: ["fragment", "effective"],
+  }),
+  refused(
+    ["services", "app", "environment", "ROUTES"],
+    'Expression scope "info" is not available at this field.',
+    expect.stringContaining("{{ services.<name>.<fact> }}"),
+  ),
+  refused(
+    ["services", "app", "environment", "GIT"],
+    'Expression helper "which" does not run at this field.',
+    "This field runs only pure helpers, such as default, lower, upper, join, and replace.",
+  ),
+  refused(
+    ["services", "app", "environment", "OS"],
+    'Expression scope "host" is not available at this field.',
+    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+  ),
+  refused(
+    ["tooling", "home", "cmd"],
+    tick + dollar + "{HOME}" + tick + " is shell syntax Lando does not expand.",
+    "Write " + dollar + dollar + '{HOME} to pass it to a container shell, $HOME in a service: ":host" command, or {{ env.HOME }} for your host' + "'s value.",
+  ),
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-refused-causes">
       <Cleanup />
     </Step>
   </Scenario>
@@ -681,6 +787,96 @@ expect(violations).toContainEqual(expect.objectContaining({
       <Run command="lando app:cache:refresh" />
     </Step>
     <Step name="cleanup-escaped-literals">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="foreign-value-spans-stay-text" render={false} reason="Verify pasted Actions-style values through config and lint.">
+    <Step name="read-pasted-expression">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const literal = "$" + "{{ fromJSON('a''}}b') }}";
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: pasted-expression",
+  "x-ci: " + JSON.stringify(literal),
+  "",
+].join("\n")));
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile["x-ci"]).toBe(literal);
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="expression-string-escapes" render={false} reason="Regression for #3038: expression strings decode the JSON escapes and refuse every other escape at the value path.">
+    <Step name="read-expression-strings">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const bs = String.fromCharCode(92);
+const unset = "env.LANDO_EXPRESSIONS_UNSET";
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(file, [
+  "name: expression-strings", "primary: app", "services:", "  app:", '    type: "node:22"', "    environment:",
+  ...lines.map((line) => "      " + line), "",
+].join("\n")));
+const options = { env: { LANDO_EXPRESSIONS_UNSET: undefined } };
+
+yield* write([
+  "ONE: '{{ default(" + unset + ', "a' + bs + 'tb") }}' + "'",
+  'TWO: "{{ default(' + unset + ", 'a" + bs + bs + "tb') }}" + '"',
+  "JSON: '{{ default(" + unset + ', "' + [bs + '"', bs + bs, bs + "/", bs + "b", bs + "f", bs + "n", bs + "r", bs + "u00e9"].join("") + '") }}' + "'",
+  'APOSTROPHE: "{{ default(' + unset + ", 'it" + bs + bs + "'s') }}" + '"',
+  'DECIMAL: "{{ default(' + unset + ', 0.5) }}"',
+]);
+const config = yield* context.runCli("lando app:config --format=json", options);
+expect(config.exitCode, config.stdout).toBe(0);
+const tab = String.fromCharCode(9);
+expect(JSON.parse(config.stdout).result.landofile.services.app.environment).toEqual({
+  ONE: "a" + tab + "b",
+  TWO: "a" + tab + "b",
+  JSON: '"' + bs + "/" + String.fromCharCode(8, 12, 10, 13, 0xe9),
+  APOSTROPHE: "it's",
+  DECIMAL: "0.5",
+});
+
+for (const escape of ["q", "x41", "a", "u12"]) {
+  yield* write(["BAD: '{{ default(" + unset + ', "a' + bs + escape + '") }}' + "'"]);
+  const refused = yield* context.runCli("lando app:config --format=json", options);
+  expect(refused.exitCode, escape + refused.stdout).toBe(1);
+  const error = JSON.parse(refused.stdout).error;
+  expect(error, escape).toMatchObject({ _tag: "LandofileValidationError", message: "Invalid escape in expression string." });
+  expect(error.remediation, escape).toContain(bs + bs);
+  expect(error.issues, escape).toEqual([
+    expect.objectContaining({ path: ["services", "app", "environment", "BAD"] }),
+  ]);
+  const lint = yield* context.runCli("lando app:config:lint --format=json", options);
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  expect(JSON.parse(lint.stdout).result.valid).toBe(false);
+}
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="malformed-expression-hides-literal" render={false} reason="Lint names a stray string literal without repeating its text">
+    <Step name="scaffold-malformed-literal">
+      <UseFixture name="expressions-malformed-string-literal" />
+    </Step>
+    <Step name="lint-malformed-literal">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const run = yield* context.runCli("lando app:config:lint --format=json");
+expect(run.exitCode).toBe(1);
+expect(run.stdout).not.toContain("keep-this-private");
+const { violations } = JSON.parse(run.stdout).result;
+expect(violations).toEqual([
+  expect.objectContaining({
+    path: ["services", "app", "environment", "GREETING"],
+    message: "Unexpected string literal after expression.",
+  }),
+]);
+}`} />
+    </Step>
+    <Step name="cleanup-malformed-literal">
       <Cleanup />
     </Step>
   </Scenario>
@@ -832,7 +1028,7 @@ expect(JSON.parse(result.stdout).result.stdout).toBe("4321\n");
 
 ## When expressions are not enough
 
-Need to template the whole file, not single values? Use `template: handlebars` or `template: mustache`, then write ordinary YAML. See [Template engines](./template-engines.mdx).
+Need to template the whole file, not single values? Use `template: lando` to render blocks before YAML parsing, or `template: mustache` for Mustache templates. See [Template engines](./template-engines.mdx).
 
 Share fragments across apps with `includes:`. See [Includes and the lockfile](./includes-and-lockfile.mdx).
 

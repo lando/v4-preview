@@ -3,6 +3,7 @@ import {
   DATABASE_PORT_ENV_KEY,
   type DatabaseFamily,
   LANDO_DB_ENV_KEYS,
+  defaultDatabaseName,
 } from "@lando/sdk/database-creds";
 import {
   type Environment,
@@ -89,10 +90,11 @@ export type ResolveServiceCredsInput = {
   readonly family: CredsFamily;
   readonly authored?: Partial<ServiceCreds>;
   readonly environment?: Environment;
+  /** The app's data name; the default database derives from it. */
+  readonly dataName: string;
   readonly defaults: {
     readonly user: string;
     readonly password: string;
-    readonly database: string;
     readonly rootPassword?: string;
   };
 };
@@ -178,7 +180,7 @@ export const resolveServiceCreds = (input: ResolveServiceCredsInput): ServiceCre
       authoredPassword ?? authoredRoot ?? input.defaults.rootPassword ?? input.defaults.password;
     return {
       user: "sa",
-      database: literal("database") ?? input.defaults.database,
+      database: literal("database") ?? defaultDatabaseName(input.family, input.dataName),
       password,
       rootPassword: password,
     };
@@ -187,7 +189,7 @@ export const resolveServiceCreds = (input: ResolveServiceCredsInput): ServiceCre
   return {
     user: literal("user") ?? input.defaults.user,
     password: authoredPassword ?? input.defaults.password,
-    database: literal("database") ?? input.defaults.database,
+    database: literal("database") ?? defaultDatabaseName(input.family, input.dataName),
     ...optionalRoot("rootPassword", rootPassword),
   };
 };

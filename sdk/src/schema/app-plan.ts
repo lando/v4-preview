@@ -97,7 +97,6 @@ const ServicePlanFields = {
       "Canonical registry ID of the effective service-type declaration or composed inheritance chain.",
   }),
   provider: ProviderId,
-  primary: Schema.Boolean,
   artifact: Schema.optionalKey(Schema.Union([ArtifactRef, ArtifactBuildSpec])),
   pullPolicy: Schema.optionalKey(ServicePullPolicy).annotate({
     description:
@@ -502,6 +501,9 @@ export const AppPlan = Schema.Struct({
   provider: ProviderId.annotate({ description: "Provider selected to realize this application." }),
   services: Schema.Record(ServiceName, ServicePlan).annotate({
     description: "Service plans keyed by service name.",
+  }),
+  primaryService: Schema.optionalKey(ServiceName).annotate({
+    description: "Elected app-wide default service, which may be outside a selected plan slice.",
   }),
   routes: Schema.Array(RoutePlan).annotate({ description: "Resolved application routes." }),
   /**

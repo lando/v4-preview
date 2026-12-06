@@ -432,17 +432,17 @@ describe("runPostInit — bun.create", () => {
       const { spawner, calls } = makeFakeSpawner(0);
 
       await runPostInit({
-        actions: [{ type: "bun", verb: "create", template: "${answers.framework}-app" }],
+        actions: [{ type: "bun", verb: "create", template: "${answers.framework}-app-${answers.ratio}" }],
         destination: dir,
         recipeId: "fixture",
         appName: "fixture",
-        answers: { framework: "vue" },
+        answers: { framework: "vue", ratio: 1e-7 },
         runBun: spawner,
         execPath: "/fake/bun",
         env: { PATH: "/usr/bin" },
       });
 
-      expect(calls[0]?.cmd).toEqual(["/fake/bun", "create", "vue-app"]);
+      expect(calls[0]?.cmd).toEqual(["/fake/bun", "create", "vue-app-0.0000001"]);
     });
   });
 

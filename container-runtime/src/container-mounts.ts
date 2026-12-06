@@ -23,13 +23,13 @@ export const acceleratedMountVolume = (plan: AppPlan, service: ServicePlan, moun
 };
 
 type ContainerMountObject = {
-  readonly Type: "bind" | "volume";
   readonly Source: string;
   readonly Target: string;
   readonly ReadOnly: boolean;
-  readonly BindOptions?: { readonly CreateMountpoint: false };
-  readonly VolumeOptions?: { readonly Subpath: string };
-};
+} & (
+  | { readonly Type: "bind"; readonly BindOptions: { readonly CreateMountpoint: boolean } }
+  | { readonly Type: "volume"; readonly VolumeOptions?: { readonly Subpath: string } }
+);
 
 /** One traversal preserves the planner's shallow-to-deep order within each API field. */
 export const containerMountIntent = (plan: AppPlan, service: ServicePlan) => {
@@ -49,13 +49,14 @@ export const containerMountIntent = (plan: AppPlan, service: ServicePlan) => {
         const accelerated = mount.realization === "accelerated";
         const source = accelerated ? acceleratedMountVolume(plan, service, mount) : preparedBindSource(mount);
         const strict = !accelerated && mount.createHostPath === false;
-        if (strict || requiresLongMountSyntax(mount.target)) {
+        if (strict || requiresLongMountSyntax(mount.target, accelerated ? undefined : source)) {
           mounts.push({
-            Type: accelerated ? "volume" : "bind",
             Source: source,
             Target: mount.target,
             ReadOnly: mount.readOnly,
-            ...(strict ? { BindOptions: { CreateMountpoint: false } } : {}),
+            ...(accelerated
+              ? { Type: "volume" }
+              : { Type: "bind", BindOptions: { CreateMountpoint: !strict } }),
           });
         } else {
           binds.push(`${source}:${mount.target}${mountSuffix(mount.readOnly)}`);

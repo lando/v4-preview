@@ -248,21 +248,6 @@ describe("mongodb credential adapter delta", () => {
     expect(isCreateUser(firstStep(steps).request)).toBe(false);
   });
 
-  test("refuses reserved system database names", async () => {
-    for (const database of ["admin", "config", "local"]) {
-      const adapter = mongodb(
-        makeContext({
-          desired: { database },
-          handle: () => {
-            throw new Error("no client");
-          },
-        }),
-      );
-      const exit = await runExit(adapter.delta(admin));
-      expect(Exit.isFailure(exit)).toBe(true);
-    }
-  });
-
   test("refuses unsafe login names before any client call", async () => {
     let called = 0;
     const adapter = mongodb(

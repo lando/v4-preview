@@ -3,6 +3,7 @@
  */
 import { isAbsolute, relative, resolve } from "node:path";
 import * as ContainerHelperAssetsLayer from "@lando/container-runtime/container-helper/assets";
+import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
@@ -12,12 +13,10 @@ import { CacheError, PluginLoadError, SecretNotFoundError } from "@lando/sdk/err
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
   CurrentExecutableAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   GlobalConfig,
-  type IsolateMode,
   LandofileShape,
   LoadScopedLandofile,
   type PlanMetadata,
@@ -50,7 +49,6 @@ import {
   RuntimeProvider,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
-  type ScratchAcquireInput,
   ScratchAppService,
   type ScratchInfo,
   type ScratchSummary,
@@ -266,7 +264,6 @@ const makeServicePlan = (providerId: ProviderId): ServicePlan =>
     name: ServiceName.make("appserver"),
     type: "test-runtime",
     provider: providerId,
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],
@@ -290,6 +287,7 @@ const makeAppPlan = (input: {
     slug: slugFromName(input.name),
     root: AbsolutePath.make(input.root),
     provider: input.providerId,
+    primaryService: service.name,
     services: { [service.name]: service },
     routes: [],
     stores: [],
@@ -323,17 +321,6 @@ const matchesTrustedRoot = (trustedRoot: string, candidate: string): boolean => 
 const makeScratchId = (base: string): string => {
   const normalized = slugFromName(base).replace(/^scratch-+/u, "");
   return `scratch-${normalized}-000000`;
-};
-
-const primaryServiceName = (plan: AppPlan): string => {
-  const service =
-    Object.values(plan.services).find((candidate) => candidate.primary) ?? Object.values(plan.services)[0];
-  return service?.name ?? "appserver";
-};
-
-const canonicalScratchIsolationMode = (input: ScratchAcquireInput): IsolateMode => {
-  if (input.isolate === "none") return "cwd";
-  return input.isolate ?? (input.source.kind === "fork" ? "full" : "baked");
 };
 
 const registryEntriesFrom = (
@@ -771,22 +758,22 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     ensureRoot: Effect.succeed(AbsolutePath.make("/test-runtime/scratch")),
     synthesizeId: (base) => Effect.succeed(makeScratchId(base)),
     paths: (id) => Effect.succeed(scratchPaths(id)),
-    acquire: (input) =>
-      Effect.sync(() => {
-        const id = makeScratchId(input.name ?? (input.source.kind === "recipe" ? input.source.ref : "fork"));
-        const paths = scratchPaths(id);
-        const summary: ScratchSummary = {
-          id,
-          app: appRefForScratch(id, paths.root),
-          source: input.source.kind === "fork" ? { kind: "fork" } : input.source,
-          mode: canonicalScratchIsolationMode(input),
-          created: "2026-06-01T00:00:00.000Z",
-          status: input.detached ? "detached" : "attached",
-        };
-        scratchSummaries.set(id, summary);
-        scratchRegistryEntries.set(id, scratchRegistryEntryFromSummary(summary, paths));
-        return scratchHandle(summary);
-      }),
+    acquire: Effect.fnUntraced(function* (input) {
+      const { mode } = yield* Effect.fromResult(resolveScratchIsolation(input.source, input));
+      const id = makeScratchId(input.name ?? (input.source.kind === "recipe" ? input.source.ref : "fork"));
+      const paths = scratchPaths(id);
+      const summary: ScratchSummary = {
+        id,
+        app: appRefForScratch(id, paths.root),
+        source: input.source.kind === "fork" ? { kind: "fork" } : input.source,
+        mode,
+        created: "2026-06-01T00:00:00.000Z",
+        status: input.detached ? "detached" : "attached",
+      };
+      scratchSummaries.set(id, summary);
+      scratchRegistryEntries.set(id, scratchRegistryEntryFromSummary(summary, paths));
+      return scratchHandle(summary);
+    }),
     resolveById: (reference) => Effect.map(resolveScratchSummary(reference), scratchHandle),
     info: (reference) => Effect.map(resolveScratchSummary(reference), scratchInfo),
     list: () =>
@@ -838,7 +825,8 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     run: (invocation, plan) =>
       Effect.succeed({
         tool: invocation.tool,
-        service: invocation.service ?? primaryServiceName(plan),
+        service:
+          invocation.service ?? plan.primaryService ?? Object.values(plan.services)[0]?.name ?? "appserver",
         exitCode: 0,
         stdout: "",
         stderr: "",

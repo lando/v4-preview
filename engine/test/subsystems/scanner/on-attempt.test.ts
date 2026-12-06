@@ -7,12 +7,10 @@ import { makeUrlScanner } from "../../../src/subsystems/scanner/live.ts";
 import {
   appId,
   drive,
-  endpointsOf,
   httpFailure,
   httpSleep,
   httpStatus,
   marker,
-  publishedEndpoint,
   requestSequence,
   runExitUnderClock,
   secret,
@@ -48,10 +46,7 @@ describe("UrlScanner onAttempt", () => {
         httpStatus(status, routerMarker === undefined ? {} : { "X-Lando-Router": routerMarker }),
       ]);
       const attempts: ScanAttempt[] = [];
-      const scanner = makeUrlScanner(
-        { http: http.http, listEndpoints: () => Effect.succeed([]) },
-        { retry: 3, delaySeconds: 0, okCodes },
-      );
+      const scanner = makeUrlScanner({ http: http.http }, { retry: 3, delaySeconds: 0, okCodes });
       const result = await drive(
         scanner.scan(appId, {
           urls: [target],
@@ -74,10 +69,7 @@ describe("UrlScanner onAttempt", () => {
   test("redacts the router marker when returning a router-owned response", async () => {
     // Given
     const http = requestSequence([httpStatus(503, { "X-Lando-Router": secret })]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: () => Effect.succeed([]) },
-      { retry: 1 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 1 });
     // When
     const result = await drive(withFakeRedaction(scanner.scan(appId, { urls: [target] })));
     // Then
@@ -86,10 +78,7 @@ describe("UrlScanner onAttempt", () => {
 
   test("TLS trust failures retry and a later ready answer is final", async () => {
     const http = requestSequence([httpFailure("unable to verify the first certificate"), httpStatus(200)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: () => Effect.succeed([]) },
-      { delaySeconds: 0 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { delaySeconds: 0 });
     const result = await drive(scanner.scan(appId, { urls: [target] }));
     expect(http.requests).toHaveLength(2);
     expect(result.endpoints[0]?.verdict).toBe("ready");
@@ -98,10 +87,7 @@ describe("UrlScanner onAttempt", () => {
   test("does not promise a retry when the delay consumes the remaining deadline", async () => {
     const http = requestSequence([httpStatus(502)]);
     const attempts: ScanAttempt[] = [];
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: () => Effect.succeed([]) },
-      { retry: 3, delaySeconds: 1, deadlineMs: 500 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 3, delaySeconds: 1, deadlineMs: 500 });
     const timed = await runExitUnderClock(
       scanner.scan(appId, {
         urls: [target],
@@ -126,11 +112,7 @@ describe("UrlScanner onAttempt", () => {
       httpFailure(`connection refused ${secret}`),
       httpStatus(200),
     ]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 3, delaySeconds: 0 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 3, delaySeconds: 0 });
     const attempts: ScanAttempt[] = [];
     const result = await drive(
       withFakeRedaction(
@@ -175,19 +157,15 @@ describe("UrlScanner onAttempt", () => {
       },
     ]);
     expect(result.endpoints[0]?.outcome).toBe("green");
-    expect(source.calls).toHaveLength(0);
   });
 
   test("reports the per-attempt timeout and clamps the attempt budget to one", async () => {
     const http = requestSequence([httpSleep("30 seconds", 200)]);
-    const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-    const scanner = makeUrlScanner(
-      { http: http.http, listEndpoints: source.listEndpoints },
-      { retry: 0, timeoutSeconds: 1 },
-    );
+    const scanner = makeUrlScanner({ http: http.http }, { retry: 0, timeoutSeconds: 1 });
     const attempts: ScanAttempt[] = [];
     const timed = await runExitUnderClock(
       scanner.scan(appId, {
+        urls: [target],
         onAttempt: (attempt) =>
           Effect.sync(() => {
             attempts.push(attempt);
@@ -213,14 +191,11 @@ describe("UrlScanner onAttempt", () => {
     "a callback %s does not change retry verdicts",
     async (failure) => {
       const http = requestSequence([httpStatus(502), httpStatus(200)]);
-      const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
-      const scanner = makeUrlScanner(
-        { http: http.http, listEndpoints: source.listEndpoints },
-        { retry: 2, delaySeconds: 0 },
-      );
+      const scanner = makeUrlScanner({ http: http.http }, { retry: 2, delaySeconds: 0 });
       let calls = 0;
       const result = await drive(
         scanner.scan(appId, {
+          urls: [target],
           onAttempt: () => {
             calls++;
             if (failure === "synchronous throw") throw new Error("observer failed");

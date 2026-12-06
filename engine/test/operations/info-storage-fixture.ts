@@ -18,7 +18,6 @@ export const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("podman"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

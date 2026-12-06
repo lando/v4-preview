@@ -142,7 +142,7 @@ export const makeTestHealthcheckRunner = (): HealthcheckRunnerShape & {
 
 export const TestHealthcheckRunner: HealthcheckRunnerShape = makeTestHealthcheckRunner();
 
-import type { PortCollision, ScanResult, UrlScannerShape } from "../services/index.ts";
+import type { ScanResult, UrlScannerShape } from "../services/index.ts";
 
 const scannerContractFailure = (assertion: string, details?: unknown): ContractFailure =>
   new ContractFailure({
@@ -170,7 +170,7 @@ export const runScannerContract = Effect.fnUntraced(function* (
   const testAppId = AppId.make("contract-test-app");
 
   const scanResult = yield* scanner
-    .scan(testAppId)
+    .scan(testAppId, { urls: [] })
     .pipe(mapFailures((d) => scannerContractFailure("scan resolves", d)));
 
   yield* requireScannerContract(
@@ -179,47 +179,30 @@ export const runScannerContract = Effect.fnUntraced(function* (
     scanResult,
   );
   yield* requireScannerContract(
-    Array.isArray(scanResult.endpoints),
-    "scan result has endpoints array",
+    Array.isArray(scanResult.endpoints) && scanResult.endpoints.length === 0,
+    "scan of no URLs reports no endpoints",
     scanResult,
   );
-
-  const collisions = yield* scanner
-    .detectCollisions([testAppId])
-    .pipe(mapFailures((d) => scannerContractFailure("detectCollisions resolves", d)));
-
-  yield* requireScannerContract(Array.isArray(collisions), "detectCollisions result is an array", collisions);
 });
 
 export const makeTestUrlScanner = (): UrlScannerShape & {
-  readonly calls: ReadonlyArray<
-    | {
-        readonly op: "scan";
-        readonly appId: AppId;
-        readonly options?: Parameters<UrlScannerShape["scan"]>[1];
-      }
-    | { readonly op: "detectCollisions"; readonly appIds: ReadonlyArray<AppId> }
-  >;
+  readonly calls: ReadonlyArray<{
+    readonly op: "scan";
+    readonly appId: AppId;
+    readonly options: Parameters<UrlScannerShape["scan"]>[1];
+  }>;
 } => {
-  const calls: Array<
-    | {
-        readonly op: "scan";
-        readonly appId: AppId;
-        readonly options?: Parameters<UrlScannerShape["scan"]>[1];
-      }
-    | { readonly op: "detectCollisions"; readonly appIds: ReadonlyArray<AppId> }
-  > = [];
+  const calls: Array<{
+    readonly op: "scan";
+    readonly appId: AppId;
+    readonly options: Parameters<UrlScannerShape["scan"]>[1];
+  }> = [];
   return {
     id: "test",
     scan: (appId, options) =>
       Effect.sync((): ScanResult => {
-        calls.push({ op: "scan", appId, ...(options === undefined ? {} : { options }) });
+        calls.push({ op: "scan", appId, options });
         return { appId, endpoints: [] };
-      }),
-    detectCollisions: (appIds) =>
-      Effect.sync((): ReadonlyArray<PortCollision> => {
-        calls.push({ op: "detectCollisions", appIds });
-        return [];
       }),
     calls,
   };

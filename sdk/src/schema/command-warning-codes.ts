@@ -174,6 +174,16 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED: {
+    summary:
+      "Lando could not read or save its record of failed database credential checks. A failed read checks every Lando-managed database the run keeps; a failed save means an unchanged start may not retry a failed check.",
+    remediation:
+      "Restore access to credential-convergence-failures in your Lando data directory. Until then, restarting a database service checks its credentials again. A newer-format record or a held lock carries the state store's own remediation instead.",
+    context: {
+      operation: "Record operation that failed: read or write.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_DATABASE_MISSING: {
     summary: "The configured database is not accessible to the checked login on a custom image or launcher.",
     remediation: "Restore the previous database name or grant that login access in your image.",
@@ -363,6 +373,19 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RAILS_DATABASE_CONFIG: {
+    summary:
+      "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",
+    remediation:
+      "Remove DATABASE_URL and RAILS_ENV=development from the Rails service environment (use PGHOST, PGPORT, PGUSER, and PGPASSWORD for PostgreSQL), keep development and test database names distinct within 63 UTF-8 bytes in config/database.yml, and align services.database.creds.database with config/database.yml.",
+    context: {
+      service: "Service affected by the Rails database configuration issue.",
+      issue: "Specific Rails database configuration hazard detected.",
+      name: "Environment variable or database name involved.",
+      file: "Rails database configuration file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:
@@ -385,6 +408,12 @@ export const COMMAND_WARNING_CODES = {
       resources: "Identities of the resources in the affected orphan group.",
     },
     owner: "@lando/engine, @lando/container-runtime",
+  },
+  LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
+    summary: "An approved port helper removal did not complete.",
+    remediation: "Run `lando setup` or `lando doctor --fix` to retry port helper cleanup.",
+    context: { reason: "Why removal did not proceed or finish." },
+    owner: "@lando/proxy-traefik",
   },
   LANDO_ROUTER_HELPER_UNAVAILABLE: {
     summary: "The router cannot use its socket helper on the preferred ports.",
@@ -443,6 +472,12 @@ export const COMMAND_WARNING_CODES = {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",
     context: { scratch: "Scratch app identifier." },
+    owner: "@lando/engine",
+  },
+  LANDO_SCRATCH_FORK_LARGE_COPY: {
+    summary: "A full scratch fork copied at least 1 GiB of file content.",
+    remediation: "Use .lando/fork-ignore or --exclude to leave out files the fork does not need.",
+    context: { bytes: "Bytes of file content copied into the scratch root." },
     owner: "@lando/engine",
   },
   LANDO_SCRATCH_MOUNT_DROPPED: {
@@ -515,6 +550,18 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Run `lando app:config:lint`, fix the reported source, then retry your command.",
     context: { path: "Tooling configuration source path.", task: "Unavailable task name." },
     owner: "@lando/core",
+  },
+  LANDO_TOOLING_SHADOWED: {
+    summary:
+      "A built-in command shadows a tooling task: it owns the task's app:<name> id, or one of its top-level aliases takes the task's name.",
+    remediation:
+      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), or, when only a built-in alias shadows it, map or disable that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
+    context: {
+      path: "Tooling configuration source path.",
+      task: "Shadowed task name.",
+      command: "Built-in command that runs instead of the task.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_URL_UNREACHABLE: {
     summary: "Lando could not reach an app URL during its post-start scan.",

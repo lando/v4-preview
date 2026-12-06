@@ -19,15 +19,21 @@ const dataPaths = {
   mssql: "/var/opt/mssql",
 } as const;
 
+const TARGET_REMEDIATION = {
+  "not-running": "Start the database service and retry.",
+  "unsafe-name": "Correct the database or login name in the Landofile.",
+  "unsupported-target":
+    "Check the catalog service, applied placement, and owned database storage before retrying.",
+  "target-changed":
+    "Check the catalog service, applied placement, and owned database storage before retrying.",
+} as const satisfies Record<SqlCredentialTargetError["reason"], string>;
+
 export const targetError = (reason: SqlCredentialTargetError["reason"], message: string, service?: string) =>
   new SqlCredentialTargetError({
     reason,
     message,
     ...(service === undefined ? {} : { service }),
-    remediation:
-      reason === "not-running"
-        ? "Start the database service and retry."
-        : "Check the catalog service, applied placement, and owned database storage before retrying.",
+    remediation: TARGET_REMEDIATION[reason],
   });
 
 /** The catalog's data mount, irrespective of whether credential convergence can write to it. */

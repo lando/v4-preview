@@ -10,7 +10,6 @@ import type {
   CredentialStep,
 } from "./types.ts";
 
-const SYSTEM_DATABASES = new Set(["admin", "config", "local"]);
 const NAME_MAX = 63;
 const AUTH_SOURCE = "admin";
 const CONNECT_SUFFIX =
@@ -124,11 +123,6 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
     if (!isSafeName(desired.user) || !isSafeName(desired.database)) {
       return yield* Effect.fail(
         context.failure("The desired database or login name cannot be represented safely."),
-      );
-    }
-    if (SYSTEM_DATABASES.has(desired.database)) {
-      return yield* Effect.fail(
-        context.failure(`Refusing to target the reserved MongoDB database ${desired.database}.`),
       );
     }
 

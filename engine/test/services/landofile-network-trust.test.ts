@@ -26,6 +26,7 @@ describe("landofile network trust wiring", () => {
     const composition: EngineCompositionInputs = {
       bundledPluginModules: [],
       builtInCommandIds: [],
+      builtInCommandAliases: [],
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",
@@ -89,6 +90,7 @@ describe("landofile network trust wiring", () => {
     installEngineComposition({
       bundledPluginModules: [],
       builtInCommandIds: [],
+      builtInCommandAliases: [],
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",

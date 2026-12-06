@@ -21,7 +21,6 @@ const target = { service: web.name, url: "http://localhost:8080/" };
 const scannerReturning = (endpoint: ScanEndpoint): UrlScannerShape => ({
   id: "stub",
   scan: (appId) => Effect.succeed({ appId, endpoints: [endpoint] }),
-  detectCollisions: () => Effect.succeed([]),
 });
 
 test("progress publish defects do not prevent probing or fail start", async () => {
@@ -37,7 +36,6 @@ test("progress publish defects do not prevent probing or fail start", async () =
           endpoints: [{ ...target, outcome: "red", verdict: "lando-error", reachable: false }],
         };
       }),
-    detectCollisions: () => Effect.succeed([]),
   };
   // When the scan runs despite publication defects.
   await Effect.runPromise(
@@ -156,7 +154,7 @@ test("only four URL rows start at once and each settles when its own probe retur
       yield* Deferred.succeed(second, undefined);
       yield* Deferred.await(fifthStarted);
       expect(byTag(harness.events, "task.complete").map((row) => row.taskId)).toEqual([
-        `start-scan-${plan.id}:web-2`,
+        `start-scan-${plan.id}:http:web:${target.url}1`,
       ]);
       yield* Effect.forEach(gates, (gate) => Deferred.succeed(gate, undefined));
       yield* Fiber.join(fiber);

@@ -12,6 +12,7 @@ import { globalEnable } from "@lando/engine/operations/global-policy";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { parseLandofile } from "@lando/landofile/parser";
+import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result, Schema } from "effect";
@@ -181,7 +182,7 @@ describe("global configuration reconciliation", () => {
       expect(distContent).toContain("mailpit:");
       expect(distContent).toContain("docker.io/axllent/mailpit:v1.30.1");
       expect(distContent).toContain("traefik:");
-      expect(distContent).toContain("traefik:v3.3");
+      expect(distContent).toContain(TRAEFIK_IMAGE);
       expect(await readFile(join(dataRoot, "global", ".lando.yml"), "utf8")).toContain("User overrides");
     });
   });

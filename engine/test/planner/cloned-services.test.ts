@@ -97,6 +97,9 @@ describe("cloned services", () => {
     expect(cloned.drafts[0]?.pullPolicy).toEqual(parent.pullPolicy);
     expect(sidecar?.entrypoint).toEqual(request().command);
     expect(sidecar).not.toHaveProperty("command");
+    // The clone's argv is not the parent's authored command, so it never
+    // inherits the parent's command supervision.
+    expect(cloned.drafts[0]).not.toHaveProperty("authoredCommand");
     expect(sidecar?.healthcheck).toEqual({
       kind: "none",
       intervalSeconds: 10,

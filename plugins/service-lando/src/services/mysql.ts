@@ -1,3 +1,8 @@
+import {
+  mysqlFamilyToolArgv,
+  mysqlFamilyToolNames,
+  mysqlFamilyToolShellWord,
+} from "@lando/sdk/database-creds";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -72,16 +77,12 @@ const MYSQL_LOG_SOURCES: ReadonlyArray<LogSource> = [
   },
 ];
 
-const mysqlCredsFor = (appName: string, service: ServiceConfig): ServiceCreds => {
+const mysqlCredsFor = (dataName: string, service: ServiceConfig): ServiceCreds => {
   const authored = service.creds;
   return resolveServiceCreds({
     family: "mysql",
-    defaults: {
-      user: "lando",
-      password: DEFAULT_PASSWORD,
-      database: appName,
-      rootPassword: DEFAULT_PASSWORD,
-    },
+    dataName,
+    defaults: { user: "lando", password: DEFAULT_PASSWORD, rootPassword: DEFAULT_PASSWORD },
     ...(authored === undefined ? {} : { authored }),
     ...(service.environment === undefined ? {} : { environment: service.environment }),
   });
@@ -105,7 +106,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
       [
         "sh",
         "-c",
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mysql", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent`,
         "mysql-healthcheck",
         String(port),
       ],
@@ -121,7 +122,10 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   if (!processOwned && (serverConfig || (!custom && hasExtraArgs))) {
-    ctx.setCommand(["mysqld", `--port=${port}`], custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS);
+    ctx.setCommand(
+      [mysqlFamilyToolNames("mysql", "server")[0], `--port=${port}`],
+      custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS,
+    );
   }
   applyDatabaseVersion(ctx);
 };
@@ -144,8 +148,7 @@ const mysqlToolingForConnection: NonNullable<ServiceType["toolingForConnection"]
           description: "Open the MySQL client for this service.",
           dir: PortablePath.make("/"),
           service: name,
-          cmd: [
-            "mysql",
+          cmd: mysqlFamilyToolArgv("mysql", "client", [
             "-h",
             "127.0.0.1",
             "-P",
@@ -153,7 +156,7 @@ const mysqlToolingForConnection: NonNullable<ServiceType["toolingForConnection"]
             "-u",
             connection.creds.user,
             connection.creds.database,
-          ],
+          ]),
           wrapper: true,
           env: { MYSQL_PWD: connection.creds.password },
         },

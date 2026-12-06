@@ -27,14 +27,14 @@ const replace = (content: string) =>
 
 test("preserves the decoder kind through replacement validation", async () => {
   const result = await Effect.runPromiseExit(
-    replace("services:\n  web:\n    image: nginx\n    primary: maybe\n"),
+    replace("services:\n  web:\n    image: nginx\n    allowOverride: maybe\n"),
   );
   expect(Exit.isFailure(result)).toBe(true);
   if (Exit.isFailure(result)) {
     const error = Cause.findErrorOption(result.cause);
     expect(error._tag === "Some" ? error.value : undefined).toMatchObject({
       _tag: "LandofileWriteValidationError",
-      issues: [expect.objectContaining({ path: ["services", "web", "primary"], kind: "type" })],
+      issues: [expect.objectContaining({ path: ["services", "web", "allowOverride"], kind: "type" })],
     });
   }
 });
@@ -81,7 +81,7 @@ test("evaluates untouched TypeScript once and performs one normal effective fina
   const evaluate = spyOn(TsLoader, "loadLandofileTs");
   const finalize = spyOn(Validation, "validateLandofile");
   try {
-    await Effect.runPromise(replace("services:\n  web:\n    primary: true\n"));
+    await Effect.runPromise(replace("primary: web\nservices:\n  web:\n    image: nginx\n"));
     expect(evaluate).toHaveBeenCalledTimes(1);
     expect(finalize).toHaveBeenCalledTimes(1);
     expect(await Bun.file(join(root, ".lando.yml")).exists()).toBe(false);

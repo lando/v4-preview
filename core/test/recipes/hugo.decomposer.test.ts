@@ -57,17 +57,16 @@ describe("hugo decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "builder",
       services: {
         builder: {
           type: "node:lts",
-          primary: true,
           build: { artifact: [...HUGO_BUILD_ARTIFACT] },
           command: "hugo server --bind 0.0.0.0 --port {{ service.port }}",
           port: 1313,
         },
         web: {
           type: "static:nginx",
-          primary: false,
           appMount: { target: "/app" },
           webroot: "public",
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],

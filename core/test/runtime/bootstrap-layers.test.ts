@@ -104,7 +104,7 @@ describe("bootstrap layers", () => {
     const provider = await readFile(resolve(layersDir, "provider.ts"), "utf8");
 
     expect(provider).toContain(
-      "const urlScannerLayer = ProviderUrlScanner.layer.pipe(\n    Layer.provide(Layer.mergeAll(providerRegistryLayer, commandsRuntimeLayer)),",
+      "const urlScannerLayer = ProviderUrlScanner.layer.pipe(Layer.provide(commandsRuntimeLayer));",
     );
     expect(countOccurrences(provider, "urlScannerLayer,")).toBe(1);
   });

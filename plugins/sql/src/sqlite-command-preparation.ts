@@ -141,16 +141,6 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     pruneFilter = filter;
     const recovery = input.recovery === true;
     pruneCandidates = sqlitePruneSelection(snapshots, keepLatest, recovery).candidates;
-    if (input.preview !== true && sqlite.removeSnapshot === undefined)
-      return yield* Effect.fail(
-        new SqlRecoveryUnavailableError({
-          message: "SQLite snapshot removal is unavailable.",
-          service: target.name,
-          reason: "The snapshot catalog runtime did not provide exact snapshot removal.",
-          remediation:
-            "Use the standard database command runtime to remove the confirmed snapshot IDs safely.",
-        }),
-      );
     if (input.preview !== true) {
       yield* confirmOrFail(
         input,

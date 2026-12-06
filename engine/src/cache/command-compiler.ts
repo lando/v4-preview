@@ -15,7 +15,6 @@ import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/c
 import type { AppPlan, LandofileShape, ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type EffectiveTooling, launcherServicesForPlan } from "../planner/effective-tooling.ts";
-import { primaryServiceName } from "../planner/primary-service.ts";
 import { staticToolingLauncher } from "../tooling/launchers.ts";
 import type { CommandIndexEntry, CommandLoadError } from "./command-index.ts";
 import { toolingRunSummary } from "./tooling-run-summary.ts";
@@ -46,7 +45,7 @@ export const compileToolingCommands = (
         : undefined
       : {
           services: launcherServicesForPlan(options.plan),
-          primary: primaryServiceName(options.plan.services),
+          primary: options.plan.primaryService,
         };
   return Object.entries(effectiveTooling)
     .sort(([a], [b]) => compareOrdinal(a, b))

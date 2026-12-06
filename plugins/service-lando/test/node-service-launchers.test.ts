@@ -56,6 +56,7 @@ if [ "$1" = install ]; then
   echo "installed with $(basename "$0")"
   exit "\${STUB_INSTALL_STATUS:-0}"
 fi
+echo "manager pid $$"
 shift
 script=$1
 shift
@@ -114,29 +115,24 @@ const runInstallRun = async (
         stopWhen = undefined;
       }
     }
-    return { exitCode: await child.exited, stdout };
+    return { exitCode: await child.exited, pid: child.pid, stdout };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 };
 
-// The prefix runs inside Linux images and relies on setsid and dash-like sh; macOS has neither.
-describe.skipIf(process.platform !== "linux")(":node-install-run supervisor", () => {
+// The prefix runs inside Linux images and relies on dash-like sh; macOS has none.
+describe.skipIf(process.platform !== "linux")(":node-install-run prefix", () => {
   test.each(["npm", "pnpm", "yarn"] as const)(
-    "%s: a stop reaches the server through the script shell and waits for its handler",
+    "%s: installs, replaces the shell with the manager, and keeps the script's exit status",
     async (manager) => {
-      const result = await runInstallRun(manager, "start", { stopWhen: "ready" });
+      const result = await runInstallRun(manager, "once");
       expect(result.stdout).toContain(`installed with ${manager}`);
-      expect(result.stdout).toContain("ready --port 8080");
-      expect(result.stdout).toContain("graceful");
+      expect(result.stdout).toContain(`manager pid ${result.pid}\n`);
+      expect(result.stdout).toContain("ran --port 8080");
+      expect(result.exitCode).toBe(3);
     },
   );
-
-  test("a script that ends on its own keeps its exit status", async () => {
-    const result = await runInstallRun("npm", "once");
-    expect(result.stdout).toContain("ran --port 8080");
-    expect(result.exitCode).toBe(3);
-  });
 
   test("a stop during the install never starts the script", async () => {
     const result = await runInstallRun("npm", "start", { installSeconds: 1, stopWhen: "installing" });
@@ -231,6 +227,6 @@ describe("Node ServiceType resolution launchers", () => {
     const launchers = decodeLaunchers(resolution.launchers);
     expect(launchers[":node-local"]).toEqual(["npm", "exec", "--no", "--"]);
     expect(launchers[":node-install-run"]?.[2]).toContain("npm install --no-audit --no-fund");
-    expect(launchers[":node-install-run"]?.[2]).toContain('setsid npm run "$script" -- "$@"');
+    expect(launchers[":node-install-run"]?.[2]).toContain('exec npm run "$script" -- "$@"');
   });
 });

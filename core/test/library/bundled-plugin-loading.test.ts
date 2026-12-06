@@ -20,14 +20,13 @@ const fullBundledPluginNames = [
   "@lando/proxy-traefik",
   "@lando/ssh-agent",
   "@lando/secret-store-1password",
-  "@lando/template-handlebars",
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",
   "@lando/lando4",
   "@lando/lando3",
 ] as const;
-const bundledPluginRuntimeDependencies = ["@opentui/core", "handlebars", "mustache"] as const;
+const bundledPluginRuntimeDependencies = ["@opentui/core", "mustache"] as const;
 
 interface RunResult {
   readonly exitCode: number;

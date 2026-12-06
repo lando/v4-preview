@@ -35,7 +35,7 @@ import { hostHasPromptTerminal } from "../../cli/prompt-terminal.ts";
 import * as InteractionServiceLayer from "../../interaction/service.ts";
 import { makeNoneBootstrapLayer } from "./none.ts";
 
-export const makeMinimalBootstrapLayer = (inputs: BootstrapLayerInputs) => {
+const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   const noneRuntimeLayer = makeNoneBootstrapLayer(inputs);
   const telemetryLayer = TelemetryLayer.layer(inputs.telemetryEnabled);
   const configLayer = LandoConfigService.layerFromSources.pipe(Layer.provide(noneRuntimeLayer));
@@ -111,7 +111,21 @@ export const makeMinimalBootstrapLayer = (inputs: BootstrapLayerInputs) => {
   );
 };
 
-export type MinimalBootstrapServices = Layer.Success<ReturnType<typeof makeMinimalBootstrapLayer>>;
+export type MinimalBootstrapServices = Layer.Success<ReturnType<typeof makeMinimalBootstrapCoreLayer>>;
+
+/**
+ * Package-private handle carrying the already-built minimal bootstrap context so nested
+ * `RuntimeLayerFactory` inventory builds share the host minimal tier when roots match.
+ */
+export class MinimalRuntimeContext extends Context.Service<
+  MinimalRuntimeContext,
+  Context.Context<MinimalBootstrapServices>
+>()("@lando/core/MinimalRuntimeContext") {}
+
+export const makeMinimalBootstrapLayer = (inputs: BootstrapLayerInputs) =>
+  makeMinimalBootstrapCoreLayer(inputs).pipe(
+    Layer.flatMap((context) => Layer.succeedContext(Context.add(context, MinimalRuntimeContext, context))),
+  );
 
 /**
  * Inputs for the tiers above minimal. `minimalContext` supplies an already-built minimal tier, so
@@ -124,7 +138,10 @@ export interface MinimalBootstrapLayerInputs<R = unknown> extends BootstrapLayer
 
 export const minimalBootstrapLayerFor = (
   inputs: MinimalBootstrapLayerInputs,
-): Layer.Layer<MinimalBootstrapServices, Layer.Error<ReturnType<typeof makeMinimalBootstrapLayer>>> =>
+): Layer.Layer<
+  MinimalBootstrapServices | MinimalRuntimeContext,
+  Layer.Error<ReturnType<typeof makeMinimalBootstrapCoreLayer>>
+> =>
   inputs.minimalContext === undefined
     ? makeMinimalBootstrapLayer(inputs)
-    : Layer.succeedContext(inputs.minimalContext);
+    : Layer.succeedContext(Context.add(inputs.minimalContext, MinimalRuntimeContext, inputs.minimalContext));

@@ -33,7 +33,7 @@ test("#2138 a routed scratch start without a selectable router refuses before pl
         // When: a routed scratch fork is acquired while the configured router cannot be selected.
         const result = await Effect.runPromise(
           Effect.flatMap(ScratchAppService, (scratch) =>
-            scratch.acquire({ source: { kind: "fork" }, isolate: "none", detached: true }),
+            scratch.acquire({ source: { kind: "fork" }, isolate: "cwd", detached: true }),
           ).pipe(Effect.scoped, Effect.result, Effect.provide(fixture.layer.pipe(Layer.provide(builder)))),
         );
 

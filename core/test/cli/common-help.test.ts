@@ -14,6 +14,7 @@ const EXPECTED_COMMON_PRIMARIES = [
   "rebuild",
   "destroy",
   "info",
+  "check",
   "logs",
   "exec",
   "ssh",
@@ -67,8 +68,8 @@ describe("COMMON help rows", () => {
     expect(rows.map((row) => row.canonicalId)).toEqual([...COMMON_COMMAND_IDS]);
     expect(rows.map((row) => row.primary)).toEqual([...EXPECTED_COMMON_PRIMARIES]);
     expect(rows[0]?.summary).toBe("Start the current Lando app.");
-    expect(rows[9]?.summary).toBe("Generate a new Lando app.");
-    expect(rows[12]?.summary).toBe(
+    expect(rows[10]?.summary).toBe("Generate a new Lando app.");
+    expect(rows[13]?.summary).toBe(
       "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
     );
   });

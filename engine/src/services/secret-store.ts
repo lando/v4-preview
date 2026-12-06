@@ -2,6 +2,7 @@ import { SecretNotFoundError, SecretReferenceInvalidError } from "@lando/sdk/err
 import { parseSecretReference } from "@lando/sdk/secrets";
 import { SecretStore } from "@lando/sdk/services";
 import { type Context, Effect, Layer, Result } from "effect";
+import { resolveScopedHostEnv } from "./host-execution-context.ts";
 
 /** Default env-var prefix the built-in `SecretStore` reads `${secret:…}` ids from. */
 export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
@@ -9,8 +10,8 @@ export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
 export interface EnvSecretStoreOptions {
   /** Env-var prefix. A `${secret:ID}` reference resolves `${prefix}${ID}`. */
   readonly prefix?: string;
-  /** Environment source. Defaults to the live `process.env`. */
-  readonly env?: Record<string, string | undefined>;
+  /** Environment source. Defaults to `HostEnvironment`, then `HostExecutionDefaults` env, then live `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 const bareEnvReference = (secret: string): Result.Result<string, SecretReferenceInvalidError> => {
@@ -41,9 +42,10 @@ export const makeEnvSecretStore = (
 ): Context.Service.Shape<typeof SecretStore> => {
   const prefix =
     options.prefix === "" || options.prefix === undefined ? DEFAULT_SECRET_ENV_PREFIX : options.prefix;
-  const env = options.env ?? process.env;
-
-  const readValue = (secret: string): string | undefined => env[`${prefix}${secret}`];
+  const currentEnv: Effect.Effect<Readonly<Record<string, string | undefined>>> =
+    options.env !== undefined
+      ? Effect.succeed(options.env)
+      : Effect.map(resolveScopedHostEnv(), (env) => env ?? process.env);
 
   return SecretStore.of({
     id: "env",
@@ -51,20 +53,24 @@ export const makeEnvSecretStore = (
     get: (secret) => {
       const reference = bareEnvReference(secret);
       if (Result.isFailure(reference)) return Effect.fail(reference.failure);
-      const value = readValue(secret);
-      return value === undefined
-        ? Effect.fail(
-            new SecretNotFoundError({
-              message: `Secret '${secret}' was not found in the environment.`,
-              secret,
-              remediation: `Set the environment variable ${prefix}${secret} to provide it.`,
-            }),
-          )
-        : Effect.succeed(value);
+      return Effect.flatMap(currentEnv, (env) => {
+        const value = env[`${prefix}${secret}`];
+        return value === undefined
+          ? Effect.fail(
+              new SecretNotFoundError({
+                message: `Secret '${secret}' was not found in the environment.`,
+                secret,
+                remediation: `Set the environment variable ${prefix}${secret} to provide it.`,
+              }),
+            )
+          : Effect.succeed(value);
+      });
     },
     has: (secret) =>
-      Effect.sync(() => Result.isSuccess(bareEnvReference(secret)) && readValue(secret) !== undefined),
-    list: Effect.sync(() =>
+      Result.isSuccess(bareEnvReference(secret))
+        ? Effect.map(currentEnv, (env) => env[`${prefix}${secret}`] !== undefined)
+        : Effect.succeed(false),
+    list: Effect.map(currentEnv, (env) =>
       Object.keys(env)
         .filter((key) => key.startsWith(prefix) && env[key] !== undefined)
         .map((key) => key.slice(prefix.length))

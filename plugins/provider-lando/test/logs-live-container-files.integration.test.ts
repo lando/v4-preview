@@ -78,7 +78,6 @@ const service = (appRoot: string): ServicePlan => ({
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22" },
   command: [
     "node",

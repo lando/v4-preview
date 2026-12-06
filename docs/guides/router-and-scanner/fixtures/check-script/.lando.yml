@@ -1,0 +1,4 @@
+name: check-script
+services:
+  web:
+    type: node:22

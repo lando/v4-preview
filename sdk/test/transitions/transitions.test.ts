@@ -24,6 +24,18 @@ describe("defineTransitions", () => {
     expect(journal.step("close", "closed")._tag).toBe("Illegal");
   });
 
+  test("refuses an edge that lists a state in both from and settledIn, where Settled could never apply", () => {
+    // Given an edge whose settled state is also one it may leave
+    const overlapping = {
+      open: { from: ["absent"], to: "open", settledIn: ["open"] },
+      retire: { from: ["open", "absent"], to: "absent", settledIn: ["absent"] },
+    } as const;
+    // When the table is defined
+    const define = () => defineTransitions<"absent" | "open">()(overlapping);
+    // Then the definition fails, naming the edge and the overlapping state
+    expect(define).toThrow(/retire.*absent/);
+  });
+
   test("names the rejected edge and the accepted sources", () => {
     const verdict = journal.step("close", "absent");
     if (verdict._tag !== "Illegal") throw new Error("expected an illegal verdict");

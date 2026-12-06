@@ -78,6 +78,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
   readonly api: EngineApiClient;
   readonly hostGateway: string;
   readonly relayImage: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }) =>
   Effect.fn("RuntimeProvider.openAgentSocketBridge")(function* (
     input: AgentSocketBridgeInput,
@@ -204,7 +205,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
             ctx: {
               providerId: "docker",
               remediation: "Pull the agent relay image and retry.",
-              env: { ...process.env },
+              env: { ...(options.env ?? process.env) },
             },
             dialect: dockerPullDialect,
           }).pipe(mapFailures((cause) => failure("Could not pull the Docker agent relay image.", cause)));

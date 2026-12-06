@@ -73,7 +73,6 @@ test.each(["expected", "app-error", "service-error", "lando-error"] as const)(
             },
           ],
         }),
-      detectCollisions: () => Effect.succeed([]),
     };
     const envelope = await runEnvelope(scanner, [{ service, url }]);
     expect(envelope.ok).toBe(true);
@@ -112,7 +111,6 @@ test("a DNS failure carries its cause and DNS advice", async () => {
           },
         ],
       }),
-    detectCollisions: () => Effect.succeed([]),
   };
   // When the start result is rendered as JSON.
   const envelope = await runEnvelope(scanner, [{ service, url: target, via: "route" }]);

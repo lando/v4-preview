@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, rm } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import type { RootContent } from "mdast";
 import { toMarkdown } from "mdast-util-to-markdown";
 import { elementChildren, propsOf } from "./guides/mdx.ts";
@@ -13,6 +13,21 @@ import { variantsOf } from "./guides/variants.ts";
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const isNotFound = (cause: unknown): boolean =>
   cause !== null && typeof cause === "object" && "code" in cause && cause.code === "ENOENT";
+// Bun can report EFAULT from recursive rm on Windows. Delete this generated tree
+// leaf-first instead, without following links or hiding unexpected errors.
+const removeScaffoldTree = async (path: string): Promise<void> => {
+  try {
+    if (!(await lstat(path)).isDirectory()) {
+      await unlink(path);
+      return;
+    }
+    for (const name of await readdir(path)) await removeScaffoldTree(join(path, name));
+    await rmdir(path);
+  } catch (cause) {
+    if (!isNotFound(cause)) throw cause;
+  }
+};
+
 export interface RecipeReadmeOutput {
   readonly fileName: string;
   readonly relativePath: string;
@@ -152,8 +167,9 @@ export const buildRecipeReadmes = async (
     )
   ).flat();
   for (const dir of new Set(outputs.map((output) => dirname(output.relativePath)))) {
-    await rm(resolve(root, dir), { force: true, recursive: true });
-    await mkdir(resolve(root, dir), { recursive: true });
+    const scaffold = resolve(root, dir);
+    await removeScaffoldTree(scaffold);
+    await mkdir(scaffold, { recursive: true });
   }
   for (const output of outputs) await Bun.write(resolve(root, output.relativePath), output.markdown);
   return outputs.map((output) => output.relativePath).sort((a, b) => a.localeCompare(b));

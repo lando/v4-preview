@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { mergeGlobalConfigSources } from "@lando/paths/config-sources";
-import { MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
+import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   ConfigError,
@@ -120,18 +120,15 @@ export type ConfigResult = typeof ConfigResultSchema.Type;
 const translateRemediation =
   "`lando config translate` is app-scoped. Use `lando app config translate` inside an app.";
 
-const configReadError = (path: string, cause: unknown): ConfigError =>
-  cause instanceof ConfigError
-    ? cause
-    : new ConfigError({
-        message: `${cause instanceof MinimalYamlError ? "Invalid YAML in config file" : "Failed to read global config"} ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        path,
-        cause,
-        remediation:
-          cause instanceof MinimalYamlError
-            ? "Fix the YAML syntax with `lando config edit` or edit config.yml directly."
-            : `Fix permissions on ${path} or restore it, then retry the config command.`,
-      });
+const configReadError = (path: string, cause: unknown): ConfigError => {
+  if (cause instanceof Error) return new ConfigError(new InvalidConfigFile(path, cause));
+  return new ConfigError({
+    message: `Failed to read global config ${path}: ${String(cause)}`,
+    path,
+    cause,
+    remediation: `Fix permissions on ${path} or restore it, then retry the config command.`,
+  });
+};
 
 const configWriteError = (path: string, cause: unknown): ConfigError =>
   new ConfigError({
@@ -141,19 +138,7 @@ const configWriteError = (path: string, cause: unknown): ConfigError =>
     remediation: `Make ${path} writable, then retry \`lando config set\` or \`lando config edit\`.`,
   });
 
-const readConfigObject = (path: string): Record<string, unknown> => {
-  if (!existsSync(path)) return {};
-  try {
-    return parseMinimalYaml(readFileSync(path, "utf8"));
-  } catch (cause) {
-    throw configReadError(path, cause);
-  }
-};
-
 const resolveConfigWritePath = (options: ConfigOptions): string => options.configPath ?? "";
-
-const readConfigTree = (path: string): Effect.Effect<Record<string, unknown>, ConfigError> =>
-  Effect.try({ try: () => readConfigObject(path), catch: (cause) => configReadError(path, cause) });
 
 const readConfigText = (path: string): Effect.Effect<string, ConfigError> =>
   Effect.try({
@@ -320,12 +305,14 @@ const metaConfigEdit = Effect.fnUntraced(function* (
       Effect.try({
         try: () => parseMinimalYaml(content),
         catch: (cause) =>
-          new LandofileWriteValidationError({
-            message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
-            file: path,
-            issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
-            remediation: "Fix the YAML syntax so it parses, then retry. The file was left unchanged.",
-          }),
+          cause instanceof DuplicateYamlKeyError
+            ? new ConfigError(new InvalidConfigFile(path, cause))
+            : new LandofileWriteValidationError({
+                message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
+                file: path,
+                issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
+                remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
+              }),
       }),
   });
   return {
@@ -427,7 +414,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const key = options.key ?? options.path;
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
-      ? readConfigTree(resolveConfigWritePath(options))
+      ? readConfigText(options.configPath).pipe(Effect.flatMap(parseConfigText(options.configPath)))
       : Effect.succeed({});
     const value = key === undefined ? undefined : getAtPath(raw, key);
     if (key !== undefined)

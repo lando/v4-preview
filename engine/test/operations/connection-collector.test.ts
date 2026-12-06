@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import { AppId, ServiceName, StartedService, appIdentityKey } from "@lando/sdk/schema";
-import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { RouterService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   makeTestRouterService,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
+import { Deferred, Duration, Effect, Schema } from "effect";
 import {
   collectObservedConnections,
   collectPlanObservations,
@@ -46,6 +46,92 @@ test("observes an unapplied service as absent while preserving provider failures
       collectPlanObservations(plan, plan, { ...provider, inspect: () => Effect.fail(error) }),
     ).pipe(Effect.provideService(RuntimeProviderRegistry, registry)),
   );
+  expect(result._tag).toBe("Failure");
+  if (result._tag === "Failure") expect(result.failure).toBe(error);
+});
+
+const manyServices = (count: number) => {
+  const names = Array.from({ length: count }, (_, index) => ServiceName.make(`svc${index}`));
+  return {
+    names,
+    planned: { ...plan, services: Object.fromEntries(names.map((name) => [name, { ...web, name }])) },
+  };
+};
+
+const running = (service: ServiceName): ServiceRuntimeInfo => ({
+  app: plan.id,
+  providerId: plan.provider,
+  service,
+  status: "running",
+  publications: { status: "missing" },
+});
+
+test("inspects at most eight services at once and keeps rows in plan order", async () => {
+  // Given twelve services whose inspects hold until eight are in flight, then finish last-first.
+  const { names, planned } = manyServices(12);
+  const provider = makeTestRuntimeProvider();
+  let inFlight = 0;
+  let peak = 0;
+  const rows = await Effect.runPromise(
+    Effect.gen(function* () {
+      const eightInFlight = yield* Deferred.make<void>();
+      const inspect = ({ service }: { readonly service: ServiceName }) =>
+        Effect.gen(function* () {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          if (inFlight === 8) yield* Deferred.succeed(eightInFlight, undefined);
+          yield* Deferred.await(eightInFlight);
+          yield* Effect.sleep(Duration.millis(names.length - names.indexOf(service)));
+          inFlight -= 1;
+          return running(service);
+        });
+      // When the plan's services are observed.
+      return yield* collectPlanObservations(planned, planned, { ...provider, inspect }).pipe(
+        Effect.timeout("5 seconds"),
+      );
+    }).pipe(Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry({}))),
+  );
+  // Then exactly eight ran together and the rows follow the plan, not completion order.
+  expect(peak).toBe(8);
+  expect(rows.map((row) => row.name)).toEqual(names.map(String));
+});
+
+test("fails with a provider error while other inspects are still running", async () => {
+  // Given one service the provider cannot inspect, one it has never created, and one that hangs.
+  const { names, planned } = manyServices(3);
+  const error = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "inspect",
+    message: "offline",
+    remediation: "Start the provider.",
+  });
+  const provider = makeTestRuntimeProvider();
+  const inspect = ({ service }: { readonly service: ServiceName }) => {
+    switch (names.indexOf(service)) {
+      case 0:
+        return Effect.never;
+      case 1:
+        return Effect.fail(
+          new ServiceNotFoundError({
+            providerId: "test",
+            operation: "inspect",
+            service,
+            message: "absent",
+            remediation: "Start the app.",
+          }),
+        );
+      default:
+        return Effect.fail(error);
+    }
+  };
+  // When the plan's services are observed.
+  const result = await Effect.runPromise(
+    Effect.result(collectPlanObservations(planned, planned, { ...provider, inspect })).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry({})),
+    ),
+  );
+  // Then the provider error surfaces instead of waiting on the hung inspect.
   expect(result._tag).toBe("Failure");
   if (result._tag === "Failure") expect(result.failure).toBe(error);
 });

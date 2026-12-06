@@ -15,7 +15,7 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import type { LandofileShape } from "@lando/sdk/schema";
 import { Context, Effect, Result, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {
@@ -276,6 +276,28 @@ test("Given a fresh cached Bun script, when resolving it, then it selects the sc
       availability: { _tag: "Ready", input: emptyToolingInput() },
     });
     expect(argv.slice(1)).toEqual(["--fix"]);
+  });
+});
+
+test("Given a fresh cached task named check, when resolving check, then the built-in check wins", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given — a Landofile task shares the built-in `app:check` id and `check` alias.
+    await writeFreshCache(root, cacheRoot, [
+      {
+        id: "app:check",
+        summary: "Run lint checks",
+        _tag: "Ready",
+        sourceKind: "tooling",
+        visibility: "public",
+        input: emptyToolingInput(),
+      },
+    ]);
+
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("check", { cwd: root, cacheRoot }));
+
+    // Then — `lando check` runs the built-in URL checks, never the task.
+    expect(route).toMatchObject({ _tag: "built-in", commandId: "app:check" });
   });
 });
 

@@ -140,20 +140,6 @@ const setup = () => {
             }),
         ),
     },
-    removeSnapshot: (handle) =>
-      Effect.sync(() => {
-        expect(locked).toBe(true);
-        const index = catalog.findIndex(
-          (entry) =>
-            entry.id === handle.id &&
-            entry.owner.ownerKey === handle.ownerKey &&
-            entry.store.app === handle.store.app &&
-            entry.store.store === handle.store.store,
-        );
-        if (index < 0) throw new Error("An unconfirmed snapshot handle was selected");
-        removed.push(handle);
-        catalog.splice(index, 1);
-      }),
   };
   const deps: SqlCommandDeps = {
     ...harness.deps,
@@ -185,6 +171,20 @@ const setup = () => {
             (filter.repoGroupKey === undefined || entry.owner.repoGroupKey === filter.repoGroupKey) &&
             (filter.service === undefined || entry.metadata?.service === filter.service),
         );
+      }),
+    removeSnapshot: (handle) =>
+      Effect.sync(() => {
+        expect(locked).toBe(true);
+        const index = catalog.findIndex(
+          (entry) =>
+            entry.id === handle.id &&
+            entry.owner.ownerKey === handle.ownerKey &&
+            entry.store.app === handle.store.app &&
+            entry.store.store === handle.store.store,
+        );
+        if (index < 0) throw new Error("An unconfirmed snapshot handle was selected");
+        removed.push(handle);
+        catalog.splice(index, 1);
       }),
     pruneSnapshots: () => Effect.die("Manual pruning must remove only exact confirmed handles"),
   };
@@ -269,24 +269,10 @@ describe("offline SQLite manual snapshot pruning", () => {
       executeSqliteCommand(deps, { action: "prune", yes: false, keepLatest: 0 }, f.target),
     );
     expect(confirmations).toBe(1);
+    expect(result.pruneCandidates).toEqual(["local"]);
     expect(result.prunedSnapshotIds).toEqual(["local"]);
     expect(f.catalog.some((entry) => entry.id === "new-current")).toBe(true);
     expect(f.catalog.some((entry) => entry.id === "new-foreign")).toBe(true);
-    f.assertOffline();
-  });
-
-  test("preview needs no snapshot removal capability", async () => {
-    const f = setup();
-    const { removeSnapshot: _removeSnapshot, ...sqlite } = f.sqlite;
-    const result = await Effect.runPromise(
-      executeSqliteCommand(
-        { ...f.deps, sqlite },
-        { action: "prune", yes: true, preview: true, keepLatest: 0 },
-        f.target,
-      ),
-    );
-    expect(result.pruneCandidates).toEqual(["local"]);
-    expect(f.removed).toEqual([]);
     f.assertOffline();
   });
 

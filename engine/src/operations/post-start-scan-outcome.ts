@@ -27,22 +27,45 @@ export interface ScanOutcome {
 }
 
 export interface SelectedScanTarget extends ScanTargetUrl {
+  /** The redacted check id the result carries. */
   readonly id: string;
+  /** The task-tree child key: the check id, suffixed only when redaction makes two ids equal. */
+  readonly key: string;
   readonly label: string;
 }
+
+/** The id a URL check carries in results and `--only`, redacted like every other check field. */
+export const scanCheckId = (
+  target: Pick<ScanTargetUrl, "service" | "url">,
+  redact: (value: string) => string,
+): string => redact(`http:${target.service}:${target.url}`);
 
 // Use address text so an unparseable HTTP URL still gets a diagnostic.
 export const selectScanTargets = (
   urls: ReadonlyArray<ScanTargetUrl>,
   plan: Pick<AppPlan, "services">,
+): ReadonlyArray<ScanTargetUrl> =>
+  urls.filter(
+    (target) =>
+      (target.url.startsWith("http://") || target.url.startsWith("https://")) &&
+      plan.services[target.service]?.scanner?.enabled !== false,
+  );
+
+export const keyScanTargets = (
+  targets: ReadonlyArray<ScanTargetUrl>,
+  redact: (value: string) => string,
 ): ReadonlyArray<SelectedScanTarget> => {
-  const counts = new Map<ServiceName, number>();
-  return urls.flatMap((target) => {
-    if (!target.url.startsWith("http://") && !target.url.startsWith("https://")) return [];
-    if (plan.services[target.service]?.scanner?.enabled === false) return [];
-    const occurrence = (counts.get(target.service) ?? 0) + 1;
-    counts.set(target.service, occurrence);
-    return [{ ...target, id: `${target.service}-${occurrence}`, label: `${target.service} ${target.url}` }];
+  const seen = new Map<string, number>();
+  return targets.map((target) => {
+    const id = scanCheckId(target, redact);
+    const occurrence = (seen.get(id) ?? 0) + 1;
+    seen.set(id, occurrence);
+    return {
+      ...target,
+      id,
+      key: occurrence === 1 ? id : `${id}-${occurrence}`,
+      label: `${target.service} ${target.url}`,
+    };
   });
 };
 

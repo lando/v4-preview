@@ -22,8 +22,8 @@ describe("json control session", () => {
     // Given a fresh compiled session.
     // When the exported session fields are read.
     // Then json control is off and jq is unset.
-    expect(activeJsonControl).toEqual(JSON_CONTROL_OFF);
-    expect(activeJq).toBeUndefined();
+    expect(activeJsonControl()).toEqual(JSON_CONTROL_OFF);
+    expect(activeJq()).toBeUndefined();
   });
 
   test("setActiveJsonControl and setActiveJq update session state", () => {
@@ -35,8 +35,8 @@ describe("json control session", () => {
     setActiveJq(".core");
 
     // Then the exported session fields match.
-    expect(activeJsonControl).toEqual(control);
-    expect(activeJq).toBe(".core");
+    expect(activeJsonControl()).toEqual(control);
+    expect(activeJq()).toBe(".core");
   });
 });
 
@@ -45,8 +45,8 @@ describe("resolveJsonControl", () => {
     // Given argv with no json shortcut.
     const extracted = extractFormatFlags(["meta:version"]);
 
-    // When control is resolved against the effective format.
-    const control = resolveJsonControl(extracted, "text");
+    // When control is resolved.
+    const control = resolveJsonControl(extracted);
 
     // Then mode is off.
     expect(control).toEqual({ mode: "off" });
@@ -57,7 +57,7 @@ describe("resolveJsonControl", () => {
     const extracted = extractFormatFlags(["meta:version", "--json"]);
 
     // When control is resolved.
-    const control = resolveJsonControl(extracted, "json");
+    const control = resolveJsonControl(extracted);
 
     // Then mode is list.
     expect(control).toEqual({ mode: "list" });
@@ -68,7 +68,7 @@ describe("resolveJsonControl", () => {
     const extracted = extractFormatFlags(["meta:version", "--json=core,bun"]);
 
     // When control is resolved.
-    const control = resolveJsonControl(extracted, "json");
+    const control = resolveJsonControl(extracted);
 
     // Then mode is keys with those fields.
     expect(control).toEqual({ mode: "keys", keys: ["core", "bun"] });
@@ -79,7 +79,7 @@ describe("resolveJsonControl", () => {
     const extracted = extractFormatFlags(["meta:version", "-j"]);
 
     // When control is resolved.
-    const control = resolveJsonControl(extracted, "json");
+    const control = resolveJsonControl(extracted);
 
     // Then mode stays off so the command still runs.
     expect(control).toEqual({ mode: "off" });

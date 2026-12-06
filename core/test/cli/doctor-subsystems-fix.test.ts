@@ -273,7 +273,7 @@ describe("each subsystem failure path produces a tagged error with severity + so
     expectTaggedDiagnosticForFailure("healthcheck", hc);
 
     const scanner = await Effect.runPromiseExit(
-      Effect.flatMap(UrlScanner, (s) => s.scan("app" as never)).pipe(
+      Effect.flatMap(UrlScanner, (s) => s.scan("app" as never, { urls: [] })).pipe(
         Effect.provide(UrlScannerLayer.layerUnavailable),
       ),
     );

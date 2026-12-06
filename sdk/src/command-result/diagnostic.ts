@@ -1,12 +1,13 @@
 import { types } from "node:util";
 import { Result, Schema } from "effect";
 import { LandoInternalError } from "../errors/internal.ts";
+import { PublishRefusal } from "../errors/provider.ts";
 import { TaggedErrorJson } from "../schema/machine-output.ts";
 import { ValidationIssue } from "../schema/validation-issue.ts";
 import { isJsonSafe } from "./json-safe.ts";
 
 export const internalErrorReportGuidance =
-  "Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/AaronFeledy/core4/issues. Remove secrets before sharing diagnostics.";
+  "Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/lando/v4-preview/issues. Remove secrets before sharing diagnostics.";
 
 export const internalErrorRemediation = `Rerun the command with --debug --trace. ${internalErrorReportGuidance}`;
 
@@ -22,6 +23,26 @@ const text = (value: unknown): string | undefined =>
 export const causeRemediation = (cause: unknown): string | undefined => {
   if (cause === null || typeof cause !== "object" || !("remediation" in cause)) return undefined;
   return text(cause.remediation);
+};
+
+const isPublishRefusal = Schema.is(PublishRefusal);
+
+/** Read a service's publish refusal from a tagged failure or one of its wrapped causes. */
+export const causePublishRefusal = (cause: unknown, service?: string): PublishRefusal | undefined => {
+  let current = cause;
+  const seen = new Set<object>();
+  while (current !== null && typeof current === "object" && seen.size <= 8 && !seen.has(current)) {
+    seen.add(current);
+    if (
+      ownValue(current, "_tag") === "ServiceStartError" &&
+      (service === undefined || ownValue(current, "service") === service)
+    ) {
+      const refusal = ownValue(current, "publishRefusal");
+      if (isJsonSafe(refusal) && isPublishRefusal(refusal)) return refusal;
+    }
+    current = ownValue(current, "cause");
+  }
+  return undefined;
 };
 
 const decodeIssue = Schema.decodeUnknownResult(ValidationIssue);
@@ -55,6 +76,7 @@ const reserved = new Set([
   "cause",
   "remediation",
   "reason",
+  "duplicateKey",
   "issues",
   "steps",
   "redactionTokens",
@@ -96,7 +118,7 @@ const projectTaggedError = (error: unknown, ancestors: readonly unknown[]): type
     if (key === "service" && text(value) === undefined) continue;
     extra[key] = value;
   }
-  for (const key of ["reason", "steps"] as const) {
+  for (const key of ["reason", "steps", "duplicateKey"] as const) {
     const value = ownValue(record, key);
     if (!isJsonSafe(value)) continue;
     const decoded = Schema.decodeUnknownResult(TaggedErrorJson.schema.fields[key])(value);

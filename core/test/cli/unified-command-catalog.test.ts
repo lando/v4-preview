@@ -58,6 +58,36 @@ test("plugin aliases yield to built-ins, core topics, canonical ids and tooling"
   ).toBe(true);
 });
 
+test("a colon tooling task owns its bare spelling but a nested script leaves it to a plugin alias", () => {
+  // Given a colon task, a nested script, and plugin aliases spelled like both
+  const descriptor = { id: "fx:inspect", summary: "Inspect fixture.", aliases: ["db:wait", "xdebug:worker"] };
+  const tooling = (id: string, sourceKind: "tooling" | "bun-script") => ({
+    id,
+    summary: id,
+    _tag: "Ready" as const,
+    sourceKind,
+    visibility: "public" as const,
+    input: emptyToolingInput(),
+  });
+  // When the catalog indexes them
+  const catalog = buildCommandCatalog(
+    [
+      {
+        id: descriptor.id,
+        summary: descriptor.summary,
+        descriptor,
+        pluginName: "@example/fx",
+        source: "app",
+      },
+    ],
+    { entries: [tooling("app:xdebug:worker", "tooling"), tooling("app:db:wait", "bun-script")] },
+  );
+  // Then the task keeps its bare spelling and the plugin keeps the script's
+  expect(catalog.resolve("xdebug:worker")?.id).toBe("app:xdebug:worker");
+  expect(catalog.resolve("db:wait")?.id).toBe("fx:inspect");
+  expect(catalog.resolve("app:db:wait")?.id).toBe("app:db:wait");
+});
+
 test.each([...new Set([...Object.keys(COMMAND_TOPICS), ...HELP_TOPICS])])(
   "plugin aliases cannot claim the registered topic %s",
   (token) => {

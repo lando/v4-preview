@@ -82,7 +82,7 @@ const fixture = (docker: "mixed" | "unavailable") => {
   const snapshots = (): readonly ProviderRuntimeSnapshot[] =>
     [dockerId, podmanId].map((providerId) => ({
       providerId,
-      runtimeObserved: true,
+      runtimeObservation: { state: "running" },
       appliedPlans: plansFor(providerId),
       services: plansFor(providerId)
         .filter((entry) => entry.id === own.id)

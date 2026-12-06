@@ -113,11 +113,14 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
   const registry = makeTestRuntimeProviderRegistry({
     readAppliedPlanStrict: ({ id }) => store.loadAppliedPlanStrict(appliedState, id),
     appliedStateInventory: () => store.listAppliedPlans(appliedState),
-    observeRuntime: Effect.all({ appliedPlans, services: provider.list({}) }).pipe(
+    observeRuntime: Effect.all({
+      appliedPlans,
+      services: provider.list({ includeUnplanned: true, includeScratch: true }),
+    }).pipe(
       Effect.map(({ appliedPlans, services }) => [
         {
           providerId: ProviderId.make(provider.id),
-          runtimeObserved: true,
+          runtimeObservation: { state: "running" as const },
           appliedPlans,
           services: services.map((service) => {
             const plan = appliedPlans.find(

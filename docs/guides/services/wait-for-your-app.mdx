@@ -51,7 +51,7 @@ services:
       - http://localhost:3000/
 ```
 
-Write the service `command:` as a list too, `[node, server.mjs]`. The service runs under Lando's init process, which forwards SIGTERM to the process it started; a string command puts `sh -c` in that position, and the shell does not pass the signal on to your server. Handle SIGTERM in the app so it finishes in-flight work before it exits. See [Stop cleanly](./node.mdx#stop-cleanly) for the `init` option.
+Handle SIGTERM in the app so it can finish in-flight work before it exits. See [Stop a service cleanly](./stop-cleanly.mdx) for when Lando delivers that signal.
 
 ## Set timing on an object
 

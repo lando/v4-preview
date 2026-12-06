@@ -1,11 +1,11 @@
 name: drupal-demo
+primary: appserver
 services:
   appserver:
     type: php:8.4
     webroot: web
     allowOverride: true
     port: 80
-    primary: true
     depends_on:
       - database
     environment:

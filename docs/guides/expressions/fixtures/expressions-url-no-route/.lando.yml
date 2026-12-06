@@ -1,8 +1,8 @@
 name: url-no-route
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       APP_URL: "{{ services.database.url }}"
   database:

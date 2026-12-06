@@ -25,3 +25,16 @@ const serialTestProcessTeardownIsFinal = (): boolean => {
 };
 
 if (serialTestProcessTeardownIsFinal()) afterAll(releaseCreatedTestRoots);
+
+const processCleanups: Array<() => Promise<void>> = [];
+
+export const afterTestProcess = (cleanup: () => Promise<void>): void => {
+  processCleanups.push(cleanup);
+};
+
+// Only a preload hook runs after every file's teardown, even for a focused selection.
+afterAll(async () => {
+  const results = await Promise.allSettled(processCleanups.splice(0).map((cleanup) => cleanup()));
+  const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+  if (failures.length > 0) throw new AggregateError(failures, "Test process cleanup failed");
+}, 120_000);

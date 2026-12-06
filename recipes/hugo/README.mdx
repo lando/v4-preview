@@ -47,7 +47,7 @@ For the full day-to-day path, see [Run the Hugo recipe](/guides/recipes/hugo-wor
 To move the development server, change `port:` on `builder` in `.lando.yml` (default `1313`). The generated command, `hugo server --bind 0.0.0.0 --port {{ service.port }}`, passes that port to Hugo.
 
 When you are finished, remove the app containers and networks. This keeps
-named volumes unless you also pass `--volumes` or `--purge`. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy):
+named volumes unless you also pass `--volumes` or `--purge`. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy):
 
 ```sh
 lando destroy -y

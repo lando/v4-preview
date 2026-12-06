@@ -73,14 +73,14 @@ import type {
 } from "@lando/sdk/services";
 import { InteractionService as InteractionServiceTag } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { type Context, Effect, Layer, Result, Schema } from "effect";
+import { type Context, Effect, Layer, Option, Result, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 
 import type { BuiltInCommandCatalog } from "../cli/built-in-command-catalog-service";
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../interaction/service";
 import { makeGenerationAppBootstrapLayer, makeGenerationHostBootstrapLayer } from "./layers/generation";
 import { makeBootstrapLayer, mergeRuntimeWithHostLayers } from "./layers/index";
-import type { MinimalBootstrapServices } from "./layers/minimal";
+import { type MinimalBootstrapServices, MinimalRuntimeContext } from "./layers/minimal";
 import "./engine-composition";
 import {
   CliInvocation,
@@ -358,14 +358,29 @@ export function makeLandoRuntime(options: unknown, snapshot?: GlobalConfigSnapsh
   );
 }
 
-const makeProviderInventory = (options: LandoRuntimeOptions, snapshot: GlobalConfigSnapshot["Service"]) =>
+const makeProviderInventory = (
+  options: LandoRuntimeOptions,
+  snapshot?: GlobalConfigSnapshot["Service"],
+): Layer.Layer<RuntimeProviderRegistry | PluginRegistry, unknown> =>
   Layer.unwrap(
     Effect.gen(function* () {
+      if (bundledPluginModules().length === 0) {
+        yield* Effect.promise(() => import("./bundled-plugins.ts"));
+      }
       const invocation = yield* CliInvocation;
-      const prepared = prepareRuntime(options, snapshot, invocation);
+      const effectiveInvocation =
+        invocation === processInvocationDefaults ? processInvocationContext() : invocation;
+      const prepared = prepareRuntime(options, snapshot, effectiveInvocation);
       if (Result.isFailure(prepared)) return yield* Effect.fail(prepared.failure);
+      const minimalContext =
+        snapshot === undefined
+          ? undefined
+          : Option.getOrUndefined(yield* Effect.serviceOption(MinimalRuntimeContext));
       const { makeProviderInventoryLayer } = yield* Effect.promise(() => import("./layers/provider.ts"));
-      return makeProviderInventoryLayer(prepared.success.inputs);
+      return makeProviderInventoryLayer({
+        ...prepared.success.inputs,
+        ...(minimalContext === undefined ? {} : { minimalContext }),
+      });
     }),
   );
 

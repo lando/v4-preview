@@ -22,7 +22,6 @@ const database = ServiceName.make("database");
 const companion: ServicePlan = {
   ...web,
   name: scheduled,
-  primary: false,
   command: ["/usr/local/bin/supercronic", "/usr/local/etc/supercronic/crontab"],
   endpoints: [],
   dependsOn: [{ service: web.name, condition: "service_started", required: true }],
@@ -32,7 +31,6 @@ const companion: ServicePlan = {
 const databaseService: ServicePlan = {
   ...web,
   name: database,
-  primary: false,
   command: ["postgres"],
   endpoints: [],
 };

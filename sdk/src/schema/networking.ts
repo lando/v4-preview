@@ -197,7 +197,10 @@ export const CheckResult = Schema.Struct({
     description:
       "TCP bindings observed in the service when an unreachable check targets its expected listener.",
   }),
-}).annotate({ identifier: "CheckResult", description: "An owner-classified post-start HTTP check." });
+}).annotate({
+  identifier: "CheckResult",
+  description: "An owner-classified HTTP check from the post-start scan or `lando check`.",
+});
 export type CheckResult = typeof CheckResult.Type;
 
 /**

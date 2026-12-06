@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { layer as httpClientLayer } from "@lando/http-client/live";
 
 import { AbsolutePath, AppId, type AppPlan, ProviderId, type ScanPlan, ServiceName } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, type RuntimeProviderShape, UrlScanner } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer } from "effect";
+import { UrlScanner } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
+import { DateTime, Effect } from "effect";
+import { startupScanUrls } from "../../../src/operations/post-start-scan.ts";
 import * as ProviderUrlScanner from "../../../src/subsystems/scanner/live.ts";
 
 const web = ServiceName.make("web");
@@ -38,21 +39,6 @@ afterAll(() => {
   server?.stop(true);
 });
 
-const providerAt = (hostPort: number): RuntimeProviderShape => ({
-  ...TestRuntimeProvider,
-  inspect: () =>
-    Effect.succeed({
-      app: appId,
-      service: web,
-      providerId: ProviderId.make(TestRuntimeProvider.id),
-      status: "running",
-      publications: {
-        status: "present",
-        bindings: [{ port: 80, transport: "tcp", bindAddress: "127.0.0.1", hostPort }],
-      },
-    }),
-});
-
 const planWith = (scanner: ScanPlan): AppPlan => ({
   id: appId,
   name: "real-scan",
@@ -70,7 +56,6 @@ const planWith = (scanner: ScanPlan): AppPlan => ({
       scanner,
       type: "nginx",
       provider: ProviderId.make(TestRuntimeProvider.id),
-      primary: true,
       environment: {},
       mounts: [],
       routes: [],
@@ -83,22 +68,37 @@ const planWith = (scanner: ScanPlan): AppPlan => ({
   },
 });
 
-const scanAgainst = (hostPort: number, scanner: ScanPlan) =>
-  Effect.runPromise(
-    Effect.flatMap(UrlScanner, (service) => service.scan(appId, { plan: planWith(scanner) })).pipe(
+const scanAgainst = (hostPort: number, scanner: ScanPlan) => {
+  const plan = planWith(scanner);
+  // The row a running service with one loopback HTTP publication reports.
+  const urls = startupScanUrls(plan, [
+    {
+      name: web,
+      state: "running",
+      connections: [
+        {
+          scope: "host",
+          source: "publication",
+          binding: "assigned",
+          state: "active",
+          protocol: "http",
+          host: "localhost",
+          port: hostPort,
+          url: `http://localhost:${hostPort}`,
+          alternateUrls: [],
+          endpoint: { port: 80, transport: "tcp", names: [], primary: true },
+        },
+      ],
+      routes: [],
+    },
+  ]);
+  return Effect.runPromise(
+    Effect.flatMap(UrlScanner, (service) => service.scan(appId, { plan, urls })).pipe(
       Effect.provide(ProviderUrlScanner.layer),
-      Effect.provide(
-        Layer.succeed(
-          RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({
-            list: Effect.succeed([ProviderId.make("test")]),
-            select: () => Effect.succeed(providerAt(hostPort)),
-          }),
-        ),
-      ),
       Effect.provide(httpClientLayer),
     ),
   );
+};
 
 describe("post-start URL scan against a real socket", () => {
   test("accepts real response headers without waiting for an endless body", async () => {

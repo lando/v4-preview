@@ -1,6 +1,15 @@
 import { Schema } from "effect";
 import { AppRef } from "../schema/networking.ts";
 
+/** An implicit start must not resume an unfinished attempt for a different scope. */
+export class PendingStartScopeError extends Schema.TaggedError<PendingStartScopeError>()(
+  "PendingStartScopeError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export class AppDataIdentityError extends Schema.TaggedError<AppDataIdentityError>()("AppDataIdentityError", {
   appRoot: Schema.String.annotate({
     description: "Canonical app folder whose durable data identity could not be established.",
@@ -27,6 +36,31 @@ export class AppPlacementError extends Schema.TaggedError<AppPlacementError>()("
   message: Schema.String.annotate({ description: "Human-readable placement mismatch." }),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
     description: "Commands to retire or retain the existing realization.",
+  }),
+}) {}
+
+/** A command that reads a running app found no running service to read. */
+export class AppNotRunningError extends Schema.TaggedError<AppNotRunningError>()("AppNotRunningError", {
+  message: Schema.String.annotate({ description: "Why the app counts as not running." }),
+  app: Schema.String.annotate({ description: "Name of the app." }),
+  reason: Schema.Literals(["not-started", "stopped"]).annotate({
+    description:
+      "not-started: Lando has no applied state for the app. stopped: no applied service is running; each is stopped, paused, absent, or a completed one-shot job.",
+  }),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
+    description: "How to start the app.",
+  }),
+}) {}
+
+/** `--only` named a check the running app does not have. */
+export class CheckNotFoundError extends Schema.TaggedError<CheckNotFoundError>()("CheckNotFoundError", {
+  message: Schema.String.annotate({ description: "Which requested ids matched no check." }),
+  ids: Schema.Array(Schema.String).annotate({ description: "Requested check ids that matched no check." }),
+  available: Schema.Array(Schema.String).annotate({
+    description: "Every check id the running app has, in plan order.",
+  }),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
+    description: "How to pick a valid check id.",
   }),
 }) {}
 

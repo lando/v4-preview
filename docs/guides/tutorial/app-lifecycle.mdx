@@ -10,10 +10,10 @@ Start a Node and Postgres environment, inspect it, run a command inside Node, th
 
 ```yaml
 name: app-lifecycle-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   db:
     type: postgres
 ```
@@ -276,23 +276,69 @@ Lando removes a container only when its labels prove it belongs to this app. If 
 
 ## Read what stop reports
 
-`lando stop` sends each container its stop signal, waits out the container's stop grace period, and then kills whatever is still running. Once a container has stopped, Lando asks the runtime how it ended and repeats the answer beside the service name in the `stopped:` line, for example `app (exit 143)`. `lando destroy` does the same before it removes each container and prints the answers in its `destroyed:` line. Catalog services such as `node` and `postgres` run under a small init process by default that forwards the stop signal to your command, so a server that handles SIGTERM gets the chance to finish in-flight work; see [Stop cleanly](../services/node.mdx#stop-cleanly) for how commands, wrappers, and `init: false` affect that.
+`lando stop` sends each container its stop signal and kills any processes still running after the grace period. The `stopped:` line shows the exit code the runtime reported for each container, for example `app (exit 0)`. `lando destroy` reports the same information in its `destroyed:` line after it removes the containers.
 
 | Reported | What the runtime said |
 | --- | --- |
 | `exit 0` | The process exited with status 0. |
-| `exit 143` | Conventionally 128 + 15 for SIGTERM, but an application can also return 143 itself. The code alone does not prove how it ended. |
+| `exit 143` | Conventionally 128 + 15 for SIGTERM, but an application can also return 143 itself. |
 | `exit 137` | Conventionally 128 + 9 for SIGKILL, but an application can also return 137 itself. The code alone cannot distinguish an expired grace period, an OOM kill, an external signal, or an application-selected status. |
 | `exit 137, OOMKilled` | The runtime explicitly reported an out-of-memory kill. Lando also prints a warning on stderr, with code `LANDO_SERVICE_OOM_KILLED` in `--format=json`. |
 | `container absent`, `state unavailable`, `not exited`, `inspect failed` | No terminal state was available: the container was already gone, its state could not be read, it was not in an exited state, or inspection failed. Only `inspect failed` prints a warning, with code `LANDO_SHUTDOWN_STATE_UNKNOWN` in `--format=json`. The stop or removal still proceeds. |
 
-These are facts the runtime reported, not a verdict. Exit `0` does not prove your application flushed its data, and exit `137` alone does not mean Lando forced the stop. A provider that does not observe shutdown lists bare service names instead; the result is the same `stopped` or `destroyed` outcome either way. If you need proof that your own shutdown handler ran, have the handler record its completion somewhere you can check, such as a log line or a file in a named volume.
+After a stop request, a [supervised command](../services/stop-cleanly.mdx#read-the-exit-code-after-a-stop) can report a wrapper's exit status rather than your server's. To verify that a shutdown handler finished, have it write a log line or a file in a named volume. If the provider reports neither exit details nor a stop time, Lando lists just the service name; the `stopped` or `destroyed` outcome is the same.
 
 Stop an app that is already stopped and Lando reports `unchanged: app-lifecycle-demo - already stopped: app, db`. With `--format=json`, `result.outcome` is `unchanged` and `result.containers` lists what happened to each container: `action` is `stopped`, `already-stopped`, or `absent` when the service had no container, with the service name and the `containerId` it acted on.
 
 A stopped container runs nothing, so `lando exec`, `lando ssh`, tooling commands, and database commands fail with `Service app is not running.` and tell you to run `lando start`. `lando info` still lists each stopped service with status `stopped`, and `lando logs` still shows what the containers printed before they stopped.
 
 `lando stop --format=json` and `lando destroy -y --format=json` carry the same facts under `result.shutdownObservations`. Each entry names the `appId`, `providerId`, and `service`, the exact `containerId` when it was known, and a `status`: `exited` with an optional integer `exitCode`, or `unknown` with a `reason` of `container-absent`, `state-unavailable`, `not-exited`, or `inspect-failed`. A missing `exitCode` means the runtime did not report one; it is never read as `0`. `oomKilled` appears only when the runtime reported it. The field is omitted entirely when the provider supplied no observations.
+
+The `stopped:` and `destroyed:` rows show how long each stop request took and the container's grace period when the runtime reports it. With `--format=json`, look for `result.containers[].stopRequest` (`elapsedMs` and, when known, `gracePeriodSeconds`). Timing is omitted if the container was already stopped or gone, or the stop request failed. A stop that takes the full grace period usually means something was still running at the deadline, but timing alone can't tell you why. Check that your app handles the stop signal, or increase `stop_grace_period` if it needs more time.
+
+Lando can stop independent services at the same time. If `web` uses `db` during shutdown, list `db` under `web`'s `depends_on` so Lando stops `web` first. Once all services that depend on `db` have stopped and a stop slot is free, `db` can stop without waiting for unrelated services. For services that Lando has already applied, shutdown follows those recorded dependencies, not unapplied Landofile edits or the order in which you list services. Whole-app `lando restart`, `lando rebuild`, and `lando destroy` use the same dependency order for shutdown.
+
+If Lando can't stop a service, it leaves that service's dependencies alone and continues stopping unrelated services. The error names the failed service. Use `--format=json` to see skipped services in `error.details.notAttemptedServices`. `lando stop -s` stops only the services you name, one at a time.
+
+  <Scenario id="stop-order" layer="e2e" timeout={900000} render={false} reason="Concurrent bring-down keeps dependency order and reports every halt">
+    <Step name="stop">
+      <UseFixture name="app-lifecycle-stop-order" />
+      <Verify command="lando start --format=json" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"left\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"right\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"web\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"db\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\"service\":\\s*\"web\"[^{}]*\"stopRequest\":\\s*\\{[^{}]*\"elapsedMs\":\\s*\\d+\\s*[,}])" } }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="restart">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando restart --format=json" />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="rebuild">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando rebuild -y --format=json" />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="destroy">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"left\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"right\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"web\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"db\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})" } }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 ## Keep data across stop, restart, and destroy
 
@@ -319,10 +365,10 @@ This app gives `app` a `build.app` step that counts its runs in `build-runs.log`
 
 ```yaml
 name: app-lifecycle-keep
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     build:
       app:
         - echo run >> /app/build-runs.log
@@ -351,6 +397,7 @@ services:
       <Step name="stop-again">
         <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"[\\s\\S]*\"action\":\\s*\"already-stopped\"" } }} />
         <Verify command="lando exec app -- true" expectExit={1} expect={{ stderr: { regex: "Service app is not running" } }} />
+        <Verify command="lando ssh -- true" expectExit={1} expect={{ stderr: { regex: "Service app is not running" } }} />
         <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"stopped\"" } }} />
       </Step>
     </Hidden>

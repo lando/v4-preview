@@ -79,7 +79,7 @@ export class PodmanNotInstalledError extends ProviderUnavailableError {
 export type PodmanVersionSource = "cli" | "api-info";
 
 export class PodmanVersionUnsupportedError extends ProviderUnavailableError {
-  constructor(observedVersion: string, source: PodmanVersionSource) {
+  constructor(observedVersion: string, source: PodmanVersionSource, redactor = hostSecretsRedactor()) {
     super({
       providerId: PROVIDER_ID,
       operation: "setup",
@@ -87,12 +87,9 @@ export class PodmanVersionUnsupportedError extends ProviderUnavailableError {
         `Podman version "${observedVersion}" (reported by ${
           source === "cli" ? "`podman --version`" : "the Podman API"
         }) does not satisfy the required minimum ${MINIMUM_PODMAN_VERSION}.`,
-        hostSecretsRedactor(),
+        redactor,
       ),
-      details: redactDetails(
-        { observedVersion, source, minimumVersion: MINIMUM_PODMAN_VERSION },
-        hostSecretsRedactor(),
-      ),
+      details: redactDetails({ observedVersion, source, minimumVersion: MINIMUM_PODMAN_VERSION }, redactor),
       remediation: `Install or select Podman >= ${MINIMUM_PODMAN_VERSION} and rerun \`lando setup\`.`,
     });
   }
@@ -101,10 +98,11 @@ export class PodmanVersionUnsupportedError extends ProviderUnavailableError {
 const enforcePodmanVersionFloor = (
   observedVersion: string,
   source: PodmanVersionSource,
+  redactor: ReturnType<typeof standaloneSecretsRedactor>,
 ): Effect.Effect<void, PodmanVersionUnsupportedError> =>
   podmanVersionMeetsFloor(observedVersion, MINIMUM_PODMAN_VERSION)
     ? Effect.void
-    : Effect.fail(new PodmanVersionUnsupportedError(observedVersion, source));
+    : Effect.fail(new PodmanVersionUnsupportedError(observedVersion, source, redactor));
 
 export class PodmanSocketUnreachableError extends ProviderUnavailableError {
   constructor(cause?: unknown) {
@@ -213,6 +211,7 @@ export interface SetupOptions {
   readonly podmanMachine?: PodmanMachineRunner;
   readonly platform: HostPlatform;
   readonly arch?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly socketPath?: string;
   readonly skipSocketProbe?: boolean;
   readonly runtimeBundleDownloader?: RuntimeBundleDownloader;
@@ -279,14 +278,17 @@ const createdMachineOwnership = Effect.fnUntraced(function* (
 const readText = (stream: ReadableStream<Uint8Array> | null) =>
   stream === null ? Promise.resolve("") : new Response(stream).text();
 
-export const makeSystemPodmanCommandRunner = (command = "podman"): PodmanCommandRunner => ({
+export const makeSystemPodmanCommandRunner = (
+  command = "podman",
+  hostEnv?: Readonly<Record<string, string | undefined>>,
+): PodmanCommandRunner => ({
   version: Effect.tryPromise({
     try: async () => {
       const proc = Bun.spawn([command, "--version"], {
         stderr: "pipe",
         stdout: "pipe",
         windowsHide: true,
-        env: managedMachineCliEnv(),
+        env: managedMachineCliEnv(hostEnv),
       });
       const [stdout, stderr, exitCode] = await Promise.all([
         readText(proc.stdout),
@@ -313,6 +315,7 @@ const machineFailure = (
   operation: string,
   cause: unknown,
   platform: HostPlatform,
+  redactor: ReturnType<typeof standaloneSecretsRedactor>,
 ): ProviderUnavailableError => {
   const family = hostPlatformFamily(platform);
   const output =
@@ -363,10 +366,7 @@ const machineFailure = (
     message:
       diagnostics.length === 0
         ? `Podman machine ${operation} failed.`
-        : redactString(
-            `Podman machine ${operation} failed.\nPodman output:\n${diagnostics}`,
-            hostSecretsRedactor(),
-          ),
+        : redactString(`Podman machine ${operation} failed.\nPodman output:\n${diagnostics}`, redactor),
     remediation: "Fix the Podman machine error and rerun `lando setup`.",
     cause,
   });
@@ -385,13 +385,15 @@ export const managedMachineCliEnv = (
   hostEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Readonly<Record<string, string>> => withoutPodmanRedirectsDefined(hostEnv);
 
-const defaultMachineSpawn: MachineSpawn = (argv) =>
-  Bun.spawn([...argv], {
-    stderr: "pipe",
-    stdout: "pipe",
-    windowsHide: true,
-    env: managedMachineCliEnv(),
-  });
+const makeDefaultMachineSpawn =
+  (hostEnv?: Readonly<Record<string, string | undefined>>): MachineSpawn =>
+  (argv) =>
+    Bun.spawn([...argv], {
+      stderr: "pipe",
+      stdout: "pipe",
+      windowsHide: true,
+      env: managedMachineCliEnv(hostEnv),
+    });
 
 const readProcess = async (proc: MachineProcess) => {
   const stdoutStream = proc.stdout instanceof ReadableStream ? proc.stdout : null;
@@ -410,6 +412,7 @@ const runMachineCommand = (
   args: ReadonlyArray<string>,
   operation: string,
   platform: HostPlatform,
+  redactor: ReturnType<typeof standaloneSecretsRedactor>,
 ) =>
   Effect.tryPromise({
     try: async () => {
@@ -419,7 +422,7 @@ const runMachineCommand = (
       }
       return result.stdout;
     },
-    catch: (cause) => machineFailure(operation, cause, platform),
+    catch: (cause) => machineFailure(operation, cause, platform, redactor),
   });
 
 // WSL launches the guest's systemd in a separate PID and mount namespace. A
@@ -471,30 +474,30 @@ export const makeSystemPodmanMachineRunner = (
   command: string,
   machineName: string,
   platform: HostPlatform,
-  spawn: MachineSpawn = defaultMachineSpawn,
+  spawnInput?: MachineSpawn,
+  hostEnv?: Readonly<Record<string, string | undefined>>,
 ): PodmanMachineRunner => {
+  const spawn = spawnInput ?? makeDefaultMachineSpawn(hostEnv);
+  const redactor = standaloneSecretsRedactor({ ...(hostEnv ?? process.env) });
+  const runMachine = (bin: string, args: ReadonlyArray<string>, operation: string) =>
+    runMachineCommand(spawn, bin, args, operation, platform, redactor);
   const family = hostPlatformFamily(platform);
   const activateApiSocket = Effect.gen(function* () {
-    const info = yield* runMachineCommand(
-      spawn,
+    const info = yield* runMachine(
       command,
       ["machine", "info", "--format", "json"],
       "activateApiSocket",
-      platform,
     ).pipe(Effect.flatMap((stdout) => podmanMachineJson(stdout, "activateApiSocket")));
     if (!isWslMachineHost(info)) return;
 
-    const inspected = yield* runMachineCommand(
-      spawn,
+    const inspected = yield* runMachine(
       command,
       ["machine", "inspect", machineName],
       "activateApiSocket",
-      platform,
     ).pipe(Effect.flatMap((stdout) => podmanMachineJson(stdout, "activateApiSocket")));
     if (!isRootfulMachine(inspected)) return;
 
-    yield* runMachineCommand(
-      spawn,
+    yield* runMachine(
       "wsl.exe",
       [
         "--distribution",
@@ -507,7 +510,6 @@ export const makeSystemPodmanMachineRunner = (
         WINDOWS_WSL_PODMAN_SOCKET_ACTIVATION_SCRIPT,
       ],
       "activateApiSocket",
-      platform,
     ).pipe(
       mapFailures(
         (cause) =>
@@ -524,12 +526,10 @@ export const makeSystemPodmanMachineRunner = (
   });
 
   const readPublishClaims = () =>
-    runMachineCommand(
-      spawn,
+    runMachine(
       "wsl.exe",
       ["--distribution", `podman-${machineName}`, "--user", "root", "--exec", "nft", "-j", "list", "ruleset"],
       "occupiedPublishPorts",
-      platform,
     ).pipe(
       Effect.flatMap((raw) =>
         Effect.try({
@@ -549,31 +549,25 @@ export const makeSystemPodmanMachineRunner = (
   const occupiedPublishPorts = (ports: ReadonlyArray<PortNumber>) =>
     Effect.gen(function* () {
       if (ports.length === 0) return [];
-      const info = yield* runMachineCommand(
-        spawn,
+      const info = yield* runMachine(
         command,
         ["machine", "info", "--format", "json"],
         "occupiedPublishPorts",
-        platform,
       ).pipe(Effect.flatMap((stdout) => podmanMachineJson(stdout, "occupiedPublishPorts")));
       if (!isWslMachineHost(info)) return [];
-      const inspected = yield* runMachineCommand(
-        spawn,
+      const inspected = yield* runMachine(
         command,
         ["machine", "inspect", machineName],
         "occupiedPublishPorts",
-        platform,
       ).pipe(Effect.flatMap((stdout) => podmanMachineJson(stdout, "occupiedPublishPorts")));
       const machine = Array.isArray(inspected) ? inspected[0] : inspected;
       const state =
         typeof machine === "object" && machine !== null && "State" in machine ? machine.State : undefined;
       if (typeof state !== "string" || !/running/i.test(state)) return [];
-      const sockets = yield* runMachineCommand(
-        spawn,
+      const sockets = yield* runMachine(
         "wsl.exe",
         ["--distribution", `podman-${machineName}`, "--user", "root", "--exec", "ss", "-H", "-ltn"],
         "occupiedPublishPorts",
-        platform,
       );
       const claims = yield* readPublishClaims();
       const candidates = new Set(ports);
@@ -603,12 +597,10 @@ export const makeSystemPodmanMachineRunner = (
     addresses: ReadonlyArray<string>,
   ) {
     if (ports.length === 0 || addresses.length === 0) return [];
-    const info = yield* runMachineCommand(
-      spawn,
+    const info = yield* runMachine(
       command,
       ["machine", "info", "--format", "json"],
       "matchingPublishPorts",
-      platform,
     ).pipe(Effect.flatMap((stdout) => podmanMachineJson(stdout, "matchingPublishPorts")));
     if (!isWslMachineHost(info)) return [];
     const claims = yield* readPublishClaims();
@@ -622,7 +614,9 @@ export const makeSystemPodmanMachineRunner = (
     ports: ReadonlyArray<number>,
   ) {
     if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
-      return yield* Effect.fail(machineFailure("hostPortOwners", new Error("Invalid host port."), platform));
+      return yield* Effect.fail(
+        machineFailure("hostPortOwners", new Error("Invalid host port."), platform, redactor),
+      );
     }
     if (ports.length === 0) return new Map<number, "free" | "wslrelay" | "foreign">();
     const script = `$ErrorActionPreference='Stop'; $ports=@(${ports.join(",")});
@@ -644,12 +638,10 @@ $rows=@(foreach($port in $ports) {
   @{ port=$port; owner=$owner }
 });
 ConvertTo-Json -InputObject $rows -Compress`;
-    const raw = yield* runMachineCommand(
-      spawn,
+    const raw = yield* runMachine(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", script],
       "hostPortOwners",
-      platform,
     );
     return yield* Effect.try({
       try: () => {
@@ -673,21 +665,18 @@ ConvertTo-Json -InputObject $rows -Compress`;
         }
         return owners;
       },
-      catch: (cause) => machineFailure("hostPortOwners", cause, platform),
+      catch: (cause) => machineFailure("hostPortOwners", cause, platform, redactor),
     });
   });
   const publishedRuleSnapshot = Effect.gen(function* () {
-    const info = yield* runMachineCommand(
-      spawn,
+    const info = yield* runMachine(
       command,
       ["machine", "info", "--format", "json"],
       "publishedRuleSnapshot",
-      platform,
     ).pipe(Effect.flatMap((stdout) => podmanMachineJson(stdout, "publishedRuleSnapshot")));
     if (!isWslMachineHost(info)) return undefined;
     const [kernelBootId, nftJson] = yield* Effect.all([
-      runMachineCommand(
-        spawn,
+      runMachine(
         "wsl.exe",
         [
           "--distribution",
@@ -699,10 +688,8 @@ ConvertTo-Json -InputObject $rows -Compress`;
           "/proc/sys/kernel/random/boot_id",
         ],
         "publishedRuleSnapshot",
-        platform,
       ),
-      runMachineCommand(
-        spawn,
+      runMachine(
         "wsl.exe",
         [
           "--distribution",
@@ -716,7 +703,6 @@ ConvertTo-Json -InputObject $rows -Compress`;
           "ruleset",
         ],
         "publishedRuleSnapshot",
-        platform,
       ),
     ]);
     const bootId = kernelBootId.trim();
@@ -726,6 +712,7 @@ ConvertTo-Json -InputObject $rows -Compress`;
           "publishedRuleSnapshot",
           new Error("Guest kernel boot identity is invalid."),
           platform,
+          redactor,
         ),
       );
     }
@@ -738,11 +725,15 @@ ConvertTo-Json -InputObject $rows -Compress`;
   ) {
     if (!/^nv_[a-f0-9]{8}_[a-zA-Z0-9_-]+_dnat$/u.test(chain) || !Number.isSafeInteger(handle) || handle < 1) {
       return yield* Effect.fail(
-        machineFailure("deletePublishedRule", new Error("Owned nft rule identity is invalid."), platform),
+        machineFailure(
+          "deletePublishedRule",
+          new Error("Owned nft rule identity is invalid."),
+          platform,
+          redactor,
+        ),
       );
     }
-    yield* runMachineCommand(
-      spawn,
+    yield* runMachine(
       "wsl.exe",
       [
         "--distribution",
@@ -760,12 +751,10 @@ ConvertTo-Json -InputObject $rows -Compress`;
         String(handle),
       ],
       "deletePublishedRule",
-      platform,
     );
   });
   return {
-    verifyNativeInit: runMachineCommand(
-      spawn,
+    verifyNativeInit: runMachine(
       family === "win32" ? "wsl.exe" : command,
       family === "win32"
         ? [
@@ -779,7 +768,6 @@ ConvertTo-Json -InputObject $rows -Compress`;
           ]
         : ["machine", "ssh", machineName, "/usr/libexec/podman/catatonit", "--version"],
       "verifyNativeInit",
-      platform,
     ).pipe(Effect.asVoid),
     ...(family === "win32"
       ? {
@@ -791,13 +779,7 @@ ConvertTo-Json -InputObject $rows -Compress`;
           hostPortOwners,
         }
       : {}),
-    createdAt: runMachineCommand(
-      spawn,
-      command,
-      ["machine", "inspect", machineName],
-      "createdAt",
-      platform,
-    ).pipe(
+    createdAt: runMachine(command, ["machine", "inspect", machineName], "createdAt").pipe(
       Effect.flatMap((stdout) => podmanMachineJson(stdout, "createdAt")),
       Effect.flatMap((value) => {
         const machine = Array.isArray(value) ? value[0] : value;
@@ -812,11 +794,12 @@ ConvertTo-Json -InputObject $rows -Compress`;
                 "createdAt",
                 new Error("Podman machine creation identity is missing."),
                 platform,
+                redactor,
               ),
             );
       }),
     ),
-    inspect: runMachineCommand(spawn, command, ["machine", "inspect", machineName], "inspect", platform).pipe(
+    inspect: runMachine(command, ["machine", "inspect", machineName], "inspect").pipe(
       Effect.flatMap((stdout) => {
         const state = parseManagedMachineState(stdout);
         return state instanceof ProviderUnavailableError ? Effect.fail(state) : Effect.succeed(state);
@@ -833,47 +816,21 @@ ConvertTo-Json -InputObject $rows -Compress`;
           : Effect.fail(cause);
       }),
     ),
-    create: runMachineCommand(
-      spawn,
-      command,
-      buildManagedMachineInitArgs(machineName, platform),
-      "create",
-      platform,
-    ).pipe(Effect.asVoid),
-    syncTrust: runMachineCommand(
-      spawn,
-      command,
-      buildManagedMachineTrustSyncArgs(machineName),
-      "syncTrust",
-      platform,
-    ).pipe(Effect.asVoid),
-    start: runMachineCommand(
-      spawn,
-      command,
-      ["machine", "start", "--update-connection=false", machineName],
-      "start",
-      platform,
-    ).pipe(Effect.asVoid),
-    stop: runMachineCommand(spawn, command, ["machine", "stop", machineName], "stop", platform).pipe(
+    create: runMachine(command, buildManagedMachineInitArgs(machineName, platform), "create").pipe(
       Effect.asVoid,
     ),
+    syncTrust: runMachine(command, buildManagedMachineTrustSyncArgs(machineName), "syncTrust").pipe(
+      Effect.asVoid,
+    ),
+    start: runMachine(command, ["machine", "start", "--update-connection=false", machineName], "start").pipe(
+      Effect.asVoid,
+    ),
+    stop: runMachine(command, ["machine", "stop", machineName], "stop").pipe(Effect.asVoid),
     upgrade:
       family === "win32"
         ? Effect.fail(new WindowsMachineOsUnsupportedError())
-        : runMachineCommand(
-            spawn,
-            command,
-            ["machine", "os", "upgrade", machineName],
-            "upgrade",
-            platform,
-          ).pipe(Effect.asVoid),
-    teardown: runMachineCommand(
-      spawn,
-      command,
-      ["machine", "rm", "--force", machineName],
-      "teardown",
-      platform,
-    ).pipe(Effect.asVoid),
+        : runMachine(command, ["machine", "os", "upgrade", machineName], "upgrade").pipe(Effect.asVoid),
+    teardown: runMachine(command, ["machine", "rm", "--force", machineName], "teardown").pipe(Effect.asVoid),
   };
 };
 
@@ -922,9 +879,10 @@ const resolveSetupPodmanCommandRunner = (
   platform: HostPlatform,
   runtimeBinDir: string | undefined,
   toolingExists: (podmanBin: string) => boolean,
+  hostEnv?: Readonly<Record<string, string | undefined>>,
 ): Effect.Effect<PodmanCommandRunner, ProviderUnavailableError> => {
   if (runtimeBinDir === undefined) {
-    return Effect.succeed(makeSystemPodmanCommandRunner());
+    return Effect.succeed(makeSystemPodmanCommandRunner(undefined, hostEnv));
   }
 
   const podmanBin = managedRuntimePodmanArgv0(runtimeBinDir, platform);
@@ -932,7 +890,7 @@ const resolveSetupPodmanCommandRunner = (
     return Effect.fail(missingBundledMachineToolingError(platform, podmanBin));
   }
 
-  const runner = makeSystemPodmanCommandRunner(podmanBin);
+  const runner = makeSystemPodmanCommandRunner(podmanBin, hostEnv);
   return Effect.succeed({
     version: runner.version.pipe(
       mapFailures((cause) => bundledPodmanLaunchError(platform, podmanBin, cause)),
@@ -960,8 +918,12 @@ const resolveSetupMachineRunner = (
     if (missingHelper !== undefined) return Effect.fail(missingBundledMachineHelperError(missingHelper));
   }
 
-  const factory = options._machineRunnerFactory ?? makeSystemPodmanMachineRunner;
-  return Effect.succeed(factory(podmanBin, MANAGED_MACHINE_NAME, platform));
+  if (options._machineRunnerFactory !== undefined) {
+    return Effect.succeed(options._machineRunnerFactory(podmanBin, MANAGED_MACHINE_NAME, platform));
+  }
+  return Effect.succeed(
+    makeSystemPodmanMachineRunner(podmanBin, MANAGED_MACHINE_NAME, platform, undefined, options.env),
+  );
 };
 
 export const ensureMacOSPodmanMachine = Effect.fn("ProviderLando.ensureMacOSPodmanMachine")(function* (
@@ -1316,11 +1278,12 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
     }
 
     const socketPath = options.socketPath;
+    const setupEnv = { ...(options.env ?? process.env) };
+    const setupRedactor = standaloneSecretsRedactor(setupEnv);
+    const setupCtx = { ...providerContextForEnv(setupEnv), redactor: setupRedactor };
     const api =
       options.podmanApi ??
-      (socketPath === undefined
-        ? undefined
-        : makeRuntimePodmanApiClient(socketPath, providerContextForEnv({ ...process.env })));
+      (socketPath === undefined ? undefined : makeRuntimePodmanApiClient(socketPath, setupCtx));
     const podmanVersionOutput = yield* withStep(
       tree,
       podmanStep,
@@ -1337,8 +1300,13 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
                 platform,
                 options.runtimeBinDir,
                 options._machineToolingExists ?? existsSync,
+                options.env,
               ).pipe(Effect.flatMap((runner) => runner.version))
-          ).pipe(Effect.tap((output) => enforcePodmanVersionFloor(parsePodmanVersion(output), "cli"))),
+          ).pipe(
+            Effect.tap((output) =>
+              enforcePodmanVersionFloor(parsePodmanVersion(output), "cli", setupRedactor),
+            ),
+          ),
     );
     const detectedPodmanVersion = parsePodmanVersion(podmanVersionOutput);
     if (directHelpersStep !== undefined && runtimeBinDir !== undefined) {
@@ -1456,7 +1424,7 @@ export const setupProviderLando = Effect.fn("ProviderLando.setup")(function* (
                 const apiVersion = infoPodmanVersion(value);
                 return apiVersion === undefined
                   ? Effect.void
-                  : enforcePodmanVersionFloor(apiVersion, "api-info");
+                  : enforcePodmanVersionFloor(apiVersion, "api-info", setupRedactor);
               }),
             ),
       );

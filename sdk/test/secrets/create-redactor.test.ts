@@ -772,6 +772,10 @@ describe("assignment grammar forms (#2399)", () => {
     "tokenizer",
     "db_password",
     "api-token",
+    "private_key",
+    "accessKey",
+    "private_key_id",
+    "public_key",
   ])("equals and member grammars agree with the field recognizer for %s", (name) => {
     // Given / When both broad-name forms mask exactly when the recognizer accepts.
     const equalsMasked = r.redactString(`${name}=hunter2`).includes(REDACTED);

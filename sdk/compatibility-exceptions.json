@@ -1,5 +1,129 @@
 [
   {
+    "fingerprint": "sha256:49adf3b17d0a204674a20dc06227f25c2b13ce62a1b0dfc11813e2596d616765",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Adds LANDO_ROUTER_HELPER_CLEANUP_PENDING for an approved but unfinished helper removal. Existing warning codes and their meaning are unchanged."
+  },
+  {
+    "fingerprint": "sha256:e7d56d17fa96fe94ca8f793b12fb065b703d258b74777b47845cbeabe9c96650",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:config",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The effective configuration result adds the defaulted installation router.portHelper boolean when router settings are present. Existing command branches and fields are unchanged."
+  },
+  {
+    "fingerprint": "sha256:f985f67f2dfc17cf7a61908cea5d815d3eb9644d0a3b4b4c491de9069064313d",
+    "changeKind": "property-added",
+    "locations": [
+      {
+        "surface": "schema:GlobalConfigView",
+        "path": "$.router.portHelper"
+      }
+    ],
+    "justification": "The optional router mapping in the effective global configuration reports its resolved port-helper policy. Existing router fields and authored files remain valid."
+  },
+  {
+    "fingerprint": "sha256:46f0dd4c262c08ae2282c9a16974904bf9bf98793194e2919e3a47bd74ff112f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:setup",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The setup result keeps the same variants and only adds an optional timeoutMs to forward host-change plan steps. Existing plans still decode, and undo receipts are unchanged."
+  },
+  {
+    "fingerprint": "sha256:22cd21e37814f3e1fd41c6db43b31613d370582fd91a42033f54f70f3f41ee5d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      }
+    ],
+    "justification": "The tagged diagnostic nested in shutdown observations adds optional duplicate YAML key positions. Shutdown observation variants and existing diagnostic records remain valid."
+  },
+  {
+    "fingerprint": "sha256:a03d7596d11b5898205ab1b1a07b0e0df47cb81f098ac7c96c7f4c2a8d13f0f8",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf"
+      }
+    ],
+    "justification": "The config lint finding carried by doctor adds optional duplicate YAML key positions. No existing detail variant or required field changes."
+  },
+  {
+    "fingerprint": "sha256:0d7608fdac438112d08e2cfc5953ec14250fe2bcb618ea31f0223b3b9827fc64",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The tagged diagnostic nested in shutdown observations adds optional duplicate YAML key positions. Existing bring-down outcomes remain valid."
+  },
+  {
+    "fingerprint": "sha256:ecafba54eb4e28401667f29a7870e94556034c48a8271ac35245dd0620bc3836",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The terminal result's tagged diagnostic adds optional duplicate YAML key positions. Stream frame variants and existing result records remain valid."
+  },
+  {
     "fingerprint": "sha256:85b0c53a3397d7738c278dc3a077ad9ae84d30b374037e093069f2a54cf861da",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -4285,5 +4409,1393 @@
       }
     ],
     "justification": "Unreleased. Doctor gains the app-only unused-volumes section, which reports volumes the app owns that no Landofile service mounts. Existing section ids are unchanged, so consumers that filter on known sections keep working and can ignore the new id."
+  },
+  {
+    "fingerprint": "sha256:cc13130a30f277ddbe9c7c65386adfb7bbb064d86c38af839e76c537f843b96b",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains `LANDO_TOOLING_SHADOWED`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only an app refresh that finds a tooling task a built-in command shadows emits the new one."
+  },
+  {
+    "fingerprint": "sha256:eeaed783e4f0b54f954f2182add12188113e28adcdb62c949e51e6a427f7b112",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "command:app:cache:refresh",
+        "path": "$.unavailableTasks.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:config:lint",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[1].rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:mcp",
+        "path": "$.diagnostics.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintResult",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintViolation",
+        "path": "$.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.issues.items.rule.anyOf"
+      }
+    ],
+    "justification": "Unreleased. `app:config:lint` registers the `service.system-database` rule, so `ConfigLintRuleId` gains one arm and every command result that embeds a validation issue's rule widens with it. Previously published rules and findings remain valid; consumers that switch on known rules can ignore the new one."
+  },
+  {
+    "fingerprint": "sha256:6d2f96cb7e45846d730a489662caeb5d2a384fe3a1e082a73c1b08251488800d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigLintRuleId",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The config-lint rule registry gains `service.system-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a database service whose `creds.database` names a system database of its family reports the new error."
+  },
+  {
+    "fingerprint": "sha256:3599e369b1d36e3337b584d0086038b7ba8eb3a730a537be96ed39e11a2093d6",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an unreadable or unwritable credential retry record emits the new one."
+  },
+  {
+    "fingerprint": "sha256:354b70e9f6e2bd4610eb39708150180cf40f0f211e7ae249256675818f524831",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The stopped and removed outcomes add only an optional stopRequest to their existing container receipts. Existing receipts and all outcome discriminants remain valid, and the no-op outcome is unchanged."
+  },
+  {
+    "fingerprint": "sha256:f07845b5644389bd904df7397f7dad6b02802072452c62b62f19054c7affb816",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Help adds optional built-in examples and optional attachedValue metadata so callers can distinguish same-token value syntax from a mandatory flag. Existing help results still validate; no existing property or variant is removed."
+  },
+  {
+    "fingerprint": "sha256:b19cdd50e95a89645fcbeab8e6dd3c416b5e91b86f8e13412f7bf557d662dff7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      { "surface": "command:app:config", "path": "$.anyOf" },
+      { "surface": "command:app:config:edit", "path": "$.anyOf" },
+      { "surface": "command:app:config:set", "path": "$.anyOf" },
+      { "surface": "command:app:config:unset", "path": "$.anyOf" },
+      { "surface": "command:app:config:validate", "path": "$.anyOf" }
+    ],
+    "justification": "App config results may echo optional createHostPath on expanded bind mounts. Result variants, existing fields, and default bind behavior are unchanged."
+  },
+  {
+    "fingerprint": "sha256:29eeb8a60937bf68c02bf136afec04c8586b247656daa39fa893c9cf947e5a6d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      { "surface": "command:meta:global:config", "path": "$.anyOf" },
+      { "surface": "command:meta:global:config:edit", "path": "$.anyOf" },
+      { "surface": "command:meta:global:config:set", "path": "$.anyOf" },
+      { "surface": "command:meta:global:config:unset", "path": "$.anyOf" },
+      { "surface": "command:meta:global:config:validate", "path": "$.anyOf" }
+    ],
+    "justification": "Global config results may echo optional createHostPath on expanded bind mounts, including the bundled SSH sidecar. Result variants and previously valid mount forms remain unchanged."
+  },
+  {
+    "fingerprint": "sha256:a4d34e4f8940ff16cde5e1101e90e06844bb35e8b2ebcde833be53918722b456",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      { "surface": "schema:AdminerServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:DotnetServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:LocalStackServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:MailhogServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:MailpitServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:MinIOServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:MountInput", "path": "$.anyOf" },
+      { "surface": "schema:MssqlServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:MysqlServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:PhpMyAdminServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:PhpServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:RabbitMQServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:ServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:ServiceConfigInput", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:TomcatServiceConfig", "path": "$.mounts.items.anyOf" },
+      { "surface": "schema:VarnishServiceConfig", "path": "$.mounts.items.anyOf" }
+    ],
+    "justification": "The expanded mount object gains optional boolean createHostPath for binds. Omitting it preserves the previous behavior, and the shorthand branch and existing properties are unchanged."
+  },
+  {
+    "fingerprint": "sha256:aad14269fa1353c545d445e5140f2fc0b77ce9203a0172518cac77b86a516e3b",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:CompiledLandofile", "path": "$.anyOf" }],
+    "justification": "Compiled Landofile variants retain optional createHostPath on expanded bind mounts. No Landofile variant or previously valid mount is removed."
+  },
+  {
+    "fingerprint": "sha256:e8e316a4e8156fb04a7669e042e73615a2ddf827a1e3c49a5ec714cc4c392522",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      { "surface": "schema:ConfigTranslateEncodeInput", "path": "$.fragment.anyOf" },
+      { "surface": "schema:ConfigTranslateLayerFragment", "path": "$.fragment.anyOf" },
+      { "surface": "schema:ConfigTranslateOutput", "path": "$.fragment.anyOf" },
+      { "surface": "schema:ConfigTranslateResult", "path": "$.outputs.items.fragment.anyOf" },
+      { "surface": "schema:RecipeDecomposeResult", "path": "$.fragment.anyOf" }
+    ],
+    "justification": "Translated and decomposed fragments can carry optional createHostPath on expanded bind mounts. Existing fragments and directive encodings remain valid."
+  },
+  {
+    "fingerprint": "sha256:7f012de6daf6f45aba882119ceb2bd995b80a4fa7d21dd7fdd672113bf75697e",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:ConfigTranslateEncodeInput", "path": "$.context.services.anyOf" }],
+    "justification": "The encode context's service map permits optional createHostPath on expanded bind mounts without changing service identifiers or other fields."
+  },
+  {
+    "fingerprint": "sha256:524192ba4165248ed3f38f84ea0cc60d326a1a6a9599044d44c2c751fdc0a3d2",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:ConfigTranslateInput", "path": "$.anyOf" }],
+    "justification": "The translation input union embeds the widened bind mount object. Its existing variants and mount forms remain accepted."
+  },
+  {
+    "fingerprint": "sha256:a8baf5dbfa18c41ce3e3e520b9caaf41c9b92d0a9f375e3c9eb423e9c96407dc",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      { "surface": "schema:IdentityScopedLandofile", "path": "$.document.services.patternProperties" },
+      { "surface": "schema:LandofileShape", "path": "$.services.patternProperties" },
+      { "surface": "schema:LoadScopedLandofile", "path": "$.document.services.patternProperties" },
+      { "surface": "schema:ServiceScopedLandofile", "path": "$.document.services.patternProperties" },
+      { "surface": "schema:TemplateRenderContext", "path": "$.landofile.services.patternProperties" }
+    ],
+    "justification": "Service-map values embed the widened bind mount object. The service-name pattern is unchanged and no existing service configuration becomes invalid."
+  },
+  {
+    "fingerprint": "sha256:48fca07d31a181ba4afec3240cdb77a8158b89035a5f27529936b4bf6aa0fd52",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:LandofileAuthoringFragment", "path": "$.anyOf" }],
+    "justification": "The authoring fragment accepts optional createHostPath on expanded bind mounts and its usual layered expressions and directives. Previously authored fragments still validate."
+  },
+  {
+    "fingerprint": "sha256:2deaf232315b05f0c338f102c772d1d6248cbed3fafbc5b614548bf367c52509",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:LandofileAuthoringFragmentWire", "path": "$.anyOf" }],
+    "justification": "The fragment wire schema can transport optional createHostPath on expanded bind mounts. Override envelope tags and existing wire forms are unchanged."
+  },
+  {
+    "fingerprint": "sha256:f28c4dbc11e68139221827f2bf3dcae4b2d0d024a291dc2713a8621bad511f7b",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:LandofileAuthoringShape", "path": "$.services.anyOf" }],
+    "justification": "Full Landofile authoring accepts optional createHostPath on expanded binds. Existing service options, shorthand mounts, and defaults are unchanged."
+  },
+  {
+    "fingerprint": "sha256:279cc3552b898574f9a9987a35001da27f380bf69bfe0dbf07846b710a9143cc",
+    "changeKind": "unsupported-construct",
+    "locations": [{ "surface": "schema:LandofileAuthoringShapeWire", "path": "$.services.anyOf" }],
+    "justification": "The full Landofile wire schema can carry optional createHostPath on expanded binds without changing existing encoded service or mount forms."
+  },
+  {
+    "fingerprint": "sha256:8afda96ad879c592d1ae958873d15511acc571a429edf87462b60320dfcaa3ae",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties"
+      }
+    ],
+    "justification": "Unreleased. Store one app-wide default as AppPlan.primaryService instead of independent ServicePlan.primary booleans; selected applies could otherwise preserve multiple winners. Applied-state v17 lifts a sole prior true without re-election, omits ambiguous claims, and preserves ownership evidence. Derived caches are invalidated.",
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 17
+      }
+    ]
+  },
+  {
+    "fingerprint": "sha256:d7af44acd88440b0c742a254228c3be3f2ee435dca073960399c7600523a9eea",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Event and renderer union discriminants are unchanged. Plan-bearing payloads replace per-service primary booleans with the optional app-wide primaryService so a plan cannot name competing defaults."
+  },
+  {
+    "fingerprint": "sha256:392ee2bae9b009ecd39966baeb7c43528bf316c66ffcfebee3592ffca353e7bf",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The service plan no longer carries a primary boolean in any variant; the app plan owns the single elected name. Applied-state v17 strips historical booleans while retaining every service record and lifts only a sole recorded true to the app plan.",
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 17
+      }
+    ]
+  },
+  {
+    "fingerprint": "sha256:8c9fc18d9458e52383838d790d7397d963cae2a2e3c48ab41fcf05a892713763",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:ca92e840ed1918683ed168333c696bba6fe44bcb37c738e4bcb359b785c8116d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:43475208887062ac85efef31d9ab6ffe13c6b5158be7c838540f73060f634c7c",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:46cace20c506d2001832aa4072fb50c206b7351136445b3150b5a804eb20140d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:52d19a5fca5b2865985883a1f9ad1cda80f1c8bf9e16a5dc8a1e61f0c004d6a7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:60483d2fc84514c952fb70350364cb3e6fa344e5dc031672e72fb3cc750b9789",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:fd9cd2b850022ae37c5a4b5daaf0b41c554f4af967b4192844c4b773a5ce2ef5",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:f5ef990a0f34eca10ecf44937e8cab1186dda432244343c7bcf44ee7a6c9fbef",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:59d0a52c044f93d1ede8b464b6d4804a6637fb9fa6199079e8aa090e5cc46ff5",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:7e1c06b7ea92cb820c45d86c81e28d220a9a6f4ad4a6b69c31fed5b52840b312",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:074966444031440b1630acd070c464039555115659acaa7f11053f51884d157f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:3c32c1df9c8a796d1341474d3e9917f94381971af8f9abf006a12b89a158f2c4",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "schema:ServiceConfig",
+        "path": "$.primary"
+      },
+      {
+        "surface": "schema:ServiceConfigInput",
+        "path": "$.primary"
+      }
+    ],
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:0aad61cd946c8ff6e0673b715c83a982829e1b9d3ed4077e062f76170b65b185",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:RunProps",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The <Run command> branch gains an optional env map for hidden guide steps. The shell and library branches and every existing field are unchanged, so guides that validated before still validate."
+  },
+  {
+    "fingerprint": "sha256:dee432fb140567edf6cd4fee6dbb686065c0d1a886b7f5aeac746a96f47b14d5",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:config",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "The effective configuration result adds the optional global color setting (auto, always, or never). Existing command branches and fields are unchanged."
+  },
+  {
+    "fingerprint": "sha256:d66c87f94715c6c14b3d8c50265546ef86f54698fef587566794b1f8d5b402d6",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "command:app:cache:refresh",
+        "path": "$.unavailableTasks.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:config:lint",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[1].rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "command:meta:mcp",
+        "path": "$.diagnostics.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintResult",
+        "path": "$.violations.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintViolation",
+        "path": "$.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.rule.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.issues.items.rule.anyOf"
+      }
+    ],
+    "justification": "Unreleased. `app:config:lint` registers the `service.rails-database` rule, so `ConfigLintRuleId` gains one arm and every command result that embeds a validation issue's rule widens with it. Previously published rules and findings remain valid; consumers that switch on known rules can ignore the new one."
+  },
+  {
+    "fingerprint": "sha256:2ee61ad000a6922ba03758ccd59bf739f210ca82efc4e02ac05ab0a94afc0ebe",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains `LANDO_RAILS_DATABASE_CONFIG`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app with a Rails service whose container environment or config/database.yml has a database isolation or mismatch hazard emits the new one."
+  },
+  {
+    "fingerprint": "sha256:b6e1c75a77d1257c9170c60d4400ef559650a8552339ef1b8acf3f65b79e4444",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigLintRuleId",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The config-lint rule registry gains `service.rails-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a Rails service with a database configuration hazard reports the new warning."
+  },
+  {
+    "fingerprint": "sha256:eb6c539d56af098822f023d9cb0bcc231f65269d6cfb9feab445717220d1e51c",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "command:app:cache:refresh",
+        "path": "$.unavailableTasks.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:cache:refresh",
+        "path": "$.unavailableTasks.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:config:lint",
+        "path": "$.violations.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:config:lint",
+        "path": "$.violations.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:includes:verify",
+        "path": "$.failures.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[1].related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf[1].source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:mcp",
+        "path": "$.diagnostics.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "command:meta:mcp",
+        "path": "$.diagnostics.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:CommandResultEnvelope",
+        "path": "$.error.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintResult",
+        "path": "$.violations.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintResult",
+        "path": "$.violations.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintViolation",
+        "path": "$.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ConfigLintViolation",
+        "path": "$.source.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.issues.items.related.items.source.anyOf"
+      },
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf[1].envelope.error.issues.items.source.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ValidationIssueSource gains the recipe arm { layer: \"recipe\", recipe, file?, path } so recipe compile diagnostics name the recipe in an extends chain that declared each failing option, layer, file, or action. Every previously emitted source still decodes unchanged; consumers that switch on layer see one additional discriminant."
+  },
+  {
+    "fingerprint": "sha256:0a7dcca630fe9623b523c9fa02c4be8173ce5795ef947ab97fe34a00d8f14a3d",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed."
+  },
+  {
+    "fingerprint": "sha256:d595fcbfd2082b165fcd625573e2dd82351367669d6ba3c7161cfecdea90d3ca",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ComposedCompiledLandofile",
+        "path": "$.pendingSites.items.source.anyOf"
+      },
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.pendingSites.items.source.anyOf"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.pendingSites.items.source.anyOf"
+      },
+      {
+        "surface": "schema:ParsedPendingSite",
+        "path": "$.source.anyOf"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.pendingSites.items.source.anyOf"
+      },
+      {
+        "surface": "schema:SourceCompiledLandofile",
+        "path": "$.pendingSites.items.source.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed."
   }
 ]

@@ -104,16 +104,16 @@ test.each([
   {
     label: "dynamic and host-shell local overrides",
     canonical:
-      "tooling:\n  dynamic:\n    service: ':host'\n    cmd: echo root\n    flags:\n      name:\n        default: world\n  shell:\n    service: ':host'\n    cmd: echo root\n",
+      "tooling:\n  dynamic:\n    service: ':host'\n    cmd: echo root\n    flags:\n      name:\n        default: world\n  posix:\n    service: ':host'\n    cmd: echo root\n",
     fragment: "",
-    local: "tooling:\n  dynamic:\n    cmd: echo {{ flags.naem }}\n  shell:\n    cmd: echo $?\n",
+    local: "tooling:\n  dynamic:\n    cmd: echo {{ flags.naem }}\n  posix:\n    cmd: echo $?\n",
     paths: [
       ["tooling", "dynamic", "cmd"],
-      ["tooling", "shell", "cmd"],
+      ["tooling", "posix", "cmd"],
     ],
     sources: [
       { file: ".lando.local.yml", layer: "local", path: ["tooling", "dynamic", "cmd"] },
-      { file: ".lando.local.yml", layer: "local", path: ["tooling", "shell", "cmd"] },
+      { file: ".lando.local.yml", layer: "local", path: ["tooling", "posix", "cmd"] },
     ],
   },
   {

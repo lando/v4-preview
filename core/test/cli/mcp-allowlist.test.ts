@@ -17,6 +17,7 @@ import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-com
 import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 
 const EXPECTED_DEFAULT_ALLOWLIST = [
+  "app:check",
   "app:config:describe",
   "app:config:get",
   "app:config:view",

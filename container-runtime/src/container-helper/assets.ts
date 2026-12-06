@@ -7,13 +7,14 @@ import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ContainerHelperUnavailableError, causeMessage } from "@lando/sdk/errors";
 import { AbsolutePath, type ContainerHelperArtifact, type ContainerHelperTarget } from "@lando/sdk/schema";
-import { ContainerHelperAssets, PathsService } from "@lando/sdk/services";
+import { ContainerHelperAssets, HostEnvironment, PathsService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import {
   CONTAINER_HELPER_COMMANDS,
   CONTAINER_HELPER_FILE,
   CONTAINER_HELPER_PROFILE_HOOK,
   CONTAINER_HELPER_PROFILE_STUB,
+  CONTAINER_HELPER_SERVICE_RUN,
   containerHelperCommandEnginePath,
   containerHelperCommandMount,
   containerHelperCommandShim,
@@ -189,6 +190,8 @@ const publishContainerHelperCommand = async (helper: ContainerHelperArtifact): P
     await publishContainerHelperEngine(helper, name);
   }
   await publishContainerHelperEngine(helper, CONTAINER_HELPER_FILE);
+  // Only a helper carrying the `service-run` contract publishes this role link.
+  await publishContainerHelperEngine(helper, CONTAINER_HELPER_SERVICE_RUN);
   await publishHelperFile(containerHelperProfileStubPath(helper), {
     content: CONTAINER_HELPER_PROFILE_STUB,
     mode: 0o644,
@@ -313,7 +316,18 @@ export const layerWith = (input: Parameters<typeof resolveContainerHelper>[1] = 
       const paths = yield* PathsService;
       return ContainerHelperAssets.of({
         resolve: (target) =>
-          resolveContainerHelper(target, { ...input, cacheRoot: paths.toolDownloadsDir("container-helper") }),
+          input.env !== undefined
+            ? resolveContainerHelper(target, {
+                ...input,
+                cacheRoot: paths.toolDownloadsDir("container-helper"),
+              })
+            : Effect.flatMap(HostEnvironment, (hostEnv) =>
+                resolveContainerHelper(target, {
+                  ...input,
+                  ...(hostEnv === undefined ? {} : { env: hostEnv }),
+                  cacheRoot: paths.toolDownloadsDir("container-helper"),
+                }),
+              ),
       });
     }),
   );

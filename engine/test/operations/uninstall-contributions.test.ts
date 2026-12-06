@@ -14,7 +14,11 @@ import {
   planHostUninstallContributions,
 } from "../../src/operations/uninstall-contributions.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
-import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
+import {
+  makeDarwinDefaultUninstallRoots,
+  makeUninstallRoots,
+  sandboxUninstallOptions,
+} from "./uninstall-support.ts";
 
 const runUninstall = (
   options: Parameters<typeof uninstall>[0],
@@ -272,43 +276,48 @@ describe("host uninstall contributions", () => {
     }
   });
 
-  test("owned contribution failure blocks user-data-root deletion", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-contrib-block-");
-    try {
-      mkdirSync(roots.userDataRoot, { recursive: true });
-      writeFileSync(join(roots.userDataRoot, "evidence.txt"), "keep-me");
-      const maintainer: HostMaintenanceContribution = {
-        id: "fake-helper",
-        uninstall: {
-          plan: () => Effect.succeed([ownedStep("unit-files")]),
-          execute: () => Effect.succeed({ outcome: "failed", error: "helper refused" }),
-        },
-      };
-      const result = await Effect.runPromise(
-        runUninstall(sandboxUninstallOptions(roots, { yes: true, purge: true }), [maintainer]),
-      );
-      expect(result.failed).toBe(true);
-      expect(result.steps.find((s) => s.id === contributedStepId("fake-helper", "unit-files"))).toMatchObject(
-        {
+  for (const [layout, makeRoots] of [
+    ["separate roots", () => makeUninstallRoots("lando-uninstall-contrib-block-")],
+    ["macOS default roots", () => makeDarwinDefaultUninstallRoots("lando-uninstall-contrib-block-darwin-")],
+  ] as const) {
+    test(`owned contribution failure blocks user-data-root deletion with ${layout}`, async () => {
+      const roots = makeRoots();
+      try {
+        mkdirSync(roots.userDataRoot, { recursive: true });
+        writeFileSync(join(roots.userDataRoot, "evidence.txt"), "keep-me");
+        const maintainer: HostMaintenanceContribution = {
+          id: "fake-helper",
+          uninstall: {
+            plan: () => Effect.succeed([ownedStep("unit-files")]),
+            execute: () => Effect.succeed({ outcome: "failed", error: "helper refused" }),
+          },
+        };
+        const result = await Effect.runPromise(
+          runUninstall(sandboxUninstallOptions(roots, { yes: true, purge: true }), [maintainer]),
+        );
+        expect(result.failed).toBe(true);
+        expect(
+          result.steps.find((s) => s.id === contributedStepId("fake-helper", "unit-files")),
+        ).toMatchObject({
           outcome: "failed",
-        },
-      );
-      expect(result.steps.find((s) => s.id === "user-data-root")).toMatchObject({
-        status: "owned",
-        outcome: "failed",
-      });
-      expect(existsSync(join(roots.userDataRoot, "evidence.txt"))).toBe(true);
-      expect(result.reportPath).toBeDefined();
-      const report = Schema.decodeUnknownSync(
-        Schema.fromJsonString(
-          Schema.Struct({ status: Schema.Literal("failed"), steps: Schema.Array(UninstallStepResult) }),
-        ),
-      )(readFileSync(join(roots.userDataRoot, "uninstall", "report.json"), "utf8"));
-      expect(result.steps).toEqual(report.steps);
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
+        });
+        expect(result.steps.find((s) => s.id === "user-data-root")).toMatchObject({
+          status: "owned",
+          outcome: "failed",
+        });
+        expect(existsSync(join(roots.userDataRoot, "evidence.txt"))).toBe(true);
+        expect(result.reportPath).toBeDefined();
+        const report = Schema.decodeUnknownSync(
+          Schema.fromJsonString(
+            Schema.Struct({ status: Schema.Literal("failed"), steps: Schema.Array(UninstallStepResult) }),
+          ),
+        )(readFileSync(join(roots.userDataRoot, "uninstall", "report.json"), "utf8"));
+        expect(result.steps).toEqual(report.steps);
+      } finally {
+        rmSync(roots.root, { recursive: true, force: true });
+      }
+    });
+  }
 
   test("ownership loss on an originally owned contribution blocks user-data-root deletion", async () => {
     const roots = makeUninstallRoots("lando-uninstall-contrib-loss-");

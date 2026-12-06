@@ -40,6 +40,34 @@ for (const type of types) {
   });
 }
 
+const systemNamedApps: ReadonlyArray<readonly [ServiceType, string]> = [
+  [mysqlServiceType, "sys"],
+  [mariadbServiceType, "mysql"],
+  [mssqlServiceType, "model"],
+  [postgresServiceType, "template1"],
+  [mongodbServiceType, "admin"],
+];
+
+for (const [type, appName] of systemNamedApps) {
+  test(`${type.id} defaults an app named ${appName} to the database ${appName}_db`, async () => {
+    const resolved = await Effect.runPromise(
+      type.resolve({
+        name: "database",
+        service: { type: type.id },
+        appRoot: "/srv/project",
+        appName,
+        metadata: {
+          resolvedAt: "2026-11-07T00:00:00Z",
+          source: "/srv/project/.lando.yml",
+          runtime: 4 as const,
+        },
+      }),
+    );
+
+    expect(resolved.connection?.creds.database).toBe(`${appName}_db`);
+  });
+}
+
 test("minio derives its bucket from the original data name after a rename", async () => {
   const { ctx } = recordFeatureContext({
     serviceType: "minio",

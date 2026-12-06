@@ -31,15 +31,20 @@ import type { MinimalBootstrapLayerInputs } from "./minimal.ts";
 import { makePluginsBootstrapBaseLayer } from "./plugins.ts";
 
 export const makeProviderInventoryLayer = (inputs: MinimalBootstrapLayerInputs) => {
-  if (inputs.runtimeProviderRegistry !== undefined) return inputs.runtimeProviderRegistry;
   const plugins = makePluginsBootstrapBaseLayer<never>({ ...inputs, pluginLayers: [] });
-  return suppliesEngineRecords(
-    makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          plugins,
-          AppPlanSanitizerLayer.layer,
-          ContainerHelperAssetsLayer.layer.pipe(Layer.provide(plugins)),
+  if (inputs.runtimeProviderRegistry !== undefined) {
+    return Layer.merge(plugins, inputs.runtimeProviderRegistry);
+  }
+  return Layer.merge(
+    plugins,
+    suppliesEngineRecords(
+      makeRuntimeProviderRegistryWithPrivateFileAccess(bundledPluginModules()).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            plugins,
+            AppPlanSanitizerLayer.layer,
+            ContainerHelperAssetsLayer.layer.pipe(Layer.provide(plugins)),
+          ),
         ),
       ),
     ),
@@ -60,9 +65,7 @@ export const makeProviderBootstrapBaseLayer = <R>(inputs: MinimalBootstrapLayerI
     );
 
   const runtimeProviderLayer = Layer.succeed(RuntimeProvider, runtimeProviderService);
-  const urlScannerLayer = ProviderUrlScanner.layer.pipe(
-    Layer.provide(Layer.mergeAll(providerRegistryLayer, commandsRuntimeLayer)),
-  );
+  const urlScannerLayer = ProviderUrlScanner.layer.pipe(Layer.provide(commandsRuntimeLayer));
   const certificateAuthorityResolverLayer =
     CertificateAuthorityResolverLayer.CertificateAuthorityResolver.layer.pipe(
       Layer.provide(commandsRuntimeLayer),

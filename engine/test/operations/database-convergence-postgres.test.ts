@@ -325,17 +325,7 @@ describe("postgres credential adapter", () => {
     expect(called).toBe(0);
   });
 
-  test("refuses reserved template databases and unsafe names", async () => {
-    for (const database of ["template0", "template1"]) {
-      const ctx = contextOf({
-        desired: { database },
-        handle: () => {
-          throw new Error("no client");
-        },
-      });
-      const exit = await runDeltaExit(ctx, { user: "lando", password: "" });
-      expect(Exit.isFailure(exit)).toBe(true);
-    }
+  test("refuses unsafe names", async () => {
     const unsafe = contextOf({
       desired: { user: "bad=user" },
       handle: () => {

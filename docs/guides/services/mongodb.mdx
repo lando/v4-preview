@@ -15,7 +15,7 @@ services:
     type: mongodb
 ```
 
-Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. `creds.user` and `creds.password` are the root account, so MongoDB takes no `creds.rootPassword`. The default root username and password are both `lando`, set through `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD`. The default database is the folder's data name (the name this folder's data was first created under).
+Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. `creds.user` and `creds.password` are the root account, so MongoDB takes no `creds.rootPassword`. The default root username and password are both `lando`, set through `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD`. The default database is the folder's data name (the name this folder's data was first created under). When that name is `admin`, `config`, or `local`, the default gets a `_db` suffix, such as `admin_db`, because those are MongoDB's own databases.
 
 ```yaml
 services:
@@ -38,6 +38,20 @@ lando app:config --format=json
     </Step>
     <Step name="inspect">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"db\"[\\s\\S]*\"type\":\\s*\"mongodb\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a MongoDB system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mongodb-demo" />
+      <Run command="lando app:config:set name admin" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"admin_db\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -275,7 +289,7 @@ services:
 
 ## Change versions
 
-Back up the database first: Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked.
+Back up the database first: Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked. Its `logTail` keeps MongoDB's fatal `Wrong mongod version` line, even though the server logs dozens of shutdown lines after it, and marks the lines it left out with `[lando omitted N lines]`.
 
 Restore `mongo:7`, start it again, and set FCV to `7.0` from the app directory:
 
@@ -300,7 +314,7 @@ To upgrade to a later 8.x release, use [MongoDB's upgrade instructions](https://
     </Hidden>
     <Step name="refusal">
       <Run command="lando app:config:set services.db.image mongo:8.3" />
-      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"incompatible")(?=.*"evidence":"server")(?=.*setFeatureCompatibilityVersion)' } }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"incompatible")(?=.*"evidence":"server")(?=.*setFeatureCompatibilityVersion)(?=.*Wrong mongod version)(?=.*lando omitted \\d+ lines)' } }} />
     </Step>
     <Step name="upgrade-to-8">
       <Run command="lando app:config:set services.db.image mongo:7" />

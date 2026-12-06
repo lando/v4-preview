@@ -47,12 +47,13 @@ const withAcquisitionFile = (
   writeFileSync(
     stateFile,
     `${JSON.stringify({
-      mode: "occupied-hop",
+      mode: "fallback",
       httpPort: 8080,
       httpsPort: 8443,
+      fallbackReasons: { http: "occupied", https: "occupied" },
       notices: [],
-      fingerprint: { http: [8080], https: [8443], bindAddress },
-      appliedFingerprint: { http: [8080], https: [8443], bindAddress },
+      fingerprint: { http: [80, 8080], https: [443, 8443], bindAddress },
+      appliedFingerprint: { http: [80, 8080], https: [443, 8443], bindAddress },
     })}\n`,
   );
   return {

@@ -1,12 +1,29 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { APPLIED_STATE_VERSION, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
+import { makeLandoPaths } from "@lando/paths";
 import { encodeCommandResult, identityRedactor } from "@lando/sdk/command-result";
-import { MalformedCliFlagValueError, McpToolInputError } from "@lando/sdk/errors";
-import { GlobalConfig } from "@lando/sdk/schema";
-import { ConfigService } from "@lando/sdk/services";
+import { MalformedCliFlagValueError, McpToolInputError, ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  AbsolutePath,
+  AppId,
+  GlobalConfig,
+  LANDO_DATA_ROOT_LABEL,
+  ProviderId,
+  ServiceName,
+} from "@lando/sdk/schema";
+import {
+  ConfigService,
+  type ProviderRuntimeSnapshot,
+  RuntimeProviderRegistry,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { appsListStatusFromInput, listSpec } from "../../src/cli/command-specs/apps/list.ts";
 import {
@@ -18,13 +35,10 @@ import {
   listServices,
   renderAppsListResult,
 } from "../../src/cli/commands/list.ts";
-import {
-  appsFromContainerList,
-  discoverRunningAppsEvidenceFromSockets,
-} from "../../src/cli/commands/list-discovery.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { applyJqToRedactedJsonLine } from "../../src/cli/jq/eval.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const config = Schema.decodeUnknownSync(GlobalConfig)({});
 
@@ -39,17 +53,82 @@ const provideConfig = <A, E, R>(effect: Effect.Effect<A, E, R | ConfigService>) 
     ),
   );
 
+const makeServicePlan = (name: string, provider: string) => ({
+  name,
+  type: "lando.app",
+  provider,
+  artifact: { kind: "ref", ref: "nginx:alpine" },
+  environment: {},
+  mounts: [],
+  endpoints: [],
+  routes: [],
+  dependsOn: [],
+  hostAliases: [],
+  metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-runtime-status.test", runtime: 4 },
+  extensions: {},
+});
+
 const writeAppliedPlan = async (
   dir: string,
-  app: { readonly id: string; readonly root: string; readonly provider: string },
+  app: {
+    readonly id: string;
+    readonly root: string;
+    readonly provider: string;
+    readonly services?: ReadonlyArray<string>;
+  },
 ): Promise<void> => {
+  await mkdir(dir, { recursive: true });
+  const serviceNames = app.services ?? ["web"];
+  const services = Object.fromEntries(
+    serviceNames.map((name) => [name, makeServicePlan(name, app.provider)]),
+  );
   await writeFile(
     join(dir, `${app.id}.json`),
     JSON.stringify({
-      version: 1,
-      data: { id: app.id, name: app.id, root: app.root, provider: app.provider, services: { web: {} } },
+      version: APPLIED_STATE_VERSION,
+      data: {
+        id: app.id,
+        name: app.id,
+        slug: app.id,
+        root: app.root,
+        provider: app.provider,
+        services,
+        routes: [],
+        stores: [],
+        fileSync: [],
+        metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-runtime-status.test", runtime: 4 },
+        extensions: {},
+      },
     }),
   );
+};
+
+const makeRegistry = (
+  root: string,
+  options: {
+    readonly listIds?: ReadonlyArray<string>;
+    readonly snapshots?: ReadonlyArray<ProviderRuntimeSnapshot>;
+    readonly observeRuntime?: Effect.Effect<ReadonlyArray<ProviderRuntimeSnapshot>, ProviderUnavailableError>;
+  },
+) => {
+  const paths = makeLandoPaths({ userDataRoot: root });
+  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const listIds = (options.listIds ?? ["lando"]).map((id) => ProviderId.make(id));
+  return makeTestRuntimeProviderRegistry({
+    list: Effect.succeed(listIds),
+    appliedStateInventory: (id) => {
+      const store = makePluginStateStore(
+        stateStore,
+        AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${id}`)),
+        ownerOnlyFileAccess,
+      );
+      return makeAppliedPlanStore({
+        providerId: String(id) === "docker" ? "docker" : "lando",
+        layout: "per-app",
+      }).listAppliedPlans(store, paths.pluginStateDir(`@lando/provider-${id}`));
+    },
+    observeRuntime: options.observeRuntime ?? Effect.succeed(options.snapshots ?? []),
+  });
 };
 
 const cases = [
@@ -67,24 +146,37 @@ for (const fixture of cases) {
       // Given a retained plan whose root still exists, independently of container state.
       const root = await mkdtemp(join(tmpdir(), "lando-list-status-"));
       try {
-        const dir = appliedPlansDirectory(root);
-        await mkdir(dir, { recursive: true });
-        await writeFile(
-          join(dir, `${appId}.json`),
-          JSON.stringify({
-            version: 1,
-            data: { id: appId, root, provider: "lando", services: { web: {}, database: {} } },
-          }),
-        );
-        const containers = fixture.containers.map((State, index) => ({
-          State,
-          Labels: {
-            "dev.lando.app": appId,
-            "dev.lando.app-root": root,
-            "dev.lando.provider": "lando",
-            "dev.lando.service": `service-${index}`,
-          },
+        const canonicalRoot = await realpath(root);
+        await writeAppliedPlan(appliedPlansDirectory(root), {
+          id: appId,
+          root,
+          provider: "lando",
+          services: ["web", "database"],
+        });
+        const landoId = ProviderId.make("lando");
+        const services: ServiceRuntimeInfo[] = fixture.containers.map((State, index) => ({
+          app: AppId.make(appId),
+          appRoot: AbsolutePath.make(root),
+          service: ServiceName.make(`service-${index}`),
+          providerId: landoId,
+          containerId: `ctr-${index}`,
+          status: State === "running" ? "running" : "exited",
+          labels: { [LANDO_DATA_ROOT_LABEL]: canonicalRoot },
+          publications: { status: "unknown" },
         }));
+        const listIds = new Set<string>(["lando", ...fixture.providers]);
+        const snapshots: ProviderRuntimeSnapshot[] = [...listIds].map((id) => ({
+          providerId: ProviderId.make(id),
+          runtimeObservation: (fixture.providers as readonly string[]).includes(id)
+            ? { state: "running" }
+            : id === "lando" && "idle" in fixture
+              ? { state: "idle" }
+              : { state: "unobserved" },
+          appliedPlans: [],
+          services: id === "lando" ? services : [],
+          volumes: [],
+        }));
+        const registry = makeRegistry(root, { listIds: [...listIds], snapshots });
 
         // When runtime discovery is merged with the retained inventory.
         const result = await Effect.runPromise(
@@ -92,13 +184,7 @@ for (const fixture of cases) {
             listServices({
               userDataRoot: root,
               userCacheRoot: root,
-              discoverContainersEvidence: async () => ({
-                apps: appsFromContainerList(containers),
-                confirmedProviderIds: fixture.providers,
-                ownedResources: containers.length > 0 ? [{ appId, appRoot: root }] : [],
-                idleProviderIds: "idle" in fixture ? ["lando"] : [],
-              }),
-            }),
+            }).pipe(Effect.provideService(RuntimeProviderRegistry, registry)),
           ),
         );
 
@@ -115,26 +201,38 @@ for (const fixture of cases) {
   }
 }
 
-for (const failure of ["missing socket", "rejected discovery"] as const) {
-  test(`returns unknown without failing when discovery has a ${failure}`, async () => {
+for (const failure of ["unobserved runtime", "rejected discovery"] as const) {
+  test(`returns unknown without failing when discovery has ${failure}`, async () => {
     // Given persisted state and an unavailable discovery transport.
     const root = await mkdtemp(join(tmpdir(), "lando-list-unreachable-"));
     try {
-      const dir = appliedPlansDirectory(root);
-      await mkdir(dir, { recursive: true });
-      await writeFile(
-        join(dir, "retained.json"),
-        JSON.stringify({
-          id: "retained",
-          root,
-          provider: "lando",
-          services: { web: {} },
-        }),
-      );
-      const discoverContainersEvidence: ListServicesOptions["discoverContainersEvidence"] =
-        failure === "missing socket"
-          ? () => discoverRunningAppsEvidenceFromSockets(root, [join(root, "missing.sock")])
-          : () => Promise.reject(new TypeError("unreachable test transport"));
+      await writeAppliedPlan(appliedPlansDirectory(root), {
+        id: "retained",
+        root,
+        provider: "lando",
+      });
+      const registry = makeRegistry(root, {
+        listIds: ["lando"],
+        observeRuntime:
+          failure === "unobserved runtime"
+            ? Effect.succeed([
+                {
+                  providerId: ProviderId.make("lando"),
+                  runtimeObservation: { state: "unobserved" },
+                  appliedPlans: [],
+                  services: [],
+                  volumes: [],
+                },
+              ])
+            : Effect.fail(
+                new ProviderUnavailableError({
+                  providerId: "lando",
+                  operation: "list",
+                  message: "unreachable test transport",
+                  remediation: "Start the provider and retry.",
+                }),
+              ),
+      });
 
       // When discovery cannot obtain runtime evidence.
       const result = await Effect.runPromise(
@@ -142,8 +240,7 @@ for (const failure of ["missing socket", "rejected discovery"] as const) {
           listServices({
             userDataRoot: root,
             userCacheRoot: root,
-            discoverContainersEvidence,
-          }),
+          }).pipe(Effect.provideService(RuntimeProviderRegistry, registry)),
         ),
       );
 
@@ -160,37 +257,58 @@ const mixedStatusInventory = async (
   root: string,
   options: ListServicesOptions = {},
 ): Promise<{ readonly result: ListServicesResult; readonly discoveryCalls: number }> => {
-  const dir = appliedPlansDirectory(root);
-  await mkdir(dir, { recursive: true });
-  await writeAppliedPlan(dir, { id: "alpha", root, provider: "lando" });
-  await writeAppliedPlan(dir, { id: "bravo", root, provider: "lando" });
-  await writeAppliedPlan(dir, { id: "charlie", root, provider: "docker" });
+  const canonicalRoot = await realpath(root);
+  const landoDir = appliedPlansDirectory(root, "@lando/provider-lando");
+  const dockerDir = appliedPlansDirectory(root, "@lando/provider-docker");
+  await writeAppliedPlan(landoDir, { id: "alpha", root, provider: "lando" });
+  await writeAppliedPlan(landoDir, { id: "bravo", root, provider: "lando" });
+  await writeAppliedPlan(dockerDir, { id: "charlie", root, provider: "docker" });
   let discoveryCalls = 0;
+  let observedCalls = 0;
+  const landoId = ProviderId.make("lando");
+  const dockerId = ProviderId.make("docker");
+  const registry = makeRegistry(root, {
+    listIds: ["lando", "docker"],
+    observeRuntime: Effect.sync(() => {
+      // observeHostInventory invokes observeRuntime once per provider; count distinct list invocations.
+      observedCalls += 1;
+      if (observedCalls % 2 === 1) discoveryCalls += 1;
+      return [
+        {
+          providerId: landoId,
+          runtimeObservation: { state: "running" },
+          appliedPlans: [],
+          services: [
+            {
+              app: AppId.make("alpha"),
+              appRoot: AbsolutePath.make(root),
+              service: ServiceName.make("web"),
+              providerId: landoId,
+              containerId: "ctr-alpha",
+              status: "running",
+              labels: { [LANDO_DATA_ROOT_LABEL]: canonicalRoot },
+              publications: { status: "unknown" },
+            },
+          ],
+          volumes: [],
+        },
+        {
+          providerId: dockerId,
+          runtimeObservation: { state: "unobserved" },
+          appliedPlans: [],
+          services: [],
+          volumes: [],
+        },
+      ];
+    }),
+  });
   const result = await Effect.runPromise(
     provideConfig(
       listServices({
         userDataRoot: root,
         userCacheRoot: root,
-        discoverContainersEvidence: async () => {
-          discoveryCalls += 1;
-          return {
-            apps: appsFromContainerList([
-              {
-                State: "running",
-                Labels: {
-                  "dev.lando.app": "alpha",
-                  "dev.lando.app-root": root,
-                  "dev.lando.provider": "lando",
-                  "dev.lando.service": "web",
-                },
-              },
-            ]),
-            confirmedProviderIds: ["lando"],
-            ownedResources: [{ appId: "alpha" }],
-          };
-        },
         ...options,
-      }),
+      }).pipe(Effect.provideService(RuntimeProviderRegistry, registry)),
     ),
   );
   return { result, discoveryCalls };

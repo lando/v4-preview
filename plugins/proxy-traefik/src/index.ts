@@ -19,12 +19,14 @@ import * as HttpClient from "effect/http/HttpClient";
 import { advertisedProxyPortsCheck } from "./advertised-proxy-ports.ts";
 import { routerBindAddressCheck } from "./doctor-bind-address.ts";
 import { legacyRouteFilesCheck } from "./doctor-legacy-routes.ts";
+import { makeLoopbackForwarderDoctor } from "./doctor-loopback-forwarder.ts";
 import { socketProxyHelperDoctorCheck } from "./doctor-socket-proxy-helper.ts";
 import { proxyTlsDoctorCheck } from "./doctor-tls.ts";
 import { routerFileWatcherCheck } from "./doctor-watcher.ts";
 import diagnosticsGlobalService from "./global-services/diagnostics.ts";
 import traefikGlobalService from "./global-services/traefik.ts";
 import { leftoverProxyPortsCheck } from "./leftover-proxy-ports.ts";
+import { makeLoopbackForwarderHostMaintainer } from "./loopback-forwarder-host-maintainer.ts";
 import { preferredHostPortsCheck } from "./preferred-host-ports.ts";
 import { layer } from "./proxy.ts";
 import { makeSocketProxyHostMaintainer } from "./socket-proxy-host-maintainer.ts";
@@ -121,6 +123,10 @@ export const plugin = definePlugin({
     legacyRouteFilesCheck,
     routerBindAddressCheck,
     socketProxyHelperDoctorCheck,
+    makeLoopbackForwarderDoctor(),
   ],
-  hostMaintainers: process.platform === "linux" ? [makeSocketProxyHostMaintainer()] : [],
+  hostMaintainers: [
+    ...(process.platform === "linux" ? [makeSocketProxyHostMaintainer()] : []),
+    ...(process.platform === "darwin" ? [makeLoopbackForwarderHostMaintainer()] : []),
+  ],
 });

@@ -178,7 +178,8 @@ describe("lando app:config", () => {
       );
       const landofile = {
         name: "host-status",
-        services: { web: { type: "node:22", primary: true } },
+        primary: ServiceName.make("web"),
+        services: { web: { type: "node:22" } },
         events: { "post-start": ["echo shared"] },
       };
       const layer = Layer.succeed(

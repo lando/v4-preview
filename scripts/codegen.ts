@@ -17,7 +17,8 @@ const BOOTSTRAP_MODULES = [
     path: "core/src/cli/allowlists/recipe-post-init.ts",
   },
   {
-    content: "export const BUILT_IN_COMMAND_IDS: ReadonlyArray<string> = [];\n",
+    content:
+      "export const BUILT_IN_COMMAND_IDS: ReadonlyArray<string> = [];\nexport const BUILT_IN_COMMAND_ALIASES: ReadonlyArray<readonly [alias: string, commandId: string]> = [];\n",
     path: "core/src/cli/generated/command-ids.ts",
   },
   {

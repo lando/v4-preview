@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   AppId,
+  type ContainerBringDownReceipt,
   FileSyncSessionRef,
   PortablePath,
   ProviderId,
@@ -15,6 +16,12 @@ import { mergeShutdownObservations } from "../../src/operations/shutdown-observa
 import { makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
 const identity = { appId: plan.id, providerId: ProviderId.make("lando"), service: ServiceName.make("web") };
+const quiesced = {
+  service: identity.service,
+  containerId: "windows-web-exact",
+  action: "removed",
+  stopRequest: { elapsedMs: 100, gracePeriodSeconds: 5 },
+} satisfies ContainerBringDownReceipt;
 const observations: readonly ServiceShutdownObservation[] = [
   { ...identity, containerId: "windows-web-exact", status: "exited", exitCode: 137, oomKilled: true },
   {
@@ -32,7 +39,7 @@ const observations: readonly ServiceShutdownObservation[] = [
 ];
 
 test.each(["accelerated", "ordinary", "no-observations"] as const)(
-  "destroy retains quiescence facts when the later Windows runtime teardown is absent (%s)",
+  "destroy retains quiescence facts and request timing when the later Windows teardown finds no writer (%s)",
   async (mode) => {
     // Given a Windows-style volume sync session and a provider that removes writers during quiescence.
     const calls: string[] = [];
@@ -87,7 +94,10 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
         Effect.sync(() => {
           calls.push("quiesce");
           removed = true;
-          return mode === "no-observations" ? {} : { shutdownObservations: observations };
+          return {
+            containers: [quiesced],
+            ...(mode === "no-observations" ? {} : { shutdownObservations: observations }),
+          };
         }),
       disposeFileSyncTargets: () =>
         Effect.sync(() => {
@@ -98,7 +108,7 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
           calls.push("destroy");
           return {
             kind: "removed" as const,
-            containers: [],
+            containers: removed ? [{ service: identity.service, action: "absent" as const }] : [],
             volumesRemoved: { data: 0, cache: 0 },
             ...(mode === "no-observations"
               ? {}
@@ -137,6 +147,7 @@ test.each(["accelerated", "ordinary", "no-observations"] as const)(
     expect(calls).toEqual(
       mode === "ordinary" ? ["destroy"] : ["quiesce", "flush", "dispose", "targets", "destroy"],
     );
+    expect(result.containers).toEqual(mode === "ordinary" ? undefined : [quiesced]);
     if (mode === "no-observations") expect(result).not.toHaveProperty("shutdownObservations");
     else expect(result.shutdownObservations).toEqual(observations);
   },

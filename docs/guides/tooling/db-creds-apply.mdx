@@ -61,11 +61,13 @@ lando db:export marker.sql --format=json
 lando start --format=json
 ```
 
-Both times, `/tmp/boot-select` holds `2616` and `boot-select status=0`. The password edit replaces `client`, and its one query at boot already uses the new password. The first start after the edit reports one `credentialChanges` entry for `db` with `changedMembers: ["password"]`. The `creds_marker` query returns `2457`, and `marker.sql` contains the row. The last start omits `credentialChanges`: Lando skips credential work for an unchanged service that's already running. Without `--format=json`, look for the start message that names the service and the credential fields that changed, not their values.
+Both times, `/tmp/boot-select` holds `2616` and `boot-select status=0`. The password edit replaces `client`, and its one query at boot already uses the new password. The first start after the edit reports one `credentialChanges` entry for `db` with `changedMembers: ["password"]`. The `creds_marker` query returns `2457`, and `marker.sql` contains the row. The last start omits `credentialChanges`: Lando skips credential work for an unchanged service that's already running, unless its last credential check failed. Without `--format=json`, look for the start message that names the service and the credential fields that changed, not their values.
 
 ## Point `creds.database` at the right data
 
 Changing the name does not move any data. If Lando creates an empty database on existing storage, it warns with `LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE` and lists other databases it found. To use the old data, set `creds.database` back to the original name and run `lando start`. If you meant to use a new database, [import or restore a backup](./db-import-export.mdx) into it. In MongoDB a name-only edit doesn't create an empty database or report a `database` change. MongoDB creates the database on the first write.
+
+A system database can't be the app's database: `template0` and `template1` on PostgreSQL, `mysql`, `information_schema`, `performance_schema`, and `sys` on MySQL and MariaDB, `admin`, `config`, and `local` on MongoDB, and `master`, `model`, `msdb`, and `tempdb` on SQL Server. If `creds.database` names one, Lando refuses it before it runs any credential query and tells you to set `creds.database` to another name. `lando db:creds:apply`, `lando db:import`, `lando db:reset`, and `lando db:seed` from a dump file, another app, or another path fail with `SqlCredentialTargetError`. `lando start` warns with `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED` and still finishes, unless a service waits on the database with `condition: service_healthy`. Then that service doesn't start and the command fails. Lando never picks a system database by default: when the app's name is one, the default database name gets a `_db` suffix, so a MongoDB app named `admin` uses `admin_db`. To catch an authored system database before you start anything, run `lando app:config:lint`. It reports the name as a [`service.system-database`](../../reference/config-lint-rules.mdx#service-system-database) error at `services.<name>.creds.database`, with the same fix. Change the name, run `lando start` to apply it, then run the database command again. Your data stays where it is.
 
 ## Start services that wait on the database
 
@@ -75,24 +77,26 @@ If credential preparation fails for a required dependency, the error names the d
 
 If the error says a write may have taken effect, inspect the database before you try again. Fix the issue named in the error, then retry the same command with the same service selection. Don't delete the database volume to retry.
 
-Lando doesn't restart a waiting service that's already running and isn't being replaced. If no required edge blocks the command, it can finish with a warning even when Lando couldn't verify or apply the database credentials.
+Lando doesn't restart a waiting service that's already running and isn't being replaced. If no required edge blocks the command, it can finish with a warning even when Lando couldn't verify or apply the database credentials. For catalog SQL Server, the startup result also reports that database service as `unhealthy`, even if the server is running.
 
 ## Check credentials for a custom image or launcher
 
-When Lando starts or replaces a typed database service it can't manage, or its connection settings change, Lando checks the configured login without changing the database. `LANDO_DATABASE_CREDENTIALS_REJECTED` means the server rejected the login. Restore the previous credentials or update the account in your image. For `LANDO_DATABASE_MISSING`, restore the previous database name or make the configured database accessible in your image. `lando db:creds:apply` does not manage custom images or launchers. Follow [custom-image opt-in support](https://github.com/AaronFeledy/core4/issues/2619) for updates.
+When Lando starts or replaces a typed database service it can't manage, or its connection settings change, Lando checks the configured login without changing the database. `LANDO_DATABASE_CREDENTIALS_REJECTED` means the server rejected the login. Restore the previous credentials or update the account in your image. For `LANDO_DATABASE_MISSING`, restore the previous database name or make the configured database accessible in your image. `lando db:creds:apply` does not manage custom images or launchers. Follow [custom-image opt-in support](https://github.com/lando/v4-preview/issues/2619) for updates.
 
 ## Preview and apply a repair if start can't authenticate
 
 If you get `LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE`, Lando couldn't read or create its private administrator seed. For MySQL, MariaDB, MongoDB, and SQL Server, Lando skips adopting `lando_admin` and still tries the previous or desired administrator credentials. Check ownership and permissions on `db-admin/key.v1` in your Lando data directory, or restore the original seed from backup. Don't replace an existing seed.
 
-If you get `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED`, Lando couldn't verify or apply the credentials. This can happen if you restored a volume from another machine or changed the administrator password outside Lando. `lando db:creds:apply` needs a running catalog database already recorded for this app. The desired and applied database must agree on the provider, image, launcher, and owned storage. A failed start does not establish those prerequisites. If they hold, preview the repair and check the listed changes before applying them:
+If you get `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED`, Lando couldn't verify or apply the credentials. This can happen if you restored a volume from another machine or changed the administrator password outside Lando. Lando remembers the failure: every later `lando start`, `lando restart`, or `lando rebuild` checks that database again, even if nothing changed, and warns again until the check passes. Once you fix the cause, run the same command again. A successful `lando db:creds:apply` also ends the retries. If that record is damaged, the next start checks every Lando-managed database once and rewrites it. If Lando can't read the record, it checks every Lando-managed database on each start. If it can't save it, an unchanged start can skip the retry. Either way it warns with `LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED` and the command still finishes. Fix access to `credential-convergence-failures` in your Lando data directory, or restart the database service to check its credentials again.
+
+If start keeps warning, repair the credentials with `lando db:creds:apply`. It needs a running catalog database already recorded for this app. The desired and applied database must agree on the provider, image, launcher, and owned storage. A failed start does not establish those prerequisites. If they hold, preview the repair and check the listed changes before applying them:
 
 ```sh
 lando db:creds:apply --service db --format=json
 lando db:creds:apply --service db --yes --format=json
 ```
 
-Replace `db` with your service name, or omit `--service` if there's only one database service. The first command is read-only and reports `planned` or `already-matched`. The second applies the changes and reports `applied` if any were needed. If the result includes `next`, run that command to refresh Lando-managed container settings, then check that your app can read its data. Applying credentials doesn't update an open client session or rewrite app-owned config files.
+Replace `db` with your service name, or omit `--service` if there's only one database service. The first command doesn't change the database and reports `planned` or `already-matched`. An `already-matched` result also ends start's retries for that service. The second applies the changes and reports `applied` if any were needed. If the result includes `next`, run that command to refresh Lando-managed container settings, then check that your app can read its data. Applying credentials doesn't update an open client session or rewrite app-owned config files.
 
 If the known administrator logins fail, enter the **current** administrator password at the masked prompt. For PostgreSQL or MongoDB, pass `--admin-user <login>` if you're using a different existing administrator login. To supply the password non-interactively, pipe it to either command and add the `-` argument. Lando reads it only if its known administrator paths fail. Keep the password out of command arguments and shell history.
 
@@ -124,6 +128,17 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     <Step name="verify-unchanged-start">
       <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { not: { regex: "credentialChanges" } } }} />
     </Step>
+    <Hidden reason="A system database name is refused with name guidance, and the original name still reads the same data (issue 2796)">
+      <Step name="system-database">
+        <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("system-database.lando.local.yml"))'`} />
+        <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=.*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=.*"reason":"unsafe-name")(?=.*`template1` is a PostgreSQL system database)(?=.*creds[.]database)' } }} />
+        <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=.*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=.*"reason":"unsafe-name")' } }} />
+        <Verify command="lando db:creds:apply --service db --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"SqlCredentialTargetError")(?=.*"reason":"unsafe-name")(?=.*creds[.]database)' } }} />
+        <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("changed-creds.lando.local.yml"))'`} />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+        <Verify command={`lando psql -tAc "SELECT id FROM creds_marker WHERE id = 2457;"`} expect={{ stdout: { regex: "^2457\\s*$" } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="Remove only the throwaway test app and its storage">
       <Step name="cleanup">
         <Cleanup />
@@ -250,6 +265,7 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
       <Run command={`lando sqlcmd -b -d credential_demo -Q "CREATE TABLE dbo.creds_marker(id INT PRIMARY KEY); INSERT INTO dbo.creds_marker VALUES (2457);"`} />
       <Run command={`lando sqlcmd -b -Q "ALTER LOGIN [lando_admin] WITH NAME = [fixture_previous_lando_admin]; ALTER LOGIN [sa] WITH PASSWORD = N'MssqlOutOfBand3!';"`} />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("changed-password.lando.local.yml"))'`} />
+      <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: '(?=[\\s\\S]*LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED)(?=[\\s\\S]*"name":\\s*"db",\\s*"state":\\s*"unhealthy")' } }} />
       <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } }} />
     </Step>
     <Step name="preview-then-apply-with-stdin">
@@ -261,10 +277,23 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
     <Step name="verify-repair-is-now-a-no-op">
       <Verify command="lando db:creds:apply --service db --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"already-matched\"" } }} />
       <Verify command="lando db:creds:apply --service db --yes --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"already-matched\"" } }} />
+      <Verify command="lando start --format=json" expectExit={0} expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="lint-system-database" render={false} reason="Config lint reports an authored system database before anything starts">
+    <Step name="scaffold">
+      <UseFixture name="mongodb" />
+      <Run command="lando app:config:set services.db.creds.database admin" />
+    </Step>
+    <Step name="lint">
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"rule":"service[.]system-database","severity":"error","path":\\["services","db","creds","database"\\])(?=.*`admin` is a MongoDB system database)(?=.*"suggestion":"Set `creds[.]database` under `services[.]db`)' } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 </Guide>

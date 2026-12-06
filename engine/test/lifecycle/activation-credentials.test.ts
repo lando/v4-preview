@@ -6,7 +6,14 @@ import { databaseAdminSeedPath, makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { FailureRoleAnnotation, mergeFailure, taggedErrorJson } from "@lando/sdk/command-result";
 import { ProviderInternalError, StateStoreError } from "@lando/sdk/errors";
-import { type AppPlan, PortNumber, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  PortNumber,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EnvironmentValueResolver,
@@ -21,7 +28,12 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
+import {
+  readCredentialConvergenceFailures,
+  recordCredentialConvergence,
+} from "../../src/lifecycle/credential-convergence-failures.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
@@ -29,6 +41,7 @@ import { CommandWarnings, makeCommandWarnings } from "../../src/services/command
 import * as Events from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
+import { execUnavailable, mssqlExec } from "./mssql-exec-support.ts";
 
 const activation = (
   family: "postgres" | "mssql" | "mongodb",
@@ -41,6 +54,7 @@ const activation = (
     readonly redaction?: ReturnType<typeof makeRedactionService>;
     readonly built?: boolean;
     readonly inspectContainerId?: () => string;
+    readonly stateStore?: (store: StateStoreShape) => StateStoreShape;
   } = {},
 ) => {
   const store = `${family}-data`;
@@ -140,7 +154,12 @@ const activation = (
       );
     },
   };
-  const warnings = makeCommandWarnings();
+  let warnings = makeCommandWarnings();
+  // Each command invocation collects its own warnings; one collector dedupes a repeat.
+  const nextInvocation = (collector = makeCommandWarnings()) => {
+    warnings = collector;
+    return warnings;
+  };
   const paths =
     options.userDataRoot === undefined
       ? makeLandoPaths()
@@ -152,7 +171,8 @@ const activation = (
           userConfRoot: join(options.userDataRoot, "conf"),
           systemPluginRoot: join(options.userDataRoot, "plugins"),
         });
-  const stateStore = makeTestStateStore().service;
+  const testStore = makeTestStateStore();
+  const stateStore = options.stateStore?.(testStore.service) ?? testStore.service;
   const withServices = <A, E, R>(effect: Effect.Effect<A, E, R>, suppliedStore = stateStore) =>
     effect.pipe(
       Effect.provideService(PathsService, paths),
@@ -209,9 +229,10 @@ const activation = (
     return Effect.runPromise(
       withServices(
         makeWorker(previousPlan, execStream).pipe(
-          Effect.flatMap(
-            (worker) =>
-              worker?.finish({
+          Effect.flatMap((worker) => {
+            if (worker === undefined) return Effect.succeed([]);
+            return worker
+              .finish({
                 changed: action !== "kept",
                 services: { [db.name]: { action } },
                 ...(fresh
@@ -221,8 +242,9 @@ const activation = (
                       ],
                     }
                   : {}),
-              }) ?? Effect.succeed([]),
-          ),
+              })
+              .pipe(Effect.map(({ credentialChanges }) => credentialChanges));
+          }),
         ),
       ),
     );
@@ -264,7 +286,7 @@ const activation = (
               }),
             ),
         });
-        const changes = yield* worker.finish({
+        const { credentialChanges: changes } = yield* worker.finish({
           changed: false,
           services: { [db.name]: { action: "kept" } },
         });
@@ -273,7 +295,20 @@ const activation = (
       options.store,
     );
   const runGated = (options?: Parameters<typeof gated>[0]) => Effect.runPromise(gated(options));
-  return { run, runGated, gated, calls, warnings, db, target, provider, withServices, stateStore };
+  return {
+    run,
+    runGated,
+    gated,
+    calls,
+    warnings,
+    nextInvocation,
+    db,
+    target,
+    provider,
+    withServices,
+    stateStore,
+    testStore,
+  };
 };
 
 test("initializes a kept standalone catalog database after an unrecorded failed first apply", async () => {
@@ -611,14 +646,16 @@ test.each(["Die", "Interrupt"] as const)(
       gated({
         store: {
           ...stateStore,
-          open: () =>
-            Effect.failCause(
-              mergeFailure(
-                Cause.fail(read),
-                tag === "Die" ? Cause.die(canary) : Cause.interrupt(42),
-                "cleanup",
-              ),
-            ),
+          open: (spec) =>
+            spec.key === "artifact-build-results.bin"
+              ? Effect.failCause(
+                  mergeFailure(
+                    Cause.fail(read),
+                    tag === "Die" ? Cause.die(canary) : Cause.interrupt(42),
+                    "cleanup",
+                  ),
+                )
+              : stateStore.open(spec),
         },
       }),
     );
@@ -781,80 +818,6 @@ test("waits for the final MongoDB listener before inspecting the root catalog", 
   ]);
 });
 
-const execUnavailable = new ProviderInternalError({
-  providerId: plan.provider,
-  operation: "exec",
-  message: "Temporary exec transport failure",
-  remediation: "Retry after startup.",
-});
-
-const mssqlExec =
-  (state: {
-    databaseExists: boolean;
-    managed?: { ready: boolean; catalogReads: number };
-    loseWriteResponse?: boolean;
-    writeResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
-    verificationResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
-  }): RuntimeProviderShape["execStream"] =>
-  (_target, options) =>
-    Stream.unwrap(
-      Effect.promise(async () => {
-        const input = new TextDecoder().decode(
-          await Bun.readableStreamToArrayBuffer(
-            new ReadableStream({
-              async start(controller) {
-                for await (const chunk of options.stdinStream ?? []) controller.enqueue(chunk);
-                controller.close();
-              },
-            }),
-          ),
-        );
-        const sa = options.command.includes("sa") && options.env?.SQLCMDPASSWORD === "FixturePassword1!";
-        const managedProof = options.command.includes("lando_admin") && input.includes("IS_SRVROLEMEMBER");
-        const managedWorks = managedProof && state.managed?.ready === true;
-        if (state.managed && sa && input.includes("IS_SRVROLEMEMBER")) state.managed.ready = true;
-        if (state.managed && input.includes("sys.server_principals") && input.includes("COUNT(*)")) {
-          state.managed.catalogReads++;
-          return Stream.make(
-            { kind: "stdout" as const, chunk: new TextEncoder().encode("1\n") },
-            { exitCode: 0 },
-          );
-        }
-        const admin = sa || (options.command.includes("lando_admin") && state.managed?.ready === true);
-        if (
-          state.databaseExists &&
-          sa &&
-          input.includes("IS_SRVROLEMEMBER") &&
-          state.verificationResponse !== undefined
-        )
-          return state.verificationResponse;
-        if (sa && input.includes("CREATE DATABASE [appdb]")) {
-          state.databaseExists = true;
-          if (state.writeResponse !== undefined) return state.writeResponse;
-          if (state.loseWriteResponse) return Stream.fail(execUnavailable);
-        }
-        const stdout = managedProof
-          ? managedWorks
-            ? "1\n"
-            : ""
-          : !admin
-            ? ""
-            : input.includes("IS_SRVROLEMEMBER")
-              ? "1\n0\n"
-              : input.includes("state_desc")
-                ? state.databaseExists
-                  ? "appdb\tONLINE\n"
-                  : ""
-                : input.includes("ORIGINAL_LOGIN()")
-                  ? "sa\n"
-                  : "";
-        return Stream.make(
-          { kind: "stdout" as const, chunk: new TextEncoder().encode(stdout) },
-          { exitCode: (managedProof ? managedWorks : admin) ? 0 : 1 },
-        );
-      }),
-    );
-
 test.each([false, true])(
   "activation expiry reports write evidence (acknowledged: %s)",
   async (acknowledged) => {
@@ -920,15 +883,358 @@ test("converges after a transient preflight exec failure", async () => {
   );
 });
 
-test("does not retry a refusal to target a reserved SQL Server database", async () => {
-  const { run, calls, warnings } = activation("mssql", { database: "master" });
-  const state = { databaseExists: false };
-  expect(await run("created", mssqlExec(state))).toEqual([]);
+const systemDatabaseRemediation =
+  "Set `creds.database` under `services.web` to a name that is not a SQL Server system database (master, model, msdb, tempdb).";
 
-  expect(calls.inspect).toBe(1);
-  expect(state.databaseExists).toBe(false);
-  expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toContain(
-    "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+test("refuses a SQL Server system database on every start, kept or not, with no database contact", async () => {
+  const { run, calls, nextInvocation } = activation("mssql", { database: "master" });
+  const state = { databaseExists: false };
+  const refusal = {
+    code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+    message: expect.stringContaining("`master` is a SQL Server system database"),
+    remediation: `${systemDatabaseRemediation} Retry the same command with the same selection. Do not delete the database volume.`,
+    context: { reason: "unsafe-name" },
+  };
+
+  for (const action of ["created", "kept"] as const) {
+    const warnings = nextInvocation();
+    expect(await run(action, mssqlExec(state))).toEqual([]);
+    expect(await Effect.runPromise(warnings.list)).toMatchObject([refusal]);
+  }
+  expect(calls).toEqual({ inspect: 0, volume: 0, exec: 0 });
+});
+
+const insufficientPrivilege: RuntimeProviderShape["execStream"] = () =>
+  Stream.make({ kind: "stdout", chunk: new TextEncoder().encode("0\n0\n") }, { exitCode: 0 });
+
+const convergenceFailed = async (warnings: ReturnType<typeof makeCommandWarnings>) =>
+  (await Effect.runPromise(warnings.list)).some(
+    ({ code }) => code === "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+  );
+
+test("retries a kept, unchanged database after a failed convergence until one converges", async () => {
+  const { run, calls, nextInvocation } = activation("mssql");
+  let warnings = nextInvocation();
+  await run("created", insufficientPrivilege);
+  const failedAttempt = { ...calls };
+  expect(failedAttempt.inspect).toBeGreaterThan(0);
+  expect(await convergenceFailed(warnings)).toBe(true);
+
+  // The unchanged start repeats the same attempt and reports it again.
+  warnings = nextInvocation();
+  await run("kept", insufficientPrivilege);
+  expect(calls).toEqual({
+    inspect: failedAttempt.inspect * 2,
+    volume: failedAttempt.volume * 2,
+    exec: failedAttempt.exec * 2,
+  });
+  expect(await convergenceFailed(warnings)).toBe(true);
+
+  warnings = nextInvocation();
+  const state = { databaseExists: false };
+  expect(await run("kept", mssqlExec(state))).toEqual([
+    { service: "web", family: "mssql", changedMembers: ["database"] },
+  ]);
+  expect(await convergenceFailed(warnings)).toBe(false);
+
+  // Success cleared the failure, so the next unchanged start does no credential work.
+  const converged = { ...calls };
+  expect(await run("kept", mssqlExec(state))).toEqual([]);
+  expect(calls).toEqual(converged);
+});
+
+const retryRecordWarnings = async (warnings: ReturnType<typeof makeCommandWarnings>) =>
+  (await Effect.runPromise(warnings.list)).filter(
+    ({ code }) => code === "LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED",
+  );
+
+const retryRecord = (fixture: ReturnType<typeof activation>) => {
+  const ownerKey = routeOwnerFromPlan(fixture.target).ownerKey;
+  const file = () =>
+    [...fixture.testStore.snapshot().keys()].find((path) =>
+      path.includes(`credential-convergence-failures/${ownerKey}`),
+    );
+  return {
+    file,
+    read: () => Effect.runPromise(readCredentialConvergenceFailures(fixture.testStore.service, ownerKey)),
+    corrupt: async () => {
+      await Effect.runPromise(
+        recordCredentialConvergence(
+          fixture.testStore.service,
+          ownerKey,
+          [{ service: fixture.db.name, outcome: "failed" }],
+          [],
+        ),
+      );
+      const path = file();
+      if (path === undefined) throw new TypeError("Expected the retry record");
+      await Effect.runPromise(fixture.testStore.writeRaw(AbsolutePath.make(path), "garbage\n"));
+    },
+  };
+};
+
+test("converges a kept database once when the retry record is corrupt, then removes the record", async () => {
+  const fixture = activation("postgres");
+  const record = retryRecord(fixture);
+  await record.corrupt();
+  const warnings = fixture.nextInvocation();
+
+  // An unreadable record fails toward retry: the kept, unchanged database is checked once.
+  expect(await fixture.run("kept")).toEqual([]);
+  expect(fixture.calls).toEqual({ inspect: 1, volume: 1, exec: 1 });
+  expect(await Effect.runPromise(warnings.list)).toEqual([]);
+  // Nothing failed, so the repaired record is absent.
+  expect(record.file()).toBeUndefined();
+  expect(await record.read()).toEqual({ kind: "known", services: new Set() });
+
+  expect(await fixture.run("kept")).toEqual([]);
+  expect(fixture.calls).toEqual({ inspect: 1, volume: 1, exec: 1 });
+});
+
+test("removes a corrupt retry record even when no database is Lando-managed", async () => {
+  const fixture = activation("postgres", { authorOwned: true });
+  const record = retryRecord(fixture);
+  await record.corrupt();
+
+  expect(await fixture.run("kept")).toEqual([]);
+
+  expect(record.file()).toBeUndefined();
+});
+
+test("rewrites a corrupt retry record with a system database refused on the kept start", async () => {
+  const fixture = activation("mssql", { database: "master" });
+  const record = retryRecord(fixture);
+  await record.corrupt();
+  const warnings = fixture.nextInvocation();
+
+  expect(await fixture.run("kept", mssqlExec({ databaseExists: false }))).toEqual([]);
+
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED", context: { reason: "unsafe-name" } },
+  ]);
+  expect(await record.read()).toEqual({ kind: "known", services: new Set([fixture.db.name]) });
+});
+
+/** The fixture app plus a second catalog database, `db2`, with storage of its own. */
+const withSecondDatabase = (fixture: ReturnType<typeof activation>): AppPlan => {
+  const db2 = ServiceName.make("db2");
+  return {
+    ...fixture.target,
+    stores: [...fixture.target.stores, { name: "db2-data", kind: "data", scope: "service" }],
+    services: {
+      ...fixture.target.services,
+      [db2]: {
+        ...fixture.db,
+        name: db2,
+        mounts: fixture.db.mounts.map((mount) =>
+          mount.type === "volume" ? { ...mount, store: "db2-data" } : mount,
+        ),
+      },
+    },
+  };
+};
+
+const resolvingSession = {
+  resolveEnvironment: (env: Record<string, unknown>) =>
+    Effect.succeed(
+      Object.fromEntries(
+        Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      ),
+    ),
+};
+
+test("keeps an unselected catalog database pending when a selected start rebuilds a corrupt record", async () => {
+  const fixture = activation("postgres");
+  const record = retryRecord(fixture);
+  await record.corrupt();
+  const whole = withSecondDatabase(fixture);
+
+  // The selected start executes only the fixture database; db2 is retained.
+  await Effect.runPromise(
+    fixture.withServices(
+      Effect.gen(function* () {
+        const worker = yield* makeActivationCredentialWorker({
+          plan: fixture.target,
+          previousPlan: whole,
+          desiredPlan: whole,
+          provider: fixture.provider,
+          session: resolvingSession,
+        });
+        if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+        return yield* worker.finish({ changed: false, services: { [fixture.db.name]: { action: "kept" } } });
+      }),
+    ),
+  );
+
+  expect(fixture.calls.exec).toBe(1);
+  expect(await record.read()).toEqual({ kind: "known", services: new Set([ServiceName.make("db2")]) });
+});
+
+test("remembers a warned failure when a sibling database attempt ends in a defect", async () => {
+  const fixture = activation("mssql");
+  const whole = withSecondDatabase(fixture);
+  const record = retryRecord(fixture);
+  const collector = makeCommandWarnings();
+  const warned = Promise.withResolvers<void>();
+  const warnings = fixture.nextInvocation({
+    ...collector,
+    admit: (warning, safe) => {
+      const admitted = collector.admit(warning, safe);
+      if (warning.code === "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED") warned.resolve();
+      return admitted;
+    },
+  });
+  const provider: RuntimeProviderShape = {
+    ...fixture.provider,
+    execStream: insufficientPrivilege,
+    // db2 dies only after the fixture database's failure was reported.
+    inspect: (target) =>
+      target.service === fixture.db.name
+        ? fixture.provider.inspect(target)
+        : Effect.promise(() => warned.promise).pipe(Effect.andThen(Effect.die("db2 inspection defect"))),
+  };
+
+  const exit = await Effect.runPromiseExit(
+    fixture.withServices(
+      Effect.gen(function* () {
+        const worker = yield* makeActivationCredentialWorker({
+          plan: whole,
+          previousPlan: whole,
+          provider,
+          session: resolvingSession,
+        });
+        if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+        return yield* worker.finish({
+          changed: true,
+          services: { [fixture.db.name]: { action: "created" }, db2: { action: "created" } },
+        });
+      }),
+    ),
+  );
+
+  expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
+  expect(await convergenceFailed(warnings)).toBe(true);
+  expect(await record.read()).toEqual({ kind: "known", services: new Set([fixture.db.name]) });
+});
+
+const unavailableRecord = new StateStoreError({
+  reason: "lock",
+  lockFailure: "timeout",
+  operation: "mutate",
+  remediation: "Retry after the other Lando process finishes.",
+});
+
+test.each([
+  ["read", "kept"],
+  ["write", "created"],
+] as const)(
+  "warns and still converges and finishes the start when a retry record %s fails",
+  async (operation, action) => {
+    const { run, nextInvocation, calls } = activation("mssql", {
+      stateStore: (store) => ({
+        ...store,
+        open: (spec) =>
+          spec.namespace === "credential-convergence-failures"
+            ? Effect.map(store.open(spec), (bucket) =>
+                operation === "read"
+                  ? { ...bucket, get: Effect.fail(unavailableRecord) }
+                  : { ...bucket, mutate: () => Effect.fail(unavailableRecord) },
+              )
+            : store.open(spec),
+      }),
+    });
+    const warnings = nextInvocation();
+
+    expect(await run(action, insufficientPrivilege)).toEqual([]);
+
+    // An unreadable record fails toward retry, so the kept database is still checked.
+    expect(calls.inspect).toBeGreaterThan(0);
+    expect(await convergenceFailed(warnings)).toBe(true);
+    expect(await retryRecordWarnings(warnings)).toMatchObject([{ context: { operation } }]);
+  },
+);
+
+test("retries a kept database after a credential gate refused its consumer", async () => {
+  const fixture = activation("mssql");
+  const client = ServiceName.make("client");
+  const target: AppPlan = {
+    ...fixture.target,
+    services: {
+      ...fixture.target.services,
+      [client]: {
+        ...web,
+        name: client,
+        dependsOn: [{ service: fixture.db.name, condition: "service_healthy", required: true }],
+      },
+    },
+  };
+  const provider = await Effect.runPromise(
+    prepareProvider({
+      ...fixture.provider,
+      execStream: insufficientPrivilege,
+      apply: (_plan, options) =>
+        (
+          options.continueHealthyDependency?.({
+            consumer: client,
+            dependency: fixture.db.name,
+            containerId: "native-db",
+            createdVolumes: [],
+          }) ?? Effect.succeed(undefined)
+        ).pipe(
+          Effect.flatMap((refusal) => (refusal === undefined ? Effect.succeed({ changed: true }) : refusal)),
+        ),
+    }),
+  );
+  const { certificates } = await Effect.runPromise(prepareServiceCertificates(target));
+  const gated = await Effect.runPromise(
+    fixture.withServices(
+      Effect.flip(
+        applyActivation({
+          plan: target,
+          provider,
+          certificates,
+          reconcile: false,
+          previousPlan: target,
+          environment: {
+            resolveEnvironment: (env) =>
+              Effect.succeed(
+                Object.fromEntries(
+                  Object.entries(env).filter(
+                    (entry): entry is [string, string] => typeof entry[1] === "string",
+                  ),
+                ),
+              ),
+          },
+        }),
+      ).pipe(
+        Effect.provide(HostMountPoints.layer),
+        Effect.provideService(EnvironmentValueResolver, {
+          openSession: () => Effect.die("unexpected session"),
+        }),
+      ),
+    ),
+  );
+  expect(gated).toMatchObject({ _tag: "ServiceStartError", details: { reason: "insufficient-privilege" } });
+
+  // Nothing changed and the database was kept, yet the next start converges it.
+  expect(await fixture.run("kept", mssqlExec({ databaseExists: false }))).toEqual([
+    { service: "web", family: "mssql", changedMembers: ["database"] },
+  ]);
+});
+
+test("fails a gated start on a SQL Server system database with name guidance", async () => {
+  const { runGated, calls, db } = activation("mssql", { database: "MASTER" });
+  const { attempts } = await runGated({ execStream: mssqlExec({ databaseExists: false }) });
+
+  expect(calls).toEqual({ inspect: 0, volume: 0, exec: 0 });
+  expect(attempts.map(taggedErrorJson)).toMatchObject(
+    ["client-one", "client-two"].map((service) => ({
+      _tag: "ServiceStartError",
+      service,
+      message: expect.stringContaining("`MASTER` is a SQL Server system database"),
+      remediation: expect.stringContaining(systemDatabaseRemediation),
+      details: { dependency: db.name, reason: "unsafe-name" },
+    })),
   );
 });
 

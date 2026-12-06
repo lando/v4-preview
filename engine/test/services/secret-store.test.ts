@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { SecretNotFoundError, SecretReferenceInvalidError } from "@lando/sdk/errors";
-import { SecretStore } from "@lando/sdk/services";
+import { HostEnvironment, SecretStore } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Result } from "effect";
-
+import { HostExecutionDefaults } from "../../src/services/host-execution-context";
 import * as EnvSecretStore from "../../src/services/secret-store";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SecretStore>, env: Record<string, string | undefined>) =>
@@ -161,5 +161,82 @@ describe("env-backed EnvSecretStore.layer", () => {
       {},
     );
     expect(id).toBe("env");
+  });
+
+  test("default layer reads HostExecutionDefaults env instead of process.env and allows layerWith override", async () => {
+    const prevToken = process.env.LANDO_SECRET_ONLY_INVOCATION;
+    const prevShared = process.env.LANDO_SECRET_SHARED;
+    delete process.env.LANDO_SECRET_ONLY_INVOCATION;
+    process.env.LANDO_SECRET_SHARED = "from-process";
+    try {
+      const defaults = {
+        cwd: "/app",
+        platform: "linux" as const,
+        env: { LANDO_SECRET_ONLY_INVOCATION: "from-invocation", LANDO_SECRET_SHARED: "from-host-defaults" },
+      };
+      const [onlyInvocation, shared, hasOnly, hasMissing, ids, overridden] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const store = yield* SecretStore;
+          return yield* Effect.all([
+            store.get("ONLY_INVOCATION"),
+            store.get("SHARED"),
+            store.has("ONLY_INVOCATION"),
+            store.has("NOT_IN_INVOCATION"),
+            store.list,
+            Effect.gen(function* () {
+              const innerStore = yield* SecretStore;
+              return yield* innerStore.get("SHARED");
+            }).pipe(Effect.provide(EnvSecretStore.layerWith({ env: { LANDO_SECRET_SHARED: "from-layer" } }))),
+          ]);
+        }).pipe(Effect.provide(EnvSecretStore.layer), Effect.provideService(HostExecutionDefaults, defaults)),
+      );
+      expect(onlyInvocation).toBe("from-invocation");
+      expect(shared).toBe("from-host-defaults");
+      expect(hasOnly).toBe(true);
+      expect(hasMissing).toBe(false);
+      expect(ids).toEqual(["ONLY_INVOCATION", "SHARED"]);
+      expect(overridden).toBe("from-layer");
+    } finally {
+      if (prevToken === undefined) delete process.env.LANDO_SECRET_ONLY_INVOCATION;
+      else process.env.LANDO_SECRET_ONLY_INVOCATION = prevToken;
+      if (prevShared === undefined) delete process.env.LANDO_SECRET_SHARED;
+      else process.env.LANDO_SECRET_SHARED = prevShared;
+    }
+  });
+
+  test("default layer resolves HostEnvironment even without HostExecutionDefaults and prefers HostEnvironment", async () => {
+    const prev = process.env.LANDO_SECRET_ENV_ONLY;
+    process.env.LANDO_SECRET_ENV_ONLY = "from-process";
+    try {
+      const fromHostEnvOnly = await Effect.runPromise(
+        Effect.gen(function* () {
+          const store = yield* SecretStore;
+          return yield* Effect.all([store.get("ENV_ONLY"), store.has("ENV_ONLY"), store.list]);
+        }).pipe(
+          Effect.provide(EnvSecretStore.layer),
+          Effect.provideService(HostEnvironment, { LANDO_SECRET_ENV_ONLY: "from-host-environment" }),
+        ),
+      );
+      expect(fromHostEnvOnly).toEqual(["from-host-environment", true, ["ENV_ONLY"]]);
+
+      const precedence = await Effect.runPromise(
+        Effect.gen(function* () {
+          const store = yield* SecretStore;
+          return yield* store.get("ENV_ONLY");
+        }).pipe(
+          Effect.provide(EnvSecretStore.layer),
+          Effect.provideService(HostExecutionDefaults, {
+            cwd: "/app",
+            platform: "linux",
+            env: { LANDO_SECRET_ENV_ONLY: "from-host-defaults" },
+          }),
+          Effect.provideService(HostEnvironment, { LANDO_SECRET_ENV_ONLY: "from-host-environment" }),
+        ),
+      );
+      expect(precedence).toBe("from-host-environment");
+    } finally {
+      if (prev === undefined) delete process.env.LANDO_SECRET_ENV_ONLY;
+      else process.env.LANDO_SECRET_ENV_ONLY = prev;
+    }
   });
 });

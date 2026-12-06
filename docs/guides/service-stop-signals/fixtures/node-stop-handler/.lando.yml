@@ -1,0 +1,8 @@
+name: node-stop-handler
+primary: app
+services:
+  app:
+    type: node:22
+    command: node server.mjs
+    readiness: curl -fsS http://localhost:3000/
+    stop_grace_period: 15s

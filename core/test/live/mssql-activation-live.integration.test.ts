@@ -138,6 +138,7 @@ const writeLandofile = (
   const compose = { type: "compose", image, appMount: false };
   const landofile = emitLandofileYaml({
     name,
+    primary: "client",
     services: {
       db: {
         type: "mssql",
@@ -155,7 +156,6 @@ const writeLandofile = (
       }),
       client: {
         ...compose,
-        primary: true,
         depends_on:
           "jobExit" in settings
             ? { job: { condition: "service_completed_successfully" } }
@@ -226,7 +226,8 @@ live(
             _tag: "ServiceStartError",
             operation: "database-credential-convergence",
             service: "client",
-            details: { dependency: "db", reason: "preflight" },
+            details: { dependency: "db", reason: "unsafe-name" },
+            remediation: expect.stringContaining("`creds.database` under `services.db`"),
           },
         });
         expect(refused.exitCode, refused.stderr).toBe(1);

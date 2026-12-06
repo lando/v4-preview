@@ -17,7 +17,7 @@ import { plan, web } from "./start-progress-topology-support.ts";
 const url = "http://localhost:8080/";
 const target = { service: web.name, url };
 const parentId = `start-scan-${plan.id}`;
-const taskId = `${parentId}:web-1`;
+const taskId = `${parentId}:http:web:${url}`;
 const label = `web ${url}`;
 const endpoint = (overrides: Partial<ScanEndpoint> = {}): ScanEndpoint => ({
   ...target,
@@ -46,7 +46,6 @@ const scannerReturning = (endpoints: ReadonlyArray<ScanEndpoint>): UrlScannerSha
         options?.urls?.some((url) => url.service === row.service && url.url === row.url),
       ),
     }),
-  detectCollisions: () => Effect.succeed([]),
 });
 const project = (events: ReadonlyArray<LandoEvent>) =>
   events.map((event) => {
@@ -589,7 +588,7 @@ describe("runPostStartScan", () => {
     await Effect.runPromise(
       runPostStartScan({ scanner: scannerReturning(endpoints), plan, events, urls: endpoints }),
     );
-    const ids = [taskId, `${parentId}:web-2`, `${parentId}:api-1`] as const;
+    const ids = [taskId, `${parentId}:http:web:${url}yellow`, `${parentId}:http:api:${url}red`] as const;
     const summaries = [
       `${label} · 200`,
       `web ${url}yellow · web server returned 502`,
@@ -678,14 +677,14 @@ describe("runPostStartScan", () => {
         `Checking ${plan.name}`,
         [
           { id: taskId, label },
-          { id: `${parentId}:web-2`, label: `web ${url}ready` },
+          { id: `${parentId}:http:web:${url}ready`, label: `web ${url}ready` },
         ],
       ],
       ["task.start", taskId, label],
       ["task.complete", taskId, `${label} · unreachable: scan blew up`, "warn"],
       ["message.warn", `Lando could not reach ${url}: scan blew up`, "LANDO_URL_UNREACHABLE", { url }],
-      ["task.start", `${parentId}:web-2`, `web ${url}ready`],
-      ["task.complete", `${parentId}:web-2`, `web ${url}ready · 200`, undefined],
+      ["task.start", `${parentId}:http:web:${url}ready`, `web ${url}ready`],
+      ["task.complete", `${parentId}:http:web:${url}ready`, `web ${url}ready · 200`, undefined],
       ["task.tree.complete", `${plan.name} checked · 1 unreachable`, 2, 0],
     ]);
   });

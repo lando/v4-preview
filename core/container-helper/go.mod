@@ -1,3 +1,3 @@
-module github.com/lando-community/core4/core/container-helper
+module github.com/lando/v4-preview/core/container-helper
 
 go 1.23

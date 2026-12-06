@@ -47,7 +47,6 @@ const serviceAt = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "test",
   provider: ProviderId.make("test"),
-  primary: false,
   artifact: { kind: "ref", ref: `${name}:test` },
   command: [],
   environment: {},

@@ -32,10 +32,10 @@ describe("compiled PHP source behavior", () => {
   );
   test("resolves Apache defaults with versioned PHP and database, routes and override support", async () => {
     const loaded = await loadBuiltinRecipe("drupal");
+    expect(loaded.document.primary).toBe(ServiceName.make("appserver"));
     const app = loaded.document.services?.[ServiceName.make("appserver")];
     expect(app).toMatchObject({
       type: "php:8.4",
-      primary: true,
       allowOverride: true,
       port: 80,
       composer: "2",
@@ -51,7 +51,8 @@ describe("compiled PHP source behavior", () => {
       database: "postgres:16",
     });
     const app = loaded.document.services?.[ServiceName.make("appserver")];
-    expect(app).toMatchObject({ via: "fpm", primary: true });
+    expect(loaded.document.primary).toBe(ServiceName.make("appserver"));
+    expect(app).toMatchObject({ via: "fpm" });
     expect(app?.routes).toBeUndefined();
     expect(app?.port).toBeUndefined();
     expect(app?.allowOverride).toBeUndefined();

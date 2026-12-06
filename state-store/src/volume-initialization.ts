@@ -19,7 +19,7 @@ const edges = {
   "finish-seeded": { from: ["in-progress"], to: "seeded" },
   "finish-failed": { from: ["in-progress"], to: "failed" },
   retire: {
-    from: ["fresh", "in-progress", "seeded", "failed", "absent"],
+    from: ["fresh", "in-progress", "seeded", "failed"],
     to: "absent",
     settledIn: ["absent"],
   },

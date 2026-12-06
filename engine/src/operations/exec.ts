@@ -84,9 +84,9 @@ const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError 
 
 export const splitExecServiceCommand = (
   plan: AppPlan,
-  explicitService: string | undefined,
-  command: ReadonlyArray<string>,
+  options: Pick<ExecAppRuntimeOptions, "service" | "command" | "cliSeparatorAt">,
 ): { readonly service: string | undefined; readonly command: ReadonlyArray<string> } => {
+  const { service: explicitService, command, cliSeparatorAt } = options;
   if (explicitService !== undefined && explicitService.length > 0) {
     return { service: explicitService, command };
   }
@@ -94,7 +94,8 @@ export const splitExecServiceCommand = (
   if (first === undefined || rest.length === 0) return { service: undefined, command };
   const match = Object.values(plan.services).find((service) => String(service.name) === first);
   if (match === undefined) return { service: undefined, command };
-  const peeled = rest[0] === "--" ? rest.slice(1) : rest;
+  // The CLI already removed its own `--`, so a `--` left after the service is the command's.
+  const peeled = cliSeparatorAt === undefined && rest[0] === "--" ? rest.slice(1) : rest;
   return { service: first, command: peeled };
 };
 
@@ -116,7 +117,8 @@ const resolveService = (
       );
     return Effect.succeed(match);
   }
-  const primary = Object.values(plan.services).find((service) => service.primary === true);
+  const name = plan.primaryService;
+  const primary = Object.values(plan.services).find((service) => service.name === name);
   if (primary === undefined) return Effect.fail(noPrimaryServiceError(plan.services));
   return Effect.succeed(primary);
 };
@@ -188,7 +190,7 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   const split =
     options.cliSeparatorAt === 0
       ? { service: options.service, command: options.command }
-      : splitExecServiceCommand(plan, options.service, options.command);
+      : splitExecServiceCommand(plan, options);
   // `lando exec web -c x`: a flag right after a positional service, with no `--` anywhere.
   if (
     options.cliSeparatorAt === -1 &&

@@ -6,6 +6,7 @@ import {
   classifyDatabaseClientResult,
   databaseClientEnvironment,
   databaseLocalCheck,
+  mysqlFamilyToolArgv,
 } from "@lando/sdk/database-creds";
 import {
   DatabaseClientCheckResult,
@@ -89,23 +90,24 @@ describe("local connection check shape", () => {
 
   test("uses the MariaDB-only client TLS flag and explicit loopback TCP", () => {
     const creds = { user: "lando", password: "secret", database: "appdb", port: 43210 };
-    expect(databaseLocalCheck("mariadb", creds).argv).toEqual([
-      "mariadb",
-      "-h",
-      "127.0.0.1",
-      "-P",
-      "43210",
-      "-u",
-      "lando",
-      "--skip-ssl-verify-server-cert",
-      "--connect-timeout=3",
-      "-D",
-      "appdb",
-      "-N",
-      "-B",
-      "-e",
-      "SELECT 1",
-    ]);
+    expect(databaseLocalCheck("mariadb", creds).argv).toEqual(
+      mysqlFamilyToolArgv("mariadb", "client", [
+        "-h",
+        "127.0.0.1",
+        "-P",
+        "43210",
+        "-u",
+        "lando",
+        "--skip-ssl-verify-server-cert",
+        "--connect-timeout=3",
+        "-D",
+        "appdb",
+        "-N",
+        "-B",
+        "-e",
+        "SELECT 1",
+      ]),
+    );
     expect(databaseLocalCheck("mysql", creds).argv).not.toContain("--skip-ssl-verify-server-cert");
   });
 

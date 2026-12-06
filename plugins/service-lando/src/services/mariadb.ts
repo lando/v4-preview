@@ -1,4 +1,9 @@
-import { DATABASE_FAMILY_LOCAL_CLIENT_ARGS } from "@lando/sdk/database-creds";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  mysqlFamilyToolArgv,
+  mysqlFamilyToolNames,
+  mysqlFamilyToolShellWord,
+} from "@lando/sdk/database-creds";
 import {
   AbsolutePath,
   DATA_VERSION_REFUSAL_MARKER,
@@ -54,7 +59,8 @@ export const MARIADB_LISTENER = {
 } as const;
 const GUARD_SCRIPT = `series() { sed -n '1s/^[^0-9]*\\([0-9][0-9]*\\)\\.\\([0-9][0-9]*\\)\\..*/\\1.\\2/p'; }
 series_gt() { [ "\${1%.*}" -gt "\${2%.*}" ] || { [ "\${1%.*}" -eq "\${2%.*}" ] && [ "\${1#*.}" -gt "\${2#*.}" ]; }; }
-running=$(mariadbd --version 2>/dev/null | series)
+daemon=${mysqlFamilyToolShellWord("mariadb", "server")}
+running=$("$daemon" --version 2>/dev/null | series)
 data=
 for info in "${DATA_TARGET}/mariadb_upgrade_info" "${DATA_TARGET}/mysql_upgrade_info"; do
   [ -n "$running" ] && [ -f "$info" ] || continue
@@ -105,18 +111,13 @@ const mariadbCreds = (
     readonly environment?: Environment | undefined;
   },
 ): ServiceCreds => {
-  const appName = dataNameFor(input);
   const creds = service.creds;
   return resolveServiceCreds({
     family: "mariadb",
     ...(creds === undefined ? {} : { authored: creds }),
     ...(service.environment === undefined ? {} : { environment: service.environment }),
-    defaults: {
-      user: "lando",
-      password: DEFAULT_PASSWORD,
-      database: appName,
-      rootPassword: DEFAULT_PASSWORD,
-    },
+    dataName: dataNameFor(input),
+    defaults: { user: "lando", password: DEFAULT_PASSWORD, rootPassword: DEFAULT_PASSWORD },
   });
 };
 
@@ -142,7 +143,7 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
       [
         "sh",
         "-c",
-        `MYSQL_PWD="$MYSQL_PASSWORD" exec mariadb-admin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" ${LOCAL_CLIENT_ARGS.join(" ")} --silent`,
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" ${LOCAL_CLIENT_ARGS.join(" ")} --silent`,
         "mariadb-healthcheck",
         String(port),
       ],
@@ -157,12 +158,13 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
   if (!processOwned) {
     const custom = isNonCatalogArtifact(service, CATALOG_IMAGES);
     const official = stockDatabaseImage(service, image, "mariadb") !== undefined;
-    const daemon = ["mariadbd", `--port=${port}`];
+    const listen = `--port=${port}`;
     const commandOptions = custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS;
     if (official) {
-      ctx.setCommand(["sh", "-c", GUARD_SCRIPT, "lando-mariadb", ...daemon], commandOptions);
+      // Options alone: the official entrypoint prepends the daemon name its own image ships.
+      ctx.setCommand(["sh", "-c", GUARD_SCRIPT, "lando-mariadb", listen], commandOptions);
     } else if (serverConfig || (!custom && (service.extraArgs?.length ?? 0) > 0)) {
-      ctx.setCommand(daemon, commandOptions);
+      ctx.setCommand([mysqlFamilyToolNames("mariadb", "server")[0], listen], commandOptions);
     }
   }
   applyDatabaseVersion(ctx);
@@ -190,8 +192,7 @@ const mariadbToolingForConnection: NonNullable<ServiceType["toolingForConnection
           description: "Open the MariaDB client for this service.",
           dir: PortablePath.make("/"),
           service: name,
-          cmd: [
-            "mariadb",
+          cmd: mysqlFamilyToolArgv("mariadb", "client", [
             "-h",
             "127.0.0.1",
             "-P",
@@ -200,7 +201,7 @@ const mariadbToolingForConnection: NonNullable<ServiceType["toolingForConnection
             connection.creds.user,
             ...LOCAL_CLIENT_ARGS,
             connection.creds.database,
-          ],
+          ]),
           wrapper: true,
           env: { MYSQL_PWD: connection.creds.password },
         },

@@ -11,13 +11,13 @@ import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { runSetup } from "./cli-adapters/app-lifecycle";
 import { runMetaShellenv, runMetaUninstall } from "./cli-adapters/meta-plugin";
 import { initOptionsFromInput } from "./command-specs/apps/init";
+import type { CommandTokens } from "./command-tokens";
 import { renderAgentSkillsResult } from "./commands/agent-skills";
 import { initApp } from "./commands/init";
 import { makeInitOutput } from "./commands/init-output.ts";
 import { initUsesMachineOutput, makeInitReview, renderInitReviewNext } from "./commands/init-review.ts";
 import { compiledCommandInputFromArgv } from "./compiled-input";
 import { activeResultFormat, runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
-import type { CommandTokens } from "./invocation";
 
 export const runNativeOnlyBuiltIn = async (
   entry: BuiltInCommandEntry,
@@ -40,14 +40,15 @@ export const runNativeOnlyBuiltIn = async (
             Effect.gen(function* () {
               const events = yield* EventService;
               const privateFileAccess = yield* PrivateFileAccessService;
-              const postInitIO = yield* makeInitOutput(activeResultFormat);
+              const format = activeResultFormat();
+              const postInitIO = yield* makeInitOutput(format);
               const options = initOptionsFromInput(input, context);
               const renderer = yield* Renderer;
               const nonInteractive =
-                options.nonInteractive === true || initUsesMachineOutput(activeResultFormat, renderer.id);
+                options.nonInteractive === true || initUsesMachineOutput(format, renderer.id);
               const interaction = yield* makeInteractionPrompter(signal);
               const onPrepared = yield* makeInitReview({
-                format: activeResultFormat,
+                format,
                 yes: options.yes === true,
                 nonInteractive,
                 ...(context?.io.terminalColumns === undefined ? {} : { columns: context.io.terminalColumns }),

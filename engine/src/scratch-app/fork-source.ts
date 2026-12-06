@@ -4,7 +4,7 @@ import { LandofileLayersOmittedError } from "@lando/landofile/layers";
 import { OperationDiscovery, withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { findDiscoveredLandofilePath } from "@lando/landofile/service";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
-import { LandofileNotFoundError, ScratchAppError, ScratchIsolationConflictError } from "@lando/sdk/errors";
+import { LandofileNotFoundError, ScratchAppError } from "@lando/sdk/errors";
 import { FileSystem, PathsService, type ScratchAcquireInput } from "@lando/sdk/services";
 import { Context, Effect, Layer, Ref, Result } from "effect";
 import { canonicalAppRoot } from "../operations/app-root-identity.ts";
@@ -14,16 +14,6 @@ type ForkSource = Extract<ScratchAcquireInput["source"], { readonly kind: "fork"
 
 const forkSourceRemediation =
   "Pass `--source` a directory inside the Lando app to fork, or omit it to use the current app.";
-
-export const scratchIsolationConflict = (input: Pick<ScratchAcquireInput, "mountCwd" | "isolate">) =>
-  input.mountCwd !== undefined && input.isolate === "full"
-    ? new ScratchIsolationConflictError({
-        message: "--mount-cwd and --isolate=full cannot be combined.",
-        flags: ["--mount-cwd", "--isolate=full"],
-        remediation:
-          "Pass --mount-cwd on its own to serve your current directory, or drop it to keep --isolate=full.",
-      })
-    : undefined;
 
 const scratchForkDirectory = Effect.fnUntraced(function* (cwd: string, path: string) {
   if (path.trim().length === 0) {
@@ -85,6 +75,16 @@ const directoryIdentity = Effect.fnUntraced(function* (path: string) {
   });
   if (!info.isDirectory()) return yield* sourceChanged(path);
   return { canonical, id: `${info.dev}:${info.ino}` };
+});
+
+export const pinScratchForkRoot = Effect.fnUntraced(function* (path: string) {
+  const selected = yield* directoryIdentity(path);
+  const verify = Effect.gen(function* () {
+    const current = yield* directoryIdentity(path);
+    if (current.canonical !== selected.canonical || current.id !== selected.id)
+      return yield* sourceChanged(path);
+  });
+  return { root: selected.canonical, verify };
 });
 
 export type AdmittedFork = {

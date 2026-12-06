@@ -3,35 +3,33 @@ id: scanner-service
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [docs, subsystems, scanner, endpoint-discovery, port-collision]
+tags: [docs, subsystems, scanner]
 ---
 
 # Scanner service
 
-`UrlScanner` probes the HTTP addresses of running services and checks host-port
-collisions across apps. This contributor reference describes the runtime inputs;
-application developers can read the resulting URLs with `lando info`.
+`UrlScanner` probes the HTTP addresses Lando hands it after a start, restart, or rebuild, and when you run `lando check`. It reports a verdict for each one. It never looks up endpoints or reads provider state on its own. This contributor reference describes how Lando picks those addresses; application developers can read the resulting URLs with `lando info`.
 
-The live scanner needs running containers and a provider socket. Its targets come from the two address lists `lando info --format=json` reports for a service. From `connections`, it takes `host`-scope entries that are `assigned`, `active`, and `http` or `https`. From `routes`, it takes entries that are `assigned`, `active`, and `hostMatch: "exact"`; a `pattern` route has no URL to probe. A publication is `active` only when the provider actually reported that binding, and a route only when the router reported it loaded. `app`-scope listeners, `tcp` and `udp` addresses, and `pending` or `inactive` entries are never probed.
+Scanning needs running containers and a provider socket. Lando builds the targets from the two address lists `lando info --format=json` reports for a service. From `connections`, it takes `host`-scope entries that are `assigned`, `active`, and `http` or `https`. From `routes`, it takes entries that are `assigned`, `active`, and `hostMatch: "exact"`; a `pattern` route has no URL to probe. A publication is `active` only when the provider actually reported that binding, and a route only when the router reported it loaded. `app`-scope listeners, `tcp` and `udp` addresses, and `pending` or `inactive` entries are never probed.
 
 Service features may declare plan-only `EndpointPlan.scan` defaults for `path`
 and `okCodes`. Planning resolves those below explicitly supplied global and
-service scanner settings. Targets retain their endpoint reference, so an API
+service scanner settings. Each target keeps its endpoint reference, so an API
 publication and a console route can use different paths and accepted statuses
 without guessing container ports from host URLs. The path follows a route's
-`pathPrefix`; an explicitly supplied scanner URL is already complete and is not
-modified a second time. Older plans and supplied URLs without endpoint metadata
-fall back to the service scanner policy. Global or service `scanner: false`
-cannot be re-enabled by endpoint defaults.
+`pathPrefix`. Older plans without endpoint metadata fall back to the service
+scanner policy. Global or service `scanner: false` cannot be re-enabled by
+endpoint defaults.
 
-Collision detection compares assigned ports across apps only for active host
-connections. Routes are a separate list and take no part in it, because apps can
-share the router's listener ports.
+Lando passes each target to the scanner as a complete URL with its endpoint
+reference. The scanner requests that URL as given and takes the accepted
+statuses from the reference. It skips a URL that is not `http` or `https`, or
+whose hostname is a wildcard.
 
-This is not a user how-to. Print URLs with `lando info`. See [everyday commands](../cli/everyday-commands.mdx).
+This is not a user how-to. To tune or turn off the checks `lando start` runs, see [the router and URL scanner guide](../services/router-and-scanner.mdx). Print URLs with `lando info`; see [everyday commands](../cli/everyday-commands.mdx).
 
 <Guide>
-  <Scenario id="scanner-config-check" render={false} reason="The contract, endpoint discovery, and port-collision behavior above are covered by sdk/test/contract/url-scanner.test.ts against TestUrlScanner and the probe-backed live implementation; live scanning needs running containers and a provider socket. This scenario keeps one real CLI check in the guide harness.">
+  <Scenario id="scanner-config-check" render={false} reason="Target selection and probing above are covered by engine and SDK unit tests against TestUrlScanner and the probe-backed scanner; live scanning needs running containers and a provider socket. This scenario keeps one real CLI check in the guide harness.">
     <Step name="config-check">
       <Run command="lando config --format=json" />
       <Verify command="lando config --format=json" expect={{ stdout: { regex: "\"config\":\\s*\\{" } }} />

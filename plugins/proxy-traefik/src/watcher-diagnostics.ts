@@ -29,11 +29,21 @@ export type WatcherRemediation = {
 
 const START_MARKER = "starting provider *file.provider";
 
+const DIRECTORY_READ_MARKERS = [
+  // Initial read before watching.
+  "unable to read directory",
+  // Reread after a watched change.
+  "reading directory",
+] as const;
+
 const CONTEXT_MARKERS = [
   "error creating file watcher",
   "error adding file watcher",
-  "unable to read directory",
+  ...DIRECTORY_READ_MARKERS,
 ] as const;
+
+const readsDirectory = (lower: string): boolean =>
+  DIRECTORY_READ_MARKERS.some((marker) => lower.includes(marker));
 
 const hasContextMarker = (lower: string): boolean => CONTEXT_MARKERS.some((marker) => lower.includes(marker));
 
@@ -58,7 +68,7 @@ const classifyLine = (line: string): WatcherFailureClass | undefined => {
     return "inotify-limit";
   }
 
-  // 3. Permission (any context marker, including unable to read directory).
+  // 3. Permission (any context marker, including directory reads).
   if (lower.includes("permission denied")) {
     return "permission";
   }
@@ -73,7 +83,7 @@ const classifyLine = (line: string): WatcherFailureClass | undefined => {
   }
 
   // 5. Real disk ENOSPC when reading the directory (not inotify_add_watch).
-  if (lower.includes("unable to read directory") && lower.includes("no space left on device")) {
+  if (readsDirectory(lower) && lower.includes("no space left on device")) {
     return "disk";
   }
 

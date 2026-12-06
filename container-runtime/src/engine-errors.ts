@@ -8,6 +8,7 @@ import type { ServiceSelector } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
+import type { NotRunningState } from "./exec-refusal.ts";
 import { redactDetails, redactResponseDetails, redactString, redactorFor, withApiReason } from "./redact.ts";
 import { ContainerTransportError } from "./transport.ts";
 
@@ -36,7 +37,7 @@ export const missingService = (ctx: ProviderErrorContext, target: ServiceSelecto
 export const serviceNotRunning = (
   ctx: ProviderErrorContext,
   service: ServiceSelector["service"],
-  containerState: string,
+  containerState: "absent" | NotRunningState,
 ) =>
   new ServiceExecError({
     providerId: ctx.providerId,
@@ -44,17 +45,6 @@ export const serviceNotRunning = (
     service,
     message: `Service ${service} is not running.`,
     details: { containerState },
-    remediation: "Run `lando start`, then retry.",
-  });
-
-/** A service whose container is gone has nothing to run a command in until the app starts. */
-export const serviceContainerAbsent = (ctx: ProviderErrorContext, service: ServiceSelector["service"]) =>
-  new ServiceExecError({
-    providerId: ctx.providerId,
-    operation: "exec",
-    service,
-    message: `Service ${service} has no container.`,
-    details: { containerState: "absent" },
     remediation: "Run `lando start`, then retry.",
   });
 

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { mergeFailure } from "@lando/sdk/command-result";
+import { mysqlFamilyToolArgv } from "@lando/sdk/database-creds";
 import { EnvironmentValueResolutionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AppPlan,
@@ -45,7 +46,6 @@ const service = (connection: DatabaseConnection | undefined): ServicePlan => ({
   name: ServiceName.make("db"),
   type: "mariadb",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -221,7 +221,8 @@ test("accepts the configured credentials", async () => {
 test("runs exactly one check per login for a MariaDB service", async () => {
   const fake = fakeProvider(accepted);
   await run(check(fake.provider, { plan: withDatabase(service(mariadbConnection())) }));
-  expect(fake.calls.map((call) => call.command.slice(0, 1))).toEqual([["mariadb"], ["mariadb"]]);
+  const client = [...mysqlFamilyToolArgv("mariadb", "client", [])];
+  expect(fake.calls.map((call) => call.command.slice(0, client.length))).toEqual([client, client]);
   expect(fake.calls[1]?.command).toContain("root");
   expect(fake.calls[1]?.env?.MYSQL_PWD).toBe("rootpass");
 });

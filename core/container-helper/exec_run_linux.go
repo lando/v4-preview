@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"os/signal"
 	"strconv"
 	"syscall"
@@ -62,7 +61,7 @@ func runExecRunWithScan(args []string, streams helperIO, scan func() ([]int, err
 		return 125
 	}
 
-	path, lookErr := exec.LookPath(argv[0])
+	path, lookErr := execLookPath(argv[0])
 	if lookErr != nil {
 		stdinR.Close()
 		stdinW.Close()

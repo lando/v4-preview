@@ -3,14 +3,13 @@ import { transportFailure } from "@lando/http-client/transport-failure";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ScannerError } from "@lando/sdk/errors";
 import { type ProbeOutcome, runProbe } from "@lando/sdk/probe";
-import type { AppId, AppPlan, ScanPlan, ServiceName } from "@lando/sdk/schema";
+import type { ScanPlan, ServiceName } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ScanAttempt, ScanEndpoint, ScanVerdict } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Ref } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import { type AttemptStatus, type ScanClassification, classify } from "./classify.ts";
-import type { ScanSourceService } from "./connection-targets.ts";
 
 export const SCANNER_ID = "http-probe";
 
@@ -26,7 +25,6 @@ export interface UrlScanConfig {
   readonly delaySeconds: number;
   readonly timeoutSeconds: number;
   readonly deadlineMs?: number;
-  readonly path: string;
   readonly okCodes: ReadonlyArray<number>;
   readonly maxRedirects: number;
 }
@@ -37,7 +35,6 @@ export const defaultUrlScanConfig: UrlScanConfig = {
   delaySeconds: 1,
   timeoutSeconds: 5,
   deadlineMs: 20000,
-  path: "/",
   okCodes: [],
   maxRedirects: 0,
 };
@@ -45,7 +42,6 @@ export const defaultUrlScanConfig: UrlScanConfig = {
 export const scanConfigFromPlan = (scan: ScanPlan, base: UrlScanConfig): UrlScanConfig => ({
   ...base,
   enabled: scan.enabled,
-  path: scan.path,
   okCodes: scan.okCodes,
   retry: scan.retries + 1,
   deadlineMs: scan.timeoutMs,
@@ -53,10 +49,6 @@ export const scanConfigFromPlan = (scan: ScanPlan, base: UrlScanConfig): UrlScan
 
 export interface UrlScannerDeps {
   readonly http: HttpClient.HttpClient;
-  readonly listEndpoints: (
-    appId: AppId,
-    plan?: AppPlan,
-  ) => Effect.Effect<ReadonlyArray<ScanSourceService>, ScannerError>;
   readonly onAttempt?: (attempt: ScanAttempt) => Effect.Effect<void>;
 }
 

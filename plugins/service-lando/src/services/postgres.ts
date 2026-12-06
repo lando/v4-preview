@@ -52,15 +52,11 @@ const credsFor = (input: {
   readonly appRoot: string;
   readonly service: ServiceConfig;
 }): ServiceCreds => {
-  const appName = dataNameFor(input);
   const authored = input.service.creds;
   return resolveServiceCreds({
     family: "postgres",
-    defaults: {
-      user: "lando",
-      password: DEFAULT_PASSWORD,
-      database: appName,
-    },
+    dataName: dataNameFor(input),
+    defaults: { user: "lando", password: DEFAULT_PASSWORD },
     ...(authored === undefined ? {} : { authored }),
     ...(input.service.environment === undefined ? {} : { environment: input.service.environment }),
   });

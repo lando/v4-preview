@@ -9,12 +9,26 @@
  * `appMount.readOnly` stay valid and are outside this table.
  */
 import { Predicate } from "effect";
+import { yamlScalarText } from "../yaml/scalar.ts";
 
 /**
  * Path patterns ending in the removed key. `*` matches one segment (service name,
  * list index, or nested map key). First match wins; keep more specific paths first.
  */
 const RENAMED_CONFIG_KEY_PATHS = [
+  {
+    path: ["services", "*", "primary"],
+    canonical: "primary",
+    message: 'The service-level "primary" key moved to the top level of the Landofile.',
+    suggestion: (path: readonly (string | number)[], value: unknown) => {
+      const name = path[1];
+      if (value === false)
+        return "Remove this key. Without a top-level primary, Lando uses the only service or falls back to web if present.";
+      return typeof name === "string"
+        ? `Remove this key and set primary: ${yamlScalarText(name)} at the top level of the Landofile.`
+        : "Remove this key and name the service with top-level primary.";
+    },
+  },
   { path: ["services", "*", "workingDirectory"], canonical: "working_dir" },
   { path: ["services", "*", "envFile"], canonical: "env_file" },
   { path: ["services", "*", "dependsOn"], canonical: "depends_on" },
@@ -48,7 +62,7 @@ const RENAMED_CONFIG_KEY_PATHS = [
   readonly canonical: string;
   readonly isRemovedForm?: (value: unknown) => boolean;
   readonly message?: string;
-  readonly suggestion?: string;
+  readonly suggestion?: string | ((path: readonly (string | number)[], value: unknown) => string);
 }>;
 
 const matchesPath = (actual: ReadonlyArray<string | number>, pattern: ReadonlyArray<string>): boolean =>
@@ -80,7 +94,12 @@ export const applyRenamedConfigKey = <
       ...leaf,
       reason: "key.renamed",
       message: "message" in entry ? entry.message : `"${removed}" was renamed to "${entry.canonical}".`,
-      suggestion: "suggestion" in entry ? entry.suggestion : `Rename ${removed} to ${entry.canonical}.`,
+      suggestion:
+        "suggestion" in entry
+          ? typeof entry.suggestion === "function"
+            ? entry.suggestion(path, authored)
+            : entry.suggestion
+          : `Rename ${removed} to ${entry.canonical}.`,
     };
   }
   return leaf;

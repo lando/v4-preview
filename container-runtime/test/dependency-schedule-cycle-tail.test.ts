@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import { runDependencySchedule } from "../src/dependency-schedule.ts";
 
-test("settles independent nodes before reporting a cycle and its blocked tail", async () => {
+test("reports a cycle and its blocked tail before running any node", async () => {
   // Given
   const calls: string[] = [];
   const graph = {
@@ -29,7 +29,7 @@ test("settles independent nodes before reporting a cycle and its blocked tail", 
 
   // Then
   expect({ calls, result }).toEqual({
-    calls: ["independent"],
+    calls: [],
     result: { _tag: "Cycle", edges: ["b -> a", "a -> b", "tail -> b"] },
   });
 });

@@ -5,10 +5,11 @@ import { UnobservedServiceExit } from "@lando/engine/operations/exec-stream-drai
 import {
   acquireScratchAppWithPlan,
   detachScratchApp,
-  findPrimaryServiceName,
   readScratchLandofile,
 } from "@lando/engine/scratch-app/service";
+import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-context";
 import { RedactionService } from "@lando/redaction/service";
+import { isStdioRendererIO } from "@lando/renderer/io";
 import { writeDiagnosticLine } from "@lando/renderer/output";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -17,7 +18,6 @@ import {
   type LandofileVersionConstraintError,
   ScratchAppError,
   type ScratchAppNotFoundError,
-  type ScratchIsolationConflictError,
   ScratchRunTargetError,
   type ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
@@ -67,7 +67,6 @@ export type ScratchRunError =
   | ProviderError
   | AppPlacementError
   | ScratchSourceUnresolvedError
-  | ScratchIsolationConflictError
   | ScratchAppError
   | ScratchAppNotFoundError
   | ScratchRunTargetError
@@ -127,18 +126,20 @@ const resolveRunService = (
       }),
     );
   }
-  const primaryName = findPrimaryServiceName(plan);
-  const primary =
-    primaryName === undefined
-      ? undefined
-      : Object.values(plan.services).find((service) => service.name === primaryName);
-  if (primary !== undefined) return Effect.succeed(primary);
+  const target = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  if (target !== undefined) return Effect.succeed(target);
   return Effect.fail(
     new ScratchRunTargetError({
-      message: "The resolved recipe defines no services to run the command in.",
+      message:
+        available.length === 0
+          ? "The resolved recipe defines no services to run the command in."
+          : "The resolved recipe has no default service to run the command in.",
       service: "",
       available,
-      remediation: "Use --from with a recipe that defines at least one service.",
+      remediation:
+        available.length === 0
+          ? "Use --from with a recipe that defines at least one service."
+          : `Pass --service with one of: ${available.join(", ")}.`,
     }),
   );
 };
@@ -158,7 +159,6 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         isolate: options.mount ? "cwd" : "baked",
         detached: false,
         ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
-        ...(options.mount ? { mountCwd: {} } : {}),
       });
       const service = yield* resolveRunService(options.service, plan);
       const provider = yield* registry.select(plan).pipe(
@@ -174,7 +174,8 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         ),
       );
       const landofile = yield* deps.readLandofile(handle.id);
-      const sourceEnv = (yield* CliInvocation).env;
+      const invocation = yield* CliInvocation;
+      const sourceEnv = (yield* resolveScopedHostEnv()) ?? invocation.env;
       const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.agentEnv, sourceEnv);
       const env = withAgentContextEnv(undefined, sourceEnv, {
         allowlist,
@@ -208,7 +209,9 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
             }),
         ),
       );
-      const result = yield* options.hostIo === "cli" && options.tty === true
+      const result = yield* options.hostIo === "cli" &&
+      options.tty === true &&
+      isStdioRendererIO(invocation.io)
         ? withInheritedStdinRawMode(true, execute)
         : execute;
       if (options.keep) {

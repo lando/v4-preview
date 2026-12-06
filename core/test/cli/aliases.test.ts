@@ -52,6 +52,7 @@ describe("app command aliases", () => {
     expect(aliasesById.get("app:start")).toContain("start");
     expect(aliasesById.get("app:stop")).toContain("stop");
     expect(aliasesById.get("app:info")).toContain("info");
+    expect(aliasesById.get("app:check")).toContain("check");
     expect(aliasesById.get("app:exec")).toContain("exec");
     expect(aliasesById.get("app:ssh")).toContain("ssh");
     expect(aliasesById.get("app:shell")).toContain("shell");

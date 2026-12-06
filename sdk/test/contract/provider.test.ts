@@ -11,6 +11,7 @@ import {
   ContractFailure,
   type ContractMatrixCell,
   TestRuntimeProvider,
+  makeTestRuntimeProvider,
   runProviderContract,
   runProviderContractMatrix,
   runProviderDataPlaneContract,
@@ -355,9 +356,10 @@ describe("RuntimeProvider contract", () => {
       true,
     );
 
-    await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(testProviderPlan, { reconcile: true })));
+    const provider = makeTestRuntimeProvider();
+    await Effect.runPromise(Effect.scoped(provider.apply(testProviderPlan, { reconcile: true })));
     const snapshot = await Effect.runPromise(
-      TestRuntimeProvider.inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }),
+      provider.inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }),
     );
 
     expect(snapshot).toMatchObject({
@@ -369,7 +371,8 @@ describe("RuntimeProvider contract", () => {
   });
 
   test("TestRuntimeProvider merges implicit console and source-tagged follow logs", async () => {
-    await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(testProviderPlan, { reconcile: true })));
+    const provider = makeTestRuntimeProvider();
+    await Effect.runPromise(Effect.scoped(provider.apply(testProviderPlan, { reconcile: true })));
     const followSource = Schema.decodeUnknownSync(LogSource)({
       id: "slow-query",
       path: "/var/log/app/slow.log",
@@ -378,13 +381,12 @@ describe("RuntimeProvider contract", () => {
     });
 
     const chunks = await Effect.runPromise(
-      TestRuntimeProvider.logs(
-        { app: TEST_APP_ID, service: TEST_SERVICE_NAME },
-        { follow: false, sources: [followSource] },
-      ).pipe(
-        Stream.runCollect,
-        Effect.map((chunk) => [...chunk]),
-      ),
+      provider
+        .logs({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }, { follow: false, sources: [followSource] })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunk) => [...chunk]),
+        ),
     );
 
     expect(chunks.some((chunk) => chunk.source === undefined)).toBe(true);

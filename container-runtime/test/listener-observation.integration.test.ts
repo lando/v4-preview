@@ -35,7 +35,6 @@ test.skipIf(socket === undefined)(
       name: ServiceName.make("cache"),
       type: "redis",
       provider: ProviderId.make("lando"),
-      primary: true,
       environment: {},
       mounts: [],
       routes: [],

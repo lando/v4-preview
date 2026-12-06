@@ -657,6 +657,42 @@ describe("encodeCommandResult yaml serialization", () => {
     expect(parsed.ok).toBe(false);
   });
 
+  test("yaml returns an encoding failure for malformed UTF-16", () => {
+    const line = Effect.runSync(
+      encodeCommandResult({
+        command: "meta:version",
+        resultSchema: PersonResultSchema,
+        outcome: { _tag: "success", value: { name: "\ud800" } },
+        warnings: [{ code: "test", message: "keep me" }],
+        redactor: plainRedactor,
+        format: "yaml",
+      }),
+    );
+    expect(Bun.YAML.parse(line)).toMatchObject({
+      ok: false,
+      error: { _tag: "CommandResultEncodeError", message: expect.stringContaining("UTF-16") },
+      warnings: [{ code: "test", message: "keep me" }],
+    });
+  });
+
+  test("yaml reports omitted warnings when even the fallback cannot encode them", () => {
+    const line = Effect.runSync(
+      encodeCommandResult({
+        command: "meta:version",
+        resultSchema: PersonResultSchema,
+        outcome: { _tag: "success", value: { name: "ada" } },
+        warnings: [{ code: "test", message: "\ud800" }],
+        redactor: plainRedactor,
+        format: "yaml",
+      }),
+    );
+    expect(Bun.YAML.parse(line)).toMatchObject({
+      ok: false,
+      error: { _tag: "CommandResultEncodeError", message: expect.stringContaining("UTF-16") },
+      warnings: [{ code: "LANDO_WARNINGS_OMITTED", context: { omitted: "1" } }],
+    });
+  });
+
   test("stream result frames stay json regardless of the requested format", () => {
     const line = Effect.runSync(
       encodeStreamResultFrame({

@@ -41,7 +41,8 @@ test("persisted tooling locates winning defaults, local fields and primary servi
         {
           file: "/tmp/provenance/.lando.yml",
           value: {
-            services: { cli: { type: "php" }, web: { type: "php", primary: true } },
+            primary: "web",
+            services: { cli: { type: "php" }, web: { type: "php" } },
             toolingDefaults: {
               service: ":host",
               dir: "/default",

@@ -4,7 +4,7 @@ import {
   fieldText,
   hasSymlinkParent,
   hasUstarMagic,
-  headerChecksum,
+  hasValidHeaderChecksum,
   normalizeMemberPath,
   parseNumeric,
   parsePaxRecords,
@@ -135,8 +135,7 @@ export class VolumeArchiveWalker {
   }
 
   #readHeader(header: Uint8Array): void {
-    const expected = parseNumeric(header.subarray(148, 156));
-    if (!Number.isSafeInteger(expected) || expected !== headerChecksum(header)) {
+    if (!hasValidHeaderChecksum(header)) {
       this.#fail("Archive header checksum does not match its bytes.");
     }
     if (!hasUstarMagic(header)) this.#fail("Archive header magic is not ustar.");

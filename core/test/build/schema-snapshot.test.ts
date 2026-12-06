@@ -1,35 +1,20 @@
-import { beforeAll, describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import type { JsonSchemaName } from "@lando/sdk/schema";
+import { describe, expect, test } from "bun:test";
 import {
   JSON_SCHEMA_NAMES,
   assertPublicSchemaAnnotations,
   deprecateField,
   deprecateSchema,
+  getJsonSchema,
   getJsonSchemaWithDeprecations,
   publicSchemaMetadataIndex,
   publicSchemaRegistry,
   renderPublicSchemaReferencePages,
   renderSchemaReferenceMarkdown,
-  schemaArtifactFilename,
   validatePublicSchemaAnnotations,
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
 import * as AST from "effect/SchemaAST";
-import { buildSchemaSnapshot } from "../../../scripts/build-schema-snapshot.ts";
-import compiledCommands from "../../src/cli/compiled-commands.ts";
-import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const bundledPluginManifestsPath = resolve(repoRoot, "sdk/test/fixtures/bundled-plugin-manifests.json");
-const commandSchemaIndexPath = resolve(repoRoot, "dist/command-schemas/index.json");
-const deprecationNoticeArtifactPath = resolve(repoRoot, "dist/schemas/deprecation-notice.json");
-const metadataIndexPath = resolve(repoRoot, "dist/schemas/index.json");
-const deprecationNoticeReferencePath = resolve(repoRoot, "docs/reference/schemas/deprecation-notice.mdx");
-
-const schemaArtifactPath = (schemaName: JsonSchemaName): string =>
-  resolve(repoRoot, "dist/schemas", schemaArtifactFilename(schemaName));
+import { authoredSchemaNames } from "./fixtures/authored-schema-names.ts";
 
 const mutable = <T>(values: ReadonlyArray<T>): T[] => [...values];
 
@@ -206,28 +191,13 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
   return [...unexplained.values()];
 };
 
-// One generator run takes 8-16 s on loaded runners. These bounds only catch a hung
-// run; a budget near the run time fails on runner load, not on generator behavior.
-const generatorTimeoutMs = 120_000;
-
-describe("schema snapshot artifact-set gate", () => {
-  beforeAll(buildSchemaSnapshot, generatorTimeoutMs);
-
-  test("authored-input artifacts advertise null only where the encoded source accepts it", async () => {
-    // Given the emitted authored-input artifact families, including registered lockfiles.
-    const names = JSON_SCHEMA_NAMES.filter(
-      (name) =>
-        /^(LandofileShape|LandofileAuthoring(?:Shape|Fragment)(?:Wire)?|GlobalConfig|PluginManifest|RecipeManifest|IncludeEntry|ToolingIncludeShape)$/.test(
-          name,
-        ) || /Lock(?:file|File|Entries|Entry)?(?:Schema)?$/.test(name),
-    );
-    // When actual documents are checked against their encoded source ASTs.
-    for (const name of names) {
-      const artifact: unknown = JSON.parse(await readFile(schemaArtifactPath(name), "utf8"));
-      expect(unexplainedNullPaths(publicSchemaRegistry[name], artifact), name).toEqual([]);
+describe("schema snapshot", () => {
+  test("authored-input schemas advertise null only where the encoded source accepts it", () => {
+    for (const name of authoredSchemaNames) {
+      expect(unexplainedNullPaths(publicSchemaRegistry[name], getJsonSchema(name)), name).toEqual([]);
     }
     // Then optional undefined cannot masquerade as null, while explicit Null remains legal.
-    expect(names).toEqual(
+    expect([...authoredSchemaNames]).toEqual(
       expect.arrayContaining([
         "LandofileShape",
         "GlobalConfig",
@@ -303,56 +273,10 @@ describe("schema snapshot artifact-set gate", () => {
     expect(unexplainedNullPaths(schema, artifact)).toEqual([`$.properties.${field}`]);
   });
 
-  test("bundled plugin manifest fixture freezes every in-binary plugin manifest", async () => {
-    const bundledPluginManifests = JSON.parse(
-      await readFile(bundledPluginManifestsPath, "utf8"),
-    ) as ReadonlyArray<{ readonly name: string }>;
-    const bundledNames = BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.name).sort();
-    expect(bundledPluginManifests.map((plugin) => plugin.name).sort()).toEqual(bundledNames);
+  test("public registry and metadata index agree on the public schema names", () => {
+    expect(Object.keys(publicSchemaRegistry)).toEqual(mutable(JSON_SCHEMA_NAMES));
+    expect(publicSchemaMetadataIndex.map((entry) => entry.id)).toEqual(mutable(JSON_SCHEMA_NAMES));
   });
-
-  test("command schema index freezes a result schema for every canonical command id", async () => {
-    const commandSchemaIndex = JSON.parse(await readFile(commandSchemaIndexPath, "utf8")) as Readonly<
-      Record<string, string>
-    >;
-    const canonicalIds = [...Object.keys(compiledCommands), "cli:help"].sort();
-
-    expect(Object.keys(commandSchemaIndex).sort()).toEqual(canonicalIds);
-    expect(new Set(Object.values(commandSchemaIndex)).size).toBe(canonicalIds.length);
-    for (const id of canonicalIds) {
-      const artifactPath = commandSchemaIndex[id];
-      if (artifactPath === undefined) {
-        throw new Error(`Command schema index is missing ${id}.`);
-      }
-      expect(artifactPath).toMatch(/^dist\/command-schemas\/[a-z0-9-]+\.json$/);
-      const artifact = JSON.parse(await readFile(resolve(repoRoot, artifactPath), "utf8")) as Record<
-        string,
-        unknown
-      >;
-      expect(artifact.$schema, id).toBe("https://json-schema.org/draft/2020-12/schema");
-    }
-  });
-
-  test(
-    "public registry drives schema names and metadata index",
-    async () => {
-      const generated = JSON.parse(
-        await readFile(metadataIndexPath, "utf8"),
-      ) as typeof publicSchemaMetadataIndex;
-
-      expect(Object.keys(publicSchemaRegistry)).toEqual(mutable(JSON_SCHEMA_NAMES));
-      expect(generated).toEqual(mutable(publicSchemaMetadataIndex));
-      expect(generated.map((entry) => entry.id)).toEqual(mutable(JSON_SCHEMA_NAMES));
-      expect(generated.find((entry) => entry.id === "DeprecationNotice")).toMatchObject({
-        title: "Deprecation Notice",
-        packageExport: "@lando/sdk/schema#DeprecationNotice",
-        jsonSchemaPath: "dist/schemas/deprecation-notice.json",
-        docsPath: "docs/reference/schemas/deprecation-notice.mdx",
-        deprecated: false,
-      });
-    },
-    { timeout: 30_000 },
-  );
 
   test("public registry drives generated reference page inputs", () => {
     const pages = renderPublicSchemaReferencePages();
@@ -681,15 +605,6 @@ describe("schema snapshot artifact-set gate", () => {
     );
   });
 
-  test("generator writes generated schema reference docs", async () => {
-    const generated = await Bun.file(deprecationNoticeReferencePath).text();
-    const expected = renderPublicSchemaReferencePages().find(
-      (entry) => entry.id === "DeprecationNotice",
-    )?.content;
-    if (expected === undefined) throw new Error("DeprecationNotice reference page missing");
-    expect(generated).toBe(expected);
-  });
-
   test("public schema registry entries carry required annotations", () => {
     expect(validatePublicSchemaAnnotations()).toEqual([]);
   });
@@ -814,116 +729,7 @@ describe("schema snapshot artifact-set gate", () => {
     );
   });
 
-  test("generator emits the deprecation notice schema artifact", async () => {
-    const artifact = JSON.parse(await readFile(deprecationNoticeArtifactPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    expect(artifact.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-    expect(JSON.stringify(artifact)).toContain("Deprecation Notice");
-  });
-
   test("publishes the database credential convergence result for schema consumers", () => {
     expect(JSON_SCHEMA_NAMES).toContain("DatabaseCredentialConvergenceResult");
   });
-
-  test("generator emits a draft 2020-12 schema artifact for every public SDK schema", async () => {
-    for (const schemaName of JSON_SCHEMA_NAMES) {
-      const artifact = JSON.parse(await readFile(schemaArtifactPath(schemaName), "utf8")) as Record<
-        string,
-        unknown
-      >;
-
-      expect(artifact.$schema, schemaName).toBe("https://json-schema.org/draft/2020-12/schema");
-    }
-  });
-
-  test("derived schema artifact paths are ignored while the generator-owned fixture remains visible", async () => {
-    const commandSchemaIndex = JSON.parse(await readFile(commandSchemaIndexPath, "utf8")) as Readonly<
-      Record<string, string>
-    >;
-    const derivedPaths = [
-      "dist/schemas/index.json",
-      ...JSON_SCHEMA_NAMES.map((schemaName) => `dist/schemas/${schemaArtifactFilename(schemaName)}`),
-      "dist/command-schemas/index.json",
-      ...Object.values(commandSchemaIndex),
-      ...publicSchemaMetadataIndex.map((entry) => entry.docsPath),
-    ].sort();
-
-    for (const path of [
-      ...derivedPaths,
-      "dist/schemas/new-schema.json",
-      "dist/command-schemas/new-command.json",
-      "docs/reference/schemas/new-schema.mdx",
-    ]) {
-      const ignored = Bun.spawnSync(["git", "check-ignore", "-q", "--no-index", path], {
-        cwd: repoRoot,
-      });
-      expect(ignored.exitCode, path).toBe(0);
-    }
-
-    const visible = Bun.spawnSync(
-      [
-        "git",
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-        "sdk/test/fixtures/bundled-plugin-manifests.json",
-      ],
-      {
-        cwd: repoRoot,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    expect({ exitCode: visible.exitCode, stderr: visible.stderr.toString() }).toMatchObject({
-      exitCode: 0,
-    });
-    expect(visible.stdout.toString().trim()).toBe("sdk/test/fixtures/bundled-plugin-manifests.json");
-  });
-
-  test("hand-authored schema guides remain visible to git", () => {
-    const path = "docs/guides/schemas/schema-registry.mdx";
-    const ignored = Bun.spawnSync(["git", "check-ignore", "-q", "--no-index", path], {
-      cwd: repoRoot,
-    });
-    expect(ignored.exitCode).toBe(1);
-
-    const tracked = Bun.spawnSync(["git", "ls-files", "--error-unmatch", "--", path], {
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect({ exitCode: tracked.exitCode, stderr: tracked.stderr.toString() }).toMatchObject({
-      exitCode: 0,
-    });
-  });
-
-  test(
-    "generator is deterministic and idempotent across the schema artifact set",
-    async () => {
-      const commandSchemaIndex = JSON.parse(await readFile(commandSchemaIndexPath, "utf8")) as Readonly<
-        Record<string, string>
-      >;
-      const generatedPaths = [
-        "sdk/test/fixtures/bundled-plugin-manifests.json",
-        "dist/schemas/index.json",
-        ...JSON_SCHEMA_NAMES.map((schemaName) => `dist/schemas/${schemaArtifactFilename(schemaName)}`),
-        "dist/command-schemas/index.json",
-        ...Object.values(commandSchemaIndex),
-      ].sort();
-      const before = await Promise.all(
-        generatedPaths.map(async (path) => [path, await readFile(resolve(repoRoot, path), "utf8")] as const),
-      );
-
-      await buildSchemaSnapshot();
-      const after = await Promise.all(
-        generatedPaths.map(async (path) => [path, await readFile(resolve(repoRoot, path), "utf8")] as const),
-      );
-      expect(after).toEqual(before);
-    },
-    generatorTimeoutMs,
-  );
 });

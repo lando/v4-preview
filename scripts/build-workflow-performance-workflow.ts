@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
+import { setupBunSteps } from "./_bun-workflow.ts";
 import {
   CONTAINER_HELPER_JOB_ID,
   containerHelperDownloadStep,
@@ -36,13 +37,7 @@ const renderJob = (cell: PlatformReadinessCell): string => {
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+${setupBunSteps}
 
       - name: Regenerate derived sources
         run: bun run codegen

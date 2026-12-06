@@ -1,4 +1,10 @@
-import { DATABASE_FAMILY_LOCAL_CLIENT_ARGS } from "@lando/sdk/database-creds";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  type MysqlFamily,
+  mysqlFamilyToolArgv,
+  quoteMysqlIdentifier,
+  systemDatabaseNames,
+} from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { step } from "./client.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
@@ -11,7 +17,6 @@ import type {
   CredentialStep,
 } from "./types.ts";
 
-const SYSTEM_DATABASES = new Set(["mysql", "information_schema", "performance_schema", "sys"]);
 const NATIVE_PLUGINS = new Set([
   "mysql_native_password",
   "caching_sha2_password",
@@ -21,9 +26,9 @@ const NATIVE_PLUGINS = new Set([
 const USER_MAX = 32;
 const DATABASE_MAX = 64;
 
-const ident = (value: string): string => `\`${value.replaceAll("`", "``")}\``;
 const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
-const account = (user: string, host: string): string => `${ident(user)}@${ident(host)}`;
+const account = (user: string, host: string): string =>
+  `${quoteMysqlIdentifier(user)}@${quoteMysqlIdentifier(host)}`;
 
 const isSafeName = (value: string, max: number): boolean =>
   value.length > 0 &&
@@ -31,45 +36,44 @@ const isSafeName = (value: string, max: number): boolean =>
   !/[\p{Cc}\p{Cs}]/u.test(value) &&
   new TextEncoder().encode(value).length <= max;
 
-const clientBin = (family: AdapterContext["family"]): "mysql" | "mariadb" =>
-  family === "mariadb" ? "mariadb" : "mysql";
+type MysqlContext = AdapterContext & { readonly family: MysqlFamily };
 
-const baseArgv = (context: AdapterContext): string[] => [
-  clientBin(context.family),
-  "--no-defaults",
-  "--batch",
-  "--raw",
-  "--skip-column-names",
-  "--connect-timeout=2",
-  "--binary-mode",
-];
+const isMysqlContext = (context: AdapterContext): context is MysqlContext =>
+  context.family === "mysql" || context.family === "mariadb";
+
+const clientArgv = (context: MysqlContext, args: readonly string[]): ReadonlyArray<string> =>
+  mysqlFamilyToolArgv(context.family, "client", [
+    "--no-defaults",
+    "--batch",
+    "--raw",
+    "--skip-column-names",
+    "--connect-timeout=2",
+    "--binary-mode",
+    ...args,
+  ]);
 
 const withSqlMode = (sql: string): string =>
   `SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES');\n${sql}`;
 
-const socketRequest = (context: AdapterContext, admin: AdminCredential, sql: string): ClientRequest => ({
-  argv: [...baseArgv(context), "--protocol=SOCKET", "-u", admin.user],
+const socketRequest = (context: MysqlContext, admin: AdminCredential, sql: string): ClientRequest => ({
+  argv: clientArgv(context, ["--protocol=SOCKET", "-u", admin.user]),
   env: { MYSQL_PWD: admin.password },
   stdin: withSqlMode(sql),
 });
 
-const tcpFamilyArgs = (family: AdapterContext["family"]): readonly string[] =>
-  family === "mysql" || family === "mariadb" ? DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family] : [];
-
 const tcpRequest = (
-  context: AdapterContext,
+  context: MysqlContext,
   options: { readonly user: string; readonly password: string; readonly host: string; readonly sql: string },
 ): ClientRequest => ({
-  argv: [
-    ...baseArgv(context),
+  argv: clientArgv(context, [
     "-h",
     options.host,
     "-P",
     String(context.port),
     "-u",
     options.user,
-    ...tcpFamilyArgs(context.family),
-  ],
+    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[context.family],
+  ]),
   env: { MYSQL_PWD: options.password },
   stdin: withSqlMode(options.sql),
 });
@@ -98,14 +102,20 @@ const isLoopback = (host: string): boolean =>
   host === "127.0.0.1" || host === "::1" || host === "localhost" || /^127\./u.test(host);
 
 const grantPattern = (database: string, partialRevokes: boolean): string =>
-  partialRevokes ? `${ident(database)}.*` : `${ident(database.replaceAll("_", "\\_"))}.*`;
+  partialRevokes
+    ? `${quoteMysqlIdentifier(database)}.*`
+    : `${quoteMysqlIdentifier(database.replaceAll("_", "\\_"))}.*`;
 
 const hasDirectDatabaseGrant = (
   grants: readonly string[],
   database: string,
   partialRevokes: boolean,
 ): boolean => {
-  const scopes = [`${ident(database)}.*`, `${database}.*`, grantPattern(database, partialRevokes)];
+  const scopes = [
+    `${quoteMysqlIdentifier(database)}.*`,
+    `${database}.*`,
+    grantPattern(database, partialRevokes),
+  ];
   return grants.some((grant) => {
     if (!/GRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+/iu.test(grant)) return false;
     return scopes.some((scope) => {
@@ -181,7 +191,7 @@ const readCatalog = Effect.fnUntraced(function* (
 });
 
 export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
-  if (context.family !== "mysql" && context.family !== "mariadb") {
+  if (!isMysqlContext(context)) {
     return {
       admin: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
       delta: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
@@ -229,14 +239,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
     if (desired.user === "root") {
       return yield* Effect.fail(context.failure("The application database login cannot be root."));
     }
-    if (
-      SYSTEM_DATABASES.has(desired.database) ||
-      desired.database.includes("%") ||
-      desired.database.includes("\\")
-    ) {
-      return yield* Effect.fail(
-        context.failure("The desired database name is reserved or cannot be granted exactly."),
-      );
+    if (desired.database.includes("%") || desired.database.includes("\\")) {
+      return yield* Effect.fail(context.failure("The desired database name cannot be granted exactly."));
     }
     if (!isSafeName(desired.user, USER_MAX) || !isSafeName(desired.database, DATABASE_MAX)) {
       return yield* Effect.fail(
@@ -259,7 +263,11 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       steps.push(
         step(
           ["database"],
-          socketRequest(context, adminCredential, `CREATE DATABASE ${ident(desired.database)};`),
+          socketRequest(
+            context,
+            adminCredential,
+            `CREATE DATABASE ${quoteMysqlIdentifier(desired.database)};`,
+          ),
         ),
       );
     }
@@ -451,7 +459,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
   const listSiblings = Effect.fnUntraced(function* (candidate: AdminCredential) {
     const result = yield* runAdmin(
       candidate,
-      "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') ORDER BY SCHEMA_NAME LIMIT 17;",
+      `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN (${systemDatabaseNames(context.family).map(lit).join(", ")}) ORDER BY SCHEMA_NAME LIMIT 17;`,
     );
     if (result.exitCode !== 0) return yield* context.failure("Could not read the MySQL database inventory.");
     return lines(result.stdout);

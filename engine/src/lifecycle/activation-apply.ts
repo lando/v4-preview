@@ -10,6 +10,7 @@ import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
+import { compensateFailure } from "./failure-compensation.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
 import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
 import { type PreparedRouteUrls, lowerRouteUrls } from "./route-url-bindings.ts";
@@ -72,7 +73,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
           complete: request.complete === true,
           session,
         });
-        const applied = yield* withPlanVolumeCoordination({
+        const coordinated = withPlanVolumeCoordination({
           plan,
           provider: request.provider,
           stateStore,
@@ -112,6 +113,11 @@ export const applyActivation = Effect.fn("Activation.apply")(
             );
           }),
         });
+        const applied = yield* compensateFailure(
+          coordinated,
+          credentials?.rememberGateOutcomes ?? Effect.void,
+          "cleanup",
+        );
         const baseline = request.volumeBaseline ?? request.previousPlan;
         const facts = applied.createdVolumes ?? [];
         if (baseline !== undefined && facts.length > 0) {
@@ -119,8 +125,16 @@ export const applyActivation = Effect.fn("Activation.apply")(
             recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
           );
         }
-        const credentialChanges = yield* credentials?.finish(applied) ?? Effect.succeed([]);
-        return { ...applied, ...(credentialChanges.length === 0 ? {} : { credentialChanges }) };
+        const proof = yield* credentials?.finish(applied) ?? Effect.succeed(undefined);
+        return {
+          ...applied,
+          ...(proof === undefined || proof.credentialChanges.length === 0
+            ? {}
+            : { credentialChanges: proof.credentialChanges }),
+          ...(proof === undefined || proof.credentialUnready.size === 0
+            ? {}
+            : { credentialUnready: proof.credentialUnready }),
+        };
       }),
     ),
 );

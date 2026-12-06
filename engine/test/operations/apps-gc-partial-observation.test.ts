@@ -36,7 +36,7 @@ test("GC reports attempted cleanup and unverified completion when its owner beco
             observeRuntime: Effect.sync(() => [
               {
                 providerId: plan.provider,
-                runtimeObserved: !destroyed,
+                runtimeObservation: { state: destroyed ? "unobserved" : "running" },
                 appliedPlans: destroyed ? [] : [plan],
                 services: [],
                 volumes: [],
@@ -79,7 +79,7 @@ test("GC with volumes withholds prepared copy deletion before changing the app",
             observeRuntime: Effect.succeed([
               {
                 providerId: acceleratedPlan.provider,
-                runtimeObserved: true,
+                runtimeObservation: { state: "running" },
                 appliedPlans: [acceleratedPlan],
                 services: [],
                 volumes: [],

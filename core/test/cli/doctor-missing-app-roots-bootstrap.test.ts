@@ -46,7 +46,7 @@ test.each([false, true])(
         ConfigService,
         ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
       ),
-      PluginRegistryLayer.layer,
+      PluginRegistryLayer.layerWith({ user: false }),
       Layer.succeed(PathsService, paths),
       Layer.effect(
         FileSystem,
@@ -61,7 +61,7 @@ test.each([false, true])(
           observeRuntime: Effect.succeed([
             {
               providerId: ProviderId.make(provider.id),
-              runtimeObserved: true,
+              runtimeObservation: { state: "running" },
               appliedPlans: [],
               volumes: [],
               services: [

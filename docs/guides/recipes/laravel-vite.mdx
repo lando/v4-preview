@@ -22,7 +22,6 @@ services:
       APP_URL: "{{ services.appserver.url }}"
   node:
     type: node:22
-    primary: false
     port: 5173
     environment:
       APP_URL: "{{ services.appserver.url }}"

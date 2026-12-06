@@ -13,6 +13,7 @@ import {
   inspectServiceRunning,
   isSupervisedTarget,
   readinessCommands,
+  readinessFailureNotice,
   readinessFailureRuntime,
   readinessIncarnation,
   redactorForReadiness,
@@ -43,7 +44,7 @@ const warnRestarting = Effect.fn("ServiceReadiness.warnRestarting")(function* (
 ) {
   const redactor = yield* redactorForReadiness;
   const remediation = readinessCommands(target).logs;
-  const tail = redactor.redactString(error.logTail?.lines.slice(-5).join("\n") ?? "").slice(-600);
+  const tail = readinessFailureNotice(error)?.lines.join("\n") ?? "";
   const message = redactor.redactString(
     `Supervised service ${error.service} is restarting (${error.reason})${error.exitCode === undefined ? "" : `; exit code ${error.exitCode}`}.${error.lastStatus === undefined ? "" : ` ${error.lastStatus}`}${tail.length === 0 ? "" : `\n${tail}`}`,
   );

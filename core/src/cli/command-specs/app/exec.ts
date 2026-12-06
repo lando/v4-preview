@@ -4,13 +4,12 @@ import {
   execApp,
   execAppRedactionTokens,
 } from "@lando/engine/operations/exec";
-import { isStdioRendererIO } from "@lando/renderer/io";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { ExecAppResult, StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import { renderExecAppResult } from "../../commands/exec";
-import { attachExecHostIo, withInheritedStdinRawMode } from "../../exec-host-io";
+import { resolveCliExecHostIo, withInheritedStdinRawMode } from "../../exec-host-io";
 import { isMachineResultFormat } from "../../format-flags";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../spec/command-base";
 import { extractSpecParsedArgv } from "../../spec/command-boundary";
@@ -102,17 +101,15 @@ export const execSpec: LandoCommandSpec<ExecAppResult, ExecAppError, ExecAppServ
       input.interaction === "non-interactive";
     if (!execInputUsesCliHostIo(input) || nonInteractive)
       return yield* execApp({ ...base, tty: false, interactive: false });
-    if (!isStdioRendererIO(invocation.io))
-      return yield* execApp({
-        ...base,
-        tty: !machine && invocation.io.stdoutIsTTY === true,
-        interactive: !machine && booleanFlag(flags, "interactive"),
-        ...(invocation.io.stdin === undefined ? {} : { stdinStream: invocation.io.stdin }),
-      });
-    if (machine) return yield* execApp(attachExecHostIo({ ...base, tty: false, interactive: false }));
-    const interactive = booleanFlag(flags, "interactive");
-    const attached = attachExecHostIo({ ...base, tty: invocation.io.stdoutIsTTY === true, interactive });
-    return yield* withInheritedStdinRawMode(attached.tty === true && interactive, execApp(attached));
+    const interactive = !machine && booleanFlag(flags, "interactive");
+    const resolved = resolveCliExecHostIo({
+      invocation,
+      base,
+      machine,
+      interactive,
+      ttyRequested: invocation.io.stdoutIsTTY === true,
+    });
+    return yield* withInheritedStdinRawMode(resolved.rawMode, execApp(resolved.options));
   }),
   streamFrames: (value) => {
     const result = value;

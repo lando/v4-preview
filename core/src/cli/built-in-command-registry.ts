@@ -5,6 +5,7 @@ import { appAgentSkillsInstallSpec } from "./command-specs/app/agent/skills/inst
 import { appAgentSkillsRemoveSpec } from "./command-specs/app/agent/skills/remove";
 import { appAgentSkillsUpdateSpec } from "./command-specs/app/agent/skills/update";
 import { appCacheRefreshSpec } from "./command-specs/app/cache/refresh";
+import { checkSpec } from "./command-specs/app/check";
 import { appConfigSpec } from "./command-specs/app/config";
 import { appConfigDescribeSpec } from "./command-specs/app/config/describe";
 import { appConfigExplainSpec } from "./command-specs/app/config/explain";
@@ -156,6 +157,7 @@ export const builtInCommandCatalog: Readonly<Record<string, BuiltInCommandEntry>
       appAgentSkillsUpdateSpec,
       appAgentSkillsRemoveSpec,
       appCacheRefreshSpec,
+      checkSpec,
       appConfigSpec,
       appConfigDescribeSpec,
       appConfigLintSpec,

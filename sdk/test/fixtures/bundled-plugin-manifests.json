@@ -589,24 +589,6 @@
       "api": 4,
       "bootstrap": "app",
       "contributes": {
-        "templateEngines": ["handlebars"]
-      },
-      "description": "Handlebars whole-file template engine for Lando v4.",
-      "enabled": true,
-      "entry": "./src/index.ts",
-      "name": "@lando/template-handlebars",
-      "requires": {
-        "@lando/core": "^4.0.0"
-      },
-      "version": "0.0.0"
-    },
-    "name": "@lando/template-handlebars"
-  },
-  {
-    "manifest": {
-      "api": 4,
-      "bootstrap": "app",
-      "contributes": {
         "templateEngines": ["mustache"]
       },
       "description": "Mustache whole-file template engine for Lando v4.",

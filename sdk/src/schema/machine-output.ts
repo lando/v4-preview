@@ -2,6 +2,7 @@ import { Schema } from "effect";
 
 import { CommandTrace } from "./command-trace.ts";
 import { DeprecationUse } from "./deprecation.ts";
+import { DuplicateMappingKey } from "./duplicate-mapping-key.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { FailureRole } from "./failure-role.ts";
 
@@ -88,6 +89,9 @@ const taggedErrorFields = {
   }),
   issues: Schema.optionalKey(Schema.Array(ValidationIssue)).annotate({
     description: "Structured authored-file problems when the failure carries ValidationIssue values.",
+  }),
+  duplicateKey: Schema.optionalKey(DuplicateMappingKey).annotate({
+    description: "Both keys' positions when a YAML mapping repeats a key.",
   }),
 };
 

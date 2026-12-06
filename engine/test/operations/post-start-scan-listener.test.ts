@@ -54,7 +54,6 @@ const scannerReturning = (row: ScanRow = {}): UrlScannerShape => ({
         };
       }),
     }),
-  detectCollisions: () => Effect.succeed([]),
 });
 
 test.each(

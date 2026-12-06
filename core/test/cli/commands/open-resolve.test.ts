@@ -19,7 +19,6 @@ const plan: Pick<AppPlan, "services"> = {
         name: ServiceName.make(name),
         type: "generic",
         provider: ProviderId.make("test"),
-        primary: false,
         environment: {},
         mounts: [],
         endpoints: [{ kind: "internal", protocol: "http", port: 80 }],

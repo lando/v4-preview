@@ -84,6 +84,7 @@ const scanCommand = (
   const argv: string[] = [];
   let word = "";
   let inWord = false;
+  let wordQuoted = false;
   let wordStart = 0;
   let index = 0;
   const fail = (reason: GuideCommandSyntaxError["reason"], at: number) => {
@@ -99,9 +100,6 @@ const scanCommand = (
       }),
     );
   };
-  // A leading unquoted NAME=value word is an environment assignment, not the command.
-  const assignment = boundary === undefined ? /^[ \t]*[A-Za-z_][A-Za-z0-9_]*=/.exec(command) : null;
-  if (assignment !== null) return fail("shell-syntax", assignment[0].length - 1);
   while (index < command.length) {
     const char = command.charAt(index);
     if (char === "\\" && command[index + 1] === "\n") {
@@ -112,6 +110,7 @@ const scanCommand = (
       if (inWord) argv.push(word);
       word = "";
       inWord = false;
+      wordQuoted = false;
       index += 1;
       continue;
     }
@@ -147,6 +146,7 @@ const scanCommand = (
         index = PROSE_OPERATOR.lastIndex;
         word = "";
         inWord = false;
+        wordQuoted = false;
         continue;
       }
     }
@@ -157,6 +157,7 @@ const scanCommand = (
       if (nul !== -1 && nul < close) return fail("shell-syntax", nul);
       word += command.slice(index + 1, close);
       inWord = true;
+      wordQuoted = true;
       index = close + 1;
       continue;
     }
@@ -188,6 +189,7 @@ const scanCommand = (
       }
       if (!closed) return fail("unterminated-quote", open);
       inWord = true;
+      wordQuoted = true;
       continue;
     }
     if (char === "\\") {
@@ -196,8 +198,19 @@ const scanCommand = (
       if (next === "\0") return fail("shell-syntax", index + 1);
       word += next;
       inWord = true;
+      wordQuoted = true;
       index += 2;
       continue;
+    }
+    // A leading unquoted NAME=value word is an environment assignment, not the command.
+    if (
+      boundary === undefined &&
+      argv.length === 0 &&
+      !wordQuoted &&
+      char === "=" &&
+      /^[A-Za-z_][A-Za-z0-9_]*$/.test(word)
+    ) {
+      return fail("shell-syntax", index);
     }
     if (boundary === undefined && (SHELL_SYNTAX.has(char) || (!inWord && WORD_START_SYNTAX.has(char)))) {
       return fail("shell-syntax", index);

@@ -59,7 +59,7 @@ Task-local values win first. Values from included tooling fragments come next. A
 
 Use `commandAliases.custom` to give a canonical command an app-specific shortcut. The canonical id stays put, so scripts can keep using it.
 
-A remap can't free `run`, `scratch`, or a `scratch:*` name for a tooling task. Those belong to scratch apps, and `lando app:config:lint` and `lando start` reject a task named after one.
+A remap can't free `run`, `scratch`, or a `scratch:*` name for a tooling task. Those belong to scratch apps, and `lando app:config:lint` and `lando start` reject a task named after one. A remap can't free a built-in command id either: a task named `logs` has the id `app:logs`, which the built-in `lando logs` owns. When a built-in owns a task's name, lint and refresh warn and name the fix that works; see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names).
 
 ```yaml
 tooling:

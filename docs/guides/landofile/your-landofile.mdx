@@ -11,10 +11,10 @@ A Landofile describes your app’s services, tooling, and routes. After completi
 
 ```yaml
 name: your-landofile-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   db:
     type: postgres
 tooling:
@@ -40,12 +40,107 @@ A task that only needs a command can be a non-empty string. It uses your tooling
 ```yaml
 tooling:
   node: node
-  check: echo checking
+  lint: echo linting
 ```
 
 Use the object form when you need `service:`, flags, args, or other task settings. An empty shorthand string is rejected; use `false` to turn a task off. The object form still accepts `cmd: ""`, but that is not a disabling shorthand.
 
 MySQL and Postgres already wait on their own probe. To wait on your app, set `readiness:` on the service; `healthcheck:` configures ongoing native health independently. See [Make start wait for your app](../services/wait-for-your-app.mdx) for defaults, fallback, and disabling either policy.
+
+## Choose the default service
+
+The primary service is the default for `lando exec`, `lando ssh`, and tooling
+and event steps that don't name a service, and [`lando share`](../cli/share-target.mdx)
+prefers its routes. Set `primary: app` at the top level to choose a service
+named `app`, as in the example above. The order of the services doesn't matter.
+
+Without `primary:`, Lando uses the only service. In a multi-service app it
+uses `web` if present, otherwise there is no default. Name a service when
+running a command or configuring a step that would otherwise use the default.
+
+Set `primary:` in `.lando.local.yml` to override a lower layer. Remove that
+line and the lower layer's value applies again. Run `lando app:config:lint` to
+catch a name that doesn't match a service; a typo is an error, not a reason
+to fall back to `web`.
+
+`primary` used to be a `true` or `false` key on each service. Lint reports
+every leftover `services.<name>.primary` with the line to write instead:
+`primary: <name>` at the top level for `true`. For `false`, delete the key.
+
+## Type and quote values
+
+Lando types an unquoted value only when it is spelled exactly `true`, `false`, `null`, or a decimal number such as `8080`, `-1`, or `1.5`. Quotes always make text.
+
+```yaml fixture="scalar-values/.lando.yml"
+name: scalar-values
+primary: app
+services:
+  app:
+    type: "node:22"
+x-typed:
+  enabled: true
+  nothing: null
+  port: 8080
+  ratio: 1.5
+x-text:
+  word: yes
+  ports: 8080:80
+  path: C:\Users\me
+x-quoted:
+  capital: "True"
+  hex: "0x1F"
+  version: "8.3"
+  escaped: "\x41\tB"
+  literal: 'C:\temp\new'
+  apostrophe: 'it''s'
+```
+
+Save that as `.lando.yml` in an empty directory and read it back from there:
+
+```sh
+lando app:config --source merged --format=json
+```
+
+The four `x-typed` values come back as a boolean, `null`, and two numbers. Everything under `x-text` and `x-quoted` comes back as a string, spelled as you wrote it. `yes`, `no`, `on`, and `off` are text in YAML 1.2 too, so they need no quotes. A leading zero does not make a number text. `007` is the number 7, so quote a value like `"007"` when the digits are an identifier. Quote a version such as `"8.3"` for the same reason.
+
+YAML has more spellings for booleans, null, and numbers than the ones Lando types: `True`, `FALSE`, `~`, `Null`, `1e3`, `0x1F`, `0o17`, `+1`, `.5`, `1.`, `.inf`, and `.nan`. Your editor, `yq`, and other YAML tools read those as typed values, so Lando refuses them instead of reading them differently. Write the spelling Lando types (`true`, `false`, `null`, or a plain decimal such as `1000` for `1e3`), or quote the value to keep it as text, like `capital: "True"` above. This Landofile sets a boolean field with a capital `T`:
+
+```yaml nolint
+name: typed-spelling
+primary: app
+services:
+  app:
+    type: "node:22"
+    packageCache: True
+```
+
+`lando app:config --format=json` fails with `LandofileParseError` at the line and column of `True`. The `message` says `YAML reads this unquoted value as a boolean.`, and the `remediation` gives both fixes: write `true` or `false`, or quote the value. A key follows the same reading. Keys are always text in Lando, so an unquoted key such as `007:`, `1.0:`, or `True:`, which YAML would turn into `7`, `1`, or `true`, fails until you quote it. `80:`, `true:`, and `null:` are fine as written.
+
+The two quote styles differ in one way. Double quotes decode YAML escapes: `"\x41\tB"` is `A`, a tab, then `B`, and `\n`, `\"`, `\\`, `\uXXXX`, and the rest of the YAML 1.2 set work the same way. A backslash that starts no YAML escape is an error, not text. `"C:\Users\me"` fails with `LandofileParseError` at the `\U`. Write `\\` for each backslash, or use single quotes. Single quotes take no escapes, so `'C:\temp\new'` keeps its backslashes, and `''` is how you write one apostrophe.
+
+Lando also refuses unquoted values that YAML reads as structure. It doesn't guess. Each one fails with `LandofileParseError`, the line and column, and the fix:
+
+| You wrote | Problem | Write |
+| --- | --- | --- |
+| `cmd: echo a: b` or `x-note: ends with:` | A `: ` inside the value, or a `:` at its end, starts a nested map in YAML | `cmd: "echo a: b"` |
+| `x-user: @admin` | The value starts with `@`, `` ` ``, `%`, `,`, `]`, `}`, or with `- `, `? `, or `: ` | `x-user: "@admin"` |
+| `x-cron: */5 * * * *` | The value starts with `*`, `&`, or `!` but isn't a complete alias, anchor, or merge directive | `x-cron: "*/5 * * * *"` |
+| `name:demo` | No space after the key's colon | `name: demo` |
+| `- - 80` | A list nested on one line | `- [80]` |
+| `[a, b{c]` | `,`, `[`, `]`, `{`, or `}` inside an unquoted item of a `[...]` list | `[a, "b{c"]` |
+| `script: \|2` | An indentation digit on a block scalar header | `script: \|` |
+
+A colon with no space after it is fine inside a value, so `8080:80`, `http://localhost:8080`, `:host`, and `C:\Users\me` need no quotes. `lando app:config:lint --format=json` reports each of these errors as a `landofile.load` violation with the same line and column.
+
+The values you pass to `lando app:config set --type yaml` are the exception to all of this: that flag reads its argument as full YAML 1.2. See [Set a list or a mapping](#set-a-list-or-a-mapping).
+
+## Fix a repeated key
+
+Run `lando app:config:lint` from your app directory to find repeated YAML keys. If you pasted two `services:` blocks into the same file, move the services under one `services:` key. Lando reports where both keys start instead of dropping the first block.
+
+Write each key once per map. Quoting a key doesn't make it distinct: `"web"` and `web` are the same key. Bare `<<:` merge keys can repeat, and you can still set the same key in separate layers or includes.
+
+If a template changes the YAML, the reported positions are in the rendered YAML, not in the file you edit. Check the template for blocks that emit the same key. With `--format=json`, both `lando app:config` errors and lint findings put the two positions in `duplicateKey.first` and `duplicateKey.repeated`, with `duplicateKey.coordinateSpace` set to `authored` or `rendered`.
 
 ## Add a hostname
 
@@ -55,7 +150,6 @@ Choose a [DNS name for each service key](../subsystems/service-dns.mdx), even if
 services:
   app:
     type: "node:22"
-    primary: true
     routes:
       - hostname: app.your-landofile-demo.lndo.site
         scheme: both
@@ -92,7 +186,6 @@ Indent every map, and put a value that contains `#` in YAML quotes:
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       DEMO: "echo # hi"
 ```
@@ -128,7 +221,7 @@ Maps deep-merge and scalars use the later value. Collection rules come from each
 
 These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Changing `environment` or `labels` between a list and a map also replaces the earlier value. Use maps when you want individual keys to merge. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
-The same rule applies to tooling: `tooling.check: echo local` or `tooling.check: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
+The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
 Inspect the effective result with `lando app:config --format=json`. A bad local value carries its effective `issues[].path` plus `issues[].source` with the original file, layer, and authored path. The error's `remediation` is separate from those locations. Source coordinates appear only when the parser actually recorded them.
 
@@ -252,10 +345,10 @@ import { defineLandofile } from "@lando/sdk";
 
 export default defineLandofile((ctx) => ({
   name: "typescript-env-demo",
+  primary: "web",
   services: {
     web: {
       type: "node:22",
-      primary: true,
       environment: {
         NODE_ENV: ctx.env.NODE_ENV ?? "development",
       },
@@ -266,7 +359,11 @@ export default defineLandofile((ctx) => ({
 
 `ctx.env` is a read-only snapshot of the environment Lando captured for that command. Lando records which variables you read from it. Change one of them and the next tooling command or `lando help` picks up the new value on its own; change any other variable and nothing is rebuilt. Read variables through `ctx.env` rather than `process.env`. Lando can't tell which variables a `process.env` read uses, so a Landofile that reads the environment any other way rebuilds the command index after any environment change. Lando also checks the local modules your Landofile imports, so pass `ctx.env` to a helper instead of reading `process.env` there. Importing a package other than `@lando/sdk` or `effect` has the same effect, because Lando can't look inside it.
 
-Lando supplies `@lando/sdk` and `effect` to every `.lando.*.ts` layer when it loads the file, from the compiled binary too, so the app needs no `node_modules` and no install step. That covers the `@lando/sdk` root and its public subpaths (`@lando/sdk/schema`, `@lando/sdk/landofile`, and the rest; `@lando/sdk/test` and `@lando/sdk/docs/components` are not provided), plus `effect`, `effect/http`, and the module subpaths those two entrypoints export, such as `effect/Effect`, `effect/Schema`, and `effect/http/HttpClient`. Other Effect subpaths are not supplied. Lando's own copies always win at load time, so a locally installed `@lando/sdk` or `effect` only helps your editor with types. Any other bare import resolves from a `node_modules` directory at or above the file; a package that isn't there fails the load with a remediation naming the package.
+Lando supplies `@lando/sdk` and `effect` to every `.lando.*.ts` layer when it loads the file, from the compiled binary too, so those imports need no `node_modules` and no install step. That covers the `@lando/sdk` root and its public subpaths (`@lando/sdk/schema`, `@lando/sdk/landofile`, and the rest; `@lando/sdk/test` and `@lando/sdk/docs/components` are not provided), plus `effect`, `effect/http`, and the module subpaths those two entrypoints export, such as `effect/Effect`, `effect/Schema`, and `effect/http/HttpClient`. Other Effect subpaths are not supplied. Lando's own copies always win at load time, so a locally installed `@lando/sdk` or `effect` only helps your editor with types.
+
+Install your app's own dependencies with your package manager so they sit in a `node_modules` directory the importing file can reach. The compiled CLI won't install them for you. Both the source and compiled CLI resolve installed imports as Bun does, including packages that publish their entry points through `exports` in `package.json`. Import a public entry or subpath: a package import can't reach a file that `exports` leaves out, even if it's on disk.
+
+If Lando says it can't find a package, check that it's installed where the importing file can reach it and that it publishes the entry you asked for. The `LandofileParseError` remediation names the package to check.
 
 Where they go:
 
@@ -298,7 +395,7 @@ lando app:config get 'services.web.environment["x.dotted"]' --format=json
 lando app:config unset 'services.web.environment["x.dotted"]'
 ```
 
-`[0]` indexes an array entry. `["0"]` names the string key `"0"`. A malformed selector fails with `LandofileWriteValidationError` before any write; its `path` field is the raw string you typed, not a parsed array.
+`[0]` indexes an array entry. `["0"]` names the string key `"0"`. A selector never changes the shape of what it meets: `[0]` on a mapping, such as an `environment` written as `KEY: value` pairs, or a key on a list, fails with `LandofileWriteValidationError` and leaves the file alone. A malformed selector fails with `LandofileWriteValidationError` before any write; its `path` field is the raw string you typed, not a parsed array.
 
 To see what a key accepts before you set it, describe it. `describe` reads the Landofile schema, not your app, so it works from any directory:
 
@@ -332,7 +429,7 @@ Add `--dry-run` to any of the three to run the same validation and report the ou
 lando app:config set services.web.port 4000 --dry-run --format=json
 ```
 
-In an app whose `.lando.yml` includes `./fragments/web.yml`, the result shows `4000` as the value Lando would write, and both files are byte for byte what they were. A rejected candidate, say `services.web.primary maybe`, fails with `LandofileWriteValidationError` and leaves them alone the same way.
+In an app whose `.lando.yml` includes `./fragments/web.yml`, the result shows `4000` as the value Lando would write, and both files are byte for byte what they were. A rejected candidate, such as a boolean at `primary:`, fails with `LandofileWriteValidationError` and leaves them alone the same way.
 
 A preview reports on the files as they are now. Run the command again without `--dry-run` to write; that run validates again rather than replaying the preview, so a layer that changed in between is checked, not assumed. A preview is also a normal command run as far as plugins are concerned: if `app:config` is listed under `notify.commands` in your [user config](../config/global-config.mdx), a dry run can notify when it finishes, the same as a write. The notification means the command finished, not that anything was saved.
 
@@ -371,6 +468,105 @@ lando info
 `app:config` prints the resolved Landofile. `info` prints URLs and connection details.
 
 <Guide>
+  <Scenario id="explicit-primary-in-either-order" render={false} reason="Regression for #2957: only the explicit primary appears as primary in info regardless of declaration order.">
+    <Step name="inspect-elected-primary">
+      <Run runtime="library" displayCode="lando info --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const web = "  web:\n    type: compose\n    image: alpine";
+const app = "  app:\n    type: compose\n    image: alpine";
+for (const services of [[web, app], [app, web]]) {
+  yield* Effect.promise(() => Bun.write(file, ["name: primary-demo", "primary: app", "services:", ...services, ""].join("\n")));
+  const info = yield* context.runCli("lando info --format=json");
+  expect(info.exitCode, info.stdout).toBe(0);
+  const { services: rows } = JSON.parse(info.stdout).result;
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(expect.objectContaining({ service: "web", primary: false }));
+  expect(rows).toContainEqual(expect.objectContaining({ service: "app", primary: true }));
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="primary-layer-override" render={false} reason="A local primary overrides the canonical selection.">
+    <Step name="inspect-the-local-primary">
+      <Run runtime="library" displayCode="lando info --format=json" code={`{
+const base = join(context.testDir, ".lando.yml");
+const local = join(context.testDir, ".lando.local.yml");
+yield* Effect.promise(() => Bun.write(base, "name: primary-demo\nprimary: web\nservices:\n  web:\n    image: alpine\n  app:\n    image: alpine\n"));
+yield* Effect.promise(() => Bun.write(local, "primary: app\n"));
+const info = yield* context.runCli("lando info --format=json");
+expect(info.exitCode, info.stdout).toBe(0);
+expect(JSON.parse(info.stdout).result.services).toContainEqual(expect.objectContaining({ service: "app", primary: true }));
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="primary-defaults" render={false} reason="A sole service or web is elected when primary is omitted.">
+    <Step name="inspect-default-services">
+      <Run runtime="library" displayCode="lando info --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+for (const { names, primary } of [{ names: ["worker"], primary: "worker" }, { names: ["worker", "web"], primary: "web" }]) {
+  const services = names.map((name) => "  " + name + ":\n    image: alpine");
+  yield* Effect.promise(() => Bun.write(file, ["name: primary-demo", "services:", ...services, ""].join("\n")));
+  const info = yield* context.runCli("lando info --format=json");
+  expect(info.exitCode, info.stdout).toBe(0);
+  const rows: ReadonlyArray<{ readonly service: string; readonly primary: boolean }> = JSON.parse(info.stdout).result.services;
+  expect(rows.filter((row) => row.primary).map((row) => row.service)).toEqual([primary]);
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="unknown-primary-lint" render={false} reason="Lint identifies the authored typo and suggests the closest service name.">
+    <Step name="lint-unknown-primary">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: primary-demo\nprimary: cahce\nservices:\n  cache:\n    image: alpine\n  web:\n    image: alpine\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
+  rule: "landofile.service",
+  reason: "unknown-primary-service",
+  path: ["primary"],
+  source: { file, layer: "canonical", path: ["primary"] },
+  suggestion: 'Did you mean "cache"? Set primary to one of: cache, web.',
+}]);
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="legacy-service-primary-lint" render={false} reason="Each removed service-level key is diagnosed at its authored location.">
+    <Step name="lint-legacy-primary-keys">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: primary-demo\nservices:\n  app:\n    image: alpine\n    primary: true\n  web:\n    image: alpine\n    primary: false\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+const issues = JSON.parse(lint.stdout).result.violations;
+expect(issues).toHaveLength(2);
+for (const { name, line, advice } of [{ name: "app", line: 5, advice: /primary: app/ }, { name: "web", line: 8, advice: /falls back to web/ }]) {
+  const path = ["services", name, "primary"];
+  expect(issues).toContainEqual(expect.objectContaining({
+    rule: "landofile.validation", reason: "key.renamed", path, line,
+    source: { file, layer: "canonical", path }, suggestion: expect.stringMatching(advice),
+  }));
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="primary-config-write" render={false} reason="Setting and unsetting primary reveals the inherited value.">
+    <Step name="set-and-unset-primary">
+      <Run runtime="library" displayCode="lando app:config set primary app" code={`{
+const base = join(context.testDir, ".lando.base.yml");
+const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(base, "primary: web\nservices:\n  web:\n    image: alpine\n  app:\n    image: alpine\n"));
+yield* Effect.promise(() => Bun.write(file, "name: primary-demo\n"));
+for (const [command, value] of [["set primary app", "app"], ["unset primary", "web"]]) {
+  const write = yield* context.runCli("lando app:config " + command + " --format=json");
+  expect(write.exitCode, write.stdout).toBe(0);
+  const read = yield* context.runCli("lando app:config get primary --format=json");
+  expect(read.exitCode, read.stdout).toBe(0);
+  expect(JSON.parse(read.stdout).result.value).toBe(value);
+}
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="dual-form-conflict" render>
     <Step name="inspect-conflicting-forms">
       <UseFixture name="dual-form-conflict" />
@@ -429,6 +625,144 @@ lando info
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="typescript-package-exports" layer="e2e" tags={["@smoke"]} render={false} reason="Regression for #3098: the compiled CLI resolves an installed package that only declares exports">
+    <Step name="load-exports-only-package">
+      <UseFixture name="typescript-package-exports" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\\s*\"result\":\\s*\\{\\s*\"app\":\\s*\"typescript-package-exports\"" }, stderr: "" }} />
+    </Step>
+    <Step name="cleanup-exports-only-package">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="scalar-values" render>
+    <Step name="scaffold-scalar-values">
+      <UseFixture name="scalar-values" />
+    </Step>
+    <Step name="read-scalar-values">
+      <Run command="lando app:config --source merged --format=json" />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"x-typed\":\\s*\\{\\s*\"enabled\":\\s*true,\\s*\"nothing\":\\s*null,\\s*\"port\":\\s*8080,\\s*\"ratio\":\\s*1\\.5\\s*\\}" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"word\":\\s*\"yes\",\\s*\"ports\":\\s*\"8080:80\"" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"capital\":\\s*\"True\",\\s*\"hex\":\\s*\"0x1F\",\\s*\"version\":\\s*\"8\\.3\",\\s*\"escaped\":\\s*\"A\\\\tB\"" } }} />
+      <Verify command="lando app:config --source merged --format=json" expect={{ stdout: { regex: "\"apostrophe\":\\s*\"it's\"" } }} />
+    </Step>
+    <Step name="cleanup-scalar-values">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="typed-spelling-rejected" render>
+    <Step name="scaffold-typed-spelling">
+      <UseFixture name="typed-spelling" />
+    </Step>
+    <Step name="inspect-typed-spelling">
+      <Run command="lando app:config --format=json" expectExit={1} />
+      <Verify errorTag="LandofileParseError" expect={{ regex: "\"message\":\"YAML reads this unquoted value as a boolean\\.\"" }} />
+      <Verify errorTag="LandofileParseError" expect={{ regex: "\"remediation\":\"Write true or false for a boolean, or quote the value to keep it as text\\.\"" }} />
+      <Verify errorTag="LandofileParseError" expect={{ regex: "\"line\":7,\"column\":19" }} />
+    </Step>
+    <Step name="cleanup-typed-spelling">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="numeric-environment-text" render={false} reason="Regression for #3171: numbers retain plain decimal spelling in resolved environment values.">
+    <Step name="resolve-numeric-environment">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: decimal-env",
+  "services:",
+  "  web:",
+  "    image: nginx:alpine",
+  "    environment:",
+  "      RATIO: 0.0000001",
+  "      BIG: 1000000000000000000000",
+  "      ZERO: -0",
+  "      HALF: 1.5",
+  '      TEXT: "1e-7"',
+  "",
+].join("\n")));
+const result = yield* context.runCli("lando app:config get services.web.environment --format=json");
+expect(result.exitCode, result.stdout).toBe(0);
+expect(JSON.parse(result.stdout).result.value).toEqual({
+  RATIO: "0.0000001",
+  BIG: "1000000000000000000000",
+  ZERO: "0",
+  HALF: "1.5",
+  TEXT: "1e-7",
+});
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="scalar-rules-rejections" render={false} reason="Regressions for #3024, #3025 and #3026: untyped spellings, unknown escapes, and ambiguous plain values fail with a location and a fix.">
+    <Step name="inspect-scalar-rules">
+      <Run runtime="library" displayCode="lando app:config --source merged --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(file, ["name: scalar-rules", ...lines, ""].join("\n")));
+const read = "lando app:config --source merged --format=json";
+const bs = String.fromCharCode(92);
+
+yield* write([
+  "x-text: [yes, off, tRuE, -0x1F, -1, 007]",
+  "x-keys:",
+  "  80: a",
+  "  true: b",
+  "  null: c",
+  '  "007": d',
+  'x-double: "' + bs + "x41" + bs + "u00e9" + bs + "U0001F600" + bs + "e" + bs + '"' + bs + bs + '"',
+  "x-single: 'C:" + bs + "Users" + bs + "me'",
+  "x-plain: C:" + bs + "Users" + bs + "me",
+  "x-colon: [8080:80, http://localhost:8080, :host]",
+  "x-nested:",
+  "  - [80]",
+]);
+const accepted = yield* context.runCli(read);
+expect(accepted.exitCode, accepted.stdout).toBe(0);
+const landofile = JSON.parse(accepted.stdout).result.landofile;
+expect(landofile["x-text"]).toEqual(["yes", "off", "tRuE", "-0x1F", -1, 7]);
+expect(landofile["x-keys"]).toEqual({ 80: "a", true: "b", null: "c", "007": "d" });
+expect(landofile["x-double"]).toBe("A" + String.fromCharCode(0xe9) + String.fromCodePoint(0x1f600) + String.fromCharCode(0x1b) + '"' + bs);
+expect(landofile["x-single"]).toBe("C:" + bs + "Users" + bs + "me");
+expect(landofile["x-plain"]).toBe("C:" + bs + "Users" + bs + "me");
+expect(landofile["x-colon"]).toEqual(["8080:80", "http://localhost:8080", ":host"]);
+expect(landofile["x-nested"]).toEqual([[80]]);
+
+const quoteIt = /quote the whole value/i;
+const cases = [
+  { lines: ["x-flag: True"], line: 2, column: 9, remediation: /true or false for a boolean, or quote the value/ },
+  { lines: ["x-none: ~"], line: 2, column: 9, remediation: /Write null/ },
+  { lines: ["x-list:", "  - NULL"], line: 3, column: 5, remediation: /Write null/ },
+  { lines: ["x-ports: [8080, 0x1F]"], line: 2, column: 17, remediation: /plain decimal/ },
+  { lines: ["x-size: 1e3"], line: 2, column: 9, remediation: /plain decimal/ },
+  { lines: ["x-ratio: .5"], line: 2, column: 10, remediation: /plain decimal/ },
+  { lines: ["x-keys:", "  007: a"], line: 3, column: 3, remediation: /Quote the key/ },
+  { lines: ["x-list:", "  - True: a"], line: 3, column: 5, remediation: /Quote the key/ },
+  { lines: ['x-note: "' + bs + 'q"'], line: 2, column: 10, remediation: /single quotes/ },
+  { lines: ['x-path: "C:' + bs + "Users" + bs + 'me"'], line: 2, column: 12, remediation: /single quotes/ },
+  { lines: ["x-note: b: c"], line: 2, column: 10, remediation: quoteIt },
+  { lines: ["x-note: ends with:"], line: 2, column: 18, remediation: quoteIt },
+  { lines: ["tooling:", "  say:", "    cmd: echo a: b"], line: 4, column: 16, remediation: quoteIt },
+  { lines: ["x-user: @admin"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-cron: */5 * * * *"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-note: - b"], line: 2, column: 9, remediation: quoteIt },
+  { lines: ["x-note:value"], line: 2, column: 8, remediation: /space/ },
+  { lines: ["x-ports:", "  - - 80"], line: 3, column: 5, remediation: /flow list/ },
+  { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
+  { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
+];
+for (const { lines, line, column, remediation } of cases) {
+  yield* write(lines);
+  const config = yield* context.runCli(read);
+  expect(config.exitCode, lines.join(" / ") + config.stdout).toBe(1);
+  const error = JSON.parse(config.stdout).error;
+  expect(error, lines.join(" / ")).toMatchObject({ _tag: "LandofileParseError", line, column });
+  expect(error.remediation, lines.join(" / ")).toMatch(remediation);
+  const lint = yield* context.runCli("lando app:config:lint --format=json");
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  expect(JSON.parse(lint.stdout).result.violations[0]).toMatchObject({
+    rule: "landofile.load", reason: "LandofileParseError", line, column,
+  });
+}
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="flow-mapping-rejected" render>
     <Step name="scaffold-flow-mapping">
       <UseFixture name="flow-mapping-rejected" />
@@ -440,6 +774,171 @@ lando info
     </Step>
     <Step name="cleanup-flow-mapping">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="rendered-yaml-failures" render={false} reason="Changed templates keep actionable YAML advice without inventing source positions.">
+    <Step name="inspect-rendered-yaml-failures">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const heading = [
+  "template: mustache", "name: rendered-yaml",
+  "{{#env.LANDO_RENDERED_YAML_TEST_UNSET}}", "# omitted", "{{/env.LANDO_RENDERED_YAML_TEST_UNSET}}",
+];
+const options = { env: { LANDO_RENDERED_YAML_TEST_UNSET: undefined } };
+const cases = [
+  { content: "services: { web: nginx }", column: 11, rewrite: "services:\n  web: nginx" },
+  { content: 'x-value: "unterminated', column: 10 },
+];
+for (const { content, column, rewrite } of cases) {
+  yield* Effect.promise(() => Bun.write(file, [...heading, content, ""].join("\n")));
+  const config = yield* context.runCli("lando app:config --format=json", options);
+  const lint = yield* context.runCli("lando app:config:lint --format=json", options);
+  expect(config.exitCode, config.stdout).toBe(1);
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  const error = JSON.parse(config.stdout).error;
+  const finding = JSON.parse(lint.stdout).result.violations[0];
+  expect(error._tag).toBe("LandofileParseError");
+  expect(finding.reason).toBe("LandofileParseError");
+  for (const diagnostic of [error, finding]) {
+    expect(diagnostic).not.toHaveProperty("line");
+    expect(diagnostic).not.toHaveProperty("column");
+    const remediation = diagnostic.remediation ?? diagnostic.suggestion;
+    if (rewrite === undefined) {
+      expect(remediation).toMatch(/correct the template/i);
+      expect(remediation).not.toMatch(/at line/i);
+    } else {
+      expect(remediation).toContain(rewrite);
+    }
+    expect(diagnostic.message).toContain("Rendered YAML at line 3, column " + column + ":");
+  }
+}
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="duplicate-key-rejected" render={false} reason="Regression for #2955: repeating services must not silently drop a service.">
+    <Step name="reject-duplicate-key-then-load-both-services">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const first = ["name: duplicate-keys", "services:", "  web:", "    type: nginx"];
+const second = ["  db:", "    type: mariadb:11.4", ""];
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.recipe.yml"), "recipe: lamp\n"));
+yield* Effect.promise(() => Bun.write(file, [...first, "services:", ...second].join("\n")));
+
+const location = {
+  line: 5,
+  column: 1,
+  duplicateKey: {
+    coordinateSpace: "authored",
+    first: { line: 2, column: 1 },
+    repeated: { line: 5, column: 1 },
+  },
+};
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(1);
+expect(JSON.parse(config.stdout).error).toMatchObject({ _tag: "LandofileParseError", ...location });
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+expect(JSON.parse(lint.stdout).result).toMatchObject({
+  valid: false,
+  violations: [{ rule: "landofile.load", reason: "LandofileParseError", ...location }],
+});
+
+yield* Effect.promise(() => Bun.write(file, [...first, ...second].join("\n")));
+const fixed = yield* context.runCli("lando app:config --format=json");
+expect(fixed.exitCode, fixed.stdout).toBe(0);
+expect(JSON.parse(fixed.stdout).result.landofile.services).toMatchObject({
+  web: { type: "nginx" },
+  db: { type: "mariadb:11.4" },
+});
+const fixedLint = yield* context.runCli("lando app:config:lint --format=json");
+expect(fixedLint.exitCode, fixedLint.stdout).toBe(0);
+expect(JSON.parse(fixedLint.stdout).result.valid).toBe(true);
+}`} />
+    </Step>
+    <Step name="identify-rendered-positions-without-exposing-secret-key-text">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const file = join(context.testDir, ".lando.yml");
+const secret = "test-duplicate-mapping-canary";
+const body = ["name: duplicate-keys", '"x-' + secret + '": one', '"x-' + secret + '": two', ""];
+const cases = [
+  {
+    heading: ["template: none"],
+    duplicateKey: { coordinateSpace: "authored", first: { line: 3, column: 1 }, repeated: { line: 4, column: 1 } },
+  },
+  {
+    heading: ["template: mustache"],
+    duplicateKey: { coordinateSpace: "authored", first: { line: 3, column: 1 }, repeated: { line: 4, column: 1 } },
+  },
+  {
+    heading: ["template: mustache", "{{#env.LANDO_DUPLICATE_TEST_UNSET}}", "# omitted", "{{/env.LANDO_DUPLICATE_TEST_UNSET}}"],
+    duplicateKey: { coordinateSpace: "rendered", first: { line: 3, column: 1 }, repeated: { line: 4, column: 1 } },
+  },
+];
+for (const { heading, duplicateKey } of cases) {
+  yield* Effect.promise(() => Bun.write(file, [...heading, ...body].join("\n")));
+  const options = { env: { LANDO_DUPLICATE_TEST_UNSET: undefined, API_TOKEN: secret } };
+  const config = yield* context.runCli("lando app:config --format=json", options);
+  const lint = yield* context.runCli("lando app:config:lint --format=json", options);
+  expect(config.exitCode, config.stdout).toBe(1);
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  const error = JSON.parse(config.stdout).error;
+  const finding = JSON.parse(lint.stdout).result.violations[0];
+  expect(error._tag).toBe("LandofileParseError");
+  expect(finding.reason).toBe("LandofileParseError");
+  for (const diagnostic of [error, finding]) {
+    expect(diagnostic.duplicateKey).toEqual(duplicateKey);
+    expect(diagnostic.message).toContain("[redacted]");
+    if (duplicateKey.coordinateSpace === "rendered") {
+      expect(diagnostic).not.toHaveProperty("line");
+      expect(diagnostic).not.toHaveProperty("column");
+      expect(diagnostic.message).toMatch(/rendered YAML line 4.*rendered YAML line 3/);
+    } else {
+      expect(diagnostic).toMatchObject(duplicateKey.repeated);
+    }
+  }
+  expect(config.stdout + lint.stdout).not.toContain(secret);
+}
+}`} />
+    </Step>
+    <Step name="identify-the-declaring-layer-for-overlays-and-nested-includes">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+const file = join(context.testDir, ".lando.yml");
+const overlay = join(context.testDir, ".lando.local.yml");
+const duplicate = "services:\n  web:\n    type: nginx\nservices:\n  db:\n    type: mariadb:11.4\n";
+yield* Effect.promise(() => Bun.write(file, "name: duplicate-layer\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "parent.yml"), "includes:\n  - source: ./nested.yml\n"));
+const duplicateKey = {
+  coordinateSpace: "authored",
+  first: { line: 1, column: 1 },
+  repeated: { line: 4, column: 1 },
+};
+const sources = [
+  { source: overlay },
+  { source: join(context.testDir, "nested.yml"), includes: "includes:\n  - source: ./parent.yml\n" },
+  { source: join(context.testDir, "tasks.yml"), includes: "toolingIncludes:\n  tasks:\n    file: ./tasks.yml\n" },
+];
+for (const { source, includes } of sources) {
+  if (includes !== undefined) yield* Effect.promise(() => Bun.write(overlay, includes));
+  yield* Effect.promise(() => Bun.write(source, duplicate));
+  const config = yield* context.runCli("lando app:config --format=json");
+  const lint = yield* context.runCli("lando app:config:lint --format=json");
+  expect(config.exitCode, config.stdout).toBe(1);
+  expect(lint.exitCode, lint.stdout).toBe(1);
+  const error = JSON.parse(config.stdout).error;
+  const findings = JSON.parse(lint.stdout).result.violations;
+  expect(error).toMatchObject({
+    _tag: "LandofileParseError", layer: "local", duplicateKey, ...duplicateKey.repeated,
+  });
+  expect(findings).toMatchObject([{
+    reason: "LandofileParseError", source: { layer: "local" }, duplicateKey, ...duplicateKey.repeated,
+  }]);
+  const expectedFile = realpathSync.native(source);
+  for (const reportedFile of [error.filePath, findings[0].source.file]) {
+    expect(realpathSync.native(reportedFile)).toBe(expectedFile);
+  }
+}
+}`} />
     </Step>
   </Scenario>
   <Scenario id="quoted-key-selector-round-trip" render>
@@ -460,6 +959,35 @@ lando info
       <Verify command="lando app:config set 'services.web.ports[x]' 1 --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\"services\\.web\\.ports\\[x\\]\"" } }} />
     </Step>
     <Step name="cleanup-selector-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="index-selector-on-map-refused" render={false} reason="Regression coverage: an index selector never replaces a map with a list">
+    <Step name="scaffold-index-on-map-app">
+      <UseFixture name="selector-index-on-map" />
+    </Step>
+    <Step name="refuse-index-on-map">
+      <Run command={`lando app:config set 'services.web.environment[0]' APP_ENV=dev --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.environment` is a map" }} />
+      <Verify file="selector-index-on-map/.lando.yml" expect={{ regex: "^name: selector-index-on-map\\nservices:\\n  web:\\n    image: nginx\\n    environment:\\n      DB_HOST: database\\n      DB_NAME: app\\n$" }} />
+      <Run command={`lando app:config unset 'services.web.environment[0]' --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.environment` is a map" }} />
+    </Step>
+    <Step name="refuse-key-on-scalar">
+      <Run command="lando app:config set services.web.build ./app --format=json" />
+      <Run command="lando app:config set services.web.build.context ./other --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.build` is a string" }} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.build` itself to replace the string with a map" }} />
+      <Verify file="selector-index-on-map/.lando.yml" expect={{ regex: "^name: selector-index-on-map\\nservices:\\n  web:\\n    image: nginx\\n    environment:\\n      DB_HOST: database\\n      DB_NAME: app\\n    build: \\./app\\n$" }} />
+      <Run command="lando app:config unset services.web.build.context --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.build` is a string" }} />
+      <Verify file="selector-index-on-map/.lando.yml" expect={{ regex: "^name: selector-index-on-map\\nservices:\\n  web:\\n    image: nginx\\n    environment:\\n      DB_HOST: database\\n      DB_NAME: app\\n    build: \\./app\\n$" }} />
+    </Step>
+    <Step name="set-by-key-keeps-siblings">
+      <Run command="lando app:config set services.web.environment.APP_ENV dev --format=json" />
+      <Verify command="lando app:config get services.web.environment --format=json" expect={{ stdout: { regex: "\"DB_HOST\":\\s*\"database\",\\s*\"DB_NAME\":\\s*\"app\",\\s*\"APP_ENV\":\\s*\"dev\"" } }} />
+    </Step>
+    <Step name="cleanup-index-on-map-app">
       <Cleanup />
     </Step>
   </Scenario>
@@ -488,22 +1016,39 @@ lando info
       <Run command="lando app:config set services.web.port 4000 --dry-run --format=json" />
       <Verify command="lando app:config set services.web.port 4000 --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
       <Verify command="lando app:config set services.web.port 4000 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*4000" } }} />
-      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nservices:\\n  web:\\n    primary: true\\n$" }} />
+      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
       <Verify file="config-set-dry-run/fragments/web.yml" expect={{ regex: "^services:\\n  web:\\n    type: \"node:22\"\\n    port: 3000\\n$" }} />
     </Step>
     <Step name="set-a-value-the-file-already-holds">
       <Run command="lando app:config set name config-set-dry-run --format=json" />
       <Verify command="lando app:config set name config-set-dry-run --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
       <Verify command="lando app:config set name config-set-dry-run --format=json" expect={{ stdout: { not: { regex: "\"dryRun\":\\s*true" } } }} />
-      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nservices:\\n  web:\\n    primary: true\\n$" }} />
+      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
     </Step>
     <Step name="reject-a-bad-candidate">
-      <Run command="lando app:config set services.web.primary maybe --dry-run --format=json" expectExit={1} />
+      <Run command="lando app:config set primary true --type yaml --dry-run --format=json" expectExit={1} />
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "primary" }} />
-      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nservices:\\n  web:\\n    primary: true\\n$" }} />
+      <Verify file="config-set-dry-run/.lando.yml" expect={{ regex: "^name: config-set-dry-run\\nincludes:\\n  - \\./fragments/web\\.yml\\nprimary: web\\n$" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
     </Step>
     <Step name="cleanup-local-include">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="config-unset-block-scalar" render={false} reason="Regression for #3060: an indented comment inside a block scalar belongs to its value">
+    <Step name="scaffold-block-scalars">
+      <UseFixture name="config-unset-block-scalar" />
+    </Step>
+    <Step name="preview-unset">
+      <Run command="lando app:config unset x-script --dry-run --format=json" />
+      <Verify command="lando app:config unset x-script --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
+      <Verify file="config-unset-block-scalar/.lando.yml" expect={{ regex: "x-notes: \\|\\n  notes\\nx-script: \\|\\n  echo hello\\n  # script comment\\n$" }} />
+    </Step>
+    <Step name="unset-without-changing-notes">
+      <Run command="lando app:config unset x-script --format=json" />
+      <Verify file="config-unset-block-scalar/.lando.yml" expect={{ regex: "^name: config-unset-block-scalar\\nservices:\\n  web:\\n    type: \"node:22\"\\nx-notes: \\|\\n  notes\\n$" }} />
+    </Step>
+    <Step name="cleanup-block-scalars">
       <Cleanup />
     </Step>
   </Scenario>

@@ -5,7 +5,6 @@ import type {
   HealthcheckTargetUnsupportedError,
   HealthcheckTimeoutError,
   HttpTrustErrorKind,
-  PortCollisionError,
   ProxyApplyError,
   ProxyError,
   ProxySetupError,
@@ -30,6 +29,7 @@ import type {
   ProxyStatus,
   RouteEvidence,
   RoutePlan,
+  RouterPortSelection,
   ScanFailureCause,
   ScanVerdict,
   ServiceName,
@@ -42,7 +42,12 @@ export class RouterService extends Context.Service<
   {
     readonly id: string;
     readonly capabilities: ProxyCapabilities;
-    /** Resolve and persist route publication ports before starting required global services. */
+    /**
+     * Read the recorded host-port selection without probing or mutating the router. Returns
+     * undefined when nothing is recorded. Routers that do not select host ports may omit it.
+     */
+    readonly portSelection?: Effect.Effect<RouterPortSelection | undefined, ProxyError>;
+    /** Resolve and persist host ports. May start the router to verify engine publication. */
     readonly prepare?: (
       config: ProxyConfig,
     ) => Effect.Effect<
@@ -207,26 +212,20 @@ export interface ScanResult {
   readonly endpoints: ReadonlyArray<ScanEndpoint>;
 }
 
-export interface PortCollision {
-  readonly port: number;
-  readonly apps: ReadonlyArray<{ readonly appId: AppId; readonly service: ServiceName }>;
-}
-
 export class UrlScanner extends Context.Service<
   UrlScanner,
   {
     readonly id: string;
     /**
-     * Per-service settings come from options.plan.services[name].scanner.
-     * Omitting the plan scans with the scanner's own defaults.
-     * When `urls` is provided, those host-facing URLs are probed instead of
-     * rediscovering endpoints from the captured provider.
+     * Probes the host-facing URLs in `options.urls` and never discovers endpoints or reads provider
+     * state; the caller selects the targets. Per-service settings come from
+     * `options.plan.services[name].scanner`; without a plan the scanner uses its own defaults.
      */
     readonly scan: (
       appId: AppId,
-      options?: {
+      options: {
         readonly plan?: AppPlan;
-        readonly urls?: ReadonlyArray<{
+        readonly urls: ReadonlyArray<{
           readonly service: ServiceName;
           readonly url: string;
           readonly endpoint?: EndpointRef;
@@ -235,9 +234,6 @@ export class UrlScanner extends Context.Service<
         readonly onAttempt?: (attempt: ScanAttempt) => Effect.Effect<void>;
       },
     ) => Effect.Effect<ScanResult, ScannerError>;
-    readonly detectCollisions: (
-      appIds: ReadonlyArray<AppId>,
-    ) => Effect.Effect<ReadonlyArray<PortCollision>, ScannerError | PortCollisionError>;
   }
 >()("@lando/core/UrlScanner") {}
 

@@ -4,10 +4,10 @@
   "version": "0.0.0",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "landofile"
   },
   "type": "module",
@@ -23,6 +23,7 @@
     ".": "./src/index.ts",
     "./app-resolution": "./src/app-resolution.ts",
     "./authored-literal": "./src/authored-literal.ts",
+    "./author-dependency-closure": "./src/author-dependency-closure.ts",
     "./author-modules": "./src/author-modules.ts",
     "./bun-sh-discovery": "./src/bun-sh-discovery.ts",
     "./bun-sh-metadata": "./src/bun-sh-metadata.ts",
@@ -54,6 +55,7 @@
     "./recipe-expressions": "./src/recipe-expressions.ts",
     "./route-filters": "./src/route-filters.ts",
     "./route-normalize": "./src/route-normalize.ts",
+    "./project-host-inventory": "./src/project-host-inventory.ts",
     "./provenance": "./src/provenance.ts",
     "./root-compile": "./src/root-compile.ts",
     "./source": "./src/source.ts",

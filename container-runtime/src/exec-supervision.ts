@@ -8,6 +8,7 @@ import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { serviceNotRunning } from "./engine-errors.ts";
 import { cancelWedgedExec } from "./exec-cancellation.ts";
 import { execDataFrames, execEofFrame, execSignalFrame } from "./exec-control.ts";
+import { InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
 import type { ResolveContainerHelper } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
 import { interruptOnSignal, execStream as transportExecStream } from "./podman/exec-transport.ts";
@@ -25,14 +26,7 @@ export interface ExecSupervisionOptions {
 
 const Container = Schema.Struct({
   Id: Schema.NonEmptyString,
-  State: Schema.optionalKey(
-    Schema.Struct({
-      Status: Schema.optionalKey(Schema.String),
-      Running: Schema.optionalKey(Schema.Boolean),
-      Paused: Schema.optionalKey(Schema.Boolean),
-      Restarting: Schema.optionalKey(Schema.Boolean),
-    }),
-  ),
+  State: Schema.optionalKey(InspectState),
   Mounts: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -65,7 +59,7 @@ export const supervisedExecStream = (
               : "Check the service container and provider connection, then retry.",
           ...(cause === undefined ? {} : { cause }),
         });
-      const notRunning = (containerState: string) =>
+      const notRunning = (containerState: "absent" | NotRunningState) =>
         serviceNotRunning(options.ctx, target.service, containerState);
       const { api, resolveContainerHelper, helperTarget } = options;
       if (
@@ -89,8 +83,8 @@ export const supervisedExecStream = (
       ).pipe(mapFailures((cause) => failure("container-inspect", cause)));
       if (target.expectedContainerId !== undefined && container.Id !== target.expectedContainerId)
         return yield* Effect.fail(failure("container-identity-changed"));
-      const run = runObservationFromInspectState(container.State).status;
-      if (run === "created" || run === "exited" || run === "dead") return yield* Effect.fail(notRunning(run));
+      const stopped = notRunningState(runObservationFromInspectState(container.State).status);
+      if (stopped !== undefined) return yield* Effect.fail(notRunning(stopped));
       const helper = yield* resolveContainerHelper(helperTarget).pipe(
         mapFailures(
           (cause) =>
@@ -233,6 +227,7 @@ export const supervisedExecStream = (
             ctx: options.ctx,
             raw: true,
             containerId: container.Id,
+            outputCancelled: () => command.signal?.aborted === true || cancelFrame !== undefined,
             onExecCreated: (id) => {
               execId = id;
             },

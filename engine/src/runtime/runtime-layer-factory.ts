@@ -24,8 +24,8 @@ export class RuntimeLayerFactory extends Context.Service<
   {
     readonly makeProviderInventory?: (
       options: LandoRuntimeOptions,
-      snapshot: GlobalConfigSnapshot["Service"],
-    ) => Layer.Layer<RuntimeProviderRegistry, unknown>;
+      snapshot?: GlobalConfigSnapshot["Service"],
+    ) => Layer.Layer<RuntimeProviderRegistry | PluginRegistry, unknown>;
     readonly make: {
       (options: ProviderRuntimeOptions, snapshot?: GlobalConfigSnapshot["Service"]): ProviderRuntimeLayer;
       (

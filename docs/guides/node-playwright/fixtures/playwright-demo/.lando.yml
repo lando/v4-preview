@@ -1,8 +1,8 @@
 name: playwright-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     command: [node, server.mjs]
   e2e:

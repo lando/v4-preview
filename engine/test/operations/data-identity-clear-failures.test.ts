@@ -113,7 +113,13 @@ test("an unreadable engine classification keeps the data identity", async () => 
           makeTestRuntimeProviderRegistry({
             ...harness.runtimeProviderRegistry,
             observeRuntime: Effect.succeed([
-              { providerId, runtimeObserved: true, appliedPlans: [], services: [], volumes: [] },
+              {
+                providerId,
+                runtimeObservation: { state: "running" },
+                appliedPlans: [],
+                services: [],
+                volumes: [],
+              },
             ]),
           }),
         ),

@@ -20,17 +20,13 @@ import { collectPlanConnections, observeService, startedServices } from "./conne
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
+import { scanAppUrls } from "./scan-app-urls.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
 import { observeServices } from "./service-observation.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import {
-  announceAppLaunch,
-  preflightAppLaunch,
-  publishAppLaunchComplete,
-  scanAppLaunch,
-} from "./start-internal.ts";
+import { announceAppLaunch, preflightAppLaunch, publishAppLaunchComplete } from "./start-internal.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
 import { withApplyProgress } from "./start-progress-phases.ts";
 import { type ResetApplyOptions, withStorageResetExecution } from "./storage-reset-execution.ts";
@@ -169,6 +165,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                 plan: readinessPlan,
                 services: services.map((service) => service.name),
                 initial: launch.initial,
+                credentialUnready: launch.applied.credentialUnready,
                 ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
                 ...(landofileRouter === undefined ? {} : { landofileRouter }),
               });
@@ -183,7 +180,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                 .filter((name) => !Object.hasOwn(selectedPlan.services, name));
               const [checks, observed] = yield* Effect.all(
                 [
-                  scanAppLaunch(runtimePlan, provider, servicesStarted),
+                  scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted }),
                   observeServices(Effect.succeed(provider), target.plan, unselected),
                 ],
                 { concurrency: 2 },

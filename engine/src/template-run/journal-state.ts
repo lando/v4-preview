@@ -1,0 +1,496 @@
+import { AbsolutePath } from "@lando/sdk/schema";
+import { defineTransitions } from "@lando/sdk/transitions";
+import { Schema } from "effect";
+
+// Preserve extra keys through parsing so the check can reject them instead of stripping them.
+const closedStruct = <const Fields extends Schema.Struct.Fields>(fields: Fields) => {
+  const keys = new Set(Object.keys(fields));
+  return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]).check(
+    Schema.makeFilter((value) => Object.keys(value).every((key) => keys.has(key)), {
+      expected: "only declared journal fields",
+    }),
+  );
+};
+
+const Digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
+const Identifier = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u));
+const ProjectPath = Schema.String.check(
+  Schema.makeFilter(
+    (path: string) =>
+      !/^[a-zA-Z]:/u.test(path) &&
+      !path.includes("\\") &&
+      !path.includes("\0") &&
+      path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".."),
+    { expected: "a destination-relative path with slash separators" },
+  ),
+);
+
+const RunInputs = closedStruct({
+  templateDigest: Digest,
+  planDigest: Digest,
+  answerDigest: Digest,
+  mode: Schema.Literals(["new", "add"]),
+});
+export type RunInputs = typeof RunInputs.Type;
+
+const PlannedStep = closedStruct({ id: Identifier, group: Schema.optionalKey(Identifier) });
+export type PlannedStep = typeof PlannedStep.Type;
+
+const Checkpoint = closedStruct({
+  ref: Identifier,
+  modes: Schema.Record(ProjectPath, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o7777 }))),
+  emptyDirectories: Schema.Array(ProjectPath),
+});
+export type Checkpoint = typeof Checkpoint.Type;
+
+const CompletedStep = closedStruct({ checkpoint: Checkpoint, createdPaths: Schema.Array(ProjectPath) });
+const Resource = closedStruct({
+  kind: Schema.Literals(["destination", "app", "volume"]),
+  ref: Identifier,
+});
+type Resource = typeof Resource.Type;
+
+const Restoration = closedStruct({ notRestored: Schema.Array(ProjectPath) });
+type Restoration = typeof Restoration.Type;
+const StepIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Failure = closedStruct({
+  stepIndex: StepIndex,
+  reason: Schema.Literals(["step", "interrupted"]),
+  exitCode: Schema.optionalKey(Schema.Int),
+}).check(
+  Schema.makeFilter(({ reason, exitCode }) => reason === "step" || exitCode === undefined, {
+    expected: "an exit code only for an observed step failure",
+  }),
+);
+const StepRestoration = closedStruct({
+  index: StepIndex,
+  checkpoint: Checkpoint,
+});
+
+const state = <P extends string, F extends Schema.Struct.Fields>(phase: P, fields: F) =>
+  closedStruct({ phase: Schema.Literal(phase), ...fields });
+const JournalState = Schema.Union([
+  state("planned", {}),
+  state("ready", {}),
+  state("running", { checkpoint: Checkpoint, keepFailed: Schema.Boolean }),
+  state("failed-kept", { checkpoint: Checkpoint, failure: Failure }),
+  state("failed-pending", { checkpoint: Checkpoint, failure: Failure }),
+  state("restoring-step", { target: StepRestoration, failure: Failure }),
+  state("failed-restored", { receipt: Restoration, failure: Failure }),
+  state("aborting", {}),
+  state("completed", {}),
+  state("aborted", { receipt: Restoration }),
+]);
+type JournalState = typeof JournalState.Type;
+type Phase = JournalState["phase"];
+
+const JournalFields = closedStruct({
+  runId: Schema.String.check(Schema.isUUID()),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  destination: AbsolutePath,
+  inputs: RunInputs,
+  steps: Schema.Array(PlannedStep),
+  state: JournalState,
+  completed: Schema.Array(CompletedStep),
+  initial: Schema.optionalKey(Checkpoint),
+  ownedResources: Schema.Array(Resource),
+  notRestored: Schema.Array(ProjectPath),
+});
+const rewindIndex = (steps: readonly PlannedStep[], failedIndex: number): number => {
+  const group = steps[failedIndex]?.group;
+  return group === undefined ? failedIndex : steps.findIndex((step) => step.group === group);
+};
+
+const sameCheckpoint = (a: Checkpoint, b: Checkpoint): boolean =>
+  a.ref === b.ref &&
+  a.emptyDirectories.length === b.emptyDirectories.length &&
+  a.emptyDirectories.every((path, index) => path === b.emptyDirectories[index]) &&
+  Object.keys(a.modes).length === Object.keys(b.modes).length &&
+  Object.entries(a.modes).every(([path, mode]) => Object.hasOwn(b.modes, path) && b.modes[path] === mode);
+
+const resourceKey = ({ kind, ref }: Resource): string => `${kind}:${ref}`;
+
+const consistentJournal = (run: typeof JournalFields.Type): boolean => {
+  const { state, steps, revision } = run;
+  const cursor = run.completed.length;
+  if (new Set(steps.map(({ id }) => id)).size !== steps.length || cursor > steps.length) return false;
+  if (run.inputs.mode === "add" && run.ownedResources.length > 0) return false;
+  if (new Set(run.ownedResources.map(resourceKey)).size !== run.ownedResources.length) return false;
+
+  // Before the first checkpoint there is no completed work, ownership or restoration to report.
+  if (run.initial === undefined) {
+    if (cursor > 0 || run.ownedResources.length > 0 || run.notRestored.length > 0) return false;
+    switch (state.phase) {
+      case "planned":
+        return revision === 0;
+      case "completed":
+        return revision === 1 && steps.length === 0;
+      case "aborting":
+        return revision === 1;
+      case "aborted":
+        return revision === 2 && state.receipt.notRestored.length === 0;
+      default:
+        return false;
+    }
+  }
+
+  if (steps.length === 0 || revision <= 0 || state.phase === "planned") return false;
+  if (revision === 1)
+    return state.phase === "running" && cursor === 0 && sameCheckpoint(run.initial, state.checkpoint);
+  if (state.phase === "failed-restored" || state.phase === "aborted") {
+    const reported = new Set(run.notRestored);
+    if (state.receipt.notRestored.some((path) => !reported.has(path))) return false;
+  }
+  switch (state.phase) {
+    case "ready":
+      return cursor > 0;
+    case "completed":
+      return cursor === steps.length;
+    case "running":
+      return cursor < steps.length;
+    case "failed-kept":
+    case "failed-pending":
+      return cursor < steps.length && state.failure.stepIndex === cursor && state.failure.reason === "step";
+    case "restoring-step": {
+      if (cursor >= steps.length || state.failure.stepIndex !== cursor) return false;
+      const index = rewindIndex(steps, cursor);
+      const completed = run.completed[index];
+      return (
+        state.target.index === index &&
+        (completed === undefined || sameCheckpoint(state.target.checkpoint, completed.checkpoint))
+      );
+    }
+    case "failed-restored":
+      return state.failure.stepIndex < steps.length && cursor === rewindIndex(steps, state.failure.stepIndex);
+    case "aborting":
+    case "aborted":
+      return true;
+  }
+};
+
+export const TemplateRunJournal = JournalFields.check(
+  Schema.makeFilter(consistentJournal, { expected: "a consistent ordered template run journal" }),
+);
+export type TemplateRunJournal = typeof TemplateRunJournal.Type;
+export type RunVersion = Pick<TemplateRunJournal, "runId" | "revision">;
+
+export const TEMPLATE_RUN_JOURNAL_VERSION = 1;
+
+export const templateRunTransitions = defineTransitions<"absent" | Phase>()({
+  start: { from: ["absent"], to: "planned" },
+  "begin-step": { from: ["planned", "ready", "failed-restored"], to: "running" },
+  "finish-step": { from: ["running"], to: "ready" },
+  "keep-failure": { from: ["running"], to: "failed-kept" },
+  "record-failure": { from: ["running"], to: "failed-pending" },
+  "begin-step-restoration": { from: ["running", "failed-kept", "failed-pending"], to: "restoring-step" },
+  "record-step-restoration": { from: ["restoring-step"], to: "failed-restored" },
+  complete: { from: ["planned", "ready", "failed-restored"], to: "completed" },
+  "begin-abort": {
+    from: [
+      "planned",
+      "ready",
+      "running",
+      "failed-kept",
+      "failed-pending",
+      "restoring-step",
+      "failed-restored",
+    ],
+    to: "aborting",
+  },
+  "record-abort-restoration": { from: ["aborting"], to: "aborted" },
+  purge: { from: ["completed", "aborted"], to: "absent" },
+});
+
+export class TemplateRunStateError extends Schema.TaggedError<TemplateRunStateError>()(
+  "TemplateRunStateError",
+  { destination: AbsolutePath, message: Schema.String, remediation: Schema.String },
+) {}
+
+export const runError = (destination: AbsolutePath, message: string) =>
+  new TemplateRunStateError({
+    destination,
+    message,
+    remediation:
+      "Read the current template journal. Use --abort to roll back an unfinished run before changing inputs.",
+  });
+
+const sameInputs = (a: RunInputs, b: RunInputs): boolean =>
+  a.templateDigest === b.templateDigest &&
+  a.planDigest === b.planDigest &&
+  a.answerDigest === b.answerDigest &&
+  a.mode === b.mode;
+
+export const sameVersion = (a: RunVersion, b: RunVersion): boolean =>
+  a.runId === b.runId && a.revision === b.revision;
+
+const versionOf = ({ runId, revision }: RunVersion): RunVersion => ({ runId, revision });
+
+export type RunStart = { readonly inputs: RunInputs; readonly steps: readonly PlannedStep[] };
+
+export const newRun = (
+  destination: AbsolutePath,
+  runId: string,
+  { inputs, steps }: RunStart,
+): TemplateRunJournal => ({
+  runId,
+  revision: 0,
+  destination,
+  inputs,
+  steps,
+  state: { phase: "planned" },
+  completed: [],
+  ownedResources: [],
+  notRestored: [],
+});
+
+type CheckpointReceipt = {
+  readonly observed: RunVersion;
+  readonly step: string;
+  readonly value: Checkpoint;
+};
+type RecoveryAction =
+  | { readonly kind: "restore-step"; readonly checkpoint: Checkpoint; readonly rewindTo: number }
+  | {
+      readonly kind: "restore-run";
+      readonly checkpoint?: Checkpoint;
+      readonly ownedResources: readonly Resource[];
+    };
+export type DriftEvidence = {
+  readonly observed: RunVersion;
+  readonly action: RecoveryAction["kind"];
+  readonly drift: "unchanged" | "changed" | "unverified";
+};
+export type RunRequest =
+  | {
+      readonly kind: "resume";
+      readonly inputs: RunInputs;
+      readonly keepFailed?: boolean;
+      readonly checkpoint?: CheckpointReceipt;
+      readonly evidence?: DriftEvidence;
+    }
+  | { readonly kind: "abort"; readonly evidence?: DriftEvidence };
+
+export type EffectAction =
+  | RecoveryAction
+  | { readonly kind: "execute-step"; readonly step: PlannedStep; readonly checkpoint: Checkpoint }
+  | { readonly kind: "cleanup"; readonly outcome: "completed" | "aborted" };
+
+type AwaitingInput =
+  | { readonly kind: "start" | "no-run" | "inputs-changed" }
+  | { readonly kind: "checkpoint"; readonly step: PlannedStep; readonly observed: RunVersion }
+  | {
+      readonly kind: "recovery-blocked";
+      readonly recovery: RecoveryAction;
+      readonly observed: RunVersion;
+      readonly drift: "changed" | "unverified";
+    };
+
+export type EffectReceipt =
+  | {
+      readonly kind: "step-completed";
+      readonly createdPaths: readonly string[];
+      readonly ownedResources?: readonly Resource[];
+    }
+  | {
+      readonly kind: "step-failed";
+      readonly exitCode?: number;
+      readonly ownedResources?: readonly Resource[];
+    }
+  | { readonly kind: "restored"; readonly notRestored: readonly string[] }
+  | { readonly kind: "cleaned" };
+
+export type Change = {
+  readonly operation: keyof typeof templateRunTransitions.edges;
+  readonly next: TemplateRunJournal | null;
+};
+
+type Decision = { readonly action: EffectAction | AwaitingInput; readonly change?: Change };
+
+const transition = (
+  run: TemplateRunJournal,
+  operation: Change["operation"],
+  state: JournalState,
+  update: Partial<Pick<TemplateRunJournal, "completed" | "initial" | "ownedResources" | "notRestored">> = {},
+): Change => ({ operation, next: { ...run, ...update, revision: run.revision + 1, state } });
+
+/** A whole-worktree checkpoint can also rewind intervening steps outside the failed group. */
+const stepTarget = (run: TemplateRunJournal, checkpoint: Checkpoint): typeof StepRestoration.Type => {
+  const cursor = run.completed.length;
+  const index = rewindIndex(run.steps, cursor);
+  return { index, checkpoint: run.completed[index]?.checkpoint ?? checkpoint };
+};
+
+const recovery = (
+  run: TemplateRunJournal,
+  action: RecoveryAction,
+  evidence: DriftEvidence | undefined,
+  change?: Change,
+): Decision => {
+  const checked =
+    evidence !== undefined && sameVersion(run, evidence.observed) && evidence.action === action.kind;
+  const drift = checked ? evidence.drift : "unverified";
+  if (action.checkpoint === undefined || drift === "unchanged")
+    return { action, ...(change === undefined ? {} : { change }) };
+  return { action: { kind: "recovery-blocked", recovery: action, observed: versionOf(run), drift } };
+};
+
+export const planNext = (
+  run: TemplateRunJournal | null,
+  request: RunRequest,
+): Decision | TemplateRunStateError => {
+  if (run === null) return { action: { kind: request.kind === "resume" ? "start" : "no-run" } };
+  const current = run.state;
+  if (current.phase === "completed" || current.phase === "aborted")
+    return { action: { kind: "cleanup", outcome: current.phase } };
+
+  if (request.kind === "abort") {
+    return recovery(
+      run,
+      {
+        kind: "restore-run",
+        ...(run.initial === undefined ? {} : { checkpoint: run.initial }),
+        ownedResources: run.ownedResources,
+      },
+      request.evidence,
+      current.phase === "aborting" ? undefined : transition(run, "begin-abort", { phase: "aborting" }),
+    );
+  }
+
+  if (current.phase === "aborting") {
+    return runError(run.destination, "A whole-run abort is already in progress.");
+  }
+  if (!sameInputs(run.inputs, request.inputs)) return { action: { kind: "inputs-changed" } };
+  switch (current.phase) {
+    case "running":
+    case "failed-pending":
+    case "failed-kept":
+    case "restoring-step": {
+      const target =
+        current.phase === "restoring-step" ? current.target : stepTarget(run, current.checkpoint);
+      return recovery(
+        run,
+        { kind: "restore-step", checkpoint: target.checkpoint, rewindTo: target.index },
+        request.evidence,
+        current.phase === "restoring-step"
+          ? undefined
+          : transition(run, "begin-step-restoration", {
+              phase: "restoring-step",
+              target,
+              failure:
+                current.phase === "running"
+                  ? { stepIndex: run.completed.length, reason: "interrupted" }
+                  : current.failure,
+            }),
+      );
+    }
+    case "planned":
+    case "ready":
+    case "failed-restored": {
+      const step = run.steps[run.completed.length];
+      if (step === undefined)
+        return {
+          action: { kind: "cleanup", outcome: "completed" },
+          change: transition(run, "complete", { phase: "completed" }),
+        };
+
+      const checkpoint = request.checkpoint;
+      if (checkpoint === undefined) return { action: { kind: "checkpoint", step, observed: versionOf(run) } };
+      if (!sameVersion(run, checkpoint.observed) || step.id !== checkpoint.step)
+        return runError(
+          run.destination,
+          "This checkpoint was captured for a different step or journal revision.",
+        );
+      return {
+        action: { kind: "execute-step", step, checkpoint: checkpoint.value },
+        change: transition(
+          run,
+          "begin-step",
+          {
+            phase: "running",
+            checkpoint: checkpoint.value,
+            keepFailed: request.keepFailed ?? false,
+          },
+          { initial: run.initial ?? checkpoint.value },
+        ),
+      };
+    }
+  }
+};
+
+const collectPaths = (current: readonly string[], receipt: Restoration): readonly string[] =>
+  [...new Set([...current, ...receipt.notRestored])].sort();
+
+export const planReceipt = (
+  run: TemplateRunJournal,
+  receipt: EffectReceipt,
+): Change | TemplateRunStateError => {
+  const current = run.state;
+  if (current.phase === "running" && (receipt.kind === "step-completed" || receipt.kind === "step-failed")) {
+    const reported = receipt.ownedResources ?? [];
+    if (reported.length > 0 && run.inputs.mode !== "new")
+      return runError(run.destination, "Whole-run teardown ownership applies only to a new-project run.");
+    const ownedResources = [
+      ...new Map([...run.ownedResources, ...reported].map((item) => [resourceKey(item), item])).values(),
+    ];
+    if (receipt.kind === "step-completed") {
+      return transition(
+        run,
+        "finish-step",
+        { phase: "ready" },
+        {
+          ownedResources,
+          completed: [
+            ...run.completed,
+            { checkpoint: current.checkpoint, createdPaths: receipt.createdPaths },
+          ],
+        },
+      );
+    }
+    const failure = {
+      stepIndex: run.completed.length,
+      reason: "step" as const,
+      ...(receipt.exitCode === undefined ? {} : { exitCode: receipt.exitCode }),
+    };
+    return current.keepFailed
+      ? transition(
+          run,
+          "keep-failure",
+          { phase: "failed-kept", checkpoint: current.checkpoint, failure },
+          { ownedResources },
+        )
+      : transition(
+          run,
+          "record-failure",
+          { phase: "failed-pending", checkpoint: current.checkpoint, failure },
+          { ownedResources },
+        );
+  }
+
+  if (receipt.kind === "restored") {
+    const restoration = { notRestored: receipt.notRestored };
+    const notRestored = collectPaths(run.notRestored, restoration);
+    if (current.phase === "restoring-step") {
+      return transition(
+        run,
+        "record-step-restoration",
+        { phase: "failed-restored", failure: current.failure, receipt: restoration },
+        {
+          completed: run.completed.slice(0, current.target.index),
+          notRestored,
+        },
+      );
+    }
+    if (current.phase === "aborting")
+      return transition(
+        run,
+        "record-abort-restoration",
+        { phase: "aborted", receipt: restoration },
+        { notRestored },
+      );
+  }
+
+  if (receipt.kind === "cleaned" && (current.phase === "completed" || current.phase === "aborted"))
+    return { operation: "purge", next: null };
+
+  return runError(run.destination, "This receipt does not match the outstanding template run action.");
+};

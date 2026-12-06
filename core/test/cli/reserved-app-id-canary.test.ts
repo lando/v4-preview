@@ -15,8 +15,7 @@ const collectTsFiles = (dir: string): ReadonlyArray<string> => {
 };
 
 // The reserved-id contract is "commands must not call LandofileService.discover
-// (or .discover( on it)". A raw ".discover" substring also matches host-wide
-// helpers such as options.discoverContainers.
+// (or .discover( on it)". A raw ".discover" substring can match unrelated helpers.
 const callsLandofileDiscover = (source: string): boolean =>
   source.includes("LandofileService.discover") || /\.discover\b/.test(source);
 

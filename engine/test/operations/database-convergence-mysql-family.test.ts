@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyDatabaseClientResult } from "@lando/sdk/database-creds";
+import { classifyDatabaseClientResult, mysqlFamilyToolArgv } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
@@ -217,7 +217,7 @@ describe("mysqlFamily admin", () => {
     expect(calls[0]?.argv).toContain("--binary-mode");
   });
 
-  test("mariadb admin uses the mariadb client binary", async () => {
+  test("mariadb admin resolves the client through the shared MySQL-family tool names", async () => {
     const calls: ClientRequest[] = [];
     const adapter = mysqlFamily(
       makeContext({
@@ -229,7 +229,7 @@ describe("mysqlFamily admin", () => {
       }),
     );
     await runAdmin(adapter.admin({ user: "root", password: OLD_ROOT }));
-    expect(calls[0]?.argv[0]).toBe("mariadb");
+    expect(calls[0]?.argv.slice(0, 4)).toEqual([...mysqlFamilyToolArgv("mariadb", "client", [])]);
   });
 });
 
@@ -351,8 +351,8 @@ describe("mysqlFamily delta", () => {
     expect(sql).toContain("CREATE USER `u``x`@`%` IDENTIFIED BY 'p''ass`word';");
   });
 
-  test("refuses system database names and unsafe grant patterns", async () => {
-    for (const database of ["mysql", "sys", "db%name", "db\\name"]) {
+  test("refuses unsafe grant patterns", async () => {
+    for (const database of ["db%name", "db\\name"]) {
       const adapter = mysqlFamily(
         makeContext({
           desired: { database },

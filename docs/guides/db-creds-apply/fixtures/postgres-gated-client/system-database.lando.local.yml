@@ -1,0 +1,5 @@
+services:
+  db:
+    creds:
+      database: template1
+      password: pg-fixture-pass-two

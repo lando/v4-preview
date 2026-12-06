@@ -21,7 +21,7 @@ test("owned inactive without socket-helper acquisition is silent", () => {
     ownership: { kind: "owned" },
     installed: true,
     socketsActive: false,
-    acquisitionMode: "occupied-hop",
+    acquisitionMode: "fallback",
   });
   expect(reports).toEqual([]);
 });

@@ -35,16 +35,6 @@ export const sqliteRetentionSelection = (
   };
 };
 
-/** Manual cleanup follows the selected catalog scope without opening its database. */
-export const sqliteSnapshotCatalogKey = (snapshot: SnapshotInfo): string =>
-  JSON.stringify([
-    snapshot.owner.appRoot,
-    snapshot.owner.ownerKey,
-    snapshot.store.app,
-    snapshot.store.store,
-    snapshot.id,
-  ]);
-
 /** `db:snapshots:prune` keeps the newest snapshots of the selected bucket per service and path. */
 export const sqlitePruneSelection = (
   snapshots: ReadonlyArray<SnapshotInfo>,

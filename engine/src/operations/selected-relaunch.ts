@@ -26,6 +26,7 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
+import { scanAppUrls } from "./scan-app-urls.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selected-route-url-bindings.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -228,17 +229,22 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               plan: readinessPlan,
               services: services.map((service) => service.name),
               initial: launch.initial,
+              credentialUnready: launch.applied.credentialUnready,
               ...(signal === undefined ? {} : { signal }),
               ...(landofileRouter === undefined ? {} : { landofileRouter }),
             });
+            const servicesStarted = startedServices(
+              yield* collectPlanConnections(readinessPlan, ready),
+              launch.applied.services,
+            );
+            // Check the relaunched services before the operation's post hook, as a whole relaunch does.
+            const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
             return {
-              servicesStarted: startedServices(
-                yield* collectPlanConnections(readinessPlan, ready),
-                launch.applied.services,
-              ),
+              servicesStarted,
               ...(launch.applied.credentialChanges === undefined
                 ? {}
                 : { credentialChanges: launch.applied.credentialChanges }),
+              ...(checks === undefined ? {} : { checks }),
             };
           }),
         ),

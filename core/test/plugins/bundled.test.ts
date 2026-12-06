@@ -21,7 +21,6 @@ import * as secretStoreOnePassword from "@lando/secret-store-1password";
 import * as serviceLando from "@lando/service-lando";
 import * as sqlPlugin from "@lando/sql";
 import * as sshAgent from "@lando/ssh-agent";
-import * as templateHandlebars from "@lando/template-handlebars";
 import * as templateMustache from "@lando/template-mustache";
 import { Context, Effect, Layer, Schema } from "effect";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
@@ -40,7 +39,6 @@ const EXPECTED_BUNDLED_PLUGIN_MODULES = [
   proxyTraefik.plugin,
   sshAgent.plugin,
   secretStoreOnePassword.plugin,
-  templateHandlebars.plugin,
   templateMustache.plugin,
   sqlPlugin.plugin,
   schedulePlugin.plugin,
@@ -55,7 +53,6 @@ const rendererIndexPath = resolve(import.meta.dirname, "../../../plugins/rendere
 
 describe("bundled plugin descriptor tables", () => {
   test("exports every bundled plugin descriptor in ship-list order", async () => {
-    expect(BUNDLED_PLUGIN_MODULES).toHaveLength(17);
     expect(BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.name)).toEqual(
       EXPECTED_BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.name),
     );
@@ -116,12 +113,6 @@ describe("bundled plugin descriptor tables", () => {
       serviceLando.globalServices.get("mailpit"),
     );
 
-    const handlebarsEntry = BUNDLED_PLUGIN_MODULES.find(
-      (plugin) => plugin.name === "@lando/template-handlebars",
-    );
-    expect(handlebarsEntry?.templateEngines?.get("handlebars")).toBe(
-      templateHandlebars.templateEngines.get("handlebars"),
-    );
     const mustacheEntry = BUNDLED_PLUGIN_MODULES.find((plugin) => plugin.name === "@lando/template-mustache");
     expect(mustacheEntry?.templateEngines?.get("mustache")).toBe(
       templateMustache.templateEngines.get("mustache"),

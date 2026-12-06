@@ -17,23 +17,20 @@ import {
   type ProviderError,
 } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Option, Ref, type Scope, Stream } from "effect";
-import type {
-  EngineHttpApi,
-  EngineHttpRequest,
-  EngineHttpResponse,
-  ProviderErrorContext,
-} from "../engine-api.ts";
 import {
-  missingApi,
-  missingService,
-  parseEngineJson,
-  serviceContainerAbsent,
-  serviceNotRunning,
-} from "../engine-errors.ts";
+  type EngineHttpApi,
+  type EngineHttpRequest,
+  type EngineHttpResponse,
+  type ProviderErrorContext,
+  isSuccessStatus,
+} from "../engine-api.ts";
+import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
+import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
-import { makeAttachDecoder as makeRuntimeAttachDecoder } from "../streams.ts";
+import { makeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
+import { makeExecAttachDiagnostics } from "./exec-attach-diagnostics.ts";
 import {
   EXEC_UMASK_PROBE_COMMAND,
   EXEC_UMASK_SHELL_PROBE_COMMAND,
@@ -80,6 +77,8 @@ export interface ExecOptions {
   readonly containerId?: string;
   readonly onExecCreated?: (id: string) => void;
   readonly onExecStarted?: () => void;
+  /** A supervisor may keep draining to join the exec after its caller has stopped reading. */
+  readonly outputCancelled?: () => boolean;
   /** Private control-channel validation; validated bytes are consumed, never emitted as output. */
   readonly validateAttach?: { readonly feed: (bytes: Uint8Array) => void; readonly end: () => void };
 }
@@ -180,19 +179,30 @@ const createExec = Effect.fnUntraced(function* (
     },
   });
 
-  // Docker and Podman answer exec create on a container that is not running with 409, and on
-  // one that does not exist with 404.
-  if (response.status === 409)
-    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "not-running"));
+  // A container that does not exist answers 404. A stopped one is refused with 409 by Docker and
+  // 500 by Podman, so only its observed state tells it apart from any other refusal.
   if (response.status === 404)
-    return yield* Effect.fail(serviceContainerAbsent(session.ctx, session.service.name));
-  if (response.status < 200 || response.status >= 300) {
-    yield* Effect.fail(
-      execFailure(session, {
-        message: `provider-${session.ctx.providerId} failed to create an exec session.`,
-        details: httpResponseDetails(response),
-      }),
+    return yield* Effect.fail(serviceNotRunning(session.ctx, session.service.name, "absent"));
+  if (!isSuccessStatus(response.status)) {
+    const observed = yield* observeExecTarget(
+      session.api,
+      session.containerId ?? containerName(plan, session.service),
     );
+    switch (observed._tag) {
+      case "not-running":
+        return yield* Effect.fail(
+          serviceNotRunning(session.ctx, session.service.name, observed.containerState),
+        );
+      case "inconclusive":
+        return yield* Effect.fail(
+          execFailure(session, {
+            message: `provider-${session.ctx.providerId} failed to create an exec session.`,
+            details: httpResponseDetails(response),
+          }),
+        );
+      default:
+        return observed satisfies never;
+    }
   }
 
   const decoded = (yield* parseEngineJson(response, session.ctx, "exec.create")) as ExecCreateResponse;
@@ -373,22 +383,23 @@ const rawExecCommand = (command: ReadonlyArray<string>): CommandSpec => ({
   raw: true,
 });
 
-const inspectContainerId = (session: ExecSession, plan: AppPlan): Effect.Effect<string | undefined, never> =>
-  request(session, {
-    method: "GET",
-    path: `/containers/${encodeURIComponent(containerName(plan, session.service))}/json`,
-  }).pipe(
-    Effect.map((response): string | undefined => {
-      if (response.status < 200 || response.status >= 300) return undefined;
-      try {
-        const decoded = JSON.parse(response.body) as { readonly Id?: unknown };
-        return typeof decoded.Id === "string" && decoded.Id.length > 0 ? decoded.Id : undefined;
-      } catch {
-        return undefined;
-      }
-    }),
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
+/** The inspection a wrapped exec already makes for its umask cache also refuses a stopped container. */
+const inspectExecTarget = Effect.fnUntraced(function* (
+  session: ExecSession,
+  plan: AppPlan,
+): Effect.fn.Return<string | undefined, ServiceExecError> {
+  const observed = yield* observeExecTarget(session.api, containerName(plan, session.service));
+  switch (observed._tag) {
+    case "not-running":
+      return yield* Effect.fail(
+        serviceNotRunning(session.ctx, session.service.name, observed.containerState),
+      );
+    case "inconclusive":
+      return observed.containerId;
+    default:
+      return observed satisfies never;
+  }
+});
 
 const probeUmask = (
   plan: AppPlan,
@@ -460,12 +471,12 @@ const resolveExecCommand = Effect.fnUntraced(function* (
   target: ExecTarget,
   command: CommandSpec,
   options: ExecOptions,
-): Effect.fn.Return<CommandSpec, never, Scope.Scope> {
+): Effect.fn.Return<CommandSpec, ServiceExecError, Scope.Scope> {
   if (options.raw === true || command.raw === true || isWrappedExecCommand(command.command)) {
     return command;
   }
 
-  const containerId = options.containerId ?? (yield* inspectContainerId(session, plan));
+  const containerId = options.containerId ?? (yield* inspectExecTarget(session, plan));
   const umaskResult = yield* resolveExecUmask(session, plan, target, options, containerId);
   if (umaskResult.status !== "ok" || !isWorldWritableUmask(umaskResult.umask)) {
     return command;
@@ -528,7 +539,11 @@ export const execStream = (
       ),
     ).pipe(
       Stream.flatMap((execId) => {
-        const decodeChunk = makeRuntimeAttachDecoder();
+        const decoder = makeAttachDecoder();
+        const diagnostics = makeExecAttachDiagnostics(
+          session.containerId ?? containerName(plan, service),
+          execId,
+        );
         let controlOutputAt: Ref.Ref<number> | undefined;
         const completionAbort = new AbortController();
         const resizeEvents = command.terminalResize ?? Stream.empty;
@@ -560,7 +575,8 @@ export const execStream = (
                 }
               : {}),
           },
-          onResponseHead: () => {
+          onResponseHead: (status) => {
+            diagnostics.evidence.httpStatus = status;
             responseHeadArrived = true;
             options.onExecStarted?.();
             signalResponseStarted();
@@ -568,6 +584,7 @@ export const execStream = (
         }).pipe(
           Stream.tap((chunk) =>
             Effect.gen(function* () {
+              diagnostics.evidence.attachBytes += chunk.byteLength;
               if (options.validateAttach !== undefined && controlOutputAt !== undefined)
                 yield* Ref.set(controlOutputAt, yield* Clock.currentTimeMillis);
               return yield* Effect.try({
@@ -583,15 +600,15 @@ export const execStream = (
           ),
           mapStreamFailures((error) => execStartFailure(session, target, error)),
           command.tty === true
-            ? Stream.map((chunk): ExecChunk => ({ kind: "stdout", chunk }))
+            ? Stream.map((chunk): ExecChunk => diagnostics.decoded({ kind: "stdout", chunk }))
             : options.validateAttach !== undefined
               ? Stream.drain
               : Stream.flatMap((chunk) =>
                   Stream.fromIterable(
-                    decodeChunk(chunk).flatMap((frame) => {
+                    decoder.feed(chunk).flatMap((frame) => {
                       const previous = pendingDiagnostic;
                       pendingDiagnostic = undefined;
-                      const output = { kind: frame.stream, chunk: frame.payload };
+                      const output = diagnostics.decoded({ kind: frame.stream, chunk: frame.payload });
                       const text = textDecoder.decode(frame.payload);
                       // Delay only the daemon's exact attach-copy frame until completion is proven.
                       if (
@@ -599,6 +616,7 @@ export const execStream = (
                         frame.stream === "stderr" &&
                         PODMAN_ATTACH_STDIN_COPY_ERROR.test(text)
                       ) {
+                        diagnostics.evidence.stdinCopyError = true;
                         pendingDiagnostic = { kind: "stderr", chunk: frame.payload };
                         return previous === undefined ? [] : [previous];
                       }
@@ -702,7 +720,19 @@ export const execStream = (
                         details: { stage: "control-attach-end" },
                         cause,
                       }),
-                  }),
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.suspend(() => {
+                        if (command.signal?.aborted === true) return Effect.interrupt;
+                        if (options.outputCancelled?.() === true) return Effect.void;
+                        return decoder.finish.pipe(
+                          mapFailures((cause) =>
+                            execFailure(session, { message: cause.message, details: cause.details, cause }),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ).pipe(Stream.drain),
               ),
               Stream.concat(
@@ -734,6 +764,17 @@ export const execStream = (
                               ),
                             )
                           : inspectExec(session, execId),
+                    ),
+                    Effect.tap((exitCode) =>
+                      diagnostics.complete(
+                        session.ctx,
+                        exitCode,
+                        recoveredExitCode !== undefined
+                          ? "reset"
+                          : session.api.execAttachNeedsInspectCompletion === true
+                            ? "inspect-poll"
+                            : "eof",
+                      ),
                     ),
                     Effect.map((exitCode) => ({ exitCode })),
                   ),

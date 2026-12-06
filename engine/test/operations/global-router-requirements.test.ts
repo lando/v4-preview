@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ProxyError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -150,4 +150,193 @@ test("#2138 a selected global start refuses when sibling reconciliation joins a 
   expect(result).toMatchObject(selectionFailure);
   expect(fixture.calls).toEqual([]);
   expect(fixture.harness.globalAdmission.appliedPlan()).toBeUndefined();
+});
+
+test("#2147 globalRestart and globalRebuild revalidate a router whose backing service has another name", async () => {
+  const calls: string[] = [];
+  const harness = makeHarness({ globalServiceIds: ["mail"] });
+  const mail = ServiceName.make("mail");
+  const customPlan: typeof harness.globalAdmission.globalPlan = {
+    ...harness.globalAdmission.globalPlan,
+    router: { enabled: true, id: "custom" },
+    requires: { globalServices: ["mail"] },
+    routes: [
+      {
+        hostname: "mail.lndo.site",
+        priority: 2,
+        scheme: "http",
+        service: mail,
+        endpoint: 8025,
+        backend: { service: mail, protocol: "http", port: 8025 },
+      },
+    ],
+  };
+  const router: RouterServiceShape = {
+    ...TestRouterService,
+    id: "custom",
+    prepare: () => Effect.die("Explicit global lifecycle must not prepare router ports."),
+    setup: () => Effect.die("Explicit global lifecycle must not acquire router ports."),
+    status: Effect.sync(() => {
+      calls.push("status");
+      return { state: "running" as const, authorities: [], configuredApps: [] };
+    }),
+    revalidateStartup: Effect.sync(() => {
+      calls.push("revalidate");
+    }),
+  };
+  const layer = Layer.mergeAll(
+    harness.layer,
+    Layer.succeed(RouterService, router),
+    Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(customPlan) })),
+    Layer.succeed(
+      BuildOrchestrator,
+      BuildOrchestrator.of({
+        build: (built) => Effect.succeed(built),
+        buildApp: () => Effect.void,
+      }),
+    ),
+  );
+
+  await Effect.runPromise(globalStart().pipe(Effect.provide(layer)));
+  calls.length = 0;
+
+  await Effect.runPromise(globalRestart().pipe(Effect.provide(layer)));
+  await Effect.runPromise(globalRebuild().pipe(Effect.provide(layer)));
+
+  expect(calls).toEqual(["revalidate", "revalidate"]);
+});
+
+test("#2147 globalRestart and globalRebuild skip revalidateStartup for a serviceless router matching a service id", async () => {
+  const calls: string[] = [];
+  const harness = makeHarness({ globalServiceIds: ["mail"] });
+  const mail = ServiceName.make("mail");
+  const servicelessPlan: typeof harness.globalAdmission.globalPlan = {
+    ...harness.globalAdmission.globalPlan,
+    router: { enabled: true, id: "mail" },
+    requires: { globalServices: [] },
+    routes: [
+      {
+        hostname: "mail.lndo.site",
+        priority: 2,
+        scheme: "http",
+        service: mail,
+        endpoint: 8025,
+        backend: { service: mail, protocol: "http", port: 8025 },
+      },
+    ],
+  };
+  const router: RouterServiceShape = {
+    ...TestRouterService,
+    id: "mail",
+    status: Effect.sync(() => {
+      calls.push("status");
+      return { state: "running" as const, authorities: [], configuredApps: [] };
+    }),
+    revalidateStartup: Effect.sync(() => {
+      calls.push("revalidate");
+    }),
+  };
+  const layer = Layer.mergeAll(
+    harness.layer,
+    Layer.succeed(RouterService, router),
+    Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(servicelessPlan) })),
+    Layer.succeed(
+      BuildOrchestrator,
+      BuildOrchestrator.of({
+        build: (built) => Effect.succeed(built),
+        buildApp: () => Effect.void,
+      }),
+    ),
+  );
+
+  await Effect.runPromise(globalStart().pipe(Effect.provide(layer)));
+  calls.length = 0;
+
+  await Effect.runPromise(globalRestart().pipe(Effect.provide(layer)));
+  await Effect.runPromise(globalRebuild().pipe(Effect.provide(layer)));
+
+  expect(calls).toEqual([]);
+});
+
+test("#2948 globalRestart revalidates an applied router when start fails with an error outside the old catchTags list", async () => {
+  const calls: string[] = [];
+  let restarting = false;
+  let failList = false;
+  const traefik = ServiceName.make("traefik");
+  const mail = ServiceName.make("mail");
+  const harness = makeHarness({
+    globalServiceIds: ["traefik"],
+    onPublish: (event) =>
+      Effect.sync(() => {
+        if (restarting && event._tag === "pre-global-start") failList = true;
+      }),
+    providerOverrides: {
+      list: () =>
+        failList
+          ? Effect.fail(
+              new ProviderUnavailableError({
+                providerId: "lando",
+                operation: "list",
+                message: "Daemon vanished after router apply.",
+                remediation: "Restart the provider.",
+              }),
+            )
+          : Effect.succeed([]),
+    },
+  });
+  const routedPlan: typeof harness.globalAdmission.globalPlan = {
+    ...harness.globalAdmission.globalPlan,
+    router: { enabled: true, id: "traefik" },
+    requires: { globalServices: ["traefik"] },
+    routes: [
+      {
+        hostname: "traefik.lndo.site",
+        priority: 2,
+        scheme: "http",
+        service: traefik,
+        endpoint: 8080,
+        backend: { service: traefik, protocol: "http", port: 8080 },
+      },
+      {
+        hostname: "mail.lndo.site",
+        priority: 2,
+        scheme: "http",
+        service: mail,
+        endpoint: 8025,
+        backend: { service: mail, protocol: "http", port: 8025 },
+      },
+    ],
+  };
+  const router: RouterServiceShape = {
+    ...TestRouterService,
+    id: "traefik",
+    status: Effect.succeed({ state: "running" as const, authorities: [], configuredApps: [] }),
+    revalidateStartup: Effect.sync(() => {
+      calls.push("revalidate");
+    }),
+  };
+  const layer = Layer.mergeAll(
+    harness.layer,
+    Layer.succeed(RouterService, router),
+    Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(routedPlan) })),
+    Layer.succeed(
+      BuildOrchestrator,
+      BuildOrchestrator.of({
+        build: (built) => Effect.succeed(built),
+        buildApp: () => Effect.void,
+      }),
+    ),
+  );
+
+  await Effect.runPromise(globalStart().pipe(Effect.provide(layer)));
+  calls.length = 0;
+  restarting = true;
+
+  const result = await Effect.runPromise(globalRestart().pipe(Effect.provide(layer), Effect.result));
+
+  expect(result._tag).toBe("Failure");
+  if (result._tag === "Failure") {
+    expect(result.failure).toMatchObject({ _tag: "ProviderUnavailableError", operation: "list" });
+  }
+  expect(calls).toEqual(["revalidate"]);
 });

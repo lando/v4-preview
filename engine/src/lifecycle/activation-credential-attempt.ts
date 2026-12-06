@@ -89,7 +89,7 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
                     error.reason === "not-running"
                       ? "Check why the database stopped or failed to start."
                       : error.reason === "unsafe-name"
-                        ? "Correct the database or login name in the Landofile."
+                        ? profile.redactString(error.remediation)
                         : "Check the catalog service, applied placement, and owned database storage.",
                 });
               default:

@@ -18,28 +18,11 @@ import {
   resolveLifecycleCommandId,
 } from "@lando/sdk/schema";
 import { sitesUnder } from "./invocation-authority.ts";
-import { primaryServiceName } from "./primary-service.ts";
-
-export { primaryServiceName } from "./primary-service.ts";
 
 const compareOrdinal = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 const sortedCompiled = (events: EventsPlan): EventsPlan =>
   Object.fromEntries(Object.entries(events).sort(([left], [right]) => compareOrdinal(left, right)));
-
-/** Same stamp the planner writes onto each service: explicit primary, else `web`. */
-export const planServicePrimary = (name: string, primary: boolean | undefined): boolean =>
-  primary ?? name === "web";
-
-export const stampPlanServices = (
-  services: Readonly<Record<string, { readonly primary?: boolean | undefined } | undefined>>,
-): Readonly<Record<string, { readonly primary?: boolean }>> =>
-  Object.fromEntries(
-    Object.entries(services).map(([name, service]) => [
-      name,
-      { primary: planServicePrimary(name, service?.primary) },
-    ]),
-  );
 
 const commandKind = (step: EventStep): "cmd" | "task" | "command" => {
   if (typeof step === "string") return "cmd";
@@ -126,12 +109,13 @@ const projectEventsPlan = (events: LandofileEvents): EventsPlan =>
 
 export const compileEffectiveEvents = (input: {
   readonly landofile: Pick<LandofileShape, "events">;
-  readonly hostEvents?: HostEvents;
+  readonly hostEvents?: HostEvents | undefined;
   readonly services?: Readonly<Record<string, unknown>>;
+  readonly primary?: string | undefined;
   readonly skipHostEvents?: boolean;
   readonly invocationSites?: InvocationProgram;
 }): EventsPlan => {
-  const primary = primaryServiceName(input.services);
+  const { primary } = input;
   const serviceNames = new Set(Object.keys(input.services ?? {}));
   const skipHostEvents = input.skipHostEvents === true;
   const names = new Set<string>([

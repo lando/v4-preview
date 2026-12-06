@@ -165,6 +165,12 @@ export const lifecycleProblems = (
 ): ReadonlyArray<string> => {
   if (typeof lifecycle === "object" && "presence" in lifecycle)
     return uncoveredValues("record presence", new Set(["absent", "present"]), lifecycle.presence);
+  if (typeof lifecycle === "object" && "membership" in lifecycle)
+    return uncoveredValues(
+      `membership of ${lifecycle.membership.of}`,
+      new Set(["absent", "present"]),
+      lifecycle.membership.transitions,
+    );
   const lifecycleFields = [...fields].filter(([path]) =>
     LIFECYCLE_FIELD_NAMES.has(path.split(".").at(-1) ?? ""),
   );

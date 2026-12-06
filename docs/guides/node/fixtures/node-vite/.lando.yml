@@ -1,8 +1,8 @@
 name: node-vite
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 5173
     command: [":node-install-run", "dev"]
     readiness:

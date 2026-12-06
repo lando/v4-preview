@@ -109,6 +109,34 @@ describe("normalizeHostPlatform", () => {
     const resolved = normalizeHostPlatform();
     expect(["darwin", "linux", "win32", "wsl"]).toContain(resolved);
   });
+
+  test("does not let ambient WSL markers override an explicit platform", () => {
+    const previousDistro = process.env.WSL_DISTRO_NAME;
+    const previousInterop = process.env.WSL_INTEROP;
+    process.env.WSL_DISTRO_NAME = "Ubuntu";
+    process.env.WSL_INTEROP = "/run/WSL/1_interop";
+    try {
+      expect(normalizeHostPlatform({ platform: "linux" })).toBe("linux");
+      expect(makeLandoPaths({ platform: "linux" }).platform).toBe("linux");
+      expect(resolveLandoRoots({ platform: "linux", home: "/home/tester" })).toEqual(
+        resolveLandoRoots({
+          platform: "linux",
+          home: "/home/tester",
+          env: { ...process.env, WSL_DISTRO_NAME: undefined, WSL_INTEROP: undefined },
+        }),
+      );
+      expect(normalizeHostPlatform({ platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu" } })).toBe("wsl");
+      if (process.platform === "linux") {
+        expect(normalizeHostPlatform()).toBe("wsl");
+        expect(makeLandoPaths().platform).toBe("wsl");
+      }
+    } finally {
+      if (previousDistro === undefined) delete process.env.WSL_DISTRO_NAME;
+      else process.env.WSL_DISTRO_NAME = previousDistro;
+      if (previousInterop === undefined) delete process.env.WSL_INTEROP;
+      else process.env.WSL_INTEROP = previousInterop;
+    }
+  });
 });
 
 describe("makeLandoPaths platform snapshot", () => {

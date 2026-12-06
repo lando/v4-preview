@@ -1,6 +1,7 @@
 import { classifyCredentialLiterals, planCredentialClassification } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
+import { mysqlFamilyToolShellWord, systemDatabaseRefusal } from "@lando/sdk/database-creds";
 import { SqlCredentialApplyError } from "@lando/sdk/errors";
 import type { AppPlan, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
 import {
@@ -103,6 +104,12 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       service.name,
     );
   }
+  const systemDatabase = systemDatabaseRefusal({
+    family,
+    service: service.name,
+    database: creds.database,
+  });
+  if (systemDatabase !== undefined) return yield* systemDatabase;
   const observed = yield* observeTarget(input);
   let phase: SqlCredentialApplyError["phase"] = "preflight";
   const evidence = input.mutationEvidence ?? makeCredentialMutationEvidence();
@@ -217,7 +224,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     // Both entrypoints initialize through a socket-only server. Do not inspect its
     // partial catalog or adopt an admin until the final server is listening on TCP.
     const ping = isMysqlFamily
-      ? `${family === "mysql" ? "mysqladmin" : "mariadb-admin"} --no-defaults --protocol=TCP -h 127.0.0.1 -P "$PORT" --connect-timeout=2 ping >/dev/null 2>&1\n`
+      ? `${mysqlFamilyToolShellWord(family, "admin")} --no-defaults --protocol=TCP -h 127.0.0.1 -P "$PORT" --connect-timeout=2 ping >/dev/null 2>&1\n`
       : 'pg_isready -q -h 127.0.0.1 -p "$PORT" -t 2\n';
     const address = yield* run({
       argv: ["sh", "-ec", `${ping}${containerAddress}\ncontainer_address`],

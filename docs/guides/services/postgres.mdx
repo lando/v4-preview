@@ -45,6 +45,20 @@ Start it. Lando puts the database on the app network:
     </Step>
   </Scenario>
 
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a PostgreSQL system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set name template1" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"template1_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Connect from another service
 
 Other services use the service name as the hostname. Here that's `db`. Defaults:
@@ -52,7 +66,7 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | Setting | Value |
 | --- | --- |
 | Host | `db` |
-| Database | the folder's data name (here `postgres-demo`, the name this folder's data was first created under); override with `creds.database` under `services.db` |
+| Database | the folder's data name (here `postgres-demo`, the name this folder's data was first created under, with a `_db` suffix when that name is `template0` or `template1`); override with `creds.database` under `services.db` |
 | User | `lando` |
 | Password | `lando`; `lando info` prints it, and another service reads `{{ services.db.creds.password }}` |
 

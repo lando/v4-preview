@@ -256,7 +256,7 @@ test.each([false, true, "unavailable"] as const)(
                   observeRuntime: Effect.succeed([
                     {
                       providerId: plan.provider,
-                      runtimeObserved: false,
+                      runtimeObservation: { state: "unobserved" },
                       appliedPlans: [
                         { ...plan, root: otherRoot, identity: { appRoot: otherRoot, ownerKey: "other" } },
                       ],

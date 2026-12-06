@@ -1,16 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryOperationError } from "@lando/sdk/errors";
-import {
-  type DataTransferResult,
-  type SnapshotId,
-  type SnapshotInfo,
-  snapshotHandle,
-  snapshotInPruneBucket,
-} from "@lando/sdk/schema";
+import type { DataTransferResult, SnapshotId, SnapshotInfo } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
 
 import { exportCompression } from "./command-input.ts";
 import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
+import { removeConfirmedSnapshots } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { prepareSqliteCommand } from "./sqlite-command-preparation.ts";
 import { exportSqliteDump } from "./sqlite-dump.ts";
@@ -19,7 +14,6 @@ import { prepareSqliteImportPayload } from "./sqlite-import-payload.ts";
 import { requireSqliteIntegrity } from "./sqlite-integrity.ts";
 import { mutateSqlite } from "./sqlite-mutation.ts";
 import { sqliteSidecarPaths } from "./sqlite-path.ts";
-import { sqliteSnapshotCatalogKey } from "./sqlite-retention.ts";
 import { requireSqliteCompatibleSnapshot } from "./sqlite-snapshot.ts";
 import { createSqliteSnapshot } from "./sqlite-snapshot-capture.ts";
 import { copySqliteSnapshotArchive, extractSqliteSnapshotArchiveToFile } from "./sqlite-snapshot-transfer.ts";
@@ -126,29 +120,12 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
         retentionApplied = false;
         break;
       }
-      if (pruneFilter === undefined || sqlite.removeSnapshot === undefined)
+      if (pruneFilter === undefined || pruneCandidates === undefined)
         return yield* Effect.die(new Error("retention was not prepared"));
-      const filter = pruneFilter;
-      const remove = sqlite.removeSnapshot;
-      const approved = new Map(
-        (pruneCandidates ?? []).map((snapshot) => [sqliteSnapshotCatalogKey(snapshot), snapshot]),
-      );
       prunedSnapshotIds = yield* withSqliteLock(
-        Effect.gen(function* () {
-          const current = yield* deps.listSnapshots(filter);
-          const confirmed = current.filter((snapshot) => {
-            const previous = approved.get(sqliteSnapshotCatalogKey(snapshot));
-            return (
-              previous !== undefined &&
-              snapshot.metadata?.family === "sqlite" &&
-              snapshotInPruneBucket(snapshot, input.recovery === true) &&
-              snapshot.digest === previous.digest &&
-              snapshot.metadata.path === previous.metadata?.path
-            );
-          });
-          return yield* Effect.forEach(confirmed, (snapshot) =>
-            remove(snapshotHandle(snapshot)).pipe(Effect.as(snapshot.id)),
-          );
+        removeConfirmedSnapshots(deps, pruneFilter, {
+          snapshots: pruneCandidates,
+          recovery: input.recovery === true,
         }),
       );
       retentionApplied = true;

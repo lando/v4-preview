@@ -7,18 +7,27 @@ import {
 } from "@lando/landofile/tooling-normalize";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   type AppPlacementError,
+  ServiceExecError,
   ToolingCompileError,
   type ToolingExecError,
   type ToolingInputError,
 } from "@lando/sdk/errors";
-import { type AppPlan, type HostTerminal, SecretRef, type ToolingTaskShape } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type HostTerminal,
+  SecretRef,
+  type ServiceName,
+  type ToolingTaskShape,
+} from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type ProviderError,
   type ProviderSelectionError,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   ShellRunner,
   ToolingEngine,
   type ToolingEngineResult,
@@ -27,7 +36,6 @@ import {
 import { Effect, Option, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
-import { primaryServiceName } from "../planner/primary-service.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { runtimeProviderService } from "../runtime/bootstrap-layer-support.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
@@ -152,7 +160,7 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
                 compileToolingLauncher(
                   step.argv,
                   {
-                    name: service ?? primaryServiceName(plan.services),
+                    name: service ?? plan.primaryService,
                     services: launcherServicesForPlan(plan),
                   },
                   { name: input.lookupKey, source: input.source },
@@ -205,7 +213,26 @@ export type ToolingExecutionError =
   | ToolingExecError
   | ProviderError;
 
-export interface ExecuteToolingInput {
+/** What one body step did before exec. `started` names services that step's selected start brought up. */
+export interface ContainerStepPreparation {
+  readonly refreshed: boolean;
+  readonly started: ReadonlyArray<string>;
+  readonly inconclusive: boolean;
+}
+
+export type PrepareContainerStep<E> = (
+  provider: RuntimeProviderShape,
+  service: ServiceName,
+) => Effect.Effect<ContainerStepPreparation, E>;
+
+/** Exec details from a provider that refused because the container is idle. Other failures keep their own remediation. */
+const idleContainerState = (details: unknown): boolean => {
+  if (typeof details !== "object" || details === null || !("containerState" in details)) return false;
+  const state = details.containerState;
+  return state === "absent" || state === "created" || state === "exited" || state === "dead";
+};
+
+export interface ExecuteToolingInput<E = never> {
   readonly provider?: import("@lando/sdk/services").RuntimeProvider["Service"];
   readonly plan: AppPlan;
   readonly tool: string;
@@ -214,6 +241,8 @@ export interface ExecuteToolingInput {
   readonly requiresProvider: boolean;
   /** Explicit substring tokens (tooling inputs, caller overrides). Plan authorization is applied here. */
   readonly redactionTokens?: ReadonlyArray<string>;
+  /** Prepares an idle container target. Each step runs after the previous step finishes. */
+  readonly prepareContainerStep?: PrepareContainerStep<E>;
 }
 
 /**
@@ -221,20 +250,21 @@ export interface ExecuteToolingInput {
  * non-zero exit is the task's result, not a failure, so the accumulated streams travel
  * with it. A task that never touches a container never initializes a provider.
  */
-export const executeToolingInvocations = Effect.fnUntraced(function* (
-  input: ExecuteToolingInput,
+export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>(
+  input: ExecuteToolingInput<E>,
 ): Effect.fn.Return<
   ToolingEngineResult,
-  ToolingExecutionError,
+  ToolingExecutionError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver | Scope.Scope
 > {
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   // Running-command defaults come from the applied plan: a container created
   // before the project user existed has no mapping, so its commands must keep
   // the old identity. Reuse this lookup for the placement verdict.
-  const appliedPlan = input.requiresProvider
-    ? yield* Effect.flatMap(RuntimeProviderRegistry, (registry) => appliedAppPlan(registry, input.plan))
-    : undefined;
+  const readAppliedPlan = Effect.flatMap(RuntimeProviderRegistry, (registry) =>
+    appliedAppPlan(registry, input.plan),
+  );
+  let appliedPlan = input.requiresProvider ? yield* readAppliedPlan : undefined;
   const selected =
     input.provider ??
     (input.requiresProvider
@@ -250,9 +280,8 @@ export const executeToolingInvocations = Effect.fnUntraced(function* (
     stdout: "",
     stderr: "",
   };
-  const primaryServiceName = Object.entries(input.plan.services).find(
-    ([, service]) => service.primary === true,
-  )?.[0];
+  const started: string[] = [];
+  const primary = input.plan.primaryService;
   const compared = new Set<string>();
   for (const typedInvocation of input.invocations) {
     let invocation = {
@@ -261,12 +290,22 @@ export const executeToolingInvocations = Effect.fnUntraced(function* (
         ? {}
         : { env: yield* session.resolveEnvironment(typedInvocation.env) }),
     };
+    let prepared: ContainerStepPreparation | undefined;
     if (typedInvocation.service !== ":host") {
-      const serviceName = typedInvocation.service ?? primaryServiceName;
+      const serviceName = typedInvocation.service ?? primary;
       const findService = (services: AppPlan["services"]) =>
         serviceName === undefined
           ? undefined
           : Object.values(services).find((service) => String(service.name) === serviceName);
+      const target = findService(input.plan.services);
+      prepared =
+        input.prepareContainerStep !== undefined && target !== undefined
+          ? yield* input.prepareContainerStep(provider, target.name)
+          : undefined;
+      if (prepared?.refreshed) appliedPlan = yield* readAppliedPlan;
+      for (const name of prepared?.started ?? []) {
+        if (!started.includes(name)) started.push(name);
+      }
       const service = findService(appliedPlan?.services ?? {});
       if (
         serviceName !== undefined &&
@@ -317,6 +356,22 @@ export const executeToolingInvocations = Effect.fnUntraced(function* (
         : Effect.flatMap(ToolingEngine, (engine) => engine.run(invocation, input.plan, provider));
     const result = yield* withToolingOutput(
       Effect.suspend(() => (invocation.signal?.aborted ? Effect.interrupt : run)),
+    ).pipe(
+      mapFailures((error) =>
+        prepared?.inconclusive === true &&
+        error._tag === "ServiceExecError" &&
+        idleContainerState(error.details)
+          ? new ServiceExecError({
+              providerId: error.providerId,
+              operation: error.operation,
+              message: error.message,
+              service: error.service,
+              remediation: `Lando could not tell whether \`${error.service}\` was running, so it was not started. Run \`lando start -s ${error.service}\` and retry.`,
+              ...(error.details === undefined ? {} : { details: error.details }),
+              ...(error.cause === undefined ? {} : { cause: error.cause }),
+            })
+          : error,
+      ),
     );
     combined = {
       ...result,
@@ -325,5 +380,6 @@ export const executeToolingInvocations = Effect.fnUntraced(function* (
     };
     if (result.exitCode !== 0) break;
   }
-  return combined;
+  const [firstStarted, ...moreStarted] = started;
+  return firstStarted === undefined ? combined : { ...combined, started: [firstStarted, ...moreStarted] };
 }, Effect.scoped);

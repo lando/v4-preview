@@ -12,6 +12,7 @@ import {
   toolingSourceResolverForPlan,
 } from "@lando/engine/planner/effective-tooling";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
+import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-shadows";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
 import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
@@ -143,6 +144,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
   const plan = yield* planner.plan(landofile, capabilities);
   yield* publishHostShellWarnings(plan);
+  yield* publishCommandWarnings(toolingNameShadowWarnings(plan, landofile.document.commandAliases));
 
   const cwd = options.cwd ?? (yield* discoveryCwd());
   const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });

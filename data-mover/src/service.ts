@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cp, mkdir, readdir, realpath, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { APP_ROOT_LABEL, SNAPSHOT_STORE_LABEL } from "@lando/container-runtime/labels";
 import { findAppRoot } from "@lando/landofile/discovery";
@@ -8,7 +8,6 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
 import { isProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
@@ -89,6 +88,7 @@ import {
   encodeArchiveStream,
   encodeCompressionStream,
 } from "./archive-stream.ts";
+import { hostSourceIsDirectory, transferHostTree } from "./host-tree-copy.ts";
 import { HostTreeCopyGuard } from "./host-tree-copy-guard.ts";
 import { legacySnapshotReferences, orphanedSnapshotMethods } from "./orphaned-snapshots.ts";
 import { providerFailure } from "./provider-failure.ts";
@@ -478,75 +478,6 @@ const validateHostEndpoints = Effect.fnUntraced(function* (spec: DataTransferSpe
     { discard: true },
   );
 });
-
-const reflinkCopyTree = async (source: string, destination: string): Promise<boolean> => {
-  // Kernel/ABI semantics are intentional: WSL reports linux and supports this cp capability probe.
-  if (process.platform !== "linux") return false;
-  try {
-    const proc = Bun.spawn(["cp", "-a", "--reflink=auto", `${source}/.`, destination], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    return (await proc.exited) === 0;
-  } catch {
-    return false;
-  }
-};
-
-const directorySizeBytes = async (root: string): Promise<number> => {
-  let total = 0;
-  const walk = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const entryPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(entryPath);
-      } else if (entry.isFile()) {
-        total += (await stat(entryPath)).size;
-      }
-    }
-  };
-  await walk(root);
-  return total;
-};
-
-const copyHostTree = (
-  source: string,
-  destination: string,
-): Effect.Effect<DataTransferResult, DataTransferError> => {
-  const copyFailure = (cause: unknown) =>
-    new DataTransferError({
-      message: "Failed to copy host directory tree.",
-      fromEndpoint: `hostPath:${source}`,
-      toEndpoint: `hostPath:${destination}`,
-      operation: "copy-host-tree",
-      cause,
-      remediation: "Verify the source path is readable and the destination is writable, then retry.",
-    });
-  // An interrupted caller can remove the destination once pending filesystem writes have settled.
-  return tryPromiseSettled({
-    try: async () => {
-      await mkdir(destination, { recursive: true });
-      if (!(await reflinkCopyTree(source, destination))) {
-        await cp(source, destination, { recursive: true, verbatimSymlinks: true, force: true });
-      }
-    },
-    catch: copyFailure,
-  }).pipe(
-    Effect.andThen(
-      Effect.tryPromise({
-        try: async () => ({ accelerated: true, sizeBytes: await directorySizeBytes(destination) }),
-        catch: copyFailure,
-      }),
-    ),
-  );
-};
-
-const hostSourceIsDirectory = (path: string): Effect.Effect<boolean, DataTransferError> =>
-  Effect.tryPromise({
-    try: () => stat(path),
-    catch: (cause) => hostReadError(path, cause, "stat-host"),
-  }).pipe(Effect.map((info) => info.isDirectory()));
 
 const byteStreamFromHost = (path: string): Stream.Stream<Uint8Array, DataTransferError> =>
   Stream.unwrap(
@@ -1128,18 +1059,17 @@ export const makeDataMoverService = (
         const treeCopy =
           hostToHost && (guard !== undefined || (yield* hostSourceIsDirectory(spec.from.path)));
         if (treeCopy && spec.from._tag === "hostPath" && spec.to._tag === "hostPath") {
-          if (guard !== undefined) yield* guard.verify;
-          const treeResult = yield* copyHostTree(spec.from.path, spec.to.path);
-          yield* events.publish(
-            DataTransferProgressEvent.make({
-              eventName: "data-transfer-progress",
+          return yield* transferHostTree(
+            {
+              source: spec.from.path,
+              destination: spec.to.path,
+              overwrite: spec.overwrite === true,
+              guard,
               fromEndpoint,
               toEndpoint,
-              transferredBytes: treeResult.sizeBytes ?? 0,
-              timestamp: yield* DateTime.now,
-            }),
+            },
+            events.publish,
           );
-          return treeResult;
         }
         const serviceCopy =
           (spec.from._tag === "hostPath" && spec.to._tag === "servicePath") ||

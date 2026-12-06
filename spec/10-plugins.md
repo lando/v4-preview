@@ -169,7 +169,7 @@ Bundled stores:
 
 | Store id | Schemes | Contract |
 |---|---|---|
-| `env` | none | Default store. Resolves bare ids from the Lando process environment; `list` returns the ids present. |
+| `env` | none | Default store. Resolves bare ids from the active invocation environment (`HostEnvironment`, or the runtime host environment when supplied, falling back to `process.env`); `list` returns the ids present. |
 | `lando` | `lando` | Only bundled persistent writable store; file-backed durable user grants under `<userDataRoot>/secrets/`. Backs the plugin credential view and remote setup. |
 | `1password` | `op` | Plugin `@lando/secret-store-1password`. `get` validates the reference locally, requires scheme `op`, then runs `op read --no-newline <ref>` through `ProcessRunner` under a bounded, cancellable timeout long enough for a biometric or desktop-app prompt. Successful references are cached in process only, never persisted. Failures are classified from exit status and stderr into the error trio (`not signed in` is `unauthenticated`, lock prompts are `locked`, permission text is `denied`, deadline is `timeout`, missing binary is `cli-missing`, missing item is `SecretNotFoundError`); errors never include stdout or raw stderr. Non-interactive hosts authenticate through `OP_SERVICE_ACCOUNT_TOKEN` or `OP_CONNECT_*`, which pass through untouched and are redacted. |
 

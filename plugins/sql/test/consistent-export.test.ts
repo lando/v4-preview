@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { mysqlFamilyToolArgv } from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 
 import { executeDbCommand } from "../src/execute.ts";
@@ -33,18 +34,20 @@ test("omits MySQL-only GTID flags when building a MariaDB export", () => {
   // When: the export command is built.
   const command = dumpCommand("mariadb", creds);
   // Then: MariaDB receives its own supported command-line contract.
-  expect(command).toEqual([
-    "mariadb-dump",
-    "-h",
-    "127.0.0.1",
-    "-P",
-    "3306",
-    "-u",
-    "alice",
-    "--skip-ssl-verify-server-cert",
-    "--single-transaction",
-    "--quick",
-    "--no-tablespaces",
-    "appdb",
-  ]);
+  expect(command).toEqual(
+    mysqlFamilyToolArgv("mariadb", "dump", [
+      "-h",
+      "127.0.0.1",
+      "-P",
+      "3306",
+      "-u",
+      "alice",
+      "--skip-ssl-verify-server-cert",
+      "--single-transaction",
+      "--quick",
+      "--no-tablespaces",
+      "--",
+      "appdb",
+    ]),
+  );
 });

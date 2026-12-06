@@ -1,7 +1,7 @@
 import { MalformedCliFlagValueError, UnknownCliFlagError } from "@lando/sdk/errors";
-import { BARE_VALUE_FLAGS_BY_COMMAND } from "./flag-claims";
-import { flagDefinitionsByToken, normalizeCliFlagTokens } from "./flag-tokens";
-import { matchLandoFlag } from "./lando-flags";
+import type { CommandTokens } from "./command-tokens";
+import { type FlagDefinition, flagDefinitionsByToken } from "./flag-tokens";
+import { landoControlRole, matchLandoFlag } from "./lando-flags";
 
 type FlagValueIssue = MalformedCliFlagValueError["issue"];
 
@@ -13,36 +13,48 @@ const flagToken = (arg: string): string => {
 export const validateUnknownCliFlags = (
   argv: ReadonlyArray<string>,
   definitions: Readonly<Record<string, unknown>>,
+  options?: {
+    readonly unknownShortOptions: CommandTokens["unknownShortOptions"];
+    readonly commandTail: { readonly commandName: string } | undefined;
+  },
 ): UnknownCliFlagError | undefined => {
   const byToken = flagDefinitionsByToken(definitions);
-  const normalizedArgv = normalizeCliFlagTokens(argv, definitions);
-  for (let index = 0; index < normalizedArgv.length; index += 1) {
-    const arg = normalizedArgv[index];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
     if (arg === undefined) continue;
     if (arg === "--") break;
     if (!arg.startsWith("-") || arg === "-") continue;
     const token = flagToken(arg);
     const definition = byToken.get(token);
     if (definition !== undefined) {
-      if (!definition.boolean && !arg.includes("=")) index += 1;
+      if (!definition.boolean && definition.attachedValue === undefined && !arg.includes("=")) index += 1;
       continue;
     }
-    const reportedToken = token.startsWith("--") ? token : token.slice(0, 2);
+    const reportedToken =
+      options?.unknownShortOptions?.get(index) ?? (token.startsWith("--") ? token : token.slice(0, 2));
+    const standalone =
+      options?.unknownShortOptions?.has(index) && landoControlRole(reportedToken) !== undefined
+        ? "Lando's help and version flags must stand alone. "
+        : "";
+    const tail = options?.commandTail;
     return new UnknownCliFlagError({
       message: `Nonexistent flag: ${reportedToken}`,
       flag: reportedToken,
-      remediation: "Remove the unknown flag or run the command with --help to inspect supported flags.",
+      remediation:
+        standalone +
+        (tail === undefined
+          ? "Remove the unknown flag or run the command with --help to inspect supported flags."
+          : `Put the command after \`--\`: \`lando ${tail.commandName} -- <command>\`. Run \`lando ${tail.commandName} --help\` for its flags.`),
     });
   }
   return undefined;
 };
 
 const malformedFlagValue = (
-  flag: string,
+  definition: FlagDefinition,
   issue: FlagValueIssue,
-  options: ReadonlyArray<string> = [],
-  min?: number,
 ): MalformedCliFlagValueError => {
+  const { name: flag, min, options, attachedValue } = definition;
   const option = `--${flag}`;
   const remediation =
     issue === "invalid_integer"
@@ -57,7 +69,7 @@ const malformedFlagValue = (
           ? `Do not supply a value for ${option}.`
           : issue === "repeated"
             ? `Supply ${option} only once.`
-            : `Supply a non-empty value for ${option}.`;
+            : (attachedValue?.remediation ?? `Supply a non-empty value for ${option}.`);
   return new MalformedCliFlagValueError({
     message: `${option} has a malformed value.`,
     flag,
@@ -69,38 +81,39 @@ const malformedFlagValue = (
 export const validateCliFlagValues = (
   argv: ReadonlyArray<string>,
   definitions: Readonly<Record<string, unknown>>,
-  allowedEmptyFlags: ReadonlyArray<string> = [],
 ): MalformedCliFlagValueError | undefined => {
   const byToken = flagDefinitionsByToken(definitions);
-  const normalizedArgv = normalizeCliFlagTokens(argv, definitions);
   const seen = new Set<string>();
-  for (let index = 0; index < normalizedArgv.length; index += 1) {
-    const arg = normalizedArgv[index];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
     if (arg === undefined || arg === "--") break;
     const definition = byToken.get(flagToken(arg));
     if (definition === undefined) continue;
     const equalsIndex = arg.indexOf("=");
     if (definition.boolean) {
-      if (equalsIndex !== -1) return malformedFlagValue(definition.name, "unexpected");
+      if (equalsIndex !== -1) return malformedFlagValue(definition, "unexpected");
       continue;
     }
     if (seen.has(definition.name) && !definition.multiple) {
-      return malformedFlagValue(definition.name, "repeated");
+      return malformedFlagValue(definition, "repeated");
     }
     seen.add(definition.name);
 
-    const value = equalsIndex === -1 ? normalizedArgv[index + 1] : arg.slice(equalsIndex + 1);
-    if (value === undefined) return malformedFlagValue(definition.name, "missing");
-    if (value === "" && !definition.allowEmpty && !allowedEmptyFlags.includes(definition.name)) {
-      return malformedFlagValue(definition.name, "empty");
+    if (equalsIndex === -1 && definition.attachedValue !== undefined) {
+      return malformedFlagValue(definition, "missing");
+    }
+    const value = equalsIndex === -1 ? argv[index + 1] : arg.slice(equalsIndex + 1);
+    if (value === undefined) return malformedFlagValue(definition, "missing");
+    if (value === "" && (definition.attachedValue !== undefined || !definition.allowEmpty)) {
+      return malformedFlagValue(definition, "empty");
     }
     if (equalsIndex === -1 && byToken.has(flagToken(value))) {
-      return malformedFlagValue(definition.name, "missing");
+      return malformedFlagValue(definition, "missing");
     }
     // A flag-shaped Lando occurrence in the value slot is a missing value: the
     // walker gave the adjacent token to this flag, never to Lando.
     if (equalsIndex === -1 && matchLandoFlag(value, undefined) !== undefined) {
-      return malformedFlagValue(definition.name, "missing");
+      return malformedFlagValue(definition, "missing");
     }
     if (
       definition.integer &&
@@ -108,44 +121,32 @@ export const validateCliFlagValues = (
         !Number.isInteger(Number(value)) ||
         (definition.min !== undefined && Number(value) < definition.min))
     ) {
-      return malformedFlagValue(definition.name, "invalid_integer", [], definition.min);
+      return malformedFlagValue(definition, "invalid_integer");
     }
     if (definition.options.length > 0 && !definition.options.includes(value)) {
-      return malformedFlagValue(definition.name, "invalid_option", definition.options);
+      return malformedFlagValue(definition, "invalid_option");
     }
     if (equalsIndex === -1) index += 1;
   }
   return undefined;
 };
 
-export const validateCommandFlagValues = (
-  commandId: string,
-  argv: ReadonlyArray<string>,
-  definitions: Readonly<Record<string, unknown>>,
-): MalformedCliFlagValueError | undefined =>
-  validateCliFlagValues(argv, definitions, BARE_VALUE_FLAGS_BY_COMMAND[commandId]);
-
 export const validateCommandCliFlags = (input: {
-  readonly commandId: string;
-  /** The command's lead only: every token before its verbatim tail or first `--`. */
-  readonly argv: ReadonlyArray<string>;
+  readonly tokens: CommandTokens;
   readonly definitions: Readonly<Record<string, unknown>>;
   readonly allowUnknownFlags: boolean;
   /** Present when the command owns a tail; the remediation names it. */
   readonly commandTail?: { readonly commandName: string };
 }): MalformedCliFlagValueError | UnknownCliFlagError | undefined => {
   const commandTail = input.commandTail;
+  const lead = input.tokens.argv.slice(0, input.tokens.tailStart);
   const unknown =
     commandTail !== undefined || !input.allowUnknownFlags
-      ? validateUnknownCliFlags(input.argv, input.definitions)
+      ? validateUnknownCliFlags(lead, input.definitions, {
+          unknownShortOptions: input.tokens.unknownShortOptions,
+          commandTail,
+        })
       : undefined;
-  if (unknown !== undefined) {
-    if (commandTail === undefined) return unknown;
-    return new UnknownCliFlagError({
-      message: unknown.message,
-      flag: unknown.flag,
-      remediation: `Put the command after \`--\`: \`lando ${commandTail.commandName} -- <command>\`. Run \`lando ${commandTail.commandName} --help\` for its flags.`,
-    });
-  }
-  return validateCommandFlagValues(input.commandId, input.argv, input.definitions);
+  if (unknown !== undefined) return unknown;
+  return validateCliFlagValues(lead, input.definitions);
 };

@@ -50,3 +50,32 @@ test("handles same-drive descendants with the host separator", () => {
   // Then a dot-prefixed segment stays inside
   expect(result).toBe(true);
 });
+
+/** Every path of up to three segments from `a`, `b`, `..`, `.`, empty, and `..a`, absolute or relative, with or without a trailing separator. */
+const segmentPaths = (): readonly string[] => {
+  const segments = ["a", "b", "..", ".", "", "..a"];
+  const sequences: string[][] = [[]];
+  for (const sequence of sequences)
+    if (sequence.length < 3) for (const segment of segments) sequences.push([...sequence, segment]);
+  const spellings = sequences.flatMap((sequence) =>
+    ["/", ""].flatMap((prefix) => ["", "/"].map((trailing) => `${prefix}${sequence.join("/")}${trailing}`)),
+  );
+  return [...new Set(spellings)];
+};
+
+test("agrees with node:path resolution for every pair of paths of up to three segments from a, b, .., ., empty, and ..a", () => {
+  // Given every ordered pair of short paths, and containment defined as resolving to the root or below it
+  const paths = segmentPaths().map((path) => ({ path, resolved: resolve(path) }));
+  const resolvedWithin = (root: string, candidate: string): boolean =>
+    candidate === root || candidate.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+  // When lexical containment is evaluated for each pair
+  const disagreements = paths.flatMap((root) =>
+    paths.flatMap((candidate) =>
+      isPathWithin(root.path, candidate.path) === resolvedWithin(root.resolved, candidate.resolved)
+        ? []
+        : [{ root: root.path, candidate: candidate.path }],
+    ),
+  );
+  // Then it matches the resolved ground truth everywhere
+  expect(disagreements).toEqual([]);
+});

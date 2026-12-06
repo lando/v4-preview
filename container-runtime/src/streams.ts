@@ -1,5 +1,6 @@
 import { makeLineFramer } from "@lando/sdk/log-follow";
-import { DateTime, Option, Stream } from "effect";
+import { DateTime, Effect, Option, Stream } from "effect";
+import { ContainerTransportError } from "./transport-error.ts";
 
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
@@ -38,24 +39,44 @@ const streamName = (streamType: number): MultiplexedStream | undefined => {
 
 export const makeAttachDecoder = () => {
   let buffer: StreamBytes = new Uint8Array(0);
+  const headerBytes = 8;
 
-  return (chunk: StreamBytes): ReadonlyArray<MultiplexedFrame> => {
+  const feed = (chunk: StreamBytes): ReadonlyArray<MultiplexedFrame> => {
     buffer = concatBytes(buffer, chunk);
 
     const decoded: MultiplexedFrame[] = [];
-    while (buffer.length >= 8) {
-      const payloadLength = frameLength(buffer);
-      if (buffer.length < 8 + payloadLength) break;
+    while (buffer.length >= headerBytes) {
+      const frameBytes = headerBytes + frameLength(buffer);
+      if (buffer.length < frameBytes) break;
 
       const stream = streamName(buffer[0] ?? 0);
-      const payload = buffer.slice(8, 8 + payloadLength);
-      buffer = buffer.slice(8 + payloadLength);
+      const payload = buffer.slice(headerBytes, frameBytes);
+      buffer = buffer.slice(frameBytes);
 
       if (stream !== undefined) decoded.push({ stream, payload });
     }
 
     return decoded;
   };
+
+  const finish = Effect.suspend(() => {
+    const receivedBytes = buffer.byteLength;
+    if (receivedBytes === 0) return Effect.void;
+    const partialHeader = receivedBytes < headerBytes;
+    return Effect.fail(
+      new ContainerTransportError({
+        kind: "read",
+        operation: "attach",
+        message: "Container attachment ended in the middle of a multiplexed frame.",
+        details: {
+          framePart: partialHeader ? "header" : "payload",
+          receivedBytes,
+          expectedBytes: partialHeader ? headerBytes : headerBytes + frameLength(buffer),
+        },
+      }),
+    );
+  });
+  return { feed, finish };
 };
 
 const timestampedPayload = (
@@ -96,7 +117,7 @@ export const makeLogDecoder = () => {
     if (mode === "raw") return raw.feed(chunk).map(({ text }) => rawLine(text));
 
     const decoded: DecodedLogLine[] = [];
-    for (const { stream, payload } of decodeFrame(chunk)) {
+    for (const { stream, payload } of decodeFrame.feed(chunk)) {
       const { content, timestamp } = timestampedPayload(payload);
       if (content.length === 0) continue;
       if (!pending.has(stream)) pending.set(stream, timestamp);

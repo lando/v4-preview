@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProviderInternalError, ServiceStartError } from "@lando/sdk/errors";
+import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import {
   AbsolutePath,
   AppId,
@@ -48,13 +49,11 @@ const textEncoder = new TextEncoder();
 
 const servicePlan = (
   name: ServicePlan["name"],
-  primary: boolean,
   overrides: Partial<Omit<ServicePlan, "nonSqlCreds" | "sqlite">> = {},
 ): ServicePlan => ({
   name,
   type: "generic",
   provider: providerId,
-  primary,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
   environment: {},
   mounts: [],
@@ -74,7 +73,7 @@ const standalonePlan = (): AppPlan => ({
   slug,
   root: AbsolutePath.make("/tmp/bring-up-log-tail-app"),
   provider: providerId,
-  services: { [webName]: servicePlan(webName, true) },
+  services: { [webName]: servicePlan(webName) },
   routes: [],
   stores: [],
   fileSync: [],
@@ -83,7 +82,7 @@ const standalonePlan = (): AppPlan => ({
 });
 
 const dependentPlan = (): AppPlan => {
-  const db = servicePlan(dbName, false, {
+  const db = servicePlan(dbName, {
     healthcheck: {
       kind: "command",
       command: ["pg_isready"],
@@ -92,7 +91,7 @@ const dependentPlan = (): AppPlan => {
       retries: 1,
     },
   });
-  const web = servicePlan(webName, true, {
+  const web = servicePlan(webName, {
     dependsOn: [{ service: dbName, condition: "service_healthy", required: true }],
   });
   return {
@@ -126,10 +125,15 @@ const logsQuery = (path: string): URLSearchParams => new URLSearchParams(path.sp
 
 const makeApi = (options: {
   readonly failedStarts?: ReadonlyArray<string>;
+  readonly startFailureBody?: string;
   readonly healthExitCode?: number;
   readonly completionExitCode?: number;
   readonly createStatus?: number;
   readonly logsFor?: Readonly<Record<string, ReadonlyArray<Uint8Array>>>;
+  /** Serve only the newest `tail` chunks, as the engine does. */
+  readonly honorTail?: boolean;
+  /** The engine state a standalone service reports after its start call returns. */
+  readonly stateAfterStart?: Readonly<Record<string, unknown>>;
   readonly hangLogsUnlessFollowFalse?: boolean;
   readonly hangLogs?: boolean;
   readonly failLogs?: boolean;
@@ -186,6 +190,16 @@ const makeApi = (options: {
             }
             observedRunning.add(name);
           }
+          if (options.stateAfterStart !== undefined && running.has(name) && !name.endsWith("-db")) {
+            return {
+              status: 200,
+              body: JSON.stringify({
+                Id: `id-${name}`,
+                Config: { Labels: labels },
+                State: { StartedAt: "2026-10-09T00:00:00Z", ...options.stateAfterStart },
+              }),
+            };
+          }
           return containers.has(name)
             ? {
                 status: 200,
@@ -205,7 +219,7 @@ const makeApi = (options: {
         }
         if (request.method === "POST" && request.path.endsWith("/start") && name !== undefined) {
           if (failedStartNames.has(name)) {
-            return { status: 500, body: '{"message":"synthetic start failure"}' };
+            return { status: 500, body: options.startFailureBody ?? '{"message":"synthetic start failure"}' };
           }
           running.add(name);
           return { status: 204, body: "" };
@@ -248,7 +262,9 @@ const makeApi = (options: {
       }
       const containerMatch = request.path.match(/^\/containers\/([^/?]+)\/logs/u);
       const name = containerMatch?.[1]?.replace(/^id-/u, "") ?? "";
-      return Stream.fromIterable(options.logsFor?.[name] ?? []);
+      const chunks = options.logsFor?.[name] ?? [];
+      const tail = Number(query.get("tail"));
+      return Stream.fromIterable(options.honorTail === true ? chunks.slice(-tail) : chunks);
     },
   };
   installNonCompensatingExecUmask(api);
@@ -269,14 +285,15 @@ const expectServiceStartError = (error: unknown): ServiceStartError => {
 
 describe("bringUp start-failure log tail", () => {
   test("preserves dependency data version evidence through provider redaction even when the display cap drops the line", async () => {
+    const shutdown = Array.from({ length: 60 }, (_, index) => `shutdown step ${index}`);
     const original = dependentPlan();
     const plan = {
       ...original,
       services: {
-        [dbName]: servicePlan(dbName, false, {
+        [dbName]: servicePlan(dbName, {
           dataVersion: { label: "MariaDB", target: PortablePath.make("/var/lib/mysql"), refusals: [] },
         }),
-        [webName]: servicePlan(webName, true, {
+        [webName]: servicePlan(webName, {
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
       },
@@ -286,7 +303,7 @@ describe("bringUp start-failure log tail", () => {
       logsFor: {
         [serviceContainerName(plan, "db")]: [
           rawConsole("lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data."),
-          rawConsole("x".repeat(4100)),
+          ...shutdown.map(rawConsole),
         ],
       },
     });
@@ -297,6 +314,7 @@ describe("bringUp start-failure log tail", () => {
     expect(error.service).toBe("web");
     expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
     expect(error.logTail?.lines.join("\n")).not.toContain("lando-data-version-refused");
+    expect(error.logTail?.lines.at(-1)).toBe("shutdown step 59");
     expect(error.dataVersion).toEqual({
       direction: "downgrade",
       evidence: "guard",
@@ -307,9 +325,73 @@ describe("bringUp start-failure log tail", () => {
     expect(error.remediation).not.toContain("lando storage:reset");
     expect(error.remediation).toContain("lando logs -s db");
     const request = requests.find((entry) => entry.includes("/logs?"));
-    expect(logsQuery(request ?? "").get("since")).toBe("2026-10-09T00:00:00.000Z");
+    expect(logsQuery(request ?? "").get("since")).toBe("1791504000");
     expect(error.remediation).not.toContain("Repair the provider");
   });
+
+  test("reads an exited dependency's whole last run so its error line survives later info lines", async () => {
+    const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
+    const cleanup = Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`);
+    const original = dependentPlan();
+    const plan = {
+      ...original,
+      services: {
+        [dbName]: servicePlan(dbName),
+        [webName]: servicePlan(webName, {
+          dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
+        }),
+      },
+    } satisfies AppPlan;
+    const { api, requests } = makeApi({
+      completionExitCode: 1,
+      honorTail: true,
+      logsFor: { [serviceContainerName(plan, "db")]: [refusal, ...cleanup].map(rawConsole) },
+    });
+
+    const error = expectServiceStartError(await flipBringUp(plan, api));
+
+    const query = logsQuery(requests.find((entry) => entry.includes("/logs?")) ?? "");
+    expect(query.get("since")).toBe("1791504000");
+    expect(query.get("tail")).toBe("200");
+    expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
+    expect(error.logTail?.lines).toContain(refusal);
+    expect(error.logTail?.lines.at(-1)).toBe(cleanup.at(-1));
+  });
+
+  test.each([
+    {
+      state: { Running: false, Status: "exited", ExitCode: 1 },
+      since: "1791504000",
+      tail: "200",
+    },
+    {
+      state: { Running: false, Status: "exited", ExitCode: 1, StartedAt: undefined },
+      since: null,
+      tail: "50",
+    },
+  ])(
+    "bounds a failed service's capture to its last run only when its start time is known ($tail lines)",
+    async ({ state, since, tail }) => {
+      const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
+      const cleanup = Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`);
+      const plan = standalonePlan();
+      const web = serviceContainerName(plan, "web");
+      const { api, requests } = makeApi({
+        stateAfterStart: state,
+        honorTail: true,
+        logsFor: { [web]: [refusal, ...cleanup].map(rawConsole) },
+      });
+
+      const error = expectServiceStartError(await flipBringUp(plan, api));
+
+      expect(error.message).toContain("did not reach running state");
+      const query = logsQuery(requests.find((entry) => entry.includes("/logs?")) ?? "");
+      expect(query.get("since")).toBe(since);
+      expect(query.get("tail")).toBe(tail);
+      expect(error.logTail?.lines.includes(refusal)).toBe(since !== null);
+      expect(error.logTail?.lines.at(-1)).toBe(cleanup.at(-1));
+    },
+  );
 
   test("omits listener authority when a completed-successfully dependency gate fails", async () => {
     // Given
@@ -317,8 +399,8 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        db: servicePlan(dbName, false, { listenerAuthority: authority("dependency advice") }),
-        web: servicePlan(webName, true, {
+        db: servicePlan(dbName, { listenerAuthority: authority("dependency advice") }),
+        web: servicePlan(webName, {
           listenerAuthority: authority("consumer advice"),
           dependsOn: [{ service: dbName, condition: "service_completed_successfully", required: true }],
         }),
@@ -339,7 +421,7 @@ describe("bringUp start-failure log tail", () => {
     const plan = {
       ...original,
       services: {
-        web: servicePlan(webName, true, { listenerAuthority: authority("--port 5432") }),
+        web: servicePlan(webName, { listenerAuthority: authority("--port 5432") }),
       },
     };
     const { api } = makeApi({ createStatus: 500 });
@@ -485,6 +567,45 @@ describe("bringUp start-failure log tail", () => {
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   });
 
+  test("retains a pinned-port refusal after log enrichment and provider redaction", async () => {
+    const base = standalonePlan();
+    const web = serviceContainerName(base, webName);
+    const plan: AppPlan = {
+      ...base,
+      services: {
+        [webName]: servicePlan(webName, {
+          endpoints: [
+            {
+              kind: "published",
+              protocol: "tcp",
+              port: 80,
+              primary: true,
+              publication: { bindAddress: "127.0.0.1", hostPort: 80 },
+            },
+          ],
+        }),
+      },
+    };
+    const { api } = makeApi({
+      failedStarts: [web],
+      startFailureBody: JSON.stringify({
+        message: "listen tcp 127.0.0.1:80: bind: permission denied; APP_SECRET=port-canary",
+      }),
+      logsFor: { [web]: [rawConsole("startup output")] },
+    });
+
+    const error = expectServiceStartError(
+      redactProviderError(await flipBringUp(plan, api), createRedactor("secrets")),
+    );
+
+    expect(error).toMatchObject({
+      publishRefusal: { reason: "permission-denied", hostPorts: [80] },
+      logTail: { lines: ["startup output"] },
+    });
+    expect(error.message).toContain("APP_SECRET=[redacted]");
+    expect(error.message).not.toContain("port-canary");
+  });
+
   test("omits an empty tail from create and start HTTP failures", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
@@ -558,11 +679,13 @@ describe("bringUp start-failure log tail", () => {
     const logRequest = requests.find((request) => request.includes(`${db}/logs?`));
     expect(logRequest).toBeDefined();
     expect(logsQuery(logRequest ?? "").get("follow")).toBe("false");
+    expect(logsQuery(logRequest ?? "").get("tail")).toBe("50");
+    expect(logsQuery(logRequest ?? "").has("since")).toBe(false);
     expect(requests.some((request) => request.includes("/web/logs?"))).toBe(false);
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   }, 2000);
 
-  test("keeps the end of a capped tail, including a huge last line", async () => {
+  test("keeps whole newest lines after one omission marker, and the head of an over-long line", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const bodies = Array.from(
@@ -575,12 +698,11 @@ describe("bringUp start-failure log tail", () => {
     });
 
     const many = expectServiceStartError(await flipBringUp(plan, api)).logTail;
-    const manyJoined = many?.lines.join("\n") ?? "";
+    const kept = many?.lines.slice(1) ?? [];
     expect(many?.truncated).toBe(true);
-    expect(manyJoined.endsWith(bodies[49] ?? "")).toBe(true);
-    expect(manyJoined.includes(bodies[0] ?? "")).toBe(false);
-    expect(bodies.join("\n").endsWith(manyJoined)).toBe(true);
-    expect(manyJoined.length).toBeLessThanOrEqual(4000);
+    expect(many?.lines[0]).toBe(`[lando omitted ${50 - kept.length} lines]`);
+    expect(kept).toEqual(bodies.slice(-kept.length));
+    expect(many?.lines.join("\n").length).toBeLessThanOrEqual(4000);
 
     const fatal = `FATAL ${"y".repeat(5000)}`;
     const { api: fatalApi } = makeApi({
@@ -589,13 +711,10 @@ describe("bringUp start-failure log tail", () => {
     });
     const hugeLast = expectServiceStartError(await flipBringUp(plan, fatalApi)).logTail;
     expect(hugeLast?.truncated).toBe(true);
-    expect(hugeLast?.lines).toHaveLength(1);
-    expect(fatal.endsWith(hugeLast?.lines[0] ?? "")).toBe(true);
-    expect(hugeLast?.lines[0]?.startsWith("FATAL")).toBe(false);
-    expect(hugeLast?.lines[0]?.length).toBe(4000);
+    expect(hugeLast?.lines).toEqual(["line-00 ready", `${fatal.slice(0, 1000)}${LOG_LINE_TRUNCATED_MARKER}`]);
   });
 
-  test("keeps the end of a single line over the cap", async () => {
+  test("keeps the head of a single line over the per-line cap", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const line = "z".repeat(5000);
@@ -606,9 +725,7 @@ describe("bringUp start-failure log tail", () => {
 
     const tail = expectServiceStartError(await flipBringUp(plan, api)).logTail;
     expect(tail?.truncated).toBe(true);
-    expect(tail?.lines).toHaveLength(1);
-    expect(tail?.lines[0]?.length).toBe(4000);
-    expect(line.endsWith(tail?.lines[0] ?? "")).toBe(true);
+    expect(tail?.lines).toEqual([`${"z".repeat(1000)}${LOG_LINE_TRUNCATED_MARKER}`]);
   });
 
   test("keeps the original error and retains containers when log capture defects", async () => {
@@ -635,7 +752,7 @@ describe("bringUp start-failure log tail", () => {
     expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
   });
 
-  test("redacts exact secrets before truncating the oldest retained line", async () => {
+  test("redacts exact secrets before cutting an over-long line", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const secret = "opaque-log-tail-canary";
@@ -653,19 +770,21 @@ describe("bringUp start-failure log tail", () => {
 
     const tail = expectServiceStartError(error).logTail;
     expect(tail?.truncated).toBe(true);
-    expect(tail?.lines.join("\n")).toBe(`cted]${"x".repeat(3995)}`);
+    expect(tail?.lines).toEqual([`[redacted]${"x".repeat(990)}${LOG_LINE_TRUNCATED_MARKER}`]);
   });
 
-  test("keeps at most 50 lines even when both console streams return a tail", async () => {
+  test("keeps at most 50 entries, markers included, and survives provider redaction unchanged", async () => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const bodies = Array.from({ length: 100 }, (_, index) => `line-${index}`);
     const { api } = makeApi({ failedStarts: [web], logsFor: { [web]: bodies.map(rawConsole) } });
 
-    const tail = expectServiceStartError(await flipBringUp(plan, api)).logTail;
+    const error = expectServiceStartError(await flipBringUp(plan, api));
 
-    expect(tail?.lines).toEqual(bodies.slice(-50));
-    expect(tail?.truncated).toBe(true);
+    expect(error.logTail?.lines).toEqual(["[lando omitted 51 lines]", ...bodies.slice(-49)]);
+    expect(error.logTail?.truncated).toBe(true);
+    const redacted = expectServiceStartError(redactProviderError(error, createRedactor("secrets")));
+    expect(redacted.logTail).toEqual(error.logTail);
   });
 
   test("preserves the start error and retains containers when redaction defects", async () => {
@@ -724,8 +843,8 @@ describe("bringUp start-failure log tail", () => {
       const plan = {
         ...base,
         services: {
-          [dbName]: servicePlan(dbName, false),
-          [webName]: servicePlan(webName, true, {
+          [dbName]: servicePlan(dbName),
+          [webName]: servicePlan(webName, {
             dependsOn: [
               { service: dbName, condition: "service_completed_successfully" as const, required: true },
             ],

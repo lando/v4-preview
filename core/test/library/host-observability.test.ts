@@ -47,7 +47,7 @@ const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-host-observability-")));
   await Bun.write(
     join(dir, ".lando.yml"),
-    `name: host-observed\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  cache:\n    type: redis\n    primary: true\n`,
+    `name: host-observed\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: cache\nservices:\n  cache:\n    type: redis\n`,
   );
   try {
     return await run(dir);

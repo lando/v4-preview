@@ -111,9 +111,11 @@ test.each([
   "APIKeyFile",
 ])("rejects structural metadata %s", (name) => expect(isSecretStructuralName(name)).toBe(false));
 
-test("field recognition preserves the broad original pattern", () => {
+test("field recognition keeps the broad original pattern and adds qualified key names", () => {
   const old =
     /password|passwd|secret|token|credential|bearer|apikey|api[_-]?key|^authorization$|^auth(?:token|orization)?$/iu;
+  // `authkey` is a qualified key the original pattern missed; it is also a structural name.
+  const qualifiedKeys = new Set(["authkey", "authkeys", "AUTHKEY", "AUTHKEYS"]);
   const corpus = [
     ...oldParts,
     "auth",
@@ -130,11 +132,66 @@ test("field recognition preserves the broad original pattern", () => {
     "notauthorization",
   ].flatMap((name) => [name, name.toUpperCase(), `prefix${name}Suffix`]);
   for (const name of corpus) {
-    expect(isSecretFieldName(name)).toBe(old.test(name));
+    const secret = old.test(name) || qualifiedKeys.has(name);
+    expect(isSecretFieldName(name), name).toBe(secret);
     expect(createRedactor("secrets").redactValue({ [name]: "canary" })).toEqual({
-      [name]: old.test(name) ? "[redacted]" : "canary",
+      [name]: secret ? "[redacted]" : "canary",
     });
   }
+});
+
+test("every structural name is also a field name", () => {
+  // Given qualified and unqualified `key` names in every spelling the recognizers split.
+  const words = ["api", "auth", "secret", "private", "access", "signing", "encryption", "master"];
+  const others = ["public", "primary", "cache", "ssh", "storage", "build", "db", "authorized"];
+  const names = [...words, ...others].flatMap((word) =>
+    ["key", "keys", "token", "password"].flatMap((last) => [
+      `${word}_${last}`,
+      `${word}-${last}`,
+      `${word}.${last}`,
+      `${word}${last[0]?.toUpperCase()}${last.slice(1)}`,
+      `${word.toUpperCase()}_${last.toUpperCase()}`,
+      `${word.toUpperCase()}${last[0]?.toUpperCase()}${last.slice(1)}`,
+    ]),
+  );
+  // When / Then the colon grammar's vocabulary never exceeds the broad one.
+  expect(names.filter((name) => isSecretStructuralName(name) && !isSecretFieldName(name))).toEqual([]);
+});
+
+test.each([
+  "private_key",
+  "PRIVATE_KEY",
+  "privateKey",
+  "PrivateKey",
+  "access-key",
+  "signing.keys",
+  "master_key",
+  "auth_key",
+  "api.key",
+  "encryptionKeys",
+  "gcp.private_key",
+])("masks qualified key field %s", (name) => {
+  expect(isSecretFieldName(name)).toBe(true);
+  expect(createRedactor("secrets").redactValue({ [name]: "canary" })).toEqual({ [name]: "[redacted]" });
+});
+
+test.each([
+  "public_key",
+  "publicKey",
+  "key_id",
+  "private_key_id",
+  "access_key_id",
+  "privateKeyFile",
+  "cache_key",
+  "cacheKey",
+  "primary_key",
+  "sshKey",
+  "authorized_keys",
+  "keyboard",
+  "monkey",
+])("keeps key-shaped field %s readable", (name) => {
+  expect(isSecretFieldName(name)).toBe(false);
+  expect(createRedactor("secrets").redactValue({ [name]: "canary" })).toEqual({ [name]: "canary" });
 });
 
 test.each([

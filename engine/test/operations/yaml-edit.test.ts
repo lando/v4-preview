@@ -83,8 +83,14 @@ for (const mode of ["landofile", "config"] as const) {
       : parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
           Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
         );
-  const prepare = async (source: string, key: string, operation: "set" | "unset", value?: unknown) => {
-    const tree = await Effect.runPromise(parse(source));
+  const prepare = async (
+    source: string,
+    key: string,
+    operation: "set" | "unset",
+    value?: unknown,
+    suppliedTree?: Record<string, unknown>,
+  ) => {
+    const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
     const path = parsePathSegments(key);
     if (path === undefined) throw new Error(`Invalid test selector: ${key}`);
     const next = operation === "set" ? setAtPath(tree, path, value) : unsetAtPath(tree, path).next;
@@ -114,6 +120,45 @@ for (const mode of ["landofile", "config"] as const) {
     expect(result).toEqual(Result.succeed("env:\n  APP_ENV: dev # keep\n"));
   });
   describe(`${mode} verified offset edits`, () => {
+    if (mode === "landofile") {
+      test.each([
+        [
+          "x-notes: |\n  notes\nx-script: |\n  echo hello\n  # script comment\n",
+          "x-script",
+          "x-notes: |\n  notes\n",
+        ],
+        [
+          "x-notes: |\n  notes\nx-script: >- # header\n  # script comment\n# outside\n",
+          "x-script",
+          "x-notes: |\n  notes\n# outside\n",
+        ],
+        [
+          "x-notes: |\n  notes\nx-script: |\n  echo hello\n# outside\n",
+          "x-script",
+          "x-notes: |\n  notes\n# outside\n",
+        ],
+        [
+          "x-scripts:\n  - |\n    echo hello\n    # script comment\n  # outside\n  - echo bye\n",
+          "x-scripts[0]",
+          "x-scripts:\n  # outside\n  - echo bye\n",
+        ],
+      ])(
+        "unsets a block scalar in %s at %s without removing outside comments",
+        async (source, key, expected) => {
+          expect(await prepare(source, key, "unset")).toEqual(Result.succeed(expected));
+        },
+      );
+      test("replaces a comment-only block scalar", async () => {
+        expect(
+          await prepare("x-script: |\n  # script comment\n# outside\n", "x-script", "set", "new"),
+        ).toEqual(Result.succeed("x-script: new\n# outside\n"));
+      });
+      test("inserts a sibling after a block scalar's final content line", async () => {
+        expect(await prepare("x-notes: |\n  notes\n  # note\n# outside\n", "x-new", "set", "new")).toEqual(
+          Result.succeed("x-notes: |\n  notes\n  # note\nx-new: new\n# outside\n"),
+        );
+      });
+    }
     test.each(fixtures)("keeps exact bytes for $key in $source", async ({ source, key, value, expected }) => {
       // Given: authored YAML and its intended mutation.
       // When
@@ -137,8 +182,12 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed(expected));
     });
+    test("refuses ambiguous source even if the caller supplies a last-wins tree", async () => {
+      const result = await prepare("# keep\na: 1\na: 2\n", "a", "set", 3, { a: 2 });
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure.remediation).toContain("lando config edit");
+    });
     test.each([
-      ["# keep\na: 1\na: 2\n", "a"],
       ["# keep\na: [1]\n", "a.b"],
       ["# keep\na: scalar\n", "a.b"],
       ["# keep\na:\n  - one\n", "a[3]"],
@@ -158,31 +207,31 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed("a:\n  b: 3\n"));
     });
-    test("rejects exponent serialization even on canonical input", async () => {
+    test("writes large numbers as decimal on canonical input", async () => {
       // Given
       const source = "a: 1\n";
       // When
       const result = await prepare(source, "a", "set", 1e21);
       // Then
-      expect(Result.isFailure(result)).toBe(true);
+      expect(result).toEqual(Result.succeed("a: 1000000000000000000000\n"));
     });
   });
 }
 
-test.each([
-  ['# keep\na: 1\n"a": 2\n', "a"],
+test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>([
+  ['# keep\na: 1\n"a": 2\n', "a", { a: 2 }],
   ["# keep\na: !reset\n", "a"],
   ["# keep\na: &base\n  b: 1\n", "a.b"],
   ["# keep\na:\n  b: &base value\n", "a"],
   ["# keep\na:\n  - key: value\n", "a[0]"],
   ["# keep\na: |\n  words\n", "a.b"],
-])("refuses unsupported Landofile syntax %s", async (source, key) => {
+])("refuses unsupported Landofile syntax %s", async (source, key, suppliedTree) => {
   // Given
   const parse = (content: string) =>
     parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
       Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
     );
-  const tree = await Effect.runPromise(parse(source));
+  const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
   // When
   const result = await Effect.runPromise(
     Effect.result(

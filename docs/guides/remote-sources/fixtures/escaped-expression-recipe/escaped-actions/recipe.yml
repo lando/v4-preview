@@ -1,0 +1,8 @@
+id: escaped-actions
+title: Escaped Actions
+description: Recipe with literal and pending configuration expressions.
+version: 1.0.0
+config:
+  x-ci: "echo ${{ github.sha }}"
+  x-mixed: "echo ${{ github.sha }} {{#  keep literal  #}}from {{ app.name }}"
+  x-group: "{{ (app.name ? true : false) ? 1 : 2 }}"

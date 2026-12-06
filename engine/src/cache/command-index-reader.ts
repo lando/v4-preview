@@ -55,7 +55,10 @@ const readDetailed = async (
 ): Promise<AppCommandCacheReadResult> => {
   const appRoot = dirname(source.filePath);
   const sourcePath = source.filePath;
-  const cachePath = appToolingCompilationCachePath(options.cacheRoot ?? resolveUserCacheRoot(), appRoot);
+  const cachePath = appToolingCompilationCachePath(
+    options.cacheRoot ?? resolveUserCacheRoot(options.env),
+    appRoot,
+  );
   let bytes: Uint8Array;
   try {
     bytes = await readFile(cachePath);

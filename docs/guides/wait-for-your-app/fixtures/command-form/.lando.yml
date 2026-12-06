@@ -1,8 +1,8 @@
 name: wait-command-form
+primary: shell
 services:
   shell:
     type: "node:22"
-    primary: true
     command:
       - node
       - server.mjs

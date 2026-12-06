@@ -19,7 +19,7 @@ test("lints user includes against runtime roots rather than a conflicting proces
     await writeFile(join(root, ".lando.yml"), "name: profile-lint\nincludes: [user:profile.yml]\n");
     await writeFile(
       join(paths.userIncludesDir, "profile.yml"),
-      "tooling:\n  check:\n    cmd: echo profile\n",
+      "tooling:\n  profile-task:\n    cmd: echo profile\n",
     );
     await writeFile(join(root, "host", "includes", "profile.yml"), "name: forbidden\n");
     process.env.LANDO_USER_CONF_ROOT = join(root, "host");

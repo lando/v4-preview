@@ -27,7 +27,6 @@ const plan = (withRootStep: boolean): AppPlan => {
     name: serviceName,
     type: "node",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "debian:12", digest: "sha256:resolved-parent" },
     user: runtimeUser,
     environment: {},

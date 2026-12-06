@@ -1,14 +1,11 @@
-/**
- * Compact, factual shutdown details for the stop/destroy summaries.
- *
- * Everything here repeats what the daemon reported: an exit code, a reason the
- * exit state is unknown, or an explicit OOMKilled bit. Nothing infers a graceful
- * or forced shutdown from a code: 137 may be the OOM killer, an external signal,
- * or the application's own choice, and 0 is not proof of cleanup.
- */
+/** Exit details and stop request times for the stop/destroy summaries. */
 
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
-import type { LandoCommandWarning, ServiceShutdownObservation } from "@lando/sdk/schema";
+import type {
+  ContainerBringDownReceipt,
+  LandoCommandWarning,
+  ServiceShutdownObservation,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { escapeDiagnosticText } from "../diagnostic-text";
@@ -57,32 +54,40 @@ const spansApps = (observations: ShutdownObservations): boolean =>
 
 /**
  * Service rows for {@link teardownLine}: the stopped names in their original
- * order, each followed by its observed detail. A name observed under several
- * app identities is listed once with every fact attributed, so a repeated name
- * is never paired with the wrong app. Names without an observation stay bare
- * and observations without a stopped name stay out of the line.
+ * order, with exit facts and stop timings joined only by exact container id.
  */
 export const shutdownServiceRows = (
   names: ReadonlyArray<string>,
-  observations: ShutdownObservations | undefined,
+  observations: ShutdownObservations = [],
+  containers: readonly ContainerBringDownReceipt[] = [],
 ): ReadonlyArray<string> => {
-  if (observations === undefined || observations.length === 0) return names;
+  if (observations.length === 0) return names;
   const attribute = spansApps(observations);
   const rendered = new Set<string>();
   const rows: string[] = [];
   for (const name of names) {
+    if (rendered.has(name)) continue;
     const matches = observations.filter((observation) => observation.service === name);
     if (matches.length === 0) {
       rows.push(name);
       continue;
     }
-    if (rendered.has(name)) continue;
     rendered.add(name);
-    const details = matches.map((observation) =>
-      attribute
-        ? `${observation.appId}: ${shutdownDetailText(observation)}`
-        : shutdownDetailText(observation),
-    );
+    const details = matches.map((observation) => {
+      const app = attribute ? `${observation.appId}: ` : "";
+      const detail = `${app}${shutdownDetailText(observation)}`;
+      const timing =
+        observation.containerId === undefined
+          ? undefined
+          : containers.find(
+              (receipt) =>
+                receipt.service === observation.service && receipt.containerId === observation.containerId,
+            )?.stopRequest;
+      if (timing === undefined) return detail;
+      const seconds = (timing.elapsedMs / 1000).toFixed(1);
+      const grace = timing.gracePeriodSeconds;
+      return `${detail}, ${seconds} s${grace === undefined ? "" : ` of ${grace} s grace`}`;
+    });
     rows.push(`${name} (${details.join("; ")})`);
   }
   return rows;

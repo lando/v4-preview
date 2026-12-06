@@ -31,11 +31,35 @@ const childAt = (container: unknown, segment: string | number): unknown => {
     : undefined;
 };
 
-/** The first position where a key segment meets an existing array, which only `[n]` can address. */
-export const listAddressedByKey = (root: unknown, path: ValidationIssuePath): number | undefined => {
+/** What an existing value is when a segment of the other kind meets it; `null` and absent values take either. */
+export type SegmentMismatch =
+  | { readonly position: number; readonly met: "list" | "map" }
+  | {
+      readonly position: number;
+      readonly met: "scalar";
+      readonly scalar: string;
+      readonly by: "key" | "index";
+    };
+
+/**
+ * The first position where a segment meets an existing value it cannot address: a key on a list,
+ * an index on a map, or either kind of segment on a scalar.
+ */
+export const segmentMismatch = (root: unknown, path: ValidationIssuePath): SegmentMismatch | undefined => {
   let cursor = root;
   for (const [position, segment] of path.entries()) {
-    if (Array.isArray(cursor) && typeof segment === "string") return position;
+    if (Array.isArray(cursor)) {
+      if (typeof segment === "string") return { position, met: "list" };
+    } else if (Predicate.isObject(cursor)) {
+      if (typeof segment === "number") return { position, met: "map" };
+    } else if (cursor !== undefined && cursor !== null) {
+      return {
+        position,
+        met: "scalar",
+        scalar: typeof cursor,
+        by: typeof segment === "string" ? "key" : "index",
+      };
+    }
     cursor = childAt(cursor, segment);
   }
   return undefined;

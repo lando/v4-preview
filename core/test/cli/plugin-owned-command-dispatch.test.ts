@@ -12,11 +12,11 @@ import { PluginManifest } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandCatalog, builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
 import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
 import {
   dispatchPluginUnavailable,
@@ -519,7 +519,12 @@ test("unavailable discovery keeps a close-spelled built-in as an unknown command
 
   // When / Then
   expect(
-    await dispatchPluginUnavailable("staart", { unavailable }, { argv: [], tailStart: 0 }, catalog),
+    await dispatchPluginUnavailable({
+      token: "staart",
+      row: { unavailable },
+      tokens: { argv: [], tailStart: 0 },
+      catalog,
+    }),
   ).toBe("unknown");
 }, 15_000);
 
@@ -546,12 +551,12 @@ test("unavailable discovery renders its failure for a token no built-in is close
   const unavailable = { _tag: "PluginManifestError", message: "Discovery broke.", remediation: "Fix it." };
 
   // When
-  const outcome = await dispatchPluginUnavailable(
-    "fixture:first",
-    { unavailable },
-    { argv: [], tailStart: 0 },
+  const outcome = await dispatchPluginUnavailable({
+    token: "fixture:first",
+    row: { unavailable },
+    tokens: { argv: [], tailStart: 0 },
     catalog,
-  );
+  });
 
   // Then
   expect(outcome).toBe("dispatched");

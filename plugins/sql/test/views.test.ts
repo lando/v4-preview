@@ -100,7 +100,6 @@ describe("toSqlPlan", () => {
           name: ServiceName.make("database"),
           type: "mysql",
           provider,
-          primary: true,
           environment: {},
           mounts: [],
           endpoints: [],

@@ -57,6 +57,23 @@ const provenanceForPlan = (plan: AppPlan): ToolingProvenance => {
   return value?.version === 2 ? value.provenance : {};
 };
 
+/** Effective tasks with the provenance and internal names recorded beside them. */
+export interface ToolingTaskSet {
+  readonly tasks: EffectiveTooling;
+  readonly provenance: ToolingProvenance;
+  readonly internalNames: readonly string[];
+}
+
+/** The tooling task set a plan recorded, decoded once. */
+export const toolingTaskSetForPlan = (plan: AppPlan): ToolingTaskSet => {
+  const value = toolingPlanFor(plan);
+  return {
+    tasks: value?.tasks ?? {},
+    provenance: value?.version === 2 ? value.provenance : {},
+    internalNames: value?.internalNames ?? [],
+  };
+};
+
 export const toolingSourceResolverForResolution = (
   resolution: { readonly tasks: EffectiveTooling; readonly provenance: ToolingProvenance },
   sourcePath: string,
@@ -75,13 +92,8 @@ export const toolingSourceResolverForResolution = (
 };
 
 /** Capture the extension once for a batch of normalization and source lookups. */
-export const toolingSourceResolverForPlan = (plan: AppPlan) => {
-  const value = toolingPlanFor(plan);
-  return toolingSourceResolverForResolution(
-    { tasks: value?.tasks ?? {}, provenance: value?.version === 2 ? value.provenance : {} },
-    plan.metadata.source,
-  );
-};
+export const toolingSourceResolverForPlan = (plan: AppPlan) =>
+  toolingSourceResolverForResolution(toolingTaskSetForPlan(plan), plan.metadata.source);
 
 export const connectionClientsForPlan = (plan: AppPlan): Readonly<Record<string, ServiceName>> =>
   toolingPlanFor(plan)?.connectionClients ?? {};

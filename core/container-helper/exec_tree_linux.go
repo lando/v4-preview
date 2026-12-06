@@ -58,11 +58,90 @@ func execProcNamespaceStatus(data string, selfPID int) error {
 	return nil
 }
 
+// The supervisor pairs the start time with the PID to distinguish PID reuse.
+func execStatStart(data string) (uint64, error) {
+	right := strings.LastIndexByte(data, ')')
+	if right < 1 {
+		return 0, errors.New("invalid-proc-stat")
+	}
+	fields := strings.Fields(data[right+1:])
+	if len(fields) < 20 {
+		return 0, errors.New("invalid-proc-stat")
+	}
+	start, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return 0, errors.New("invalid-proc-start")
+	}
+	return start, nil
+}
+
+func execStatusCatches(data string, sig syscall.Signal) (bool, error) {
+	if sig < 1 || sig > 64 {
+		return false, nil
+	}
+	for _, line := range strings.Split(data, "\n") {
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || name != "SigCgt" {
+			continue
+		}
+		mask, err := strconv.ParseUint(strings.TrimSpace(value), 16, 64)
+		if err != nil {
+			return false, errors.New("invalid-proc-sigcgt")
+		}
+		return mask&(1<<(uint(sig)-1)) != 0, nil
+	}
+	return false, errors.New("missing-proc-sigcgt")
+}
+
+func execProcessCatches(procRoot string, pid int, sig syscall.Signal) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "status"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return execStatusCatches(string(data), sig)
+}
+
+func execProcessExe(procRoot string, pid int) (string, error) {
+	target, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "exe"))
+	if err != nil {
+		return "", err
+	}
+	if target == "" {
+		return "", errors.New("empty-proc-exe")
+	}
+	return target, nil
+}
+
+type execProcessRecord struct {
+	pid    int
+	parent int
+	start  uint64
+}
+
 func execDescendants() ([]int, error) {
 	return execDescendantsAt("/proc", os.Getpid())
 }
 
 func execDescendantsAt(procRoot string, selfPID int) ([]int, error) {
+	records, err := execProcessRecordsAt(procRoot, selfPID)
+	if err != nil {
+		return nil, err
+	}
+	pids := make([]int, len(records))
+	for index, record := range records {
+		pids[index] = record.pid
+	}
+	return pids, nil
+}
+
+func execProcessRecords() ([]execProcessRecord, error) {
+	return execProcessRecordsAt("/proc", os.Getpid())
+}
+
+func execProcessRecordsAt(procRoot string, selfPID int) ([]execProcessRecord, error) {
 	// NStgid starts at the procfs mount's PID namespace. Multiple values
 	// identify an ancestor mount even when numeric self PIDs coincide.
 	status, err := os.ReadFile(filepath.Join(procRoot, "self", "status"))
@@ -85,35 +164,38 @@ func execDescendantsAt(procRoot string, selfPID int) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	children := make(map[int][]int)
+	children := make(map[int][]execProcessRecord)
 	foundSelf := false
 	for _, entry := range entries {
 		pid, e := strconv.Atoi(entry.Name())
 		if e != nil || pid <= 0 {
 			continue
 		}
+		// A process that exits during the walk is simply no longer ours; the
+		// namespace and self checks above are what prove this /proc is usable.
 		b, e := os.ReadFile(filepath.Join(procRoot, entry.Name(), "stat"))
-		if os.IsNotExist(e) {
-			continue
-		}
 		if e != nil {
-			return nil, e
+			continue
 		}
 		parent, e := execStatParent(string(b), pid)
 		if e != nil {
-			return nil, e
+			continue
+		}
+		start, e := execStatStart(string(b))
+		if e != nil {
+			continue
 		}
 		if pid == selfPID {
 			foundSelf = true
 		}
-		children[parent] = append(children[parent], pid)
+		children[parent] = append(children[parent], execProcessRecord{pid: pid, parent: parent, start: start})
 	}
 	if !foundSelf {
 		return nil, errors.New("proc-unavailable")
 	}
-	owned := []int{selfPID}
+	owned := []execProcessRecord{{pid: selfPID}}
 	for i := 0; i < len(owned); i++ {
-		owned = append(owned, children[owned[i]]...)
+		owned = append(owned, children[owned[i].pid]...)
 	}
 	return owned[1:], nil
 }

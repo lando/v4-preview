@@ -62,8 +62,8 @@ export const publishAppRoutes = Effect.fn("Lifecycle.publishAppRoutes")(function
   landofileRouter?: RouterConfig,
 ) {
   const defaultDomain = yield* resolveProxyDefaultDomain;
-  const { router, routerPin } = yield* resolveRouterConfigForApp(landofileRouter);
-  return yield* Effect.scoped(proxy.setup({ defaultDomain, router, routerPin })).pipe(
+  const config = yield* resolveRouterConfigForApp(landofileRouter);
+  return yield* Effect.scoped(proxy.setup({ defaultDomain, ...config })).pipe(
     Effect.andThen(verifyGlobalConsumerAdmission),
     Effect.andThen(proxy.applyRoutes(plan.routes, routeOwnerFromPlan(plan))),
   );

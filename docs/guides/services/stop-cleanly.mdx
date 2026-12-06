@@ -1,0 +1,242 @@
+---
+id: service-stop-signals
+provider: test
+timeout: 150000
+tags: [docs, service, runtime, signals]
+---
+
+# Stop a service cleanly
+
+Handle the stop signal in your app so it can finish in-flight requests or jobs before it exits. `lando stop` sends the signal, then waits for a grace period before it kills anything still running.
+
+<Guide>
+
+## Handle the stop signal
+
+In your Landofile, set the service's `command:` and give it enough time to finish. In this Node example, `lando start` waits until the server answers, and `lando stop` gives it 15 seconds to shut down:
+
+```yaml fixture="node-stop-handler/.lando.yml"
+name: node-stop-handler
+primary: app
+services:
+  app:
+    type: node:22
+    command: node server.mjs
+    readiness: curl -fsS http://localhost:3000/
+    stop_grace_period: 15s
+```
+
+Save this as `server.mjs` in your app directory. The handler stops accepting connections, waits for open requests to finish, and exits with code `0`:
+
+```js fixture="node-stop-handler/server.mjs"
+import { createServer } from "node:http";
+
+const server = createServer((_request, response) => response.end("ok")).listen(3000);
+process.once("SIGTERM", () => server.close(() => process.exit(0)));
+```
+
+From the app directory on your host, run `lando start --format=json`, then `lando stop --format=json`. Find the `app` entry under `result.shutdownObservations` and check its `exitCode`. Here `0` comes from the handler's `process.exit(0)`. A Node process that SIGTERM ends without a handler doesn't exit with `0`.
+
+In your own app, have the handler write a log line or a file as well. An exit code alone doesn't always tell you the handler finished; see [Read the exit code after a stop](#read-the-exit-code-after-a-stop).
+
+For other runtimes, register a signal handler or use your framework's shutdown hook.
+
+  <Scenario id="stop-cleanly" layer="e2e" render>
+    <Step name="start">
+      <UseFixture name="node-stop-handler" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"service\":\"app\"[^}]*\"exitCode\":0" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stop-signal-npm-and-shell" layer="e2e" tags={["@smoke"]} render={false} reason="An npm script and a string command run through sh -c both receive the stop signal">
+    <Step name="start">
+      <UseFixture name="node-stop-cleanly" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\"service\":\"manager\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"shell\"[^}]*\"exitCode\":0)" } }} />
+    </Step>
+    <Step name="handlers-ran">
+      <Verify file="node-stop-cleanly/stopped-manager.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-cleanly/stopped-shell.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+## Set the signal and grace period
+
+Lando sends `SIGTERM` and waits ten seconds unless you say otherwise. If your app needs longer to finish its work, raise `stop_grace_period`. To use a different signal, set `stop_signal` in the Landofile and register a handler for it:
+
+```yaml
+services:
+  app:
+    type: node:22
+    command: node server.mjs
+    stop_signal: SIGUSR1
+    stop_grace_period: 30s
+```
+
+Set `stop_signal` yourself even when your image declares one. Lando doesn't use the image's stop signal for a `command:` you set. You can't use `SIGCHLD` or `SIGURG`, because Lando uses them itself. Lando rejects either one before it starts a container.
+
+## What supervision covers
+
+Everything on this page applies to a `command:` you set on a Lando service with `init` enabled. A custom image is fine, and so is a package manager such as npm between Lando and your app. It doesn't apply to `type: compose` services, a service type's default command, `extraArgs:` launchers, companion services, or commands a plugin replaces.
+
+Lando services run under init by default. Set `init: false` when your image supplies its own init or your command must run as PID 1. Your process then receives the stop signal straight from the container runtime and has to pass it on to anything it starts and clean up after those processes itself:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    init: false
+    command: ["node", "server.mjs"]
+```
+
+`init` accepts the booleans `true` and `false`. It also accepts quoted strings such as `"true"`, `"false"`, `"on"`, `"off"`, `"yes"`, `"no"`, `"1"`, and `"0"`, ignoring letter case. Other values fail planning before Lando starts a container.
+
+  <Scenario id="init-opt-out" render>
+    <Step name="scaffold">
+      <UseFixture name="node-init-off" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"init\":\\s*false" } }} />
+    </Step>
+    <Step name="plan">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-invalid-init" render={false} reason="Plan-time tagged failure for an init value that is not a boolean spelling">
+    <Step name="scaffold">
+      <UseFixture name="node-init-invalid" />
+    </Step>
+    <Step name="reject">
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "init" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+## How Lando delivers the signal
+
+Your program gets the stop signal even when `sh -c`, npm, pnpm, or Yarn started it. You don't need `exec` in the command.
+
+Some wrappers trap the signal and never pass it on. When that happens, Lando signals your program directly once a quarter of the grace period is left. Your program then has only that quarter to finish, so raise `stop_grace_period` if it needs more.
+
+If your server handles the signal and runs its own worker processes, Lando leaves stopping those workers to the server. Lando counts a process as a worker when it runs the same program as a parent that handles the signal. So a wrapper that runs the same program as your server, such as a Node script that starts your Node server, has to pass the signal on itself.
+
+That direct signal goes out once. A process that starts after it gets no signal before the end of the grace period, when Lando kills anything still running.
+
+  <Scenario id="stop-signal-matrix" layer="e2e" render={false} reason="Stop signals and deadlines across command forms">
+    <Step name="start">
+      <UseFixture name="node-stop-matrix" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\"service\":\"compound\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"local\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"install\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"usr1\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"grace\"[^}]*\"exitCode\":137)(?=[\\s\\S]*\"service\":\"entrypoint\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"apache\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"shell\"[^}]*\"exitCode\":0)(?=[\\s\\S]*\"service\":\"stuck\"[^}]*\"exitCode\":0)" } }} />
+    </Step>
+    <Step name="handlers-ran">
+      <Verify file="node-stop-matrix/stopped-compound.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-matrix/stopped-local.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-matrix/stopped-install.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-matrix/stopped-usr1.txt" expect={{ regex: "stopped SIGUSR1 0" }} />
+      <Verify file="node-stop-matrix/stopped-entrypoint.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-matrix/stopped-apache.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-matrix/stopped-shell.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+      <Verify file="node-stop-matrix/stopped-stuck.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stop-signal-pnpm" layer="e2e" render={false} reason="A pnpm script started from a string command receives the stop signal">
+    <Step name="start">
+      <UseFixture name="node-stop-pnpm" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"service\":\"app\"[^}]*\"exitCode\":0" } }} />
+    </Step>
+    <Step name="handler-ran">
+      <Verify file="node-stop-pnpm/stopped-pnpm.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stop-signal-yarn" layer="e2e" render={false} reason="A Yarn script started from a string command receives the stop signal">
+    <Step name="start">
+      <UseFixture name="node-stop-yarn" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"service\":\"app\"[^}]*\"exitCode\":0" } }} />
+    </Step>
+    <Step name="handler-ran">
+      <Verify file="node-stop-yarn/stopped-yarn.txt" expect={{ regex: "stopped SIGTERM 0" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stop-during-install" layer="e2e" render={false} reason="Stopping while the manager installs interrupts the install and never starts the script">
+    <Step name="start">
+      <UseFixture name="node-stop-install" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="install-is-running">
+      <Run command={`lando exec app -- sh -c 'for i in $(seq 1 150); do [ -f /app/installing.txt ] && exit 0; sleep 0.2; done; exit 1'`} />
+    </Step>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"service\":\"app\"[^}]*\"status\":\"exited\"[^}]*\"exitCode\":(?!137)[0-9]+" } }} />
+    </Step>
+    <Step name="install-interrupted">
+      <Verify file="node-stop-install/install-interrupted.txt" expect={{ regex: "install-interrupted TERM" }} />
+    </Step>
+    <Step name="script-never-started">
+      <Verify command="lando logs -s app" expect={{ stdout: { regex: "installing" } }} />
+      <Verify command="lando logs -s app" expect={{ not: { stdout: { regex: "starting server" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+## Read the exit code after a stop
+
+`lando stop --format=json` reports one exit code per service. After a stop, read it like this:
+
+- `137` means something was still running when the grace period ended and Lando killed it.
+- Any other code comes from the last process in the service to exit. That's usually your program, but it can be a wrapper such as a shell or npm.
+
+If your command had already exited on its own before the stop, the code is that command's.
+
+`lando stop` also shows how long each service took to stop, next to its grace period, for example `worker (exit 0, 6.3 s of 10 s grace)`. A service that used the whole grace period still had something running when it ended; give it more time with `stop_grace_period` or make sure your program handles the signal.
+
+The code and the time tell you how the service ended, not whether your handler finished its work. To confirm that, have the handler write a log line or a file. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) for the other fields.
+
+</Guide>

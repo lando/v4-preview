@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { runPostStartScan, startupScanUrls } from "../../../src/operations/post-start-scan.ts";
 import { makeUrlScanner } from "../../../src/subsystems/scanner/live.ts";
 import { plan, web } from "../../operations/start-progress-topology-support.ts";
-import { drive, endpointsOf, httpStatus, publishedEndpoint, requestSequence } from "./support.ts";
+import { drive, httpStatus, publishedEndpoint, requestSequence, urlsOf } from "./support.ts";
 
 const service = ServiceName.make("storage");
 const endpoints: readonly EndpointPlan[] = [
@@ -28,26 +28,8 @@ const connections = [9000, 9001].map((port) => ({
   endpoint: { port, transport: "tcp" as const, names: [], primary: false },
 }));
 
-test("startup and discovered scans use logical per-port paths and status codes", async () => {
-  // Given
-  const http = requestSequence([httpStatus(418)]);
-  const scanner = makeUrlScanner({ http: http.http, ...endpointsOf(connections) });
-  // When
-  const startup = startupScanUrls(planned, [{ name: service, state: "running", connections, routes: [] }]);
-  const discovered = await drive(scanner.scan(plan.id, { plan: planned }));
-  // Then
-  expect(startup.map(({ url }) => url)).toEqual([
-    "http://localhost:19000/minio/health/live",
-    "http://localhost:19001/",
-  ]);
-  expect(discovered.endpoints.map(({ url, verdict }) => ({ url, verdict }))).toEqual([
-    { url: "http://localhost:19000/minio/health/live", verdict: "ready" },
-    { url: "http://localhost:19001/", verdict: "app-error" },
-  ]);
-});
-
-test("discovered scans skip patterns and deduplicate after appending the scan path", async () => {
-  const http = requestSequence([httpStatus(200)]);
+test("startup targets skip patterns and deduplicate after appending the scan path", () => {
+  // Given a publication and an exact route that name the same URL once the path is appended.
   const { service: _, ...publication } = publishedEndpoint(service, "http", 19000);
   const exactHost = {
     host: "localhost",
@@ -58,34 +40,26 @@ test("discovered scans skip patterns and deduplicate after appending the scan pa
     binding: "assigned",
     state: "active",
   } as const;
-  const scanner = makeUrlScanner(
+  // When startup builds its targets.
+  const urls = startupScanUrls(planned, [
     {
-      http: http.http,
-      listEndpoints: () =>
-        Effect.succeed([
-          {
-            service,
-            connections: [publication],
-            routes: [
-              { ...exactHost, host: "*.test", hostMatch: "pattern" },
-              { ...exactHost, hostMatch: "exact", url: "http://localhost:19000/" },
-            ],
-          },
-        ]),
+      name: service,
+      state: "running",
+      connections: [publication],
+      routes: [
+        { ...exactHost, host: "*.test", hostMatch: "pattern" },
+        { ...exactHost, hostMatch: "exact", url: "http://localhost:19000/" },
+      ],
     },
-    { path: "/ready" },
-  );
-
-  const result = await drive(scanner.scan(plan.id));
-
-  expect(result.endpoints.map(({ url }) => url)).toEqual(["http://localhost:19000/ready"]);
-  expect(http.requests.map(({ url }) => url)).toEqual(["http://localhost:19000/ready"]);
+  ]);
+  // Then the pattern is skipped and the shared URL is scanned once.
+  expect(urls.map(({ url }) => url)).toEqual(["http://localhost:19000/fallback"]);
 });
 
 test("post-start passes endpoint refs through to status-policy selection", async () => {
   // Given
   const http = requestSequence([httpStatus(418)]);
-  const scanner = makeUrlScanner({ http: http.http, ...endpointsOf([]) });
+  const scanner = makeUrlScanner({ http: http.http });
   // When
   const checks = await drive(
     runPostStartScan({
@@ -102,7 +76,7 @@ test("post-start passes endpoint refs through to status-policy selection", async
 test("endpoint defaults never enable a plan-disabled service", async () => {
   // Given
   const http = requestSequence([httpStatus(200)]);
-  const scanner = makeUrlScanner({ http: http.http, ...endpointsOf(connections) });
+  const scanner = makeUrlScanner({ http: http.http });
   const disabled: AppPlan = {
     ...planned,
     services: {
@@ -115,7 +89,7 @@ test("endpoint defaults never enable a plan-disabled service", async () => {
     },
   };
   // When
-  const result = await drive(scanner.scan(plan.id, { plan: disabled }));
+  const result = await drive(scanner.scan(plan.id, { plan: disabled, urls: urlsOf(connections) }));
   const startup = startupScanUrls(disabled, [{ name: service, state: "running", connections, routes: [] }]);
   // Then
   expect(result.endpoints).toEqual([]);
@@ -126,8 +100,7 @@ test("endpoint defaults never enable a plan-disabled service", async () => {
 test("supplied refs select status policy without appending a second path or guessing the host port", async () => {
   // Given
   const http = requestSequence([httpStatus(418)]);
-  const source = endpointsOf([]);
-  const scanner = makeUrlScanner({ http: http.http, ...source });
+  const scanner = makeUrlScanner({ http: http.http });
   const urls = startupScanUrls(planned, [{ name: service, state: "running", connections, routes: [] }]);
   // When
   const result = await drive(scanner.scan(plan.id, { plan: planned, urls }));
@@ -137,7 +110,6 @@ test("supplied refs select status policy without appending a second path or gues
     "http://localhost:19000/minio/health/live",
     "http://localhost:19001/",
   ]);
-  expect(source.calls).toEqual([]);
 });
 
 test("route prefixes are included exactly once with endpoint-specific paths", () => {
@@ -172,7 +144,7 @@ test("route prefixes are included exactly once with endpoint-specific paths", ()
 test("missing endpoint refs use service policy even when the URL resembles a known listener", async () => {
   // Given
   const http = requestSequence([httpStatus(403)]);
-  const scanner = makeUrlScanner({ http: http.http, ...endpointsOf([]) });
+  const scanner = makeUrlScanner({ http: http.http });
   // When
   const result = await drive(
     scanner.scan(plan.id, {
@@ -188,7 +160,7 @@ test("missing endpoint refs use service policy even when the URL resembles a kno
 test("historical plans without endpoint scan metadata use service fallback without type inference", async () => {
   // Given
   const http = requestSequence([httpStatus(403)]);
-  const scanner = makeUrlScanner({ http: http.http, ...endpointsOf(connections) });
+  const scanner = makeUrlScanner({ http: http.http });
   const historical: AppPlan = {
     ...planned,
     services: {
@@ -202,7 +174,8 @@ test("historical plans without endpoint scan metadata use service fallback witho
     },
   };
   // When
-  const result = await drive(scanner.scan(plan.id, { plan: historical }));
+  const urls = startupScanUrls(historical, [{ name: service, state: "running", connections, routes: [] }]);
+  const result = await drive(scanner.scan(plan.id, { plan: historical, urls }));
   // Then
   expect(result.endpoints.map(({ url, verdict }) => ({ url, verdict }))).toEqual([
     { url: "http://localhost:19000/legacy", verdict: "ready" },

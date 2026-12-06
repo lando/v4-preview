@@ -13,6 +13,7 @@ import {
   type ApplyOptions,
   ContainerHelperAssets,
   EventService,
+  HostEnvironment,
   PathsService,
   type ProviderError,
   type RuntimeProviderShape,
@@ -54,13 +55,19 @@ import { type ResolvedProviderOpsInput, makeResolvedProviderOps } from "./runtim
  */
 export const providerHostInputs = Effect.gen(function* () {
   const paths = yield* PathsService;
+  const hostEnv = yield* HostEnvironment;
   const assets = yield* ContainerHelperAssets;
   const appPlanSanitizer = yield* AppPlanSanitizer;
   const eventService = yield* Effect.serviceOption(EventService);
   return {
     paths,
     platform: paths.platform,
-    resolveContainerHelper: assets.resolve,
+    env: hostEnv ?? process.env,
+    resolveContainerHelper:
+      hostEnv === undefined
+        ? assets.resolve
+        : (target: Parameters<typeof assets.resolve>[0]) =>
+            assets.resolve(target).pipe(Effect.provideService(HostEnvironment, hostEnv)),
     sanitizeAppliedPlan: appPlanSanitizer.sanitizeForPersistence,
     ...Option.match(eventService, { onNone: () => ({}), onSome: (eventService) => ({ eventService }) }),
   };
@@ -141,7 +148,7 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
   };
 };
 
-interface ProviderBringDownRuntime {
+export interface ProviderBringDownRuntime {
   readonly api?: EngineHttpApi;
   readonly dialect?: LifecycleDialect;
 }
@@ -161,14 +168,21 @@ const makeProviderBringDown =
   ) =>
   (runtime: ProviderBringDownRuntime) => ({
     app: Effect.fn("RuntimeProvider.bringDownApp")(function* (
-      request: { readonly app: AppId; readonly plan: AppPlan; readonly options: BringDownOptions },
+      request: {
+        readonly app: AppId;
+        readonly plan: AppPlan;
+        readonly options: BringDownOptions;
+        /** The same app's recorded plan; it supplies dependency edges only, never extra services. */
+        readonly recordedPlan?: AppPlan;
+      },
       /** Runs after the containers were brought down, before applied state is forgotten. */
       afterContainers: Effect.Effect<unknown> = Effect.void,
     ): Effect.fn.Return<BringDownOutcome, ProviderError> {
-      const { plan, options: bringDownOptions } = request;
+      const { plan, options: bringDownOptions, recordedPlan } = request;
       const containerRuntime = {
         adoptionReceipts: yield* ownership.receiptsFor(plan),
         ctx: options.ctx,
+        ...(recordedPlan === undefined ? {} : { recordedPlan }),
         ...(runtime.api === undefined ? {} : { api: runtime.api }),
         ...(runtime.dialect === undefined ? {} : { dialect: runtime.dialect }),
       };

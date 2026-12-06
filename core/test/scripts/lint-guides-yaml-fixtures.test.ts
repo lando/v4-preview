@@ -137,3 +137,45 @@ describe("fixture Landofile invalid expectations", () => {
     expect(diagnostics.length > 0).toBe(invalid);
   });
 });
+
+test("lints whole-file Lando syntax without requiring runtime inputs", () => {
+  const diagnostics: Parameters<typeof lintYamlDocument>[0]["diagnostics"] = [];
+  const lint = (value: string) =>
+    lintYamlDocument({
+      sourcePath: "fixture/.lando.yml",
+      cwd: ".",
+      content: value,
+      formOverride: "full",
+      fence: { type: "code", position: { start: { line: 0, column: 1 } } },
+      code: "invalid",
+      parseCode: "parse",
+      diagnostics,
+    });
+  lint(
+    [
+      "template: lando",
+      "name: valid-template",
+      "{{ if eq(env.LANDO_TEST_DOCS_TEMPLATE_INPUT, 'configured') }}",
+      "services: {}",
+      "{{ end }}",
+    ].join("\n"),
+  );
+  expect(diagnostics).toEqual([]);
+
+  lint(["template: lando", "name: template", "{{ end }}"].join("\n"));
+  expect(diagnostics).toEqual([expect.objectContaining({ line: 3, column: 1, code: "parse" })]);
+});
+
+test("foreign YAML stays outside guide lint even with a template: lando key", () => {
+  const diagnostics: GuideLintDiagnostic[] = [];
+  lintYamlFences(
+    "docs/guides/foreign.mdx",
+    {
+      type: "code",
+      lang: "yaml",
+      value: "template: lando\napiVersion: example/v1\n{{ end }}",
+    },
+    diagnostics,
+  );
+  expect(diagnostics).toEqual([]);
+});

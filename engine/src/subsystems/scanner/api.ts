@@ -2,9 +2,9 @@
  * `UrlScanner` service interface.
  *
  * URL scanner behaviors:
- * - After start, the active `UrlScanner` probes host-facing URLs.
- * - Scanner config: `enabled`, `retry`, `delay`, `timeout`, `path`,
- *   `okCodes`, `maxRedirects`.
+ * - The active `UrlScanner` probes the host-facing URLs its caller supplies; it never discovers
+ *   endpoints or reads provider state.
+ * - Scanner config: `enabled`, `retry`, `delay`, `timeout`, `okCodes`, `maxRedirects`.
  * - Per-service overrides under `services.<name>.scanner:`.
  * - Results are reported as green/yellow/red with optional structured detail.
  *   The default scanner lives in `live.ts`, builds `retry`/`delay`/`timeout`
@@ -29,15 +29,6 @@ export const layerUnavailable = Layer.succeed(
   UrlScanner.of({
     id: UNAVAILABLE_ID,
     scan: unavailableOperation(
-      () =>
-        new ScannerError({
-          message: SCANNER_UNAVAILABLE_MESSAGE,
-          scannerId: UNAVAILABLE_ID,
-          remediation:
-            "Start the app services and ensure a scanner implementation is installed, then re-run URL checks.",
-        }),
-    ),
-    detectCollisions: unavailableOperation(
       () =>
         new ScannerError({
           message: SCANNER_UNAVAILABLE_MESSAGE,

@@ -2,17 +2,12 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogFileAccess, followLogSources, logFollowLineChunks } from "@lando/sdk/log-follow";
 import type { AppPlan, ServiceName } from "@lando/sdk/schema";
 import type { LogChunk, LogOptions, LogTarget, ProviderError } from "@lando/sdk/services";
-import { Cause, DateTime, Effect, Option, Schema, type Scope, Stream } from "effect";
-import {
-  type EngineHttpApi,
-  type EngineHttpRequest,
-  type ProviderErrorContext,
-  isSuccessStatus,
-} from "../engine-api.ts";
+import { Cause, DateTime, Effect, Option, type Scope, Stream } from "effect";
+import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../engine-api.ts";
 import { missingApi, missingService, serviceNotRunning } from "../engine-errors.ts";
+import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpStatusOf } from "../redact.ts";
-import { runStatusFromEngineState } from "../run-observation.ts";
 import { decodeLogStream } from "../streams.ts";
 
 export interface LogsOptions {
@@ -31,10 +26,6 @@ const containerAbsent = (error: ProviderError): boolean =>
 const emptyWhenContainerAbsent = <A>(
   logs: Stream.Stream<A, ProviderError>,
 ): Stream.Stream<A, ProviderError> => logs.pipe(Stream.catchIf(containerAbsent, () => Stream.empty));
-
-const decodeInspectStatus = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ State: Schema.Struct({ Status: Schema.String }) })),
-);
 
 const stream = (
   deps: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
@@ -132,34 +123,19 @@ export const logs = (
         Stream.catchCause((cause) => {
           if (!cause.reasons.every(Cause.isFailReason)) return Stream.failCause(cause);
           if (cause.reasons.every((reason) => containerAbsent(reason.error))) return Stream.empty;
-          if (api.request === undefined) return Stream.failCause(cause);
-          // Exec-create failure codes differ by engine.
+          // Engines refuse exec create on a stopped container with different statuses; its state decides.
           return Stream.unwrap(
-            api.request({ method: "GET", path: `/containers/${encodeURIComponent(container)}/json` }).pipe(
-              Effect.option,
-              Effect.map((response) => {
-                if (Option.isNone(response)) return Stream.failCause(cause);
-                if (response.value.status === 404) return Stream.empty;
-                if (!isSuccessStatus(response.value.status)) return Stream.failCause(cause);
-                const decoded = decodeInspectStatus(response.value.body);
-                if (Option.isNone(decoded)) return Stream.failCause(cause);
-                const status = runStatusFromEngineState(decoded.value.State.Status);
-                switch (status) {
-                  case "created":
-                  case "exited":
-                  case "dead":
-                    return selected?.strategy === "follow"
-                      ? Stream.fail(serviceNotRunning(ctx, service.name, status))
+            observeExecTarget(api, container).pipe(
+              Effect.map((observed) => {
+                switch (observed._tag) {
+                  case "not-running":
+                    return observed.containerState !== "absent" && selected?.strategy === "follow"
+                      ? Stream.fail(serviceNotRunning(ctx, service.name, observed.containerState))
                       : Stream.empty;
-                  case "absent":
-                  case "running":
-                  case "paused":
-                  case "restarting":
-                  case "removing":
-                  case "unknown":
+                  case "inconclusive":
                     return Stream.failCause(cause);
                   default:
-                    return status satisfies never;
+                    return observed satisfies never;
                 }
               }),
             ),

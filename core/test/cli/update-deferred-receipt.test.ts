@@ -112,8 +112,12 @@ test("detached helper persists an abort which the next real invocation surfaces 
   expect(await helper.exited).toBe(1);
   expect(helperError).toBe("");
   expect(await Bun.file(executablePath).text()).toBe("old");
-  const invoke = async (argv: string[] = ["--version"]) => {
-    const child = Bun.spawn([process.execPath, cli, ...argv], { env, stdout: "pipe", stderr: "pipe" });
+  const invoke = async (argv: string[] = ["--version"], invocationEnv: NodeJS.ProcessEnv = env) => {
+    const child = Bun.spawn([process.execPath, cli, ...argv], {
+      env: invocationEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const [stdout, stderr, exit] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -125,6 +129,15 @@ test("detached helper persists an abort which the next real invocation surfaces 
   const before = await Bun.file(receiptPath).text();
   const dryRun = await invoke(["update", "--only=plugins", "--dry-run", "--format=json"]);
   expect(dryRun.exit).toBe(0);
+  expect(await Bun.file(receiptPath).text()).toBe(before);
+  // Skipping an ambiguous later layer would consume the receipt from the earlier data root.
+  const conf = env.LANDO_USER_CONF_ROOT;
+  await mkdir(join(conf, "config.d"), { recursive: true });
+  await writeFile(join(conf, "config.yml"), `userDataRoot: ${JSON.stringify(data)}\n`);
+  await writeFile(join(conf, "config.d", "roots.yml"), "userDataRoot: first\nuserDataRoot: second\n");
+  const ambiguous = await invoke(["meta:version", "--format=json"], { ...env, LANDO_USER_DATA_ROOT: "" });
+  expect(ambiguous.exit).toBe(0);
+  expect(JSON.parse(ambiguous.stdout).command).toBe("meta:version");
   expect(await Bun.file(receiptPath).text()).toBe(before);
   const next = await invoke();
   expect(next.exit).toBe(1);

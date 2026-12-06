@@ -124,6 +124,73 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
     }
   });
 
+  describe("piped color selection", () => {
+    // `root` has no Landofile, so a lone --help takes the cold path; the app dispatches it.
+    test.each([
+      ["cold", ["--help"], { FORCE_COLOR: "1" }, true],
+      ["cold", ["--help"], { LANDO_COLOR: "always", NO_COLOR: "1" }, true],
+      ["cold", ["--help"], { FORCE_COLOR: "1", NO_COLOR: "1" }, false],
+      ["app", ["--help"], { FORCE_COLOR: "1" }, true],
+      ["app", ["--color=always", "--help"], { NO_COLOR: "1" }, true],
+      ["app", ["--color=never", "--help"], { FORCE_COLOR: "1" }, false],
+      ["app", ["--help"], {}, false],
+    ] as const)(
+      "styles %s piped %j under %j: %p",
+      async (where, args, overrides, colored) => {
+        // Given / When
+        const result = await runCaptured([binary, ...args], where === "cold" ? root : app, {
+          ...env,
+          ...overrides,
+        });
+        // Then
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect([...result.stdout.matchAll(chromaticSgr)].length > 0, result.stdout).toBe(colored);
+      },
+      20_000,
+    );
+
+    test.each([
+      [["--color=always"], {}, true],
+      [[], { FORCE_COLOR: "1" }, true],
+      [["--color=never"], { FORCE_COLOR: "1" }, false],
+    ] as const)(
+      "dims piped failure details for %j under %j: %p",
+      async (flags, overrides, dimmed) => {
+        // Given / When
+        const result = await runCaptured([binary, ...flags, "absolutely-no-such-command"], app, {
+          ...env,
+          ...overrides,
+        });
+        // Then
+        expect(result.exitCode).toBe(2);
+        expect(result.stderr).toContain("UnknownCommandError");
+        expect(result.stderr.includes("\x1b[2mcode: UnknownCommandError")).toBe(dimmed);
+      },
+      20_000,
+    );
+
+    test.each([["--help"], ["version"]])(
+      "rejects an unsupported LANDO_COLOR on the cold %s path",
+      async (arg) => {
+        // Given / When
+        const result = await runCaptured([binary, arg], root, { ...env, LANDO_COLOR: "sometimes" });
+        // Then
+        expect(result.exitCode).toBe(2);
+        expect(result.stderr).toContain("ColorSelectionError");
+      },
+      20_000,
+    );
+
+    test("keeps forced-color machine output ANSI-free", async () => {
+      // Given / When
+      const result = await runCaptured([binary, "--color=always", "version", "--format=json"], app, env);
+      // Then
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).not.toContain("\x1b[");
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, command: "meta:version" });
+    }, 20_000);
+  });
+
   test("ends JSON validation-failure frames with exactly one failed result", async () => {
     // Given / When: invalid --since is rejected before any provider is resolved.
     const result = await runCaptured([binary, "logs", "--since=invalid", "--format=json"], app, env);

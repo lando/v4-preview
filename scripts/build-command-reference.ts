@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { argStdioDescription } from "../core/src/cli/arg-stdio.ts";
 import { buildCommandCatalog, commandDescriptorAliases } from "../core/src/cli/command-catalog.ts";
 import { loadPluginSpec } from "../core/src/cli/event-command-target.ts";
+import { type AdvertisedFlagDefinition, attachedValueSuffix } from "../core/src/cli/format-flag-metadata.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { COMMAND_REGISTRY_MANIFEST } from "../core/src/cli/generated/command-registry-manifest.ts";
 import { pluginFlagDefinitions } from "../core/src/cli/plugin-flag-definitions.ts";
@@ -30,22 +31,18 @@ interface ManifestArg {
   readonly stdio?: "stdin" | "stdout";
 }
 
-interface ManifestFlag {
-  readonly name?: string;
-  readonly char?: string;
-  readonly description?: string;
-  readonly type?: string;
-  readonly options?: ReadonlyArray<string>;
-}
-
 interface ManifestCommand {
   readonly plugin?: string;
   readonly description?: string;
   readonly hidden?: boolean;
   readonly aliases?: ReadonlyArray<string>;
   readonly args?: Readonly<Record<string, ManifestArg>>;
-  readonly flags?: Readonly<Record<string, ManifestFlag>>;
-  readonly spec: { readonly id: string; readonly summary?: string };
+  readonly flags?: Readonly<Record<string, AdvertisedFlagDefinition>>;
+  readonly spec: {
+    readonly id: string;
+    readonly summary?: string;
+    readonly examples?: readonly string[];
+  };
 }
 
 const manifestCommands = (): ReadonlyArray<ManifestCommand> =>
@@ -118,9 +115,10 @@ const renderArgs = (command: ManifestCommand): ReadonlyArray<string> => {
   return lines;
 };
 
-const flagToken = (flag: ManifestFlag): string => {
-  const long = `--${flag.name ?? ""}`;
-  const short = flag.char !== undefined ? `, -${flag.char}` : "";
+const flagToken = (flag: AdvertisedFlagDefinition): string => {
+  const attached = attachedValueSuffix(flag);
+  const long = `--${flag.name ?? ""}${attached}`;
+  const short = flag.char !== undefined ? `, -${flag.char}${attached}` : "";
   return `${long}${short}`;
 };
 
@@ -154,6 +152,8 @@ const renderCommand = (command: ManifestCommand): string => {
   }
   lines.push(...renderArgs(command));
   lines.push(...renderFlags(command));
+  const examples = command.spec.examples ?? [];
+  if (examples.length > 0) lines.push("", "Examples:", "", ...examples.map((example) => `- \`${example}\``));
   return `${lines.join("\n").trimEnd()}\n`;
 };
 
@@ -219,6 +219,13 @@ const renderPage = (plugins: ReadonlyArray<ManifestCommand> = []): string => {
     "Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A",
     "destructive command that never prompts accepts it and ignores it, so scripts",
     "and agents can pass it to every destructive command.",
+    "",
+    "## Default service",
+    "",
+    "`lando exec` and `lando ssh` use the app's [primary service](../guides/landofile/your-landofile.mdx#choose-the-default-service)",
+    "when you omit `--service`. In a scratch app, `lando run` and `--mount-cwd`",
+    "use the same primary. If there is no primary, pass `--service` to `lando run`",
+    "or set top-level `primary:` in the Landofile. `--mount-cwd` requires a primary.",
     "",
     "## Commands",
     "",

@@ -101,7 +101,7 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
   };
   const snapshot: ProviderRuntimeSnapshot = {
     providerId,
-    runtimeObserved: true,
+    runtimeObservation: { state: "running" },
     appliedPlans: plans,
     services: input.services ?? [],
     volumes: [],

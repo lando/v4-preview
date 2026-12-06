@@ -6,6 +6,7 @@ import type {
   ProviderUnavailableError,
   ProxyError,
   SshError,
+  StateStoreError,
 } from "../errors/index.ts";
 import type { SecretStoreUnavailableError } from "../errors/secret.ts";
 import type { RendererContribution } from "../renderer/index.ts";
@@ -44,6 +45,9 @@ import type {
   GlobalAppService,
   PathsService,
   ProcessRunner,
+  ProviderError,
+  PruneAppliedPlanOutcome,
+  PruneAppliedPlanTarget,
   RouterService,
   RuntimeProviderRegistry,
   RuntimeProviderShape,
@@ -143,6 +147,11 @@ export interface RuntimeProviderContribution {
     ctx: LandoPluginContext,
     appId: AppId,
   ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError, PathsService>;
+  /** Prune one stale applied-plan record when its stored id and app root both match `target`. */
+  readonly pruneAppliedPlan?: (
+    ctx: LandoPluginContext,
+    target: PruneAppliedPlanTarget,
+  ) => Effect.Effect<PruneAppliedPlanOutcome, ProviderError | StateStoreError>;
   readonly id: ProviderId;
   readonly declaredCapabilities?: (platform: HostPlatform, arch?: string) => ProviderCapabilities;
   readonly resourceOwnership?: (
@@ -167,6 +176,14 @@ export interface HostMaintenanceContribution {
   }) => Effect.Effect<HostTeardownResult, never>;
   readonly uninstall?: {
     readonly plan: (input: HostUninstallInput) => Effect.Effect<ReadonlyArray<HostUninstallStep>, never>;
+    /** Read-only paths purge must not remove or traverse recursively. */
+    readonly protectedPaths?: (
+      input: HostUninstallInput,
+    ) => Effect.Effect<
+      | { readonly _tag: "paths"; readonly paths: readonly string[] }
+      | { readonly _tag: "unresolved"; readonly message: string; readonly remediation: string },
+      never
+    >;
     readonly execute: (
       input: HostUninstallInput & {
         readonly step: HostUninstallStep;
@@ -226,6 +243,8 @@ export interface PluginDoctorCheckInput {
   readonly userDataRoot: string | undefined;
   readonly binDir: string | undefined;
   readonly stateDir: string | undefined;
+  /** Whether installation policy allows a host router port helper. Defaults to true. */
+  readonly routerPortHelper?: boolean;
   /** Present only when doctor runs inside a loadable app. */
   readonly app?: DoctorAppIdentity | undefined;
   readonly resources?: DoctorResourceInspector | undefined;

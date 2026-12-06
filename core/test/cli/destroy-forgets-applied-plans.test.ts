@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore, stripHostProxyRunLando } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
@@ -10,14 +11,16 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  GlobalConfig,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { RuntimeProvider } from "@lando/sdk/services";
+import { ConfigService, PathsService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Exit } from "effect";
-import { readAppliedPlansFromUserData } from "../../src/cli/commands/list-discovery.ts";
+import { DateTime, Effect, Exit, Layer, Schema } from "effect";
+import { listServices } from "../../src/cli/commands/list.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const providerId = ProviderId.make("lando");
@@ -33,7 +36,6 @@ const web: ServicePlan = {
   name: ServiceName.make("web"),
   type: "nginx",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   command: ["nginx"],
   environment: {},
@@ -94,8 +96,43 @@ const liveAppliedState = (userDataRoot: string) => {
   };
 };
 
-const listedAppIds = async (userDataRoot: string): Promise<string[]> =>
-  (await readAppliedPlansFromUserData(userDataRoot)).map((entry) => entry.appId);
+const listedAppIds = async (userDataRoot: string): Promise<string[]> => {
+  const live = liveAppliedState(userDataRoot);
+  const paths = makeLandoPaths({ userDataRoot });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot });
+  const appliedPlans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+  const registry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    appliedStateInventory: () => appliedPlans.listAppliedPlans(live.appliedPlanState, live.pluginStateDir),
+    observeRuntime: Effect.succeed([
+      {
+        providerId,
+        runtimeObservation: { state: "unobserved" },
+        appliedPlans: [],
+        services: [],
+        volumes: [],
+      },
+    ]),
+  });
+  const result = await Effect.runPromise(
+    listServices({ userDataRoot }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            ConfigService,
+            ConfigService.of({
+              load: Effect.succeed(config),
+              get: (key) => Effect.succeed(config[key]),
+            }),
+          ),
+          Layer.succeed(PathsService, paths),
+          Layer.succeed(RuntimeProviderRegistry, registry),
+        ),
+      ),
+    ),
+  );
+  return result.apps.map((entry) => entry.appId);
+};
 
 const makeProvider = async (userDataRoot: string, withApi: boolean) => {
   const live = liveAppliedState(userDataRoot);

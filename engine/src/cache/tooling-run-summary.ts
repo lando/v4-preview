@@ -50,6 +50,18 @@ const simpleCommandProgram = (cmd: string): string | undefined => {
   return words.find((candidate) => !/^[A-Za-z_][A-Za-z0-9_]*=/u.test(candidate));
 };
 
+/**
+ * The program of an argv step. A wrapper task is a thin wrapper around one CLI tool, so a
+ * `sh -c <script> <name> ...` wrapper step presents the `$0` name it declares. Any other task
+ * presents its actual argv[0], because its script may run anything.
+ */
+const argvProgram = (argv: ReadonlyArray<string>, wrapper: boolean): string | undefined => {
+  const [program, flag, , name] = argv;
+  return wrapper && (program === "sh" || program === "bash") && flag !== undefined && /^-[a-z]*c$/u.test(flag)
+    ? name
+    : program;
+};
+
 export const toolingRunSummary = (
   task: NormalizedToolingTask,
   launcherProgram?: string,
@@ -68,7 +80,9 @@ export const toolingRunSummary = (
   const step = task.steps.length === 1 ? task.steps[0] : undefined;
   let program: string | undefined;
   if (step !== undefined) {
-    program = launcherProgram ?? (step.argv === undefined ? simpleCommandProgram(step.cmd) : step.argv[0]);
+    program =
+      launcherProgram ??
+      (step.argv === undefined ? simpleCommandProgram(step.cmd) : argvProgram(step.argv, task.wrapper));
     if (program !== undefined && !/^[A-Za-z0-9_./][A-Za-z0-9_.+/-]*$/u.test(program)) program = undefined;
   }
   return {

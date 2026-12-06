@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderCapabilityError } from "@lando/sdk/errors";
-import { type AppPlan, type LandoCommandWarning, type ServiceName, planDataId } from "@lando/sdk/schema";
+import { type AppPlan, type ServiceName, planDataId } from "@lando/sdk/schema";
 import {
   type ApplyResult,
   type EnvironmentValueResolverSession,
@@ -8,37 +8,38 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Clock, Effect, Option, Ref, Result, Semaphore } from "effect";
-import { catalogDatabase } from "../operations/database-convergence/catalog.ts";
+import { Clock, Effect, Exit, Option, Ref, Result, Semaphore } from "effect";
+import { catalogCandidate, catalogDatabase } from "../operations/database-convergence/catalog.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   attemptActivationCredential,
   boundCredentialAttempt,
   credentialBudgetMs,
 } from "./activation-credential-attempt.ts";
+import { completeActivationCredentials } from "./activation-credential-completion.ts";
 import {
   type CredentialAttempt,
   type DatabaseTarget,
   type HealthyContinuation,
   activationDatabaseTargets,
-  credentialFailureDetail,
   credentialGateError,
   credentialGateFailure,
-  credentialRecovery,
   credentialWorkAfterApply,
 } from "./activation-credential-policy.ts";
 import { observeUnmanagedCredentials } from "./activation-credential-warnings.ts";
+import {
+  type CredentialConvergenceOutcome,
+  failedBefore,
+  readCredentialConvergenceFailures,
+  recordCredentialConvergence,
+} from "./credential-convergence-failures.ts";
 import { settleOrdinaryFailure } from "./failure-compensation.ts";
+import { routeOwnerFromPlan } from "./route-owner.ts";
 import { coordinatedServiceVolume } from "./volume-coordination.ts";
 
 type CredentialPhase =
   | { readonly kind: "inline"; readonly containerId: string }
   | { readonly kind: "residual" | "observe-only" };
-
-type ConvergenceContext = Extract<
-  LandoCommandWarning,
-  { code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" }
->["context"];
 
 export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredentialWorker")(function* (input: {
   readonly plan: AppPlan;
@@ -49,11 +50,12 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
   readonly session: EnvironmentValueResolverSession;
 }) {
   const { plan, previousPlan, provider, session } = input;
-  const retained = [input.desiredPlan, input.complete === true ? undefined : previousPlan].flatMap((view) =>
-    view?.provider === plan.provider && planDataId(view) === planDataId(plan)
-      ? Object.values(view.services).filter((service) => plan.services[service.name] === undefined)
-      : [],
+  const retainedViews = [input.desiredPlan, input.complete === true ? undefined : previousPlan].flatMap(
+    (view) => (view?.provider === plan.provider && planDataId(view) === planDataId(plan) ? [view] : []),
   );
+  const retainedIn = (view: AppPlan) =>
+    Object.values(view.services).filter((service) => plan.services[service.name] === undefined);
+  const retained = retainedViews.flatMap(retainedIn);
   const targets = activationDatabaseTargets(plan, retained);
   if (targets.size === 0) return undefined;
   const paths = yield* Effect.serviceOption(PathsService);
@@ -93,6 +95,46 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
     }
   }
   if (Option.isNone(paths) || Option.isNone(redaction)) return undefined;
+  const ownerKey = routeOwnerFromPlan(plan).ownerKey;
+  const remembered = yield* readCredentialConvergenceFailures(store, ownerKey);
+  // A selected or per-group apply executes a subset; the retained catalog databases of the same
+  // owner keep their remembered failures when a corrupt record is rebuilt.
+  const candidates = [
+    ...new Set([
+      ...[...targets.values()]
+        .filter((target) => target.isCatalogCandidate())
+        .map(({ service }) => service.name),
+      ...retainedViews.flatMap((view) =>
+        retainedIn(view)
+          .filter(
+            (service) =>
+              service.connection !== undefined && catalogCandidate({ plan: view, service }) !== undefined,
+          )
+          .map((service) => service.name),
+      ),
+    ]),
+  ];
+  // Outcomes are kept as they settle, so a sibling's defect or an interruption cannot drop them.
+  const settled = yield* Ref.make(new Map<ServiceName, CredentialConvergenceOutcome["outcome"]>());
+  const settle =
+    (service: ServiceName) =>
+    <E>(exit: Exit.Exit<CredentialAttempt | undefined, E>) => {
+      const kind = Exit.isSuccess(exit) ? exit.value?.kind : undefined;
+      return kind === "failed" || kind === "verified"
+        ? Ref.update(settled, (map) => new Map(map).set(service, kind))
+        : Effect.void;
+    };
+  // One write per activation; an untrustworthy record is rewritten even when nothing settled.
+  const remember = Effect.flatMap(Ref.get(settled), (map) =>
+    map.size === 0 && remembered.kind === "known"
+      ? Effect.void
+      : recordCredentialConvergence(
+          store,
+          ownerKey,
+          [...map].map(([service, outcome]) => ({ service, outcome })),
+          candidates,
+        ),
+  );
   const adminSeedRoot = paths.value.roots.userDataRoot;
   const redactor = redaction.value;
   const seedWarningEmitted = yield* Ref.make(false);
@@ -188,6 +230,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
             kind: "inline",
             containerId: dependency.containerId,
           }).pipe(
+            Effect.onExit(settle(dependency.dependency)),
             Effect.ensuring(
               Effect.flatMap(Clock.monotonicTimeNanos, (end) =>
                 Ref.update(remaining, (ms) => Math.max(0, ms - Number(end - start) / 1_000_000)),
@@ -215,46 +258,24 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
 
   const finish = Effect.fnUntraced(function* (applied: ApplyResult) {
     const attempted = yield* Ref.get(early);
-    const results = yield* Effect.forEach(
+    return yield* completeActivationCredentials(
       targets.values(),
       Effect.fnUntraced(function* (target) {
-        const { service, connection } = target;
+        const { service } = target;
         const done = attempted.get(service.name)?.result;
         const work = credentialWorkAfterApply(target, {
           action: applied.services?.[service.name]?.action,
           previous: previousPlan?.services[service.name],
           attempted: done,
+          failedBefore: failedBefore(remembered, service.name),
         });
-        const result =
-          work === "skip"
-            ? done
-            : yield* attempt(target, applied.createdVolumes, {
-                kind: work === "observe" ? "observe-only" : "residual",
-              });
-        if (result?.kind === "failed") {
-          const { reason, mutation, completed } = result.failure;
-          yield* publishCommandWarnings([
-            {
-              code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
-              message: `Could not verify or apply database credentials for ${service.name}. ${credentialFailureDetail(result.failure)}`,
-              remediation: credentialRecovery(result.failure),
-              context: {
-                service: service.name,
-                family: connection.family,
-                reason,
-                ...(mutation === undefined ? {} : ({ mutation } satisfies Partial<ConvergenceContext>)),
-                ...(completed === undefined || completed.length === 0
-                  ? {}
-                  : ({ completed: completed.join(",") } satisfies Partial<ConvergenceContext>)),
-              },
-            },
-          ]);
-        }
-        return result?.kind === "verified" ? result.change : undefined;
+        if (work === "skip") return done;
+        return yield* attempt(target, applied.createdVolumes, {
+          kind: work === "observe" ? "observe-only" : "residual",
+        }).pipe(Effect.onExit(settle(service.name)));
       }),
-      { concurrency: "unbounded" },
-    );
-    return results.filter((change) => change !== undefined);
+    ).pipe(Effect.ensuring(remember));
   });
-  return { continueHealthyDependency, finish };
+  // A refused gate fails the apply before `finish`, so its settled outcomes are recorded on their own.
+  return { continueHealthyDependency, finish, rememberGateOutcomes: remember };
 });

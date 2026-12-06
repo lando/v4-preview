@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { setupBunSteps } from "./_bun-workflow.ts";
+import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
-import { applyCiSelection, ciResultSteps } from "./_ci-selection-workflow.ts";
+import { applyCiSelection } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import {
   CONTAINER_HELPER_ARM64_JOB_ID,
@@ -11,6 +11,7 @@ import {
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
+import { pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { PROVIDER_IMAGES } from "./build-provider-images.ts";
 import {
@@ -22,6 +23,7 @@ import {
   isWindowsCiPlatform,
 } from "./ci-platforms.ts";
 import { type TestSelectionId, UNIT_SHARD_COUNT, testSelectionCommand } from "./test-selections.ts";
+import { SHARD_TIMING_ARTIFACT, SHARD_TIMING_FILENAME } from "./unit-shard-timings.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUTPUT = resolve(REPO_ROOT, ".github/workflows/ci.yml");
@@ -46,15 +48,8 @@ const staticCheckMatrixInclude = (): string => {
   return `        include: \${{ fromJSON(needs.selection.outputs.broad == 'true' && '${broad}' || '${fast}') }}`;
 };
 
-const renderLinuxX64MatrixGate = (jobId: string, matrixJobId: string): string => `  ${jobId}:
-    needs: [${matrixJobId}]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
-`;
-
-const buildNeeds = `[static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, ${CONTAINER_HELPER_JOB_ID}]`;
+const staticNeeds = `static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}`;
+const buildNeeds = `[${staticNeeds}, schema-snapshot, library-and-recipe-tests, ${CONTAINER_HELPER_JOB_ID}]`;
 
 const timingStartStep = `      - name: Mark job start
         run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"`;
@@ -85,6 +80,7 @@ ${setupBunSteps}
         run: bun run codegen:check
 
       - name: Typecheck
+        if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
       - name: Native Windows private-file ACL tests
@@ -93,6 +89,10 @@ ${setupBunSteps}
 
       - name: Host Bun Shell dialect conformance
         run: ${testSelectionCommand("shell-dialect")}
+
+      - name: Portable host tree copy tests
+        if: runner.os != 'Linux'
+        run: ${testSelectionCommand("host-tree-copy-portable")}
 
       - name: Native advisory lock (two-process)
         run: ${testSelectionCommand("native-lock")}
@@ -125,16 +125,9 @@ ${setupBunSteps}
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64 on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::\${{ matrix.platform }} on \${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ${linuxX64RunnerList}. Full cross-platform static test portability remains a follow-up portability effort."
 
 ${timingNoticeStep("static-checks/${{ matrix.platform }}/${{ matrix.runs-on }}", 35)}
-
-  static-checks:
-    needs: [static-checks-platform, ${CONTAINER_HELPER_ARM64_JOB_ID}]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
 `;
 
 const renderDarwinSignalTests = (): string => {
@@ -163,6 +156,9 @@ ${codegenStep}
 
       - name: Test exec umask behavior
         run: ${testSelectionCommand("exec-umask")}
+
+      - name: Test loopback forwarder shapes
+        run: ${testSelectionCommand("loopback-forwarder-darwin")}
 `;
 };
 
@@ -189,16 +185,23 @@ ${codegenStep}
 ${containerHelperDownloadStep}
 
       - name: Unit test shard
+        id: unit-tests
+        env:
+          LANDO_TEST_SHARD_TIMINGS: \${{ runner.temp }}/${SHARD_TIMING_FILENAME}
         run: bun run test:unit:shard \${{ matrix.shard }}/${UNIT_SHARD_COUNT}
 
-${timingNoticeStep("unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }}", 25)}
+      - name: Upload shard test timings
+        if: \${{ !cancelled() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure') }}
+        uses: ${pinnedAction("actions/upload-artifact")}
+        continue-on-error: true
+        with:
+          name: ${SHARD_TIMING_ARTIFACT}-\${{ steps.unit-tests.outcome == 'failure' && 'failed-' || '' }}\${{ matrix.shard }}
+          path: \${{ runner.temp }}/${SHARD_TIMING_FILENAME}
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
 
-  unit-tests-linux-x64:
-    needs: [unit-tests-linux-x64-shard]
-    if: always()
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 5
-${ciResultSteps}
+${timingNoticeStep("unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }}", 25)}
 `;
 
 const renderTestIsolation = (): string => `  test-isolation-linux-x64:
@@ -273,6 +276,11 @@ ${renderSmokeCommands(platform)}
         env:
           LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
         run: ${testSelectionCommand("compiled-renderer-output")}
+
+      - name: Verify compiled Landofile templates
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+        run: ${testSelectionCommand("compiled-template-rendering")}
 
       - name: Verify compiled two-process native lock
         run: ${testSelectionCommand("compiled-native-lock")}
@@ -540,6 +548,8 @@ const engineLaneRuns = laneRuns([
   ["providers-sqlite-borrowed-mounts", "sqlite-borrowed-mounts"],
   ["providers-schedule", "schedule"],
   ["setup-elevation-terminal", "setup-elevation-terminal"],
+  // Package installs took 11–15 minutes on Ubuntu. Use the engine lane's spare time (#2839).
+  ["services-lando-package-installs", "service-lando-package-installs"],
 ]);
 
 const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests
@@ -578,6 +588,19 @@ ${laneRun("services-lando", "service-lando-integration")}
           ${testSelectionCommand("providers-mssql-activation")} 2>&1 | tee /tmp/lando-provider-test-logs/mssql-activation.log || status=$?
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT=1 bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/db-creds-apply/mssql-sa-and-database-name.test.ts 2>&1 | tee /tmp/lando-provider-test-logs/mssql-guide.log || status=$?
           exit "$status"
+
+      - name: Run refused router port regressions
+        if: \${{ !cancelled() && matrix.suite == 'engine' }}
+        env:
+          LANDO_SCENARIO_E2E_BINARY: \${{ github.workspace }}/dist/lando
+          LANDO_TEST_REQUIRE_PORT_REFUSAL: "1"
+        run: |
+          trap 'sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0; rm -f "$RUNNER_TEMP/lando-cap"' EXIT
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=1024
+          export LANDO_TEST_CAP_BINARY="$RUNNER_TEMP/lando-cap"
+          cp dist/lando "$LANDO_TEST_CAP_BINARY"
+          sudo setcap cap_net_bind_service=+ep "$LANDO_TEST_CAP_BINARY"
+          ${testSelectionCommand("router-refused-ports")}
 
       - name: Teardown Lando runtime
         if: always()
@@ -648,10 +671,7 @@ export const linuxRuntimeBundleJob = (hostKey: "linux-x64" | "linux-arm64"): str
 
 ${timingStartStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -745,7 +765,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
     ? `provider-integration-${platform.id}/\${{ matrix.runs-on }}/\${{ matrix.suite }}`
     : `provider-integration-${platform.id}`;
 
-  const runnerJob = `  ${jobId}:
+  return `  ${jobId}:
     needs: ${platform.id === "windows-x64" ? `[build-windows-x64, runtime-bundle-win32-x64, ${CONTAINER_HELPER_JOB_ID}]` : platform.id === "linux-x64" ? `[build-linux-x64, runtime-bundle-linux-x64, ${CONTAINER_HELPER_JOB_ID}]` : `[build-${platform.id}, ${CONTAINER_HELPER_JOB_ID}]`}
 ${matrixBlock}    runs-on: ${runsOn}
     timeout-minutes: ${platform.providerTimeoutMinutes}
@@ -784,21 +804,13 @@ ${providerIntegrationSteps(platform)}
 
 ${timingNoticeStep(timingLabel, platform.providerTimeoutMinutes)}
 `;
-
-  if (!isLinuxX64) return runnerJob;
-  return `${runnerJob}
-${renderLinuxX64MatrixGate(
-  `provider-integration-${platform.id}`,
-  `provider-integration-${platform.id}-runner`,
-)}`;
 };
 
 // The @smoke [e2e] scenarios run serially against one real provider, so they are split across
 // shards that each start their own provider instead of sharing the generated-scenario job's clock.
 const GUIDE_E2E_SHARD_COUNT = 2;
 
-const guideScenarioRunCommand =
-  "bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**";
+const guideScenarioRunner = "bun run scripts/test-reporters/run-guide-scenarios.ts";
 const guideScenarioLiveOutputEnv = `          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"`;
 
 const renderLinuxGuideE2eProviderSetupSteps = (
@@ -860,6 +872,7 @@ ${landoManagedPodmanTeardownCommands}
 
 const renderGuideScenariosJob = (platform: CiPlatform): string => {
   const isLinuxX64 = platform.id === "linux-x64";
+  const guideSelection = platform.id === "darwin-x64" ? "--non-live" : "test/scenarios/generated/guides/**";
   const runnerJobId = isLinuxX64 ? `guide-scenarios-${platform.id}-runner` : `guide-scenarios-${platform.id}`;
   const matrixBlock = isLinuxX64
     ? `    strategy:
@@ -874,7 +887,7 @@ const renderGuideScenariosJob = (platform: CiPlatform): string => {
     : `guide-scenarios-${platform.id}`;
 
   const runnerJob = `  ${runnerJobId}:
-    needs: [static-checks]
+    needs: [${staticNeeds}]
 ${matrixBlock}    runs-on: ${runsOn}
     timeout-minutes: 30
     steps:
@@ -913,19 +926,17 @@ ${codegenStep}
       - name: Run generated guide scenarios
         env:
 ${guideScenarioLiveOutputEnv}
-        run: ${guideScenarioRunCommand}
+        run: ${guideScenarioRunner} ${guideSelection}
 
 ${timingNoticeStep(timingLabel, 30)}
 `;
 
   if (!isLinuxX64) return runnerJob;
-  return `${runnerJob}
-${renderLinuxX64MatrixGate(`guide-scenarios-${platform.id}`, `guide-scenarios-${platform.id}-runner`)}
-${renderGuideE2eJobs()}`;
+  return `${runnerJob}\n${renderGuideE2eJobs()}`;
 };
 
 const renderGuideE2eJobs = (): string => `  guide-e2e-linux-x64-runner:
-    needs: [static-checks, build-linux-x64, runtime-bundle-linux-x64]
+    needs: [${staticNeeds}, build-linux-x64, runtime-bundle-linux-x64]
     strategy:
       fail-fast: false
       matrix:
@@ -947,8 +958,7 @@ ${codegenStep}
 ${linuxGuideScenarioE2eSteps}
 
 ${timingNoticeStep("guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }}", 30)}
-
-${renderLinuxX64MatrixGate("guide-e2e-linux-x64", "guide-e2e-linux-x64-runner")}`;
+`;
 
 const renderIsolatedInstallExperiment = (): string => `  bun-install-isolated-experiment:
     runs-on: ${LINUX_X64_TEST_RUNNER}
@@ -959,10 +969,7 @@ const renderIsolatedInstallExperiment = (): string => `  bun-install-isolated-ex
 
 ${timingStartStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Isolated global-store install experiment
         run: BUN_INSTALL_GLOBAL_STORE=1 bun install --linker=isolated --frozen-lockfile
@@ -981,15 +988,17 @@ name: ci
 
 on:
   pull_request:
+${pullRequestActivities}
   merge_group:
   push:
     branches: [main]
   workflow_dispatch:
 
-# A new push to a pull request supersedes its running checks. Other events get
-# a group of their own, so every main commit keeps its run.
+# New PR commits cancel older runs for the same PR. First attempts for main
+# pushes share one group; newer pushes replace pending runs, not the active one.
+# Main retries, merge-group, and manual runs keep separate per-run groups.
 concurrency:
-  group: ci-\${{ github.event.pull_request.number || github.run_id }}
+  group: ci-\${{ github.event_name == 'push' && github.run_attempt == '1' && 'main' || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -1021,50 +1030,6 @@ ${timingStartStep}
 
 ${setupBunSteps}
 
-${codegenStep}
-
-      - name: Regenerate schema artifact set
-        run: bun run codegen:schema-snapshot
-
-      - name: Verify committed schema fixture is current
-        run: |
-          schema_changes="$(git status --porcelain=v1 --untracked-files=all -- sdk/test/fixtures/bundled-plugin-manifests.json)"
-          if [[ -n "$schema_changes" ]]; then
-            printf "%s\\n" "$schema_changes"
-            exit 1
-          fi
-
-      - name: Check schema compatibility
-        env:
-          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
-        run: bun run check:schema-compatibility
-
-      - name: Regenerate command reference
-        run: |
-          bun run codegen:command-registry-manifest
-          bun run codegen:command-reference
-
-      - name: Verify command reference is current
-        run: git diff --exit-code -- docs/reference/commands.mdx
-
-      - name: Regenerate Compose key matrix
-        run: bun run codegen:compose-key-matrix
-
-      - name: Verify Compose key matrix is current
-        run: git diff --exit-code -- docs/reference/compose-key-matrix.mdx
-
-${timingNoticeStep("schema-snapshot", 15)}
-
-  bundled-codegen:
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 15
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-
-${timingStartStep}
-
-${setupBunSteps}
-
       - name: Regenerate paired Tomcat catalog
         run: bun run codegen:tomcat-catalog
 
@@ -1091,9 +1056,43 @@ ${setupBunSteps}
       - name: Verify bundled codegen is current
         run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
 
-${timingNoticeStep("bundled-codegen", 15)}
+${codegenStep}
 
-  library-api-tests-runner:
+      - name: Verify schema artifact set
+        run: ${testSelectionCommand("schema-snapshot-artifacts")}
+
+      - name: Verify committed schema fixture is current
+        run: |
+          schema_changes="$(git status --porcelain=v1 --untracked-files=all -- sdk/test/fixtures/bundled-plugin-manifests.json)"
+          if [[ -n "$schema_changes" ]]; then
+            printf "%s\\n" "$schema_changes"
+            exit 1
+          fi
+
+      - name: Check schema compatibility
+        env:
+          # A pull request checks out its merge commit, whose first parent is the main it merges into.
+          # pull_request.base.sha stays at the main the PR was opened on.
+          LANDO_SCHEMA_COMPATIBILITY_BASE_REF: \${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || 'origin/main' }}
+        run: bun run check:schema-compatibility
+
+      - name: Regenerate command reference
+        run: |
+          bun run codegen:command-registry-manifest
+          bun run codegen:command-reference
+
+      - name: Verify command reference is current
+        run: git diff --exit-code -- docs/reference/commands.mdx
+
+      - name: Regenerate Compose key matrix
+        run: bun run codegen:compose-key-matrix
+
+      - name: Verify Compose key matrix is current
+        run: git diff --exit-code -- docs/reference/compose-key-matrix.mdx
+
+${timingNoticeStep("schema-snapshot", 15)}
+
+  library-and-recipe-tests:
     strategy:
       fail-fast: false
       matrix:
@@ -1107,36 +1106,19 @@ ${timingStartStep}
 
 ${setupBunSteps}
 
-${codegenStep}
+      - name: Regenerate derived sources
+        id: codegen
+        run: bun run codegen
 
       - name: Run library API tests
         run: ${testSelectionCommand("library")}
 
-${timingNoticeStep("library-api-tests/${{ matrix.runs-on }}", 15)}
-
-${renderLinuxX64MatrixGate("library-api-tests", "library-api-tests-runner")}
-  recipe-tests-runner:
-    strategy:
-      fail-fast: false
-      matrix:
-        runs-on: [${linuxX64RunnerList}]
-    runs-on: \${{ matrix.runs-on }}
-    timeout-minutes: 15
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-
-${timingStartStep}
-
-${setupBunSteps}
-
-${codegenStep}
-
       - name: Run recipe test layer
+        if: \${{ !cancelled() && steps.codegen.outcome == 'success' }}
         run: ${testSelectionCommand("recipes")}
 
-${timingNoticeStep("recipe-tests/${{ matrix.runs-on }}", 15)}
+${timingNoticeStep("library-and-recipe-tests/${{ matrix.runs-on }}", 15)}
 
-${renderLinuxX64MatrixGate("recipe-tests", "recipe-tests-runner")}
 ${guideScenarioJobs}
 ${buildJobs}
 ${linuxRuntimeBundleJob("linux-x64")}

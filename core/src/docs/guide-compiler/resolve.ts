@@ -12,7 +12,8 @@ import type {
   ParsedGuide,
   ResolvedScenario,
 } from "./model.ts";
-import { selectScenario, variantDetail, variantsOf } from "./variants.ts";
+import { validateStepEnv } from "./step-env.ts";
+import { scenarioBodySteps, selectScenario, variantDetail, variantsOf } from "./variants.ts";
 
 // Simple identifiers allow surrounding whitespace; dotted expressions and opaque props remain literal.
 const TOKEN = /\{\{\s*([A-Za-z_$][\w$-]*)\s*\}\}/g;
@@ -268,23 +269,9 @@ export const resolveGuide = (guide: ParsedGuide): GuideScenarioAst => {
         prop: "faults",
         name: "e2e",
       });
+    validateStepEnv(guide, scenario);
     if ((scenario.layer ?? guide.frontmatter.defaultLayer) !== "e2e") {
-      const fetch = scenario.body
-        .flatMap((item) => {
-          switch (item.kind) {
-            case "step":
-              return [item.step];
-            case "hidden":
-            case "skip":
-              return item.steps;
-            case "tabs":
-              return item.tabs.flatMap((tab) => tab.steps);
-            default: {
-              const exhaustive: never = item;
-              return exhaustive;
-            }
-          }
-        })
+      const fetch = scenarioBodySteps(scenario)
         .flatMap((step) => step.components)
         .find((component) => component.kind === "Fetch");
       if (fetch !== undefined)

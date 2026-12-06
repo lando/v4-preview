@@ -220,7 +220,11 @@ test.each([
             stream: "stderr" as const,
             line: "lando-data-version-refused data=11.4 image=10.11: MariaDB cannot open the data.",
           },
-          { service: web.name, stream: "stderr" as const, line: "x".repeat(4100) },
+          ...Array.from({ length: 60 }, (_, index) => ({
+            service: web.name,
+            stream: "stderr" as const,
+            line: `shutdown step ${index}`,
+          })),
         ),
     };
     const error = await Effect.runPromise(
@@ -232,6 +236,7 @@ test.each([
     });
     if (!(error instanceof ServiceNotReadyError)) throw new TypeError("Expected readiness error");
     expect(error.logTail?.lines.join("\n")).not.toContain("lando-data-version-refused");
+    expect(error.logTail?.lines.at(-1)).toBe("shutdown step 59");
     expect(error.remediation).toContain(recovery);
     expect(error.remediation).toContain(logs);
     expect(error.remediation).not.toContain("Then retry");
@@ -317,7 +322,7 @@ test.each(["current", "stale", "replaced"] as const)(
         target: Parameters<typeof TestRuntimeProvider.logs>[0],
         options?: Parameters<typeof TestRuntimeProvider.logs>[1],
       ) => {
-        expect(options?.since).toBe(failedStart);
+        expect(options?.since).toBe("1791590400");
         logged = true;
         return Stream.fromIterable(
           lines.slice(-(options?.tail ?? lines.length)).map((line) => ({
@@ -339,7 +344,67 @@ test.each(["current", "stale", "replaced"] as const)(
     expect(error.dataVersion).toEqual(
       incarnation === "current" ? { direction: "incompatible", evidence: "server" } : undefined,
     );
-    expect(error.logTail?.lines).toHaveLength(50);
+    const tail = error.logTail?.lines ?? [];
+    expect(tail).toHaveLength(50);
     expect(error.logTail?.truncated).toBe(true);
+    expect(tail.at(-1)).toBe('{"msg":"Shutdown step 69"}');
+    if (incarnation === "stale") {
+      expect(tail[0]).toBe("[lando omitted 21 lines]");
+      expect(tail.some((line) => line.includes("Wrong mongod version"))).toBe(false);
+    } else {
+      expect(tail[0]).toBe(lines[0]);
+      expect(tail[1]).toBe("[lando omitted 22 lines]");
+    }
+  },
+);
+
+test.each([
+  { run: { status: "exited", exitCode: 1 } as const, since: "1791590400", tail: 200 },
+  { run: { status: "restarting" } as const, since: undefined, tail: 50 },
+])(
+  "readiness for a service in state $run.status without a data-version contract reads $tail log lines",
+  async ({ run, since, tail }) => {
+    const refusal = '{"context":{"level":"info"},"level":50,"msg":"migration refused"}';
+    const lines = [
+      refusal,
+      ...Array.from({ length: 60 }, (_, index) => `{"level":30,"msg":"cleanup step ${index}"}`),
+    ];
+    const requested: Array<Parameters<typeof TestRuntimeProvider.logs>[1] | undefined> = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      logs: (
+        target: Parameters<typeof TestRuntimeProvider.logs>[0],
+        options?: Parameters<typeof TestRuntimeProvider.logs>[1],
+      ) => {
+        requested.push(options);
+        return Stream.fromIterable(
+          lines.slice(-(options?.tail ?? lines.length)).map((line) => ({
+            service: target.service ?? web.name,
+            stream: "stdout" as const,
+            line,
+            timestamp: startedAt,
+          })),
+        );
+      },
+    };
+    const runtime = {
+      app: plan.id,
+      service: web.name,
+      providerId: plan.provider,
+      ...run,
+      publications: { status: "unknown" as const },
+      containerId: "failed-container",
+      lastStartedAt: startedAt,
+    };
+
+    const error = await Effect.runPromise(
+      Effect.flip(failReadiness({ plan, service: web.name, provider }, { reason: "not-running", runtime })),
+    );
+
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.tail).toBe(tail);
+    expect(requested[0]?.since).toBe(since);
+    expect(error.logTail?.lines.includes(refusal)).toBe(run.status === "exited");
+    expect(error.logTail?.lines.at(-1)).toBe(lines.at(-1));
   },
 );

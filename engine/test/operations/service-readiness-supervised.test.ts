@@ -112,6 +112,45 @@ test.each(["always", "unless-stopped", "on-failure"])(
   },
 );
 
+test("a restart warning quotes a short tail that keeps the fatal line's head", async () => {
+  const plannedApp = supervised("always");
+  const fatal = `FATAL worker cannot open its queue ${"q".repeat(400)}`;
+  const harness = makeHarness({
+    plannedApp,
+    logs: () =>
+      Stream.fromIterable(
+        [fatal, ...Array.from({ length: 60 }, (_, index) => `shutdown ${index} ${"s".repeat(300)}`)].map(
+          (line) => ({ service: web.name, stream: "stderr" as const, line }),
+        ),
+      ),
+    inspect: (target) =>
+      Effect.succeed({
+        app: plan.id,
+        service: target.service,
+        providerId: plan.provider,
+        status: "exited" as const,
+        exitCode: 17,
+        publications: { status: "unknown" },
+      }),
+  });
+  const warnings = makeCommandWarnings();
+  const timed = await runExitUnderClock(
+    startApp({}, targetFor(plannedApp)).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(CommandWarnings, warnings),
+    ),
+    "0 seconds",
+  );
+
+  expect(successOf(timed.exit).servicesStarted[0]?.state).toBe("restarting");
+  const [warning] = await Effect.runPromise(warnings.list);
+  const tail = warning?.context?.logTail ?? "";
+  expect(tail.length).toBeLessThanOrEqual(600);
+  expect(tail.split("\n").length).toBeLessThanOrEqual(5);
+  expect(tail).toContain(fatal.slice(0, 200));
+  expect(warning?.message.endsWith(tail)).toBe(true);
+});
+
 test.each([undefined, "no", "on-failure"])(
   "unsupervised exit (%s) still fails with ServiceNotReadyError",
   async (restart) => {

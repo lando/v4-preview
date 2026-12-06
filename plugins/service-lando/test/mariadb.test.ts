@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { mysqlFamilyToolArgv, mysqlFamilyToolShellWord } from "@lando/sdk/database-creds";
 import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
@@ -187,8 +188,7 @@ describe("mariadb ServiceType", () => {
       description: "Open the MariaDB client for this service.",
       dir: PortablePath.make("/"),
       service: "db",
-      cmd: [
-        "mariadb",
+      cmd: mysqlFamilyToolArgv("mariadb", "client", [
         "-h",
         "127.0.0.1",
         "-P",
@@ -197,12 +197,12 @@ describe("mariadb ServiceType", () => {
         authoredCreds.user,
         "--skip-ssl-verify-server-cert",
         authoredCreds.database,
-      ],
+      ]),
       env: { MYSQL_PWD: authoredCreds.password },
     });
   });
 
-  test("plans a mariadb-admin ping healthcheck that authenticates the app user", async () => {
+  test("plans an admin-tool ping healthcheck that authenticates the app user", async () => {
     // Given
     const definition = { type: "mariadb" };
 
@@ -215,7 +215,7 @@ describe("mariadb ServiceType", () => {
       command: [
         "sh",
         "-c",
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mariadb-admin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --silent',
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --silent`,
         "mariadb-healthcheck",
         "3306",
       ],
@@ -247,7 +247,7 @@ describe("mariadb ServiceType", () => {
       },
     ]);
     expect(String(MARIADB_CONFIG_TARGET)).toBe("/etc/mysql/conf.d/99-lando.cnf");
-    expect(plan.command?.slice(-2)).toEqual(["mariadbd", "--port=3306"]);
+    expect(plan.command?.slice(-2)).toEqual(["lando-mariadb", "--port=3306"]);
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
   });
 
@@ -267,7 +267,7 @@ describe("mariadb ServiceType", () => {
     "passes the planned port on argv with a mounted option file for %j",
     async (definition) => {
       const plan = await planMariadb({ type: "mariadb", ...definition, config: { server: "config/my.cnf" } });
-      expect(plan.command?.slice(-2)).toEqual(["mariadbd", "--port=4306"]);
+      expect(plan.command?.slice(-2)).toEqual(["lando-mariadb", "--port=4306"]);
     },
   );
 

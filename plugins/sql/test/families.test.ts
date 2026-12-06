@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { mysqlFamilyToolArgv } from "@lando/sdk/database-creds";
 import { compressionFromExportPath, isGzipPath, isZstdPath } from "../src/compression.ts";
 import type { SqlCreds } from "../src/creds.ts";
 import {
@@ -9,6 +10,7 @@ import {
   familyFromServiceType,
   isSqlServiceType,
   loadCommand,
+  parseObservedVersion,
   resetCommand,
   versionCommand,
 } from "../src/families.ts";
@@ -77,14 +79,12 @@ describe("family command builders", () => {
     }
   });
 
-  test("loadCommand uses mariadb for mariadb family and mysql for mysql family", () => {
-    expect(loadCommand("mariadb", creds)[0]).toBe("mariadb");
-    expect(loadCommand("mysql", creds)[0]).toBe("mysql");
-  });
-
-  test("dumpCommand uses mariadb-dump for mariadb family and mysqldump for mysql family", () => {
-    expect(dumpCommand("mariadb", creds)[0]).toBe("mariadb-dump");
-    expect(dumpCommand("mysql", creds)[0]).toBe("mysqldump");
+  test("loadCommand runs the family's client and mysql runs mysql directly", () => {
+    const flags = ["-h", "127.0.0.1", "-P", "43210", "-u", "alice"];
+    expect(loadCommand("mariadb", creds)).toEqual(
+      mysqlFamilyToolArgv("mariadb", "client", [...flags, "--skip-ssl-verify-server-cert", "--", "appdb"]),
+    );
+    expect(loadCommand("mysql", creds)).toEqual(["mysql", ...flags, "--", "appdb"]);
   });
 
   test("loadCommand never puts the password on argv", () => {
@@ -118,25 +118,28 @@ describe("family command builders", () => {
       "--quick",
       "--set-gtid-purged=OFF",
       "--no-tablespaces",
+      "--",
       "appdb",
     ]);
   });
 
-  test("mariadb dump uses restore-oriented mariadb-dump flags without GTID", () => {
-    expect(dumpCommand("mariadb", creds)).toEqual([
-      "mariadb-dump",
-      "-h",
-      "127.0.0.1",
-      "-P",
-      "43210",
-      "-u",
-      "alice",
-      "--skip-ssl-verify-server-cert",
-      "--single-transaction",
-      "--quick",
-      "--no-tablespaces",
-      "appdb",
-    ]);
+  test("mariadb dump uses restore-oriented dump flags without GTID", () => {
+    expect(dumpCommand("mariadb", creds)).toEqual(
+      mysqlFamilyToolArgv("mariadb", "dump", [
+        "-h",
+        "127.0.0.1",
+        "-P",
+        "43210",
+        "-u",
+        "alice",
+        "--skip-ssl-verify-server-cert",
+        "--single-transaction",
+        "--quick",
+        "--no-tablespaces",
+        "--",
+        "appdb",
+      ]),
+    );
   });
 
   test("states the loopback TLS choice for mariadb clients only", () => {
@@ -182,6 +185,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--",
       "appdb",
     ]);
   });
@@ -264,7 +268,7 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-tAc",
-      "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'",
+      "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
     ]);
     const mongoCount = countCommand("mongodb", creds);
     expect(mongoCount).toEqual([
@@ -285,6 +289,7 @@ describe("family command builders", () => {
       "-C",
       "-b",
       "-r1",
+      "-x",
       "-d",
       "appdb",
       "-Q",
@@ -318,7 +323,7 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-c",
-      "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO alice;",
+      'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO "alice";',
     ]);
     const mongoReset = resetCommand("mongodb", creds);
     expect(mongoReset).toEqual([
@@ -365,5 +370,26 @@ describe("dump path helpers", () => {
     expect(compressionFromExportPath("database.sql.zst")).toBe("zstd");
     expect(compressionFromExportPath("database.sql")).toBe("none");
     expect(compressionFromExportPath("dump.bak")).toBe("none");
+  });
+});
+
+describe("parseObservedVersion", () => {
+  test.each([
+    ["mariadb", "11.4.3-MariaDB-ubu2404"],
+    // Official MariaDB 10.3 images report a Debian epoch and tilde in the package suffix.
+    ["mariadb", "10.3.39-MariaDB-1:10.3.39+maria~ubu2004"],
+    ["mysql", "8.0.36"],
+    ["postgres", "16.4 (Debian 16.4-1.pgdg120+2)"],
+  ] as const)("accepts %s version %s", (family, version) => {
+    expect(parseObservedVersion(family, `${version}\n`)).toBe(version);
+  });
+
+  test.each([
+    ["mysql", "10.3.39-MariaDB-1:10.3.39+maria~ubu2004"],
+    ["mariadb", "8.0.36"],
+    ["mariadb", "10.3.39-MariaDB\n10.4.1-MariaDB"],
+    ["mariadb", "10.3.39-MariaDB; DROP"],
+  ] as const)("rejects %s output %j", (family, stdout) => {
+    expect(parseObservedVersion(family, stdout)).toBeUndefined();
   });
 });

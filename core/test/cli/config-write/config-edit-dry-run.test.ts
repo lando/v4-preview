@@ -106,8 +106,7 @@ describe("config edit dry-run CLI input", () => {
 
       // When
       const error = validateCommandCliFlags({
-        commandId: spec.id,
-        argv,
+        tokens: { argv, tailStart: argv.length },
         definitions: flagDefinitionsForCommand(spec),
         allowUnknownFlags: spec.strict === false,
       });

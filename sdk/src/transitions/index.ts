@@ -13,6 +13,8 @@
  * `to` when the operation rewrites a record without changing its state.
  * `settledIn` lists states that already reflect the operation, so repeating it
  * there (a resumed attempt replaying its steps) is a no-op rather than a failure.
+ * The two lists are disjoint: `step` tests `from` first, so a state in both could
+ * never settle, and `defineTransitions` refuses such a table.
  */
 export interface TransitionEdge<State extends string> {
   readonly from: ReadonlyArray<State>;
@@ -47,15 +49,24 @@ export const defineTransitions =
     edges: {
       readonly [K in Operation]: TransitionEdge<State>;
     },
-  ): Transitions<State, Operation> => ({
-    edges,
-    step: (operation, from) => {
-      const edge = edges[operation];
-      if (edge.from.includes(from)) return { _tag: "Advance", from, to: edge.to ?? from };
-      if (edge.settledIn?.includes(from)) return { _tag: "Settled", from };
-      return { _tag: "Illegal", from, to: edge.to, accepts: edge.from };
-    },
-  });
+  ): Transitions<State, Operation> => {
+    for (const [operation, edge] of Object.entries<TransitionEdge<State>>(edges)) {
+      const overlap = edge.settledIn?.filter((state) => edge.from.includes(state)) ?? [];
+      if (overlap.length > 0)
+        throw new Error(
+          `Transition "${operation}" lists ${overlap.join(", ")} in both from and settledIn; it can only leave or settle in a state, not both.`,
+        );
+    }
+    return {
+      edges,
+      step: (operation, from) => {
+        const edge = edges[operation];
+        if (edge.from.includes(from)) return { _tag: "Advance", from, to: edge.to ?? from };
+        if (edge.settledIn?.includes(from)) return { _tag: "Settled", from };
+        return { _tag: "Illegal", from, to: edge.to, accepts: edge.from };
+      },
+    };
+  };
 
 export const illegalTransitionMessage = <State extends string>(
   subject: string,

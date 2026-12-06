@@ -46,7 +46,7 @@ lando app:config:lint
 lando start
 ```
 
-If something else owns 80 or 443, `lando info` shows the fallback port it picked, usually `:8080` / `:8443`. `PRIMARY_SITE_URL` carries that port too, and when the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Check it with:
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `PRIMARY_SITE_URL` carries that port too, and when the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Check it with:
 
 ```sh
 lando exec appserver -- printenv PRIMARY_SITE_URL

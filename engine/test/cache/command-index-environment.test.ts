@@ -224,6 +224,25 @@ test("engine cache defaults inherit a captured host environment before ambient d
   }
 });
 
+test("places the index under the invocation environment's cache root, not the process's", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-index-invocation-root-"));
+  const cacheRoot = join(cwd, "invocation-cache");
+  const env = { ...process.env, LANDO_USER_CACHE_ROOT: cacheRoot };
+  const options = { cwd, ...landofile({ _tag: "Complete" }), entries: [], env };
+  try {
+    await writeFile(join(cwd, ".lando.yml"), "name: environment\n");
+    const path = await Effect.runPromise(writeAppCommandCacheStrict({ ...options, now: () => 1 }));
+
+    expect(path).toStartWith(join(cacheRoot, "apps"));
+    expect(await Effect.runPromise(readAppCommandCache(options))).toMatchObject({ generatedAtMs: 1 });
+    expect(await Effect.runPromise(readAppCommandCacheForCwdDetailed(options))).toMatchObject({
+      status: "fresh",
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("reused command entries record the new load's environment dependencies", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-index-reused-environment-"));
   const document = { name: "environment" };

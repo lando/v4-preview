@@ -127,6 +127,7 @@ export const hostChangeStepRunner = (
           args,
           ...(step.env === undefined ? {} : { env: step.env }),
           ...(stdin === undefined ? {} : { stdin }),
+          ...(step.timeoutMs === undefined ? {} : { timeoutMs: step.timeoutMs }),
         })
         .pipe(Effect.catch((error) => Effect.succeed({ exitCode: 127, stdout: "", stderr: error.message })));
     }

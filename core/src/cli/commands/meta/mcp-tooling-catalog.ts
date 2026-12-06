@@ -53,7 +53,6 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
   const options = {
     cwd: invocation.cwd,
     env: invocation.env,
-    cacheRoot: roots.userCacheRoot,
     roots,
     includeScriptInventory: true,
   };
@@ -61,11 +60,9 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
   if (receipt.status !== "fresh" && receipt.sourcePath !== undefined) {
     const sourcePath = receipt.sourcePath;
     const { refreshAppCache } = yield* Effect.promise(() => import("../app-cache-refresh"));
-    yield* refreshAppCache({
-      cwd: invocation.cwd,
-      env: invocation.env,
-      cacheRoot: options.roots.userCacheRoot,
-    }).pipe(Effect.provide(generation.context));
+    yield* refreshAppCache({ cwd: invocation.cwd, env: invocation.env }).pipe(
+      Effect.provide(generation.context),
+    );
     receipt = yield* readAppCommandCacheForCwdDetailed(options);
     if (receipt.status !== "fresh") {
       const recovery = toolingCacheRecovery(receipt);

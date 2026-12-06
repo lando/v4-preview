@@ -13,7 +13,7 @@
  */
 import { X509Certificate, createHash } from "node:crypto";
 import { type Dirent, existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, posix, win32 } from "node:path";
+import { join, posix } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import {
@@ -27,6 +27,7 @@ import {
 import type { HostChangeStepRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
 import { discoverNssDatabases } from "./nss-databases.ts";
 import {
@@ -53,26 +54,6 @@ export interface LocalCaHostAccess {
   /** Subdirectory names, or none when the directory cannot be listed. */
   readonly listDirs: (path: string) => ReadonlyArray<string>;
 }
-
-const set = (value: string | undefined): string | undefined =>
-  value === undefined || value === "" ? undefined : value;
-
-/** The directory mkcert v1.4.4 uses as `CAROOT` (`getCAROOT`), or `undefined` when it has none. */
-export const mkcertCaRoot = (platform: HostPlatform, env: HostEnv): string | undefined => {
-  const explicit = set(env.CAROOT);
-  if (explicit !== undefined) return explicit;
-  if (platform === "win32") {
-    const local = set(env.LOCALAPPDATA ?? env.LocalAppData);
-    return local === undefined ? undefined : win32.join(local, "mkcert");
-  }
-  const xdg = set(env.XDG_DATA_HOME);
-  if (xdg !== undefined) return posix.join(xdg, "mkcert");
-  const home = set(env.HOME);
-  if (home === undefined) return undefined;
-  return platform === "darwin"
-    ? posix.join(home, "Library", "Application Support", "mkcert")
-    : posix.join(home, ".local", "share", "mkcert");
-};
 
 export interface LocalCaIdentity {
   readonly serial: string;
@@ -105,8 +86,8 @@ interface Host {
 }
 
 const nssDatabases = ({ platform, access }: Host): ReadonlyArray<string> => {
-  const home = set(access.env.HOME);
-  if (home === undefined) return [];
+  const home = access.env.HOME;
+  if (home === undefined || home === "") return [];
   const profiles = (dir: string) => access.listDirs(dir).map((name) => posix.join(dir, name));
   const candidates =
     platform === "darwin"
@@ -356,6 +337,7 @@ export const makeLocalCaHostMaintainer = (
   return {
     id: LOCAL_CA_MAINTAINER_ID,
     uninstall: {
+      protectedPaths: ({ platform }) => protectedMkcertPaths(platform, host.env),
       plan: ({ platform, receipts }) =>
         Effect.map(planTrustStep({ platform, access: host }), (planned) => {
           const receipt = receipts.find(({ id }) => id === TRUST_SYSTEM_STORE_ID);

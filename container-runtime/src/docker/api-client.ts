@@ -263,6 +263,7 @@ export const makeTcpTransportClient = (
   baseUrl: string,
   connect?: (target: ConnectionOptions) => Promise<SocketHttpConnection>,
   apiPrefix?: string,
+  env?: Readonly<Record<string, string | undefined>>,
 ) => {
   const parsed = new URL(baseUrl);
   const secure = parsed.protocol === "https:";
@@ -278,7 +279,7 @@ export const makeTcpTransportClient = (
             host: parsed.hostname,
             port,
             ...(isIP(parsed.hostname) === 0 ? { servername: parsed.hostname } : {}),
-            rejectUnauthorized: process.env.DOCKER_TLS_VERIFY !== "0",
+            rejectUnauthorized: (env ?? process.env).DOCKER_TLS_VERIFY !== "0",
           }
         : { host: parsed.hostname, port };
       if (connect !== undefined) return connect(target);
@@ -362,10 +363,11 @@ async function* streamHttpRequest(
   request: DockerHttpRequest,
   ctx: ProviderErrorContext,
   apiPrefix?: string,
+  env?: Readonly<Record<string, string | undefined>>,
 ): AsyncGenerator<Uint8Array> {
   const parsed = new URL(baseUrl);
   if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-    const client = makeTcpTransportClient(baseUrl, undefined, apiPrefix);
+    const client = makeTcpTransportClient(baseUrl, undefined, apiPrefix, env);
     yield* client.stream(request);
     return;
   }
@@ -572,14 +574,15 @@ export const makeHttpDockerApiClient = (
   options?: DockerApiClientOptions,
 ): DockerApiClient => {
   const session = prefixSessionForHost(baseUrl, options);
-  const clientFor = (prefix: string) => makeTcpTransportClient(baseUrl, undefined, prefix);
+  const env = options?.env ?? ctx.env;
+  const clientFor = (prefix: string) => makeTcpTransportClient(baseUrl, undefined, prefix, env);
   return {
     stream: (input) =>
       engineByteStream(
         input,
         async function* (input) {
           const used = initialPrefix(session, ctx);
-          yield* streamHttpRequest(baseUrl, input, ctx, used.prefix);
+          yield* streamHttpRequest(baseUrl, input, ctx, used.prefix, env);
         },
         (cause) => dockerApiFailure(ctx)(input, cause),
       ),

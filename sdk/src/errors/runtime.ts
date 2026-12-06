@@ -127,3 +127,11 @@ export class LogLevelSelectionError extends Schema.TaggedError<LogLevelSelection
     remediation: Remediation,
   },
 ) {}
+
+/** An unsupported `--color` or `LANDO_COLOR` value; an invalid `color:` config value is a config issue instead. */
+export class ColorSelectionError extends Schema.TaggedError<ColorSelectionError>()("ColorSelectionError", {
+  message: Schema.String,
+  value: Schema.String,
+  source: Schema.Literals(["flag", "env"]),
+  remediation: Remediation,
+}) {}

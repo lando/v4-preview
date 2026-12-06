@@ -24,10 +24,7 @@ export const inspectWorkflow = Effect.fn("GithubActions.inspectWorkflow")(functi
     try: async (): Promise<InspectedWorkflow> => {
       const guard = preflight(name, content);
       if (guard.status === "rejected") return { ...empty, diagnostics: [guard.diagnostic] };
-      const parsed = readLanguageTokens(name, content, "workflow", {
-        sourceIndex: guard.index,
-        aliasProvenance: [],
-      });
+      const parsed = readLanguageTokens(name, content, "workflow", guard.guard);
       const context = parsed.context;
       const template =
         parsed.value === undefined || context.errors.count > 0
@@ -39,7 +36,7 @@ export const inspectWorkflow = Effect.fn("GithubActions.inspectWorkflow")(functi
       const errors = context.errors.getErrors();
       const diagnostics = errors
         .slice(0, limits.errors)
-        .map((error) => parserDiagnostic(name, error, guard.index));
+        .map((error) => parserDiagnostic(name, error, parsed.sourceIndex));
       if (template === undefined && diagnostics.length === 0)
         diagnostics.push(diagnostic("workflow-invalid", location(name)));
       const nameToken =

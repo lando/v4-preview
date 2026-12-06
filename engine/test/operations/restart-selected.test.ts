@@ -11,13 +11,20 @@ import {
   type ServicePlan,
   type ServiceRunObservation,
 } from "@lando/sdk/schema";
-import type { ApplyOptions, ServiceRuntimeFields, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { RouterService } from "@lando/sdk/services";
+import type {
+  ApplyOptions,
+  ScanVerdict,
+  ServiceRuntimeFields,
+  ServiceRuntimeInfo,
+  UrlScannerShape,
+} from "@lando/sdk/services";
+import { RouterService, UrlScanner } from "@lando/sdk/services";
 import { TestFileSyncEngine } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit } from "effect";
 
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
+import { startReadinessTreeId, startScanTreeId } from "../../src/operations/start-progress.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -26,7 +33,6 @@ const redis: ServicePlan = {
   ...web,
   name: ServiceName.make("redis"),
   type: "redis",
-  primary: false,
   command: ["redis-server"],
   endpoints: [
     {
@@ -64,6 +70,16 @@ const twoServicePlan = (): AppPlan => ({
   },
 });
 
+const api: ServicePlan = {
+  ...web,
+  name: ServiceName.make("api"),
+  endpoints: [
+    { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 4000 } },
+  ],
+};
+
+const twoHttpPlan = (): AppPlan => ({ ...plan, services: { [web.name]: web, [api.name]: api } });
+
 const threeServicePlan = (): AppPlan => ({
   ...plan,
   services: { [web.name]: web, [redis.name]: redis, [worker.name]: worker },
@@ -86,7 +102,9 @@ const runtimeFor = (
         ? [{ port: 6379, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 34567 }]
         : service === web.name
           ? [{ port: 3000, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 3000 }]
-          : [],
+          : service === api.name
+            ? [{ port: 3000, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 4000 }]
+            : [],
   },
   ...extras,
 });
@@ -805,4 +823,81 @@ describe("selected service restart", () => {
       );
     },
   );
+});
+
+/** A scanner that answers every URL it is given with one verdict and records what it probed. */
+const answeringScanner = (verdict: ScanVerdict) => {
+  const scanned: string[] = [];
+  const scanner: UrlScannerShape = {
+    id: "test",
+    scan: (appId, options) =>
+      Effect.sync(() => {
+        scanned.push(...options.urls.map(({ url }) => url));
+        return {
+          appId,
+          endpoints: options.urls.map(({ service, url }) => ({
+            service,
+            url,
+            verdict,
+            reachable: verdict === "ready",
+            ...(verdict === "ready" ? { statusCode: 200 } : { detail: "connection refused" }),
+          })),
+        };
+      }),
+  };
+  return { scanned, scanner };
+};
+
+describe.each(["restart", "rebuild"] as const)("selected %s URL checks", (operation) => {
+  test("checks only the relaunched service's URLs", async () => {
+    // Given two running HTTP services and a scanner that answers ready.
+    const { scanned, scanner } = answeringScanner("ready");
+    const selected = runSelected(twoHttpPlan(), { operation, services: [api.name] });
+    // When only api is relaunched.
+    const result = await Effect.runPromise(
+      selected.operation.pipe(Effect.provideService(UrlScanner, scanner)),
+    );
+    // Then its URL alone is checked and reported.
+    expect(scanned).toEqual(["http://localhost:4000/"]);
+    expect(result.checks).toEqual([
+      expect.objectContaining({ id: "http:api:http://localhost:4000/", verdict: "ready", statusCode: 200 }),
+    ]);
+  });
+
+  test("an unreachable URL warns without failing the operation", async () => {
+    // Given a scanner that cannot reach the relaunched service.
+    const { scanner } = answeringScanner("lando-error");
+    const selected = runSelected(twoHttpPlan(), { operation, services: [api.name] });
+    // When only api is relaunched.
+    const exit = await Effect.runPromiseExit(
+      selected.operation.pipe(Effect.provideService(UrlScanner, scanner)),
+    );
+    // Then the operation succeeds with one unreachable warning.
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(
+      byTag(selected.harness.events, "message.warn").filter(({ code }) => code === "LANDO_URL_UNREACHABLE"),
+    ).toMatchObject([{ context: { url: "http://localhost:4000/" } }]);
+  });
+
+  test("checks after readiness and before the post hook", async () => {
+    // Given a scanner and the relaunch's event stream.
+    const { scanner } = answeringScanner("ready");
+    const plannedApp = twoHttpPlan();
+    const selected = runSelected(plannedApp, { operation, services: [api.name] });
+    // When only api is relaunched.
+    await Effect.runPromise(selected.operation.pipe(Effect.provideService(UrlScanner, scanner)));
+    // Then the scan tree opens after readiness settles and before post-restart or post-rebuild.
+    const events = selected.harness.events;
+    const readinessDone = events.findIndex(
+      (event) =>
+        event._tag === "task.tree.complete" && event.parentId === startReadinessTreeId(String(plannedApp.id)),
+    );
+    const scanStart = events.findIndex(
+      (event) => event._tag === "task.tree.start" && event.parentId === startScanTreeId(plannedApp.id),
+    );
+    const postHook = events.findIndex((event) => event._tag === `post-${operation}`);
+    expect(readinessDone).toBeGreaterThanOrEqual(0);
+    expect(scanStart).toBeGreaterThan(readinessDone);
+    expect(postHook).toBeGreaterThan(scanStart);
+  });
 });

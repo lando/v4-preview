@@ -20,6 +20,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result } from "effect";
+import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
@@ -171,6 +172,9 @@ export const makeScratchReaper = Effect.gen(function* () {
             yield* removeServiceCertificates(routeOwner.ownerKey).pipe(
               Effect.provideService(EventService, events),
               Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
+            );
+            yield* forgetCredentialConvergenceFailures(routeOwner.ownerKey).pipe(
+              Effect.provideService(StateStore, stateStore),
             );
           }
           if (plan !== undefined && provider !== undefined) {

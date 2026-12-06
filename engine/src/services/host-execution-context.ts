@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
 import { FileIoError } from "@lando/sdk/errors";
+import { HostEnvironment } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 
 export const HostExecutionDefaults = Context.Reference<
@@ -14,10 +15,28 @@ export const HostExecutionDefaults = Context.Reference<
   | undefined
 >("@lando/engine/HostExecutionDefaults", { defaultValue: () => undefined });
 
+/** Resolves the invocation-scoped host environment in precedence order: `HostEnvironment`, `HostExecutionDefaults.env`, then `fallback`. */
+export const resolveScopedHostEnv = Effect.fnUntraced(function* (
+  fallback?: Readonly<Record<string, string | undefined>>,
+) {
+  return (yield* HostEnvironment) ?? (yield* HostExecutionDefaults)?.env ?? fallback;
+});
+
 export const captureScopedHostExecutionContext = Effect.fnUntraced(function* (
   input: Parameters<typeof captureHostExecutionContext>[0],
 ) {
-  return captureHostExecutionContext(input, yield* HostExecutionDefaults);
+  const hostDefaults = yield* HostExecutionDefaults;
+  const hostEnv = yield* HostEnvironment;
+  const host =
+    hostEnv === undefined
+      ? hostDefaults
+      : {
+          cwd: hostDefaults?.cwd ?? process.cwd(),
+          env: hostEnv,
+          platform: hostDefaults?.platform ?? process.platform,
+          ...(hostDefaults?.stdin === undefined ? {} : { stdin: hostDefaults.stdin }),
+        };
+  return captureHostExecutionContext(input, host);
 });
 
 export interface CapturedHostExecutionContext {

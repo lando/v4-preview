@@ -6,7 +6,9 @@ jobs:
   build:
     runs-on: &runner ubuntu-latest
     steps:
-      - run: echo build
+      - run: >-
+          echo build ${{ github.sha }}
+          from this workflow
   publish:
     needs: build
     runs-on: *runner

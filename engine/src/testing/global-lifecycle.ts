@@ -24,7 +24,11 @@ import {
   type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeTestRouterService,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { makeGlobalAppService } from "../global-app/service.ts";
@@ -49,7 +53,8 @@ export const makeGlobalLifecycleFixture = (
   let consumers: ReadonlyArray<AppPlan> = [];
   let online = true;
   let failRoutes = false;
-  let capabilities = TestRuntimeProvider.capabilities;
+  const baseProvider = makeTestRuntimeProvider();
+  let capabilities = baseProvider.capabilities;
   const plans = () => [...(applied === undefined ? [] : [applied]), ...consumers];
   const inventory = (): ReadonlyArray<ServiceRuntimeInfo> => [
     ...Object.values(applied?.services ?? {}).map(
@@ -68,7 +73,7 @@ export const makeGlobalLifecycleFixture = (
     ...[...containers.values()].filter((row) => row.app !== AppId.make("global")),
   ];
   const provider = {
-    ...TestRuntimeProvider,
+    ...baseProvider,
     id: "lando",
     get capabilities() {
       return capabilities;
@@ -78,7 +83,7 @@ export const makeGlobalLifecycleFixture = (
     appliedPlans: Effect.sync(plans),
     appliedStateInventory: Effect.sync(() => ({ plans: plans(), unreadable: [] })),
     list: () => Effect.sync(inventory),
-    inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
+    inspect: (target: Parameters<typeof baseProvider.inspect>[0]) =>
       Effect.sync((): ServiceRuntimeInfo => {
         const observed = inventory().find((row) => row.app === target.app && row.service === target.service);
         if (observed !== undefined) return observed;

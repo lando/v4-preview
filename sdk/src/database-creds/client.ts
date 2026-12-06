@@ -1,6 +1,7 @@
 import { concatenateEnvironmentValues, encodeEnvironmentComponent } from "../expressions/index.ts";
 import type { DatabaseClientCreds, DatabaseLocalCheck, Environment } from "../schema/index.ts";
 import { DATABASE_FAMILY_LOCAL_CLIENT_ARGS, type DatabaseFamily } from "./families.ts";
+import { type MysqlFamily, mysqlFamilyToolArgv } from "./mysql-family-tools.ts";
 
 export type { DatabaseClientCreds, DatabaseLocalCheck } from "../schema/index.ts";
 
@@ -49,23 +50,23 @@ export const databaseClientEnvironment = (
   }
 };
 
-const mysqlClient = (family: "mysql" | "mariadb", creds: DatabaseClientCreds): ReadonlyArray<string> => [
-  family,
-  "-h",
-  "127.0.0.1",
-  "-P",
-  String(creds.port),
-  "-u",
-  creds.user,
-  ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
-  `--connect-timeout=${DATABASE_CONNECT_TIMEOUT_SECONDS}`,
-  "-D",
-  creds.database,
-  "-N",
-  "-B",
-  "-e",
-  "SELECT 1",
-];
+const mysqlClient = (family: MysqlFamily, creds: DatabaseClientCreds): ReadonlyArray<string> =>
+  mysqlFamilyToolArgv(family, "client", [
+    "-h",
+    "127.0.0.1",
+    "-P",
+    String(creds.port),
+    "-u",
+    creds.user,
+    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
+    `--connect-timeout=${DATABASE_CONNECT_TIMEOUT_SECONDS}`,
+    "-D",
+    creds.database,
+    "-N",
+    "-B",
+    "-e",
+    "SELECT 1",
+  ]);
 
 /**
  * PostgreSQL images trust loopback connections, so a query over 127.0.0.1 is accepted with any

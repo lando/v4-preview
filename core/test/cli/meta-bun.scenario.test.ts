@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ProcessRunner } from "@lando/sdk/services";
@@ -7,6 +7,7 @@ import { ChildOutput, makeChildOutputPolicy } from "../../src/cli/child-output.t
 import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
 import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
 import { metaBun, metaX } from "../../src/cli/commands/bun.ts";
+import { clearActiveCommandInvocation } from "../../src/cli/compiled-session.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -278,16 +279,21 @@ test("bun --help still shows Lando help", async () => {
   expect(result.stdout).toContain("meta:bun");
 }, 30_000);
 
-test("meta:x keeps an explicit -- in the package argv", () => {
-  const input = compiledCommandInputFromArgv("meta:x", ["prettier", "--", "--format=json"]);
-  expect(input.parsedArgv).toEqual(["prettier", "--", "--format=json"]);
-  expect(input.flags.format).toBe("text");
-});
+describe("passthrough input", () => {
+  afterEach(clearActiveCommandInvocation);
 
-test("meta:bun passes the original tokens, including an explicit --", () => {
-  const argv = ["-e", "console.log(1)", "--", "--format=json"];
-  const input = compiledCommandInputFromArgv("meta:bun", argv);
-  expect(input.argv).toEqual(argv);
-  expect(input.parsedArgv).toEqual(argv);
-  expect(input.flags.format).toBe("text");
+  test("meta:x keeps an explicit -- in the package argv", () => {
+    const argv = ["prettier", "--", "--format=json"];
+    const input = compiledCommandInputFromArgv("meta:x", argv, { resultFormat: "text" });
+    expect(input.parsedArgv).toEqual(argv);
+    expect(input.flags.format).toBe("text");
+  });
+
+  test("meta:bun passes the original tokens, including an explicit --", () => {
+    const argv = ["-e", "console.log(1)", "--", "--format=json"];
+    const input = compiledCommandInputFromArgv("meta:bun", argv, { resultFormat: "text" });
+    expect(input.argv).toEqual(argv);
+    expect(input.parsedArgv).toEqual(argv);
+    expect(input.flags.format).toBe("text");
+  });
 });

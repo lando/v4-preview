@@ -1,7 +1,7 @@
 import type { StartAppOptions } from "@lando/sdk/app";
 import { Effect } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
-import { startAppForTarget } from "./app-activation.ts";
+import { type StartExecution, startAppForTarget } from "./app-activation.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 
 export type { CheckResult } from "@lando/sdk/schema";
@@ -13,7 +13,7 @@ export const startApp = Effect.fn("AppOperation.start")(function* (
   options: StartAppOptions = {},
   target?: ResolvedAppTarget,
   managed?: StartManagedScope,
-  execution: { readonly beforeStart?: Effect.Effect<void> } = {},
+  execution: StartExecution = {},
 ) {
   return yield* startAppForTarget(options, target ?? (yield* resolveDesiredAppTarget), managed, execution);
 });
