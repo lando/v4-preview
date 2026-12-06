@@ -72,6 +72,14 @@ test.each([
     aliasFixes: false,
   },
   {
+    label: "a task containing a colon whose name a built-in owns",
+    name: "apps:list",
+    policy: "",
+    reason: "built-in-command-name",
+    command: "apps:list",
+    aliasFixes: false,
+  },
+  {
     label: "a disabled alias that still leaves the built-in id",
     name: "info",
     policy: "commandAliases:\n  disabled: [info]\n",
@@ -178,7 +186,13 @@ test.each([
   // Then
   expect(result.valid).toBe(true);
   expect(result.violations).toEqual([
-    expect.objectContaining({ rule: "landofile.tooling", reason: row.reason, path: ["tooling", row.name] }),
+    expect.objectContaining({
+      rule: "landofile.tooling",
+      reason: row.reason,
+      path: ["tooling", row.name],
+      line: 3,
+      column: 3,
+    }),
   ]);
   const [finding] = result.violations;
   expect(finding?.message).toContain(`lando app:${row.name}`);
