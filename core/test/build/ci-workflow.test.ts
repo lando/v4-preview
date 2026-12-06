@@ -1107,7 +1107,7 @@ describe("ci workflow", () => {
       "    needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]",
     );
     expect(guideE2eRunner).toContain("        runs-on: [ubuntu-26.04]");
-    expect(guideE2eRunner).toContain("        shard: [1, 2]");
+    expect(guideE2eRunner).toContain("        shard: [1, 2, 3]");
     expect(guideE2eRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(guideE2eRunner).toContain("    timeout-minutes: 30");
     expect(guideE2eRunner).toContain("        run: bun install --frozen-lockfile");
@@ -1133,7 +1133,7 @@ describe("ci workflow", () => {
         "        env:",
         '          LANDO_GUIDE_E2E: "1"',
         guideScenarioLiveOutputEnvLine,
-        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/2',
+        '        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
       ].join("\n"),
     );
     expect(guideE2eRunner).toContain("      - name: Teardown guide e2e provider");
