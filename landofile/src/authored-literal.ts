@@ -9,11 +9,8 @@ import { detectTemplateDirective } from "./template-render.ts";
 // Pure memo of an immutable source document; not provenance, never consulted for attribution.
 const sourceEligibility = new WeakMap<SourceDocument, boolean>();
 
-/**
- * A YAML source in a committed layer whose bytes are its authored text: not a rendered template,
- * and not a user-profile include, which stays on the user's machine.
- */
-export const isCommittedYamlSource = (source: SourceDocument): boolean => {
+/** A user-profile include stays on the user's machine, so it never counts as shared configuration. */
+const eligibleSource = (source: SourceDocument): boolean => {
   const cached = sourceEligibility.get(source);
   if (cached !== undefined) return cached;
   const eligible =
@@ -71,7 +68,7 @@ export const authoredLiteralAt = (
   }
   const origin = valueOriginAt(cursor, []).source;
   const source = documents.find(({ file, layer }) => file === origin.file && layer === origin.layer);
-  if (source === undefined || !isCommittedYamlSource(source)) return undefined;
+  if (source === undefined || !eligibleSource(source)) return undefined;
   const raw = at(source.document, origin.path);
   if (typeof raw !== "string" && typeof raw !== "number" && typeof raw !== "boolean") return undefined;
   let literal = String(raw);
