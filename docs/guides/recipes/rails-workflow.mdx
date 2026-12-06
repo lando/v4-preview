@@ -30,8 +30,7 @@ lando rails new . --database=postgresql --force
 lando rails db:prepare
 ```
 
-The PostgreSQL generator adds the `pg` gem. For an existing app,
-keep its application files and ensure its Gemfile includes the chosen adapter.
+The PostgreSQL generator adds the `pg` gem and writes `app_development` and `app_test` into `config/database.yml`. `lando rails db:prepare` prepares `app_development` and creates `app_test`. Before running your test suite, see [Run Rails tests](./rails-testing.mdx) for checking `current_database()` and guarding `test/test_helper.rb`. For an existing app, keep its application files and ensure its Gemfile includes the chosen adapter.
 The recipe installs the Rails toolchain but does not start your application
 server. Check the tools and start the server:
 
@@ -51,7 +50,7 @@ Bind `0.0.0.0` or the proxy cannot reach it. Then open the URL `lando info` prin
 
 `lando rake db:migrate` runs Rake on `web`, with the Rake version your app's bundle locks. `rails new` writes `Gemfile.lock`, and from then on `lando rake` goes through `bundle exec`, so a task never trips over a newer Rake installed beside the bundle. Before `rails new`, the scaffolded Gemfile has no lockfile and `lando rake --version` reports the image's own Rake. `lando rails` and `lando bundle` run those two commands directly. See [Run commands through your bundle](../services/ruby.mdx#run-commands-through-your-bundle) for the rule.
 
-Swap `rails-demo` for your app name anywhere you pass the database name yourself.
+`app_development` is the default PostgreSQL database name matching `rails new . --database=postgresql`. Update `services.database.creds.database` in `.lando.yml` if your existing `config/database.yml` names another development database.
 
 ## Use SQLite
 
@@ -69,8 +68,8 @@ lando rails db:prepare
 
 The generator adds the `sqlite3` gem. Rails 8 stores the development database at
 `storage/development.sqlite3`. Lando declares that file on `web` and omits the
-database service. SQLite uses the generated `config/database.yml` without a
-`DATABASE_URL` override. ActiveRecord resolves the path under the Rails app root.
+database service. SQLite uses the generated `config/database.yml` without
+`PG*` or `DATABASE_URL` overrides. ActiveRecord resolves the path under the Rails app root.
 Skip `lando psql` for this choice. Once the file exists, export, import, and
 snapshot it from the app directory. **Import replaces the database's contents
 with the backup.**
@@ -88,12 +87,12 @@ backups and restore behavior.
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `ruby:3.3`, `framework: rails`, port `3000`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
-| `database` | `type: postgres` (image `postgres:16`) |
+| `web` | `ruby:3.3`, `framework: rails`, port `3000`, depends on `database` and `cache`, gets `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `REDIS_URL` |
+| `database` | `type: postgres` (image `postgres:16`), `creds.database: app_development` |
 | `cache` | `type: redis` |
 | Tooling | `lando rails`, `lando bundle`, and `lando rake` on `web`. `rake` is `cmd: [":ruby-local", "rake"]`, so it uses your bundle once `Gemfile.lock` exists |
 
-The Landofile writes `webroot: public`, port `3000`, `RAILS_ENV: development`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. Edit those fields directly for your app. `webroot` is Ruby service context, not a Rails server setting; Rails still controls how it serves `public/`.
+The Landofile writes `webroot: public`, port `3000`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. It leaves `RAILS_ENV` and `DATABASE_URL` unset so Rails defaults to `development` on its own while tests select `test` and `app_test`. Edit those fields directly for your app. `webroot` is Ruby service context, not a Rails server setting; Rails still controls how it serves `public/`.
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They reach Rails only after you start its server.
 
@@ -108,16 +107,17 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They re
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"RAILS_ENV\":\\s*\"development\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"(RAILS_ENV|DATABASE_URL)\"" } } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"RAILS_LOG_TO_STDOUT\":\\s*\"true\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"ruby:3\\.3\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"app_development\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"rails\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"bundle\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"rake\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"rake\":\\s*\\{[^}]*\"cmd\":\\s*\\[\\s*\":ruby-local\",\\s*\"rake\"\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGHOST\":\\s*\"database\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"redis://cache:6379\"" } }} />
     </Step>
     <Step name="start">
@@ -136,16 +136,19 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They re
 
 ## Connect ActiveRecord and Redis
 
-`web` already has the connection strings:
+`web` already has the connection variables:
 
 | Variable | Value |
 | --- | --- |
-| `DATABASE_URL` | `postgresql://lando:<password>@database:5432/rails-demo` |
+| `PGHOST` | `database` |
+| `PGPORT` | `5432` (follows `services.database.port`) |
+| `PGUSER` | `lando` (follows `services.database.creds.user`) |
+| `PGPASSWORD` | Resolved from `services.database.creds.password` |
 | `REDIS_URL` | `redis://cache:6379` |
 
-ActiveRecord reads `DATABASE_URL` on its own, so `config/database.yml` can stay at the generator default and `lando rails db:prepare` uses that connection. Point your Redis client at `ENV["REDIS_URL"]`. Do not paste the password into `database.yml` or a committed `.env`; the Landofile fills it from the database service's resolved credentials, so it follows an authored `creds:` block and survives a rebuild.
+The `pg` adapter reads the libpq `PG*` variables on its own while `config/database.yml` chooses `app_development` in development and `app_test` in test, so `lando rails db:prepare` and `lando rails test` work without a `database.yml` edit. Point your Redis client at `ENV["REDIS_URL"]`. Do not paste the password into `database.yml` or a committed `.env`; the Landofile fills `PGUSER`, `PGPASSWORD`, and `PGPORT` from the database service's resolved credentials and port, so they follow an authored `creds:` block and survive a rebuild.
 
-`lando info` shows the user and database name and redacts the password. `lando exec web -- printenv DATABASE_URL` masks the credentials in what it prints, `postgresql://[redacted]@database:5432/rails-demo`. Rails inside `web` still sees the real value.
+`lando info` shows the user and database name (`app_development`). If you set a custom `creds.password` or `${secret:...}` reference on `database`, `lando info` and `lando exec web -- printenv PGPASSWORD` redact it while Rails inside `web` still sees the real value; the published development default (`lando`) prints as-is.
 
 ## Tear down
 
