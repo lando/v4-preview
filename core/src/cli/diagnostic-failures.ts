@@ -1,7 +1,7 @@
+import { formatStructuredIssue } from "@lando/sdk/renderer";
 import { TaggedErrorJson, ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import type { RedactComponent } from "./diagnostic-report";
-import { formatStructuredIssue } from "./validation-issue-text";
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;

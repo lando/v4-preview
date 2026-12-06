@@ -9,6 +9,7 @@ import type {
 import { resolveLandoRoots } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { closestKeys } from "@lando/sdk/schema";
 import { Effect, Exit, Schema } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
@@ -19,7 +20,6 @@ import {
 } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-path-output";
 import { type CommandCatalog, type CommandCatalogEntry, buildCommandCatalog } from "./command-catalog";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { loadPluginSpec } from "./event-command-target";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";

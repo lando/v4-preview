@@ -1,11 +1,11 @@
 import { dirname, relative, sep } from "node:path";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import {
   type ConfigLintViolation,
   type ValidationIssueSource,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import type { RedactComponent } from "../diagnostic-report";
-import { escapeDiagnosticText } from "../diagnostic-text";
 
 /** Each component is masked as complete text before escaping, so a registered value still matches. */
 export const lintComponent =

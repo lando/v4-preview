@@ -1,6 +1,7 @@
 import { type DateTime, Record, Schema } from "effect";
 
 import type { LandoCommandWarning } from "../schema/command-warning-codes.ts";
+import { ValidationIssue } from "../schema/validation-issue-schema.ts";
 import { Timestamp } from "./_shared.ts";
 
 export const MessageInfoEvent = Schema.TaggedStruct("message.info", {
@@ -20,6 +21,9 @@ export const MessageWarnEvent = Schema.TaggedStruct("message.warn", {
   context: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({
     description: "String metadata that identifies the warning's source and affected input.",
   }),
+  issues: Schema.optionalKey(Schema.Array(ValidationIssue)).annotate({
+    description: "Structured validation issues associated with the warning.",
+  }),
   timestamp: Timestamp,
 });
 export type MessageWarnEvent = typeof MessageWarnEvent.Type;
@@ -35,6 +39,7 @@ export const commandWarningEvent = (
     code: warning.code,
     ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
     ...(context === undefined ? {} : { context: Record.filter(context, (value) => value !== undefined) }),
+    ...(warning.issues === undefined ? {} : { issues: warning.issues }),
     timestamp,
   });
 };

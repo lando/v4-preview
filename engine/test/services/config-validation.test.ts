@@ -107,8 +107,7 @@ test.each([
   if (result._tag !== "Failure") return;
   expect(result.failure).toBeInstanceOf(ConfigError);
   expect(result.failure.issues?.map((issue) => issue.path)).toEqual([hostPath, ["router", "httpPort"]]);
-  expect(result.failure.message).toContain(hostPath.length === 1 ? "hostEvents:" : "hostEvents.pre-start[0]");
-  expect(result.failure.message).toContain("(and 1 more issues)");
+  expect(result.failure.message).toContain("2 validation issues.");
   expect(result.failure.remediation).toContain("Edit hostEvents");
   expect(result.failure.remediation).toContain(env ? "environment override" : "lando config unset");
   if (env) expect(result.failure.remediation).not.toContain("lando config set");
@@ -219,7 +218,9 @@ test("strict validation flags hostEvents ${NAME}, which Lando never expands, and
     "hostEvents.post-start.1.cmd",
     "hostEvents.post-start.2.cmd",
   ]);
-  expect(result.failure.message).toContain("Column 9: Bun Shell needs an explicit source descriptor in >&2.");
+  expect(result.failure.issues?.[0]?.message).toContain(
+    "Column 9: Bun Shell needs an explicit source descriptor in >&2.",
+  );
   expect(result.failure.issues?.[1]).toMatchObject({
     message: "Lando does not expand ${NAME} in hostEvents.",
     suggestion:
