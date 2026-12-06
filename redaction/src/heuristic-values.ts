@@ -7,8 +7,6 @@ import {
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 
-export { collectPublicCredentialValues };
-
 export const nonEmpty = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0;
 
