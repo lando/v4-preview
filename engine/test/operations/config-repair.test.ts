@@ -109,6 +109,9 @@ test.each(["unset", "edit", "telemetry"] as const)(
         code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
         message: expect.stringContaining("LANDO_ROUTER_HTTPS_PORT"),
         remediation: expect.stringContaining("Unset LANDO_ROUTER_HTTPS_PORT"),
+        issues: [
+          { path: ["router", "httpsPort"], source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT" } },
+        ],
       },
     ]);
   },
@@ -164,7 +167,7 @@ test("telemetry off preserves unrelated invalid config and warns", async () => {
   // Then
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings).toMatchObject([
-    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", message: expect.stringContaining("router.httpPort") },
+    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", issues: [{ path: ["router", "httpPort"] }] },
   ]);
   expect(await readFile(join(root, "config.yml"), "utf8")).toContain(before);
 });
@@ -184,10 +187,16 @@ test.each([
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-  expect(warnings[0]?.message).toContain("defaultProvidreId");
-  expect(warnings[0]?.message).toContain("tracing.otlp.headers");
-  expect(warnings[0]?.message).not.toContain("router.httpPort");
-  expect(warnings[0]?.message).toContain("lando config unset");
+  expect(warnings[0]?.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ["defaultProvidreId"],
+        suggestion: expect.stringContaining("lando config unset"),
+      }),
+      expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
+    ]),
+  );
+  expect(warnings[0]?.issues).toHaveLength(2);
   expect(await readFile(join(root, "config.yml"), "utf8")).toStartWith("# my comment\n");
 });
 

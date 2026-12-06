@@ -1,9 +1,9 @@
+import { formatStructuredIssue } from "@lando/sdk/renderer";
 import type { TaggedErrorJson } from "@lando/sdk/schema";
 import { ListenerObservation } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { formatDiagnosticFailures, formatDiagnosticPath } from "./diagnostic-failures";
 import type { RedactComponent } from "./diagnostic-report";
-import { formatStructuredIssue } from "./validation-issue-text";
 
 const consumed = new Set([
   "_tag",

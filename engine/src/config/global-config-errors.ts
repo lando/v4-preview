@@ -1,11 +1,7 @@
 import { type ConfigLayer, type ConfigOrigin, rejectedEnvSettingIssue } from "@lando/paths/config-sources";
 import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 import { ConfigError } from "@lando/sdk/errors";
-import {
-  type ValidationIssue,
-  formatValidationIssueLine,
-  formatValidationIssuePath,
-} from "@lando/sdk/schema";
+import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
 
 /** An issue for each variable the environment overlay refused, attributed to that variable. */
 export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
@@ -78,23 +74,15 @@ export const globalConfigIssuesError = (
       }),
     ),
   ].sort();
-  const first = issues[0];
   const remediationIssues = issues.filter(
     (issue) =>
       issue.suggestion === undefined ||
       (issue.reason !== "env-conflict" && !Object.hasOwn(ROOT_ENV_VARIABLES, issue.path[0] ?? "")),
   );
-  const firstLine =
-    first === undefined
+  const detail =
+    issues.length === 0
       ? "Invalid value."
-      : formatValidationIssueLine({
-          path: first.path,
-          message: /[.!?]$/.test(first.message) ? first.message : `${first.message}.`,
-          ...(remediationIssues.includes(first) && first.suggestion !== undefined
-            ? { suggestion: first.suggestion }
-            : {}),
-        });
-  const detail = `${firstLine}${issues.length > 1 ? ` (and ${issues.length - 1} more issues)` : ""}`;
+      : `${issues.length} validation ${issues.length === 1 ? "issue" : "issues"}.`;
   const onlyFile = sources.length === 1 && issues.every((issue) => issue.source?.layer === "config-file");
   return new ConfigError({
     path: file,

@@ -1,6 +1,6 @@
 import type { SummaryField } from "@lando/renderer/summary";
 import type { InfoAppService } from "@lando/sdk/app";
-import { escapeDiagnosticText } from "../diagnostic-text.ts";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 
 type ReadinessInfo = NonNullable<InfoAppService["readiness"]>;
 type ProbeInfo = NonNullable<ReadinessInfo["check"]>;
