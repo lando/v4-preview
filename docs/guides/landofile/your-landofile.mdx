@@ -358,7 +358,7 @@ export default defineLandofile((ctx) => ({
     web: {
       type: "node:22",
       environment: {
-        NODE_ENV: ctx.env.NODE_ENV ?? "development",
+        APP_MODE: ctx.env.APP_MODE ?? "development",
       },
     },
   },
@@ -457,14 +457,9 @@ If an earlier multi-file write didn't finish, for example an interrupted `lando 
 
 ## Reach for other keys
 
-| Key | What it does |
-| --- | --- |
-| `events:` | Tasks at start, stop, rebuild, and destroy. |
-| `includes:` | Pull in Landofile or tooling fragments. |
-| `env_file:` | Shared `KEY=VALUE` files for every service. |
-| `environment:` | Per-service env. There is no top-level `env:` key. |
-| `dotenv:` | Per-service settings Lando writes into a block of your app's `.env`. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). |
-| `schedule:` | Per-service timed jobs. There is no top-level `schedule:` key. See [Run scheduled jobs](../services/schedule.mdx). |
+The [Landofile fields](../../reference/schemas/landofile-shape.mdx) and [service fields](../../reference/schemas/service-config-input.mdx) list the available keys and their types.
+
+For example, use [events](./events.mdx) to run tasks at lifecycle boundaries, [includes](./includes-and-lockfile.mdx) to share fragments, and [environment files](./env-overrides.mdx) to supply variables. To write settings into an app file or run jobs on a timer, see [dotenv files](../services/dotenv-files.mdx) and [scheduled jobs](../services/schedule.mdx).
 
 ## Verify
 

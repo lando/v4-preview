@@ -21,7 +21,16 @@ Generated Starlight MDX pages live in the reference tree declared by
 `docs/reference/schemas/*.mdx`. Titles, descriptions, required fields,
 accepted values, examples, defaults, and deprecation callouts are all
 derived from schema annotations and Effect Schema AST nodes, not hand-written.
+The accepted values column lists finite literal choices. A blank entry does
+not mean every value of that type is valid; see the linked JSON Schema for
+additional constraints.
 The description and default columns report what the published JSON Schema
 declares. Use `withDefaultKey(value, { description })` for a static public
 decoding default. A fallback applied later by the planner or provider isn't a
 schema default.
+
+When writing a guide about a Landofile object, link to its generated schema
+reference instead of copying the field table. Keep worked examples and rules
+that depend on the app, other fields, or planning in the guide; verify those
+rules with the owning guide's scenarios. A JSON Schema reference cannot express
+every rule that the Landofile normalizer and planner check.

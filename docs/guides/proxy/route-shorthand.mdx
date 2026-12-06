@@ -103,13 +103,9 @@ services:
             prefix: /v1
 ```
 
-| Key | Meaning | Default |
-| --- | --- | --- |
-| `hostname` | Host pattern only, with the same label rules as shorthand. No port or path; put those in `endpoint` and `pathPrefix`, or write the shorthand | required |
-| `scheme` | `http`, `https`, or `both` | `https` |
-| `endpoint` | Port number or named endpoint on the service | the HTTP(S) listener marked `primary: true`, or the service's only HTTP(S) listener |
-| `pathPrefix` | Only requests under this path match. Begins with `/`, with no whitespace, query string, or fragment | every path |
-| `filters` | Ordered list of request and response tweaks | none |
+See the [route object fields](../../reference/schemas/route-object-input.mdx) for their types and accepted values.
+
+When Lando plans a route, an omitted `scheme` means HTTPS and an omitted `pathPrefix` matches every path. If you leave out `endpoint`, Lando selects the HTTP(S) listener marked `primary: true`, or the service's only HTTP(S) listener. Leave out `filters` if you don't need request or response tweaks.
 
 Shorthand and object routes live in the same list. `app.lndo.site:8080/admin` and `{hostname: app.lndo.site, endpoint: 8080, pathPrefix: /admin}` mean the same thing.
 
