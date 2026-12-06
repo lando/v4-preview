@@ -1,7 +1,7 @@
 name: node-globals-invalid
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     globals:
       Gulp-CLI: "latest"

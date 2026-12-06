@@ -93,7 +93,7 @@ const serviceInfoMetadata = (
     api: 4,
     type: service.type,
     provider: String(service.provider),
-    primary: service.primary,
+    primary: service.name === plan.primaryService,
     ...(artifact === undefined ? {} : { artifact }),
     ...(service.user === undefined ? {} : { user: service.user }),
     ...(service.projectUser === undefined ? {} : { projectUser: service.projectUser }),
@@ -247,13 +247,15 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
   const desiredOnly = new Set(
     Object.keys(desired?.services ?? {}).filter((name) => !Object.hasOwn(observedPlan.services, name)),
   );
-  const combined =
-    desiredOnly.size === 0
-      ? observedPlan
-      : {
-          ...observedPlan,
-          services: { ...desired?.services, ...observedPlan.services },
-        };
+  const { primaryService: _appliedPrimary, ...observedFields } = observedPlan;
+  // Exec, tooling, and events target the desired election, so info reports that one.
+  const primaryService = desired === null ? observedPlan.primaryService : desired.primaryService;
+  const combined: AppPlan = {
+    ...observedFields,
+    ...(primaryService === undefined ? {} : { primaryService }),
+    services:
+      desiredOnly.size === 0 ? observedPlan.services : { ...desired?.services, ...observedPlan.services },
+  };
   const selectedPlan = yield* selectInfoPlan(combined, options?.services);
   const result = yield* infoForPlan(selectedPlan, combined, {
     plannedPolicy: desired,

@@ -78,13 +78,13 @@ describe("app config yaml", () => {
 
   describe("merged table", () => {
     test("reports the authored app, services, and recipe when a typed field holds an unresolved expression", () => {
-      // Given: an authored composition that effective validation would reject (primary is not a boolean yet)
+      // Given: an authored composition that effective validation would reject (init is not a boolean yet)
       const result: AppConfigResult = {
         source: "merged",
         landofile: {
           name: "distinct-app",
           recipe: "node",
-          services: { web: { type: "node", primary: "{{ app.name == 'distinct-app' }}" } },
+          services: { web: { type: "node", init: "{{ app.name == 'distinct-app' }}" } },
         },
       };
       // When

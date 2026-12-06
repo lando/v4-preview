@@ -10,7 +10,6 @@ const basePlan = Schema.decodeUnknownSync(ServicePlan)({
   name: "web",
   type: "node:22",
   provider: "test",
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

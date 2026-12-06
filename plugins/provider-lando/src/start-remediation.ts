@@ -2,14 +2,6 @@ import type { StartFailureRemediation } from "@lando/container-runtime/podman/br
 import { normalizeHostPlatform } from "@lando/paths";
 import type { HostPlatform } from "@lando/sdk/schema";
 
-import {
-  LEFTOVER_PROXY_PORT_REMEDIATION,
-  type LeftoverProxyPortPair,
-  isLeftoverProxyPortBindMessage,
-  leftoverProxyPortRemediation,
-  readPersistedTraefikPublishPair,
-} from "./leftover-proxy-port.ts";
-
 const NFT_REMEDIATION =
   "Netavark could not find nft. Run `lando setup` so Lando can provision nft into the managed runtime, then retry `lando start`. Do not install nft by hand and do not set network_backend=pasta.";
 
@@ -23,28 +15,31 @@ const detailBody = (details: unknown): string => {
 };
 
 export const startFailureRemediation = (
-  message: string,
-  details?: unknown,
-  ports?: LeftoverProxyPortPair,
-  serviceName?: string,
+  { message, details, publishRefusal, service }: Parameters<StartFailureRemediation>[0],
   platform: HostPlatform = "linux",
 ): string | undefined => {
   const haystack = `${message}\n${detailBody(details)}`;
   if (isManagedNftMissingMessage(haystack)) return NFT_REMEDIATION;
-  const leftoverForService = serviceName === undefined || serviceName === "traefik";
-  if (leftoverForService && isLeftoverProxyPortBindMessage(haystack, ports)) {
-    if (platform === "win32") {
-      const selected = ports === undefined ? "" : ` (HTTP ${ports.httpPort}, HTTPS ${ports.httpsPort})`;
-      return `The managed Windows Podman machine could not publish Traefik's loopback ports${selected}. Run \`lando global:stop\`, then retry \`lando start\`. If the conflict remains, inspect the selected ports with \`lando doctor\` and configure available router ports.`;
+  if (service !== "traefik" || publishRefusal === undefined) return undefined;
+  const ports = publishRefusal.hostPorts;
+  switch (publishRefusal.reason) {
+    case "permission-denied":
+      return `The engine refused to publish router port ${ports.join(", ")}. Run \`lando setup\`, or \`lando start\` in an app with routes, so Lando selects ports this engine can publish.`;
+    case "occupied": {
+      if (platform === "win32") {
+        return `The managed Windows Podman machine could not publish Traefik's loopback port (${ports.join(", ")}). Run \`lando global:stop\`, then retry \`lando start\`. If the conflict remains, inspect the selected ports with \`lando doctor\` and configure available router ports.`;
+      }
+      const loopbacks = ports.map((port) => `127.0.0.1:${port}`).join(", ");
+      return `A leftover rootlessport may be holding a Traefik loopback port (${loopbacks}). Run \`lando global:stop\`. If that does not release the port, check what is listening before retrying. Run \`lando setup\` if the managed runtime is broken.`;
     }
-    return ports === undefined ? LEFTOVER_PROXY_PORT_REMEDIATION : leftoverProxyPortRemediation(ports);
+    default:
+      return publishRefusal.reason satisfies never;
   }
-  return undefined;
 };
 
 export const makeLandoStartFailureRemediation =
   (platform: HostPlatform): StartFailureRemediation =>
-  ({ service, message, details }) =>
-    startFailureRemediation(message, details, readPersistedTraefikPublishPair(), service, platform);
+  (input) =>
+    startFailureRemediation(input, platform);
 
 export const landoStartFailureRemediation = makeLandoStartFailureRemediation(normalizeHostPlatform());

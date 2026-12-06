@@ -243,10 +243,11 @@ describe("GlobalAppServiceLayer.layer", () => {
     });
   });
 
-  test("regenerateDist skips home-relative bind sources while creating relative and absolute sources", async () => {
+  test("regenerateDist skips home-relative and strict bind sources while creating ordinary sources", async () => {
     await withTempRoots(async (dataRoot) => {
       // Given user-owned home mounts alongside Lando-owned bind sources.
       const absoluteSource = join(dataRoot, "absolute-bind");
+      const strictSource = join(dataRoot, "strict-bind");
       // When the global dist materializes bind sources.
       await Effect.runPromise(
         Effect.flatMap(GlobalAppService, (service) =>
@@ -259,6 +260,7 @@ describe("GlobalAppServiceLayer.layer", () => {
                   "~:/home/user:ro",
                   { type: "bind", source: "./relative-bind", target: "/relative", readOnly: false },
                   { type: "bind", source: absoluteSource, target: "/absolute", readOnly: false },
+                  { type: "bind", source: strictSource, target: "/strict", createHostPath: false },
                   "~foo:/other:ro",
                 ],
               },
@@ -271,6 +273,7 @@ describe("GlobalAppServiceLayer.layer", () => {
       expect(await readdir(root)).not.toContain("~");
       expect((await stat(join(root, "relative-bind"))).isDirectory()).toBe(true);
       expect((await stat(absoluteSource)).isDirectory()).toBe(true);
+      await expect(stat(strictSource)).rejects.toMatchObject({ code: "ENOENT" });
       expect((await stat(join(root, "~foo"))).isDirectory()).toBe(true);
     });
   });

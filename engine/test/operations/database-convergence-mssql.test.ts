@@ -17,7 +17,7 @@ const SECRET = "MssqlDesired1!";
 const ADMIN_SECRET = "MssqlAdmin1!";
 const CANARY = "leak-canary-Mssql9!";
 
-const failure = (message: string, exitCode?: number) =>
+const failure: AdapterContext["failure"] = (message, exitCode, kind) =>
   new SqlCredentialApplyError({
     service: "database",
     family: "mssql",
@@ -26,8 +26,8 @@ const failure = (message: string, exitCode?: number) =>
     completed: [],
     message,
     ...(exitCode === undefined ? {} : { exitCode }),
-    remediation:
-      "Check the database client, authentication policy, and administrator privileges before retrying.",
+    ...(kind === "transient" ? { retryable: true } : {}),
+    remediation: "Check database authentication and administrator privileges before retrying.",
   });
 
 type Handler = (request: ClientRequest) => ClientResult;
@@ -125,20 +125,23 @@ const catalogHandler = (options: {
   };
 };
 
-test("an online catalog row and working master login do not prove access to the requested database", async () => {
-  const handle = catalogHandler({});
-  const adapter = mssql(
-    makeContext({
-      handle: (request) =>
-        isPasswordProbe(request) && request.argv[request.argv.indexOf("-d") + 1] === "appdb"
-          ? result({ exitCode: 1, stderr: 'Cannot open database "appdb" requested by the login.' })
-          : handle(request),
-    }),
-  );
-  expect(await runExit(adapter.delta({ user: "sa", password: ADMIN_SECRET }))).toMatchObject({
-    _tag: "Failure",
-  });
-});
+test.each(["RECOVERING", "ONLINE"])(
+  "defers credential changes when a database catalog state is %s but login is unavailable",
+  async (state) => {
+    const handle = catalogHandler({ inventory: `appdb\t${state}\n` });
+    const adapter = mssql(
+      makeContext({
+        handle: (request) =>
+          isPasswordProbe(request) && request.argv[request.argv.indexOf("-d") + 1] === "appdb"
+            ? result({ exitCode: 1, stderr: 'Cannot open database "appdb" requested by the login.' })
+            : handle(request),
+      }),
+    );
+    await expect(runAdmin(adapter.delta({ user: "sa", password: ADMIN_SECRET }))).rejects.toMatchObject({
+      retryable: true,
+    });
+  },
+);
 
 describe("mssql credential adapter admin", () => {
   test("accepts sa with sysadmin proof", async () => {

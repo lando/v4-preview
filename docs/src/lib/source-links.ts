@@ -5,6 +5,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { slug } from "github-slugger";
 import { glob } from "tinyglobby";
 import { parse as parseYaml } from "yaml";
+import { REPOSITORY_URL } from "./repository.ts";
 
 export const docsPatterns = [
   "reference/**/*.mdx",
@@ -155,7 +156,7 @@ export const resolveSourceLink = (
   if (schema !== undefined) return `${sitePath(base, encodePath(schema))}${suffix}`;
   if (!files.has(target) && !directories.has(target)) return url;
   const kind = files.has(target) ? "blob" : "tree";
-  return `https://github.com/AaronFeledy/core4/${kind}/main/${encodePath(slash(relative(repoRoot, target)))}${suffix}`;
+  return `${REPOSITORY_URL}/${kind}/main/${encodePath(slash(relative(repoRoot, target)))}${suffix}`;
 };
 
 export const publishSchemaAssets = async (inventory: SourceLinkInventory, output: string): Promise<void> => {

@@ -195,7 +195,6 @@ const planWithDetails = (dataRoot: string, id: string): AppPlan => {
     name: appserverName,
     type: "php",
     provider: ProviderId.make("lando"),
-    primary: true,
     environment: {},
     mounts: [
       {
@@ -226,7 +225,6 @@ const planWithDetails = (dataRoot: string, id: string): AppPlan => {
     name: databaseName,
     type: "mariadb",
     provider: ProviderId.make("lando"),
-    primary: false,
     environment: {},
     mounts: [],
     endpoints: [{ kind: "internal", protocol: "tcp", port: 3306 }],

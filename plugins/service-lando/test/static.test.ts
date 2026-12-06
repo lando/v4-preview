@@ -165,7 +165,6 @@ describe("static ServiceType", () => {
   test("uses the authored service name in endpoint and lando env", async () => {
     const plan = await composeStaticPlan({ type: "static" }, staticNginxServiceType, "assets");
 
-    expect(plan.primary).toBe(false);
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "assets", primary: true },
     ]);

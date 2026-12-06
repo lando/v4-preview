@@ -59,24 +59,24 @@ describe("raw and merged inspection", () => {
   });
 
   test("exposes final-invalid authored layers without finalizing", async () => {
-    await write(".lando.base.yml", "name: inspection\nservices:\n  web:\n    primary: true\n");
+    await write(".lando.base.yml", "name: inspection\nservices:\n  web:\n    init: true\n");
     await write(
       ".lando.yml",
-      'services:\n  web:\n    primary: maybe\n    working_dir: /site\nx-deferred: "{{ load(./missing.yml) }}"\n',
+      'services:\n  web:\n    init: maybe\n    working_dir: /site\nx-deferred: "{{ load(./missing.yml) }}"\n',
     );
     const raw = await run({ source: "raw" });
     expect(raw).toMatchObject({
       source: "raw",
       layers: [
-        { layer: "base", document: { services: { web: { primary: true } } } },
-        { layer: "canonical", document: { services: { web: { working_dir: "/site", primary: "maybe" } } } },
+        { layer: "base", document: { services: { web: { init: true } } } },
+        { layer: "canonical", document: { services: { web: { working_dir: "/site", init: "maybe" } } } },
       ],
     });
-    await write(".lando.yml", "services:\n  web:\n    primary: maybe\n    working_dir: /site\n");
+    await write(".lando.yml", "services:\n  web:\n    init: maybe\n    working_dir: /site\n");
     const merged = await run({ source: "merged" });
     expect(merged).toMatchObject({
       source: "merged",
-      landofile: { services: { web: { primary: "maybe", working_dir: "/site" } } },
+      landofile: { services: { web: { init: "maybe", working_dir: "/site" } } },
     });
   });
 

@@ -15,7 +15,7 @@ import {
   foreignSocketProxyNotice,
 } from "./socket-proxy-helper.ts";
 import { classifySocketProxy } from "./socket-proxy-install.ts";
-import type { HostPathAccess } from "./socket-proxy-ownership.ts";
+import { type HostPathAccess, unsafeSocketProxyArtifact } from "./socket-proxy-ownership.ts";
 
 const SOCKET_UNITS = ["lando-proxy-http.socket", "lando-proxy-https.socket"] as const;
 
@@ -32,6 +32,7 @@ const makeAccess = (userDataRoot: string): HostPathAccess => ({
   userDataRoot,
   exists: hostExists,
   readText: hostReadText,
+  unsafeArtifact: unsafeSocketProxyArtifact,
   realpath: (path) => Effect.tryPromise({ try: () => realpath(path), catch: (error) => error }),
 });
 
@@ -178,6 +179,26 @@ export const socketProxyHelperDoctorCheck: PluginDoctorCheckContribution = {
       const access = makeAccess(input.userDataRoot);
       // Single ownership inspection; do not re-classify via isSocketProxyInstalled.
       const ownership = yield* classifySocketProxy(access);
+      if (input.routerPortHelper === false) {
+        // The router subsystem owns the cleanup finding; keep evidence about artifacts it cannot remove.
+        if (ownership.kind === "absent" || ownership.kind === "owned") return [];
+        return [
+          {
+            name: "socket-proxy-helper",
+            status: "pass",
+            severity: "info",
+            runtimeStatus: "Existing socket proxy artifacts were left unchanged",
+            context: {
+              portHelper: "disabled",
+              ownership: ownership.kind === "foreign" ? ownership.reason : ownership.kind,
+              ...(ownership.kind === "foreign" && ownership.ownerRoot !== undefined
+                ? { ownerRoot: ownership.ownerRoot }
+                : {}),
+            },
+            solutions: [],
+          },
+        ] satisfies readonly PluginDoctorReport[];
+      }
       if (ownership.kind === "absent" || ownership.kind === "unmarked") return [];
       let installed = false;
       if (ownership.kind === "owned") {

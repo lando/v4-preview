@@ -4,13 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import {
-  bringDown,
-  bringUp,
-  makePodmanApiClient,
-  layer as makeProviderLayer,
-  pullImage,
-} from "@lando/provider-lando";
+import { bringDown, bringUp, layer as makeProviderLayer, pullImage } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
@@ -32,6 +26,7 @@ import { php83ServiceType } from "../../src/services/php.ts";
 import { staticCaddyServiceType, staticNginxServiceType } from "../../src/services/static.ts";
 import { composeServicePlan } from "./compose-harness.ts";
 import type { ErrorPageCase } from "./http-error-pages-cases.ts";
+import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 
 const providerId = ProviderId.make("lando");
 const metadata = {
@@ -257,7 +252,7 @@ export const startErrorPageStack = async ({
     metadata: first.metadata,
     extensions: {},
   });
-  const api = makePodmanApiClient(socketPath);
+  const api = makeLiveBuildApi(socketPath);
   const baseUrl = `http://127.0.0.1:${HOST_PORTS[server]}`;
   const provider = await Effect.runPromise(
     RuntimeProvider.pipe(
@@ -271,15 +266,9 @@ export const startErrorPageStack = async ({
     ),
   );
 
-  const built: Array<Parameters<typeof provider.removeArtifact>[0]> = [];
   let activePlan: CurrentExecutableAppPlan = plan;
   const stop = async () => {
     await Effect.runPromise(Effect.result(bringDown(activePlan, { api })));
-    for (const artifact of built) {
-      expect(
-        (await Effect.runPromise(provider.removeArtifact({ ...artifact, pruneParents: true }))).kind,
-      ).toBe("removed");
-    }
     await rm(root, { recursive: true, force: true });
   };
 
@@ -295,7 +284,7 @@ export const startErrorPageStack = async ({
       const artifact = await Effect.runPromise(
         Effect.scoped(
           provider.buildArtifact({
-            labels: { "dev.lando.test": crypto.randomUUID() },
+            labels: liveBuildLabels(),
             app: plan.id,
             service: service.name,
             plan,
@@ -304,7 +293,6 @@ export const startErrorPageStack = async ({
           }),
         ),
       );
-      built.push(artifact);
       derived.push({ ...service, artifact: { kind: "ref", ref: artifact.ref } });
     }
     activePlan = {

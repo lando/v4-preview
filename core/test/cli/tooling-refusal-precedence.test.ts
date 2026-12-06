@@ -31,7 +31,11 @@ test.each(
           argv: [name, ...tail],
           machine: tail.some((token) => token === "--json" || token === "--format=json"),
         },
-        { name, argv: ["--format=json", name, ...tail], machine: true },
+        {
+          name,
+          argv: ["--format=json", name, ...tail],
+          machine: !tail.some((token) => token === "--format=table"),
+        },
       ]),
     )
     .concat(
@@ -105,6 +109,51 @@ events:
   },
 );
 
+test.each([
+  { argv: ["retired", "--format=json", "--format=text"], stdout: "human" },
+  { argv: ["retired", "--format=text", "-j"], stdout: "human" },
+  { argv: ["--format=json", "retired", "--format=text"], stdout: "human" },
+  { argv: ["--renderer=json", "retired", "--format=text"], stdout: "human" },
+  { argv: ["--jq=.error._tag", "retired", "--jq=.ok"], stdout: "ToolingDisabledError\n" },
+  { argv: ["retired", "--jq=false"], stdout: "envelope" },
+  { argv: ["retired", "--json=missing"], stdout: "envelope" },
+])("refuses without executing after-name output controls: $argv", async ({ argv, stdout }) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-refusal-output-"));
+  try {
+    await writeFile(join(root, ".lando.yml"), "name: refusal-output\ntooling:\n  retired: false\n");
+    const io = createBufferedRendererIO();
+    const statuses: number[] = [];
+    await runCli({
+      rootUrl: "",
+      argv,
+      context: {
+        cwd: root,
+        env: {
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+          LANDO_USER_DATA_ROOT: join(root, "data"),
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
+        },
+        io,
+        setExitCode: (code) => {
+          statuses.push(code);
+        },
+      },
+    });
+    expect(statuses).toEqual([1]);
+    if (stdout === "human") {
+      expect(io.stdout()).toBe("");
+      expect(io.stderr()).toContain("code: ToolingDisabledError");
+    } else if (stdout === "envelope") {
+      expect(JSON.parse(io.stdout())).toMatchObject({ ok: false, error: { _tag: "ToolingDisabledError" } });
+    } else {
+      expect(io.stdout()).toBe(stdout);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test.each([false, true])(
   "protects supplied strings in refusal diagnostics and observed events (disabled=$disabled)",
   async (disabled) => {
@@ -163,3 +212,109 @@ tooling:
     }
   },
 );
+
+test.each([
+  { argv: ["--format=json", "retired", "-"], code: 1, expected: "stderr-envelope" },
+  { argv: ["retired", "-", "--format=json"], code: 1, expected: "stderr-envelope" },
+  { argv: ["live", "-", "--log-level=bogus", "--format=json"], code: 2, expected: "stderr-envelope" },
+  { argv: ["--jq=.ok", "retired", "--format=text"], code: 1, expected: "human" },
+  { argv: ["--json=ok", "retired", "--format=text"], code: 1, expected: "human" },
+  { argv: ["--jq=.ok", "retired", "--format=ndjson"], code: 1, expected: "ndjson-frame" },
+  { argv: ["--jq=.ok", "retired"], code: 1, expected: "false\n" },
+  { argv: ["--json=ok", "retired", "--format=yaml"], code: 1, expected: "yaml" },
+])(
+  "routes tooling failure output by its last request and a possible payload: $argv",
+  async ({ argv, code, expected }) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-refusal-routing-"));
+    try {
+      await writeFile(
+        join(root, ".lando.yml"),
+        "name: refusal-routing\ntooling:\n  retired: false\n  live:\n    service: :host\n    cmd: touch body-effect\n",
+      );
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      await runCli({
+        rootUrl: "",
+        argv,
+        context: {
+          cwd: root,
+          env: {
+            LANDO_USER_CONF_ROOT: join(root, "conf"),
+            LANDO_USER_DATA_ROOT: join(root, "data"),
+            LANDO_USER_CACHE_ROOT: join(root, "cache"),
+            LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
+          },
+          io,
+          setExitCode: (status) => {
+            statuses.push(status);
+          },
+        },
+      });
+      expect(statuses).toEqual([code]);
+      switch (expected) {
+        case "stderr-envelope":
+          expect(io.stdout()).toBe("");
+          expect(JSON.parse(io.stderr())).toMatchObject({ ok: false });
+          break;
+        case "human":
+          expect(io.stdout()).toBe("");
+          expect(io.stderr()).toContain("code: ToolingDisabledError");
+          break;
+        case "yaml":
+          expect(io.stdout()).toContain("_tag: ToolingDisabledError");
+          break;
+        case "ndjson-frame":
+          expect(JSON.parse(io.stdout())).toMatchObject({
+            _tag: "result",
+            envelope: { ok: false, error: { _tag: "ToolingDisabledError" } },
+          });
+          break;
+        default:
+          expect(io.stdout()).toBe(expected);
+      }
+      expect(await Bun.file(join(root, "body-effect")).exists()).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a task remapped onto a built-in alias routes failure output by its own argv, not the built-in's", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-remapped-routing-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      "name: remapped-routing\ntooling:\n  version:\n    service: :host\n    cmd: touch body-effect\ncommandAliases:\n  custom:\n    version: app:version\n",
+    );
+    const run = async (argv: string[]) => {
+      const io = createBufferedRendererIO();
+      const statuses: number[] = [];
+      await runCli({
+        rootUrl: "",
+        argv,
+        context: {
+          cwd: root,
+          env: {
+            LANDO_USER_CONF_ROOT: join(root, "conf"),
+            LANDO_USER_DATA_ROOT: join(root, "data"),
+            LANDO_USER_CACHE_ROOT: join(root, "cache"),
+            LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
+          },
+          io,
+          setExitCode: (status) => {
+            statuses.push(status);
+          },
+        },
+      });
+      return { io, statuses };
+    };
+    expect((await run(["app:cache:refresh"])).statuses.filter((status) => status !== 0)).toEqual([]);
+    const { io, statuses } = await run(["version", "-", "--log-level=bogus", "--format=json"]);
+    expect(statuses).toEqual([2]);
+    expect(io.stdout()).toBe("");
+    expect(JSON.parse(io.stderr())).toMatchObject({ ok: false, error: { _tag: "LogLevelSelectionError" } });
+    expect(await Bun.file(join(root, "body-effect")).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

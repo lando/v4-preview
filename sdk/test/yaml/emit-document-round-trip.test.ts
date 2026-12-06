@@ -71,6 +71,13 @@ test("emitYamlDocument rejects non-JSON values", () => {
   for (const value of values) expect(() => emitYamlDocument(value)).toThrow(YamlEmitError);
 });
 
+test.each(["\ud800", { "\udfff": "value" }, { nested: "\udfff" }])(
+  "rejects malformed UTF-16 in %j",
+  (value) => {
+    expect(() => emitYamlDocument(value)).toThrow(YamlEmitError);
+  },
+);
+
 test("emitYamlDocument permits shared acyclic objects and null-prototype records", () => {
   // Given: the same object in two branches, not an ancestor cycle.
   const shared = { value: "foo:" };
@@ -92,3 +99,12 @@ test("yamlRoundTripRecord maps stable corpus indices into fresh records", () => 
   expect(Object.values(record)).toEqual([...yamlRoundTripCorpus]);
   expect(yamlRoundTripRecord()).not.toBe(record);
 });
+
+test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
+  "emits %s without exponent notation",
+  (value) => {
+    const text = emitYamlDocument(value).trim();
+    expect(text).toMatch(/^-?\d+(?:\.\d+)?$/);
+    expect(Object.is(Number(text), value)).toBe(true);
+  },
+);

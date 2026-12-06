@@ -34,7 +34,13 @@ const result: CheckAppResult = {
   ],
 };
 
-const decorated: RenderContext = { mode: "lando", format: "text", columns: 120, isTTY: true, noColor: true };
+const decorated: RenderContext = {
+  mode: "lando",
+  format: "text",
+  columns: 120,
+  isTTY: true,
+  colorMode: "never",
+};
 
 describe("check result rendering", () => {
   test("plain output prints one line per check with its verdict words", () => {

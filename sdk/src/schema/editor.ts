@@ -3,5 +3,4 @@
  * The docs build publishes `landofile.schema.json` at exactly this URL, and
  * new Landofiles reference it in their `yaml-language-server` modeline.
  */
-export const LANDOFILE_EDITOR_SCHEMA_URL =
-  "https://aaronfeledy.github.io/core4/schemas/landofile.schema.json";
+export const LANDOFILE_EDITOR_SCHEMA_URL = "https://lando.github.io/v4-preview/schemas/landofile.schema.json";

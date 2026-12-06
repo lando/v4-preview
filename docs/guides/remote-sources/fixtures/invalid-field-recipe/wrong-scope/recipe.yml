@@ -1,0 +1,10 @@
+id: wrong-scope
+title: Wrong scope
+description: Condition reads the host environment instead of an option.
+version: 1.0.0
+config:
+  runtime: 4
+variants:
+  - when: env.CI
+    config:
+      runtime: 4

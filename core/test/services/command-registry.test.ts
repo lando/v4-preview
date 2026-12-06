@@ -439,7 +439,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
             now: () => 100,
           }),
         );
-        await writeFile(join(dir, ".lando.base.yml"), "lando: >=99\n");
+        await writeFile(join(dir, ".lando.base.yml"), "lando: '>=99'\n");
 
         const fresh = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }));
 
@@ -456,9 +456,14 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           process.env.LANDO_SKIP_VERSION_CONSTRAINT = "1";
           await writeFile(
             join(dir, ".lando.yml"),
-            ["name: skipped-version-cache", "lando: >=99", "tooling:", "  build:", "    cmd: make", ""].join(
-              "\n",
-            ),
+            [
+              "name: skipped-version-cache",
+              "lando: '>=99'",
+              "tooling:",
+              "  build:",
+              "    cmd: make",
+              "",
+            ].join("\n"),
           );
           process.chdir(dir);
 
@@ -527,8 +532,8 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const previousRenderer = process.env.LANDO_RENDERER;
         try {
           process.env.LANDO_TEMPLATE_INCLUDE = "fragment-ok.yml";
-          await writeFile(join(dir, "fragment-ok.yml"), "lando: >=0\n");
-          await writeFile(join(dir, "fragment-bad.yml"), "lando: >=99\n");
+          await writeFile(join(dir, "fragment-ok.yml"), "lando: '>=0'\n");
+          await writeFile(join(dir, "fragment-bad.yml"), "lando: '>=99'\n");
           await writeFile(
             join(dir, ".lando.yml"),
             [
@@ -686,7 +691,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
             }),
           );
           const outsideFragment = join(outsideRoot, "fragment.yml");
-          await writeFile(outsideFragment, "lando: >=0\n");
+          await writeFile(outsideFragment, "lando: '>=0'\n");
           await symlink(outsideFragment, join(dir, "fragment.yml"));
           process.chdir(dir);
 
@@ -830,7 +835,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           ].join("\n"),
         );
         await writeFile(join(dir, ".lando.lock.yml"), includeLock("a"));
-        await writeFile(join(dir, "fragment.yml"), "lando: >=0\n");
+        await writeFile(join(dir, "fragment.yml"), "lando: '>=0'\n");
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,

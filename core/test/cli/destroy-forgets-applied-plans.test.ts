@@ -36,7 +36,6 @@ const web: ServicePlan = {
   name: ServiceName.make("web"),
   type: "nginx",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   command: ["nginx"],
   environment: {},

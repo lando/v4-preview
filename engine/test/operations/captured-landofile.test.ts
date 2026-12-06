@@ -47,12 +47,12 @@ const fixture = (
     slug: "captured",
     root: AbsolutePath.make(process.cwd()),
     provider: providerId,
+    primaryService: name,
     services: {
       [name]: {
         name,
         type: "node",
         provider: providerId,
-        primary: true,
         environment: {},
         ...(options.projectUser === undefined ? {} : { projectUser: options.projectUser }),
         mounts: [],

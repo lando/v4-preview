@@ -118,6 +118,8 @@ export interface ToolingEngineResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** Services this command started, in start order. Absent when it started nothing. */
+  readonly started?: readonly [string, ...string[]];
 }
 
 /**

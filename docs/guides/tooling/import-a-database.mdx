@@ -67,10 +67,10 @@ Add your own client command to `.lando.yml` when you want a shorter invocation:
 
 ```yaml
 name: import-a-database-demo
+primary: db
 services:
   db:
     type: mysql
-    primary: true
 tooling:
   mysql:
     service: db

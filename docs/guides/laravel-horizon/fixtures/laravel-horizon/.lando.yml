@@ -1,8 +1,8 @@
 name: laravel-horizon
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: laravel
     webroot: public
     composer: "2"

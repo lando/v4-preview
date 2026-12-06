@@ -1,8 +1,8 @@
 name: php-db-client-disabled
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
     dbClient: false
   database:
     type: mysql

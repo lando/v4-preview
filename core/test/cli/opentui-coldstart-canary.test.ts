@@ -98,7 +98,8 @@ const forbiddenRuntimeImport = (path: string): boolean =>
   path.startsWith("@oclif/") ||
   path.startsWith("@opentui/") ||
   path === "@lando/sdk" ||
-  path.startsWith("@lando/sdk/") ||
+  // The dependency-free YAML namespace is cold-safe; its own imports are still walked here.
+  (path.startsWith("@lando/sdk/") && path !== "@lando/sdk/yaml") ||
   bundledPluginPackages.some((packageName) => path === packageName || path.startsWith(`${packageName}/`));
 
 describe("OpenTUI cold-start canary", () => {

@@ -30,7 +30,6 @@ const baseService: ServicePlan = {
   name: ServiceName.make("web"),
   type: "php:8.3",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "php:8.3-apache-bookworm" },
   environment: {},
   home: { state: "persisted", target: "/var/www", store: "lando-app--home", user: "www-data" },

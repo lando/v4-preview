@@ -3,8 +3,7 @@
  * browser (NSS) database, each Homebrew CA bundle, then the Windows store under WSL. `inspect` only
  * reads. `repair` runs after setup applied the approved system-store change (or skipped it because
  * the store already trusted the root, whose row it then reuses): it re-reads that store, adds the
- * root to browser databases that lack it, rebuilds Homebrew bundles, and re-reads the Windows
- * store, which Lando never writes from WSL.
+ * root to browser databases that lack it, rebuilds Homebrew bundles, and re-reads the Windows store.
  */
 import type { TrustStoreChange, TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -35,6 +34,7 @@ export interface TrustStoresOptions {
   readonly platform: string;
   readonly linuxSystemBundles?: ReadonlyArray<string> | undefined;
   readonly windowsPaths: WindowsTrustPaths;
+  readonly exists?: ((path: string) => boolean) | undefined;
 }
 
 export interface TrustStoresSnapshot {
@@ -49,9 +49,10 @@ export const makeTrustStores = ({
   platform,
   linuxSystemBundles,
   windowsPaths,
+  exists,
 }: TrustStoresOptions) => {
   const system = makeSystemTrust({ processRunner, platform, linuxBundles: linuxSystemBundles });
-  const nss = makeNssTrust({ processRunner, env, platform });
+  const nss = makeNssTrust({ processRunner, env, platform, exists });
   const homebrew = makeHomebrewTrust({ processRunner, env, platform });
   const windows = makeWindowsTrust({ processRunner, env, platform, paths: windowsPaths });
 
@@ -71,6 +72,9 @@ export const makeTrustStores = ({
     snapshot,
     /** A fresh read of the system store alone. */
     inspectSystem: system.inspect,
+    inspectNss: nss.inspect,
+    planNssToolInstall: nss.planToolInstall,
+    windows,
     /** Every managed store. Reads only. */
     inspect: (caroot: string, root: string) => Effect.map(snapshot(caroot, root), ({ rows }) => rows),
     /**

@@ -165,6 +165,7 @@ const launchSelectedStart = Effect.fnUntraced(function* (
                 plan: readinessPlan,
                 services: services.map((service) => service.name),
                 initial: launch.initial,
+                credentialUnready: launch.applied.credentialUnready,
                 ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
                 ...(landofileRouter === undefined ? {} : { landofileRouter }),
               });

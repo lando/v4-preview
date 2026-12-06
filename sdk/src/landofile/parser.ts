@@ -23,13 +23,19 @@ import { Effect } from "effect";
 import type { LandofileParseError } from "../errors/index.ts";
 import { LandofileParseError as LandofileParseErrorClass } from "../errors/index.ts";
 import { stripYamlLineComment } from "../yaml/line-comment.ts";
+import {
+  YamlScalarSyntaxError,
+  decodeYamlQuotedScalar,
+  plainYamlScalarProblem,
+  resolveYamlPlainScalar,
+} from "../yaml/scalar-codec.ts";
 import { flowMappingRemediation } from "./flow-mapping-remediation.ts";
 import {
-  type MappingEntry,
+  type RawMappingEntry,
   assignKeyedValue,
   claimMappingKey,
-  splitMappingEntry,
-  unescapeDoubleQuotedScalar,
+  decodeMappingKey,
+  recognizeMappingEntry,
 } from "./mapping-entry.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
 import { type KeyPosition, type ParseCoordinates, parseError, yamlParseFailure } from "./parse-diagnostic.ts";
@@ -112,8 +118,10 @@ const assertDepth = (filePath: string, line: number, depth: number, maxDepth: nu
 
 const stripComment = (line: string): string => {
   const indent = line.match(/^ */)?.[0] ?? "";
-  const itemStart = indent.length + (line.slice(indent.length).startsWith("- ") ? 2 : 0);
-  const entry = splitMappingEntry(line.slice(itemStart), { compactValue: itemStart === indent.length });
+  const itemStart = indent.length + (line.slice(indent.length).match(/^- +/)?.[0].length ?? 0);
+  const entry = recognizeMappingEntry(line.slice(itemStart), {
+    compactValue: itemStart === indent.length,
+  });
   const valueStart = entry === undefined ? itemStart : itemStart + entry.rawKey.length + 1;
   const whitespace = line.slice(valueStart).match(/^\s*/)?.[0] ?? "";
   const rawValue = line.slice(valueStart + whitespace.length);
@@ -248,8 +256,33 @@ const parseInlineArray = (
   return parts.map((part) => {
     const offset = inner.indexOf(part, cursor);
     cursor = offset + part.length + 1;
-    return parseScalar(part, filePath, line, column + 1 + offset, depth, maxDepth, references);
+    return parseScalar(
+      part,
+      filePath,
+      line,
+      column + 1 + offset,
+      depth,
+      maxDepth,
+      references,
+      undefined,
+      "flow",
+    );
   });
+};
+
+const locatedScalar = <T>(decode: () => T, filePath: string, position: ValuePosition): T => {
+  try {
+    return decode();
+  } catch (error) {
+    if (!(error instanceof YamlScalarSyntaxError)) throw error;
+    throw parseError(
+      filePath,
+      error.message,
+      position.line,
+      position.column + error.offset,
+      error.remediation,
+    );
+  }
 };
 
 const parseScalar = (
@@ -261,6 +294,7 @@ const parseScalar = (
   maxDepth: number,
   references: YamlReferenceState,
   parentKey?: string,
+  scalarContext: "block" | "flow" = "block",
 ): unknown => {
   const trimmed = value.trim();
 
@@ -273,12 +307,10 @@ const parseScalar = (
         line,
         column + Math.max(value.search(/\S/), 0),
       );
-  }
-  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    return unescapeDoubleQuotedScalar(trimmed.slice(1, -1));
-  }
-  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
-    return trimmed.slice(1, -1).replaceAll("''", "'");
+    return locatedScalar(() => decodeYamlQuotedScalar(trimmed), filePath, {
+      line,
+      column: column + Math.max(value.search(/\S/), 0),
+    });
   }
   if (trimmed.startsWith("!")) {
     throw new LandofileParseErrorClass({
@@ -304,16 +336,13 @@ const parseScalar = (
       maxDepth,
       references,
       parentKey,
+      scalarContext,
     );
     bindYamlAnchor(references, reference.name, anchored);
     return anchored;
   }
 
   if (trimmed === "") return "";
-  if (trimmed === "null") return null;
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
   if (
     (trimmed.startsWith("[") && !trimmed.endsWith("]")) ||
     (trimmed.startsWith("{") && !trimmed.endsWith("}"))
@@ -349,7 +378,19 @@ const parseScalar = (
       remediation: flowMappingRemediation(trimmed, parentKey === undefined ? {} : { parentKey }),
     });
   }
-  return trimmed;
+  const position = { line, column: column + Math.max(value.search(/\S/), 0) };
+  if (/^[|>](?:[+-]?[1-9]|[1-9][+-])$/.test(trimmed))
+    throw parseError(
+      filePath,
+      "Block scalar indentation indicators are not supported in Landofiles.",
+      line,
+      position.column,
+      "Remove the indentation digit from the block scalar header.",
+    );
+  const problem = plainYamlScalarProblem(trimmed, scalarContext);
+  if (problem !== undefined)
+    throw parseError(filePath, problem.message, line, position.column + problem.offset, problem.remediation);
+  return locatedScalar(() => resolveYamlPlainScalar(trimmed), filePath, position);
 };
 
 const toLines = (content: string, filePath: string): ReadonlyArray<ParsedLine> => {
@@ -446,7 +487,7 @@ export const detectLandofileTags: (options: {
       const { value: sequenceValue, column: sequenceColumn } = sequenceItem(line);
       occurrences.push(...detectTagsInValue(sequenceValue, { line: line.line, column: sequenceColumn }));
 
-      const sequenceEntry = splitMappingEntry(sequenceValue);
+      const sequenceEntry = recognizeMappingEntry(sequenceValue);
       if (sequenceEntry !== undefined) {
         occurrences.push(
           ...detectTagsInValue(sequenceEntry.rawValue, {
@@ -475,7 +516,7 @@ export const detectLandofileTags: (options: {
       continue;
     }
 
-    const entry = splitMappingEntry(line.text, { compactValue: true });
+    const entry = recognizeMappingEntry(line.text, { compactValue: true });
     if (entry === undefined) {
       if (line.text.startsWith("["))
         occurrences.push(...detectTagsInValue(line.text, { line: line.line, column: line.indent + 1 }));
@@ -610,7 +651,7 @@ const parseMap = (
     }
     if (line.text.startsWith("- ")) break;
 
-    const entry = splitMappingEntry(line.text, { compactValue: true });
+    const entry = recognizeMappingEntry(line.text, { compactValue: true });
     if (entry === undefined) {
       throw parseError(filePath, `Malformed YAML at line ${line.line}`, line.line, 1);
     }
@@ -654,6 +695,14 @@ const parseList = (
     if (!line.text.startsWith("- ")) break;
 
     const { value, column: valueColumn } = sequenceItem(line);
+    if (/^-(?:\s|$)/.test(value))
+      throw parseError(
+        filePath,
+        "Nested block sequences are not supported in Landofiles.",
+        line.line,
+        valueColumn,
+        "Use a flow list for the nested sequence or quote the whole value to read it as a string.",
+      );
     const reference = parseYamlReferenceSyntax(value, { line: line.line, column: valueColumn });
     const blockAnchor = reference.kind === "anchor" && reference.value === "" ? reference : undefined;
     if (blockAnchor !== undefined) {
@@ -687,7 +736,7 @@ const parseList = (
       continue;
     }
 
-    const mapEntry = splitMappingEntry(value);
+    const mapEntry = recognizeMappingEntry(value);
     if (mapEntry !== undefined) {
       const [item, nextIndex] = parseListItemMap(
         lines,
@@ -718,7 +767,7 @@ const parseListItemMap = (
   startIndex: number,
   startLine: ParsedLine,
   childIndent: number,
-  firstEntry: MappingEntry,
+  firstEntry: RawMappingEntry,
   depth: number,
   maxDepth: number,
   references: YamlReferenceState,
@@ -742,7 +791,7 @@ const parseListItemMap = (
       );
     }
 
-    const entry = splitMappingEntry(line.text, { compactValue: true });
+    const entry = recognizeMappingEntry(line.text, { compactValue: true });
     if (entry === undefined) {
       throw parseError(filePath, `Malformed YAML at line ${line.line}`, line.line, 1);
     }
@@ -798,10 +847,23 @@ interface ParsedMapping {
   readonly keyPositions: Map<string, KeyPosition>;
 }
 
-const parseMember = (context: MemberContext, entry: MappingEntry, mapping: ParsedMapping): number => {
+const parseMember = (context: MemberContext, recognized: RawMappingEntry, mapping: ParsedMapping): number => {
   const { lines, filePath, index, indent, depth, maxDepth, references } = context;
   const line = lines[index];
   if (line === undefined) throw parseError(filePath, "Missing mapping member.");
+  const { rawKey, rawValue } = recognized;
+  if (rawValue !== "" && !/^\s/.test(rawValue))
+    throw parseError(
+      filePath,
+      "Add a space after ':' in a YAML mapping.",
+      line.line,
+      indent + rawKey.length + 2,
+      "Separate the mapping key from its value with a space.",
+    );
+  const entry = {
+    ...recognized,
+    key: locatedScalar(() => decodeMappingKey(rawKey), filePath, { line: line.line, column: indent + 1 }),
+  };
   claimMappingKey(mapping.keyPositions, entry, { line: line.line, column: indent + 1 });
   const location = { line: line.line, column: indent + entry.rawKey.length + 2 };
   const { anchor, tag, raw } = parseMemberPrefix(entry.rawValue, location);

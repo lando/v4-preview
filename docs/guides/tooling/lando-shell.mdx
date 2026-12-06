@@ -69,7 +69,7 @@ While a service shell is interactive: stdin is attached, stdout and stderr strea
 
 If the service shell's stream ends without an exit status, Lando [reports a failure rather than a successful exit](../cli/exec.mdx#exit-codes).
 
-PTY allocation and host-terminal detection are separate. `lando exec`, `lando ssh`, and service tooling borrow attached stdout facts such as `TERM`, `COLORTERM`, width, height, and the host color opt-out (`NO_COLOR=1`) only when stdout is a real terminal. Redirected output and MCP calls do not gain terminal identity from a stream sink. An explicit PTY request still allocates a provider PTY through a pipe, using provider-safe size defaults without inventing `TERM` or `COLORTERM`.
+PTY allocation and host-terminal detection are separate. `lando exec`, `lando ssh`, and service tooling borrow attached stdout facts such as `TERM`, `COLORTERM`, width, and height only when stdout is a real terminal. On that terminal they also get `NO_COLOR=1` when you [turned color off](../cli/verbosity-and-debug.mdx#choose-when-lando-uses-color), unless the service already sets `NO_COLOR`. Redirected output and MCP calls do not gain terminal identity from a stream sink. An explicit PTY request still allocates a provider PTY through a pipe, using provider-safe size defaults without inventing `TERM` or `COLORTERM`.
 
 ## Use host-mode REPL
 

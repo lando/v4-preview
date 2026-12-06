@@ -45,18 +45,17 @@ Keep any `environment` keys those services already have. `{{ services.appserver.
 
 Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts. Apache needs `mod_rewrite` for Laravel's front controller, including `/horizon`.
 
-Check the config and start the app:
+Check the config:
 
 ```sh
 lando app:config:lint
-lando start
 ```
 
-The worker can't run yet: Laravel and Horizon aren't installed, so its process exits. The first start succeeds with a warning and a `restarting` worker row. Its `restart: unless-stopped` policy retries automatically; Horizon starts on its own when installation and configuration are complete. An exhausted healthcheck still fails start regardless of restart policy. Check `lando logs --service=worker` while it retries.
+Don't run `lando start` yet. The worker's command needs Laravel and Horizon, so install them first.
 
 ## Install Laravel, Horizon, and Predis
 
-From the app directory on your host, scaffold Laravel and install the queue packages:
+From the app directory on your host, scaffold Laravel and install the queue packages. The app is stopped, so the first command starts `appserver` and the services it depends on, `database` and `cache`, then runs. The worker stays down:
 
 ```sh
 lando create-project laravel/laravel
@@ -71,7 +70,7 @@ On Linux with the default managed provider, Composer, Artisan tooling, and PHP w
 
 ## Point Laravel at Redis
 
-The MariaDB settings are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
+The MariaDB settings are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start, including the one `create-project` triggered, appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
 
 ```dotenv
 APP_ENV=local
@@ -82,14 +81,19 @@ REDIS_HOST=cache
 REDIS_PORT=6379
 ```
 
-Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Use the service key `cache`, not `127.0.0.1`. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`. Confirm no migration is pending and check that the supervised worker has started Horizon:
+Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Use the service key `cache`, not `127.0.0.1`. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`.
+
+## Start Horizon
+
+Everything the worker's command needs is in place. Confirm no migration is pending, start the app, and check Horizon:
 
 ```sh
 lando artisan migrate --no-interaction
+lando start
 lando artisan horizon:status
 ```
 
-Horizon starts asynchronously. If `horizon:status` reports inactive, check `lando logs -s worker` and repeat the status command once the new Horizon process starts. Don't dispatch until it reports running.
+This first full start brings up the worker. Wait until `horizon:status` reports running before you dispatch a job. Horizon can take a moment to boot after the container is up. If it stays inactive, `lando logs -s worker` shows why.
 
 ## Open the dashboard
 
@@ -190,7 +194,7 @@ lando artisan horizon:forget JOB_UUID
 | `/horizon` and every route but `/` return 404 | `mod_rewrite` is off. Add the `a2enmod rewrite` build step and run `lando start`. |
 | `worker` stays `stopped` after `horizon:terminate` | The service has no `restart: unless-stopped`. Add it and run `lando start`. |
 | `No processes to terminate.` | You ran it on `appserver`. Use `lando exec worker -- php artisan horizon:terminate`. |
-| `horizon:status` says `Horizon is inactive.` | Check `lando logs -s worker`. A worker started before `artisan` existed retries automatically; finish installation and configuration, then check status again. |
+| `horizon:status` says `Horizon is inactive.` | Run `lando start` if you haven't since installing Horizon. Otherwise check `lando logs -s worker` for the error Horizon exited with. |
 
 ## Tear down
 

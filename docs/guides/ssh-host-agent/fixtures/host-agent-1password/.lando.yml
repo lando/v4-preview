@@ -1,7 +1,7 @@
 name: host-agent-1password
 sshAgent:
   sidecar: false
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true

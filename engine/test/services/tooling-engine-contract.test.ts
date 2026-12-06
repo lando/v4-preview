@@ -70,11 +70,11 @@ const stubCapabilities = {
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, primary = false): ServicePlan => ({
-  name: ServiceName.make(name),
+const web = ServiceName.make("web");
+const baseServicePlan = (): ServicePlan => ({
+  name: web,
   type: "node",
   provider: providerId,
-  primary,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -85,23 +85,20 @@ const baseServicePlan = (name: string, primary = false): ServicePlan => ({
   extensions: {},
 });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
-  const map: Record<string, ServicePlan> = {};
-  for (const service of services) map[service.name] = service;
-  return {
-    id: AppId.make("tooling-engine-contract"),
-    name: "tooling-engine-contract",
-    slug: "tooling-engine-contract",
-    root: AbsolutePath.make("/tmp/tooling-engine-contract"),
-    provider: providerId,
-    services: map as AppPlan["services"],
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
-};
+const makePlan = (): AppPlan => ({
+  id: AppId.make("tooling-engine-contract"),
+  name: "tooling-engine-contract",
+  slug: "tooling-engine-contract",
+  root: AbsolutePath.make("/tmp/tooling-engine-contract"),
+  provider: providerId,
+  services: { [web]: baseServicePlan() },
+  primaryService: web,
+  routes: [],
+  fileSync: [],
+  stores: [],
+  metadata,
+  extensions: {},
+});
 
 interface RecordingProvider {
   readonly provider: RuntimeProviderShape;
@@ -206,7 +203,7 @@ describe("ToolingEngine contract — built-in engines", () => {
             ["echo", "two"],
           ],
         },
-        plan: makePlan([baseServicePlan("web", true)]),
+        plan: makePlan(),
         makeProvider: () =>
           makeRecordingProvider([
             { exitCode: 0, stdout: "one\n", stderr: "" },
@@ -230,7 +227,7 @@ describe("ToolingEngine contract — built-in engines", () => {
           service: "web",
           commands: [["echo", "first"], ["false"], ["echo", "never"]],
         },
-        plan: makePlan([baseServicePlan("web", true)]),
+        plan: makePlan(),
         makeProvider: () =>
           makeRecordingProvider([
             { exitCode: 0, stdout: "first\n", stderr: "" },
@@ -242,7 +239,7 @@ describe("ToolingEngine contract — built-in engines", () => {
       },
       execErrorScenario: {
         invocation: { tool: "empty", commands: [] },
-        plan: makePlan([baseServicePlan("web", true)]),
+        plan: makePlan(),
         provider: makeRecordingProvider([]).provider,
       },
       capabilities: ["serviceExec"],
@@ -261,7 +258,7 @@ describe("ToolingEngine contract — built-in engines", () => {
     // provider is inert (the engine ignores it) and the assertions use the host
     // shell's own output. `expectedCommands` is empty because the host engine
     // never delegates to provider.exec.
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const harness: ToolingEngineContractHarness = {
       name: "host",
       engine,

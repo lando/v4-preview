@@ -53,7 +53,7 @@ test("safe-mode doctor inventories the state store supplied by its provider runt
     ),
     store.layer,
     fsLayer,
-    PluginRegistryLayer.layer,
+    PluginRegistryLayer.layerWith({ user: false }),
     Layer.succeed(PathsService, makeLandoPaths({ env: {} })),
     Layer.succeed(
       RuntimeProviderRegistry,

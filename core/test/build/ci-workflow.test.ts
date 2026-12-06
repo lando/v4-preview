@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pinnedAction } from "../../../scripts/action-pins.ts";
+import * as Schema from "effect/Schema";
+import { pinnedAction, pinnedActionRef } from "../../../scripts/action-pins.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
+import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
+import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const appLifecycleGuidePath = resolve(repoRoot, "docs/guides/tutorial/app-lifecycle.mdx");
@@ -83,7 +86,7 @@ describe("ci workflow", () => {
     const workflow = await readWorkflow();
 
     // Then
-    expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(28);
+    expect(workflow.match(/^ {8}run: bun run codegen$/gm) ?? []).toHaveLength(27);
     expect(workflow.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
     expect(workflow.match(/^ {8}run: bun run codegen:guide-scenarios$/gm) ?? []).toHaveLength(0);
     expect(workflow.match(/^ {8}run: git diff --exit-code -- \.github\/workflows$/gm) ?? []).toHaveLength(0);
@@ -97,7 +100,7 @@ describe("ci workflow", () => {
     expect(signalJob).toContain("needs.selection.outputs.profile == 'providers'");
     expect(signalCodegen).toBeGreaterThanOrEqual(0);
     expect(signalTests).toBeGreaterThan(signalCodegen);
-    const bundledCodegen = findIndentedBlock(findIndentedBlock(workflow, "jobs"), "bundled-codegen", 2);
+    const bundledCodegen = findIndentedBlock(findIndentedBlock(workflow, "jobs"), "schema-snapshot", 2);
     const catalog = bundledCodegen.indexOf("run: bun run codegen:tomcat-catalog");
     const nodeReleases = bundledCodegen.indexOf("run: bun run codegen:node-releases");
     const providerImages = bundledCodegen.indexOf("run: bun run codegen:provider-images");
@@ -110,6 +113,9 @@ describe("ci workflow", () => {
     // Bundled plugins import container-runtime, which imports the gitignored provider-images output.
     expect(providerImages).toBeGreaterThanOrEqual(0);
     expect(plugins).toBeGreaterThan(providerImages);
+    expect(bundledCodegen.indexOf("Verify bundled codegen is current")).toBeLessThan(
+      bundledCodegen.indexOf("run: bun run codegen\n"),
+    );
   });
 
   test("keeps generated workflows as the only active workflows", async () => {
@@ -121,6 +127,7 @@ describe("ci workflow", () => {
 
     expect(activeWorkflowFiles).toEqual([
       "ci-rerun.yml",
+      "ci-timing-report.yml",
       "ci.yml",
       "compose-vendor-bump.yml",
       "dependency-audit.yml",
@@ -134,10 +141,43 @@ describe("ci workflow", () => {
       "release.yml",
       "runtime-bundle.yml",
       "stock-artifact-age-canary.yml",
+      "test-timings-refresh.yml",
       "tomcat-bump.yml",
       "workflow-performance.yml",
       "xdebug-bump.yml",
     ]);
+  });
+
+  test("disables the Bun executable cache in every generated workflow", async () => {
+    const workflowSteps = Schema.decodeUnknownSync(
+      Schema.Struct({
+        jobs: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            steps: Schema.optionalKey(
+              Schema.Array(
+                Schema.Struct({
+                  uses: Schema.optionalKey(Schema.String),
+                  with: Schema.optionalKey(Schema.Struct({ "no-cache": Schema.optionalKey(Schema.Boolean) })),
+                }),
+              ),
+            ),
+          }),
+        ),
+      }),
+    );
+    const setupBun = pinnedActionRef("oven-sh/setup-bun");
+    const cacheEnabled: string[] = [];
+    for (const file of await readdir(workflowsDir)) {
+      if (!file.endsWith(".yml")) continue;
+      const { jobs } = workflowSteps(Bun.YAML.parse(await Bun.file(join(workflowsDir, file)).text()));
+      for (const [id, job] of Object.entries(jobs)) {
+        for (const step of job.steps ?? []) {
+          if (step.uses === setupBun && step.with?.["no-cache"] !== true) cacheEnabled.push(`${file}:${id}`);
+        }
+      }
+    }
+    expect(cacheEnabled).toEqual([]);
   });
 
   test("runs the weekly provider matrix with release-blocking Linux acceptance reports", async () => {
@@ -434,28 +474,6 @@ describe("ci workflow", () => {
     expect(arm.indexOf("Wrap managed Podman")).toBeLessThan(arm.indexOf("Run native ARM MySQL client tests"));
   });
 
-  test("refreshes committed unit-test timings on nightly", async () => {
-    const workflow = await readNightlyWorkflow();
-    const jobs = findIndentedBlock(workflow, "jobs");
-    const refresh = findIndentedBlock(jobs, "refresh-test-timings-linux-x64", 2);
-
-    expect(refresh).toContain("    runs-on: ubuntu-26.04");
-    expect(refresh).toContain("    timeout-minutes: 60");
-    expect(refresh).toContain("      - name: Regenerate derived sources");
-    expect(refresh).toContain("        run: bun run codegen");
-    expect(refresh).toContain("      - name: Refresh unit-test timings");
-    expect(refresh).toContain("        run: bun run scripts/update-test-timings.ts");
-    expect(refresh.indexOf("Regenerate derived sources")).toBeLessThan(
-      refresh.indexOf("Refresh unit-test timings"),
-    );
-    expect(refresh).toContain("      - name: Upload refreshed timings");
-    expect(refresh).toContain("        if: success()");
-    expect(refresh).not.toContain("        if: always()");
-    expect(refresh).toContain("          name: bun-test-timings");
-    expect(refresh).toContain("          path: .bun-test-timings.json");
-    expect(refresh).toContain("          include-hidden-files: true");
-  });
-
   test("rehearses the distribution flow on Linux x64 without publishing", async () => {
     const workflow = await readNightlyWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
@@ -518,15 +536,36 @@ describe("ci workflow", () => {
     );
   });
 
-  test("cancels superseded pull request runs without grouping other events", async () => {
+  test("coalesces main pushes without interrupting the active run and cancels only superseded PRs", async () => {
     const workflow = await readWorkflow();
-    const concurrency = findIndentedBlock(workflow, "concurrency");
-
-    expect(concurrency).toContain("  group: ci-${{ github.event.pull_request.number || github.run_id }}");
-    expect(concurrency).toContain("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
-    // A cancelled run must not start the summary job: it would fail on cancelled needs and invite a rerun.
+    const { concurrency } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        concurrency: Schema.Struct({ group: Schema.String, "cancel-in-progress": Schema.String }),
+      }),
+    )(Bun.YAML.parse(workflow));
+    const group = new Function(
+      "github",
+      `return \`${concurrency.group.replaceAll("${{", "${").replaceAll("}}", "}")}\``,
+    );
+    const cancel = new Function("github", `return ${concurrency["cancel-in-progress"].slice(3, -2)}`);
+    for (const [event, attempt, pr, groups, cancelActive] of [
+      ["push", "1", undefined, ["ci-main", "ci-main"], false],
+      ["push", "2", undefined, ["ci-101", "ci-102"], false],
+      ["pull_request", "1", { number: 42 }, ["ci-42", "ci-42"], true],
+      ["merge_group", "1", undefined, ["ci-101", "ci-102"], false],
+      ["workflow_dispatch", "1", undefined, ["ci-101", "ci-102"], false],
+    ] as const) {
+      const events = [101, 102].map((run_id) => ({
+        event_name: event,
+        run_attempt: attempt,
+        run_id,
+        event: { pull_request: pr ?? {} },
+      }));
+      expect(events.map((github) => group(github))).toEqual([...groups]);
+      expect(events.map((github) => cancel(github))).toEqual([cancelActive, cancelActive]);
+    }
     expect(findIndentedBlock(findIndentedBlock(workflow, "jobs"), "ci", 2)).toContain(
-      "    if: ${{ !cancelled() }}",
+      "    if: ${{ !cancelled() &&",
     );
   });
 
@@ -535,8 +574,6 @@ describe("ci workflow", () => {
     const triggers = findIndentedBlock(workflow, "on");
     const jobs = findIndentedBlock(workflow, "jobs");
     const staticChecksPlatform = findIndentedBlock(jobs, "static-checks-platform", 2);
-    const staticChecks = findIndentedBlock(jobs, "static-checks", 2);
-    const unitTests = findIndentedBlock(jobs, "unit-tests-linux-x64", 2);
 
     expect(triggers).toContain("  pull_request:");
     expect(triggers).toContain("  merge_group:");
@@ -560,7 +597,9 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain("        run: bun run test:selection native-lock");
     expect(staticChecksPlatform).toContain("      - name: Native advisory lock (two-process)");
     expect(staticChecksPlatform.match(/^ {8}run: bun run codegen:check$/gm) ?? []).toHaveLength(1);
-    expect(staticChecksPlatform).toContain("      - name: Typecheck\n        run: bun run typecheck\n");
+    expect(staticChecksPlatform).toContain(
+      "      - name: Typecheck\n        if: matrix.platform == 'linux-x64'\n        run: bun run typecheck\n",
+    );
     expect(staticChecksPlatform).toContain("        run: bun run lint");
     expect(staticChecksPlatform.match(/^ {8}run: bun run check:test-ownership$/gm) ?? []).toHaveLength(1);
     expect(staticChecksPlatform.match(/^ {6}- name: Boundary gates$/gm) ?? []).toHaveLength(1);
@@ -572,7 +611,7 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain("          bun install --frozen-lockfile --os='*' --cpu='*'");
     expect(staticChecksPlatform).toContain("      - name: Static scope notice for portable static matrix");
     expect(staticChecksPlatform).toContain(
-      "runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64 on ubuntu-26.04",
+      "Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ubuntu-26.04",
     );
     expect(staticChecksPlatform).not.toContain("bun run test:unit");
     expect(staticChecksPlatform).not.toContain(
@@ -583,10 +622,6 @@ describe("ci workflow", () => {
     expect(staticChecksPlatform).toContain(
       "::notice title=ci-timing::static-checks/${{ matrix.platform }}/${{ matrix.runs-on }}",
     );
-    expect(staticChecks).toContain("    needs: [selection, static-checks-platform, container-helper-arm64]");
-    expect(staticChecks).toContain("always() && !cancelled()");
-    expect(staticChecks).toContain("run: bun run scripts/validate-ci.ts");
-    expect(staticChecks).toContain("CI_NEEDS: ${{ toJSON(needs) }}");
 
     const unitTestShards = findIndentedBlock(jobs, "unit-tests-linux-x64-shard", 2);
     // Unit tests that compile `lando` or run the real helper need the built container helper.
@@ -604,9 +639,6 @@ describe("ci workflow", () => {
     expect(unitTestShards).toContain("    timeout-minutes: 25");
     expect(unitTestShards).toContain("      - name: Unit test shard");
     expect(unitTestShards).toContain("        run: bun run test:unit:shard ${{ matrix.shard }}/4");
-    expect(unitTests).toContain("    needs: [selection, unit-tests-linux-x64-shard]");
-    expect(unitTests).toContain("always() && !cancelled()");
-    expect(unitTests).toContain("run: bun run scripts/validate-ci.ts");
   });
 
   test("builds docs on a single Linux x64 job outside the static-check matrix", async () => {
@@ -678,7 +710,7 @@ describe("ci workflow", () => {
   test("regenerates derived bundled outputs and drift-checks only the committed pin", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
-    const bundledCodegen = findIndentedBlock(jobs, "bundled-codegen", 2);
+    const bundledCodegen = findIndentedBlock(jobs, "schema-snapshot", 2);
 
     expect(bundledCodegen).toContain("        run: bun run codegen:opentui-native-stubs");
     expect(bundledCodegen).toContain("        run: bun run codegen:bundled-plugins");
@@ -696,7 +728,10 @@ describe("ci workflow", () => {
     const jobs = findIndentedBlock(workflow, "jobs");
     const schemaSnapshot = findIndentedBlock(jobs, "schema-snapshot", 2);
 
-    expect(schemaSnapshot).toContain("        run: bun run codegen:schema-snapshot");
+    expect(schemaSnapshot).toContain("        run: bun run test:selection schema-snapshot-artifacts");
+    expect(schemaSnapshot.indexOf("run: bun run codegen\n")).toBeLessThan(
+      schemaSnapshot.indexOf("run: bun run test:selection schema-snapshot-artifacts"),
+    );
     expect(schemaSnapshot).toContain(
       "git status --porcelain=v1 --untracked-files=all -- sdk/test/fixtures/bundled-plugin-manifests.json",
     );
@@ -800,7 +835,7 @@ describe("ci workflow", () => {
     const buildLinux = findIndentedBlock(jobs, "build-linux-x64", 2);
 
     expect(buildLinux).toContain(
-      "    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildLinux).toContain("    runs-on: ubuntu-24.04");
     expect(buildLinux).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -842,7 +877,7 @@ describe("ci workflow", () => {
     const buildDarwin = findIndentedBlock(jobs, "build-darwin-arm64", 2);
 
     expect(buildDarwin).toContain(
-      "    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildDarwin).toContain("    runs-on: macos-15");
     expect(buildDarwin).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -879,7 +914,7 @@ describe("ci workflow", () => {
     const buildWindows = findIndentedBlock(jobs, "build-windows-x64", 2);
 
     expect(buildWindows).toContain(
-      "    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildWindows).toContain("    runs-on: windows-2022");
     expect(buildWindows).not.toContain("Download Linux sidecars");
@@ -926,7 +961,7 @@ describe("ci workflow", () => {
     const buildDarwin = findIndentedBlock(jobs, "build-darwin-x64", 2);
 
     expect(buildDarwin).toContain(
-      "    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildDarwin).toContain("    runs-on: macos-15-intel");
     expect(buildDarwin).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -963,7 +998,7 @@ describe("ci workflow", () => {
     const buildLinuxArm = findIndentedBlock(jobs, "build-linux-arm64", 2);
 
     expect(buildLinuxArm).toContain(
-      "    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildLinuxArm).toContain("    runs-on: ubuntu-24.04-arm");
     expect(buildLinuxArm).toContain("        run: bun run --filter='@lando/core' build:manifest");
@@ -994,40 +1029,29 @@ describe("ci workflow", () => {
     );
   });
 
-  test("runs library API and recipe test layers as branch-protectable jobs", async () => {
+  test("runs library API and recipe test layers on the Linux x64 runner matrix", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
-    const libraryApiTestsRunner = findIndentedBlock(jobs, "library-api-tests-runner", 2);
-    const libraryApiTests = findIndentedBlock(jobs, "library-api-tests", 2);
-    const recipeTestsRunner = findIndentedBlock(jobs, "recipe-tests-runner", 2);
-    const recipeTests = findIndentedBlock(jobs, "recipe-tests", 2);
+    const tests = findIndentedBlock(jobs, "library-and-recipe-tests", 2);
 
-    expect(libraryApiTestsRunner).toContain("        runs-on: [ubuntu-26.04]");
-    expect(libraryApiTestsRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
-    expect(libraryApiTestsRunner).toContain("      - name: Run library API tests");
-    expect(libraryApiTestsRunner).toContain("        run: bun run test:selection library");
-    expect(libraryApiTests).toContain("    needs: [selection, library-api-tests-runner]");
-    expect(libraryApiTests).toContain("always() && !cancelled()");
-
-    expect(recipeTestsRunner).toContain("        runs-on: [ubuntu-26.04]");
-    expect(recipeTestsRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
-    expect(recipeTestsRunner).toContain("      - name: Run recipe test layer");
-    expect(recipeTestsRunner).toContain("        run: bun run test:selection recipes");
-    expect(recipeTests).toContain("    needs: [selection, recipe-tests-runner]");
-    expect(recipeTests).toContain("always() && !cancelled()");
+    expect(tests).toContain("        runs-on: [ubuntu-26.04]");
+    expect(tests).toContain("    runs-on: ${{ matrix.runs-on }}");
+    expect(tests).toContain("        run: bun run test:selection library");
+    expect(tests).toContain(
+      "        if: ${{ !cancelled() && steps.codegen.outcome == 'success' }}\n        run: bun run test:selection recipes",
+    );
   });
 
-  test("runs generated guide scenarios as a branch-protectable Linux x64 gate", async () => {
+  test("runs generated guide scenarios on the Linux x64 runner matrix", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
     const guideScenariosRunner = findIndentedBlock(jobs, "guide-scenarios-linux-x64-runner", 2);
-    const guideScenarios = findIndentedBlock(jobs, "guide-scenarios-linux-x64", 2);
 
-    expect(guideScenariosRunner).toContain("    needs: [selection, static-checks]");
+    expect(guideScenariosRunner).toContain(
+      "    needs: [selection, static-checks-platform, container-helper-arm64]",
+    );
     expect(guideScenariosRunner).toContain("        runs-on: [ubuntu-26.04]");
     expect(guideScenariosRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
-    expect(guideScenarios).toContain("    needs: [selection, guide-scenarios-linux-x64-runner]");
-    expect(guideScenarios).toContain("always() && !cancelled()");
     expect(guideScenariosRunner).toContain(`        uses: ${pinnedAction("oven-sh/setup-bun")}`);
     expect(guideScenariosRunner).toContain("          bun-version-file: .bun-version");
     expect(guideScenariosRunner).toContain("        run: bun install --frozen-lockfile");
@@ -1074,21 +1098,18 @@ describe("ci workflow", () => {
     );
   });
 
-  test("splits the e2e smoke guide scenarios across shards behind one Linux x64 gate", async () => {
+  test("splits the e2e smoke guide scenarios across Linux x64 runner shards", async () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
     const guideE2eRunner = findIndentedBlock(jobs, "guide-e2e-linux-x64-runner", 2);
-    const guideE2e = findIndentedBlock(jobs, "guide-e2e-linux-x64", 2);
 
     expect(guideE2eRunner).toContain(
-      "    needs: [selection, static-checks, build-linux-x64, runtime-bundle-linux-x64]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]",
     );
     expect(guideE2eRunner).toContain("        runs-on: [ubuntu-26.04]");
     expect(guideE2eRunner).toContain("        shard: [1, 2]");
     expect(guideE2eRunner).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(guideE2eRunner).toContain("    timeout-minutes: 30");
-    expect(guideE2e).toContain("    needs: [selection, guide-e2e-linux-x64-runner]");
-    expect(guideE2e).toContain("always() && !cancelled()");
     expect(guideE2eRunner).toContain("        run: bun install --frozen-lockfile");
     expect(guideE2eRunner).toContain("        run: bun run codegen");
     expect(guideE2eRunner).not.toContain("bun run lint:guides");
@@ -1154,7 +1175,9 @@ describe("ci workflow", () => {
     for (const [jobId, runsOn] of guideScenarioJobs) {
       const guideScenarios = findIndentedBlock(jobs, jobId, 2);
 
-      expect(guideScenarios).toContain("    needs: [selection, static-checks]");
+      expect(guideScenarios).toContain(
+        "    needs: [selection, static-checks-platform, container-helper-arm64]",
+      );
       expect(guideScenarios).toContain(`    runs-on: ${runsOn}`);
       expect(guideScenarios).toContain("          fetch-depth: 0");
       expect(guideScenarios).toContain("        run: bun run codegen");
@@ -1163,13 +1186,20 @@ describe("ci workflow", () => {
       expect(guideScenarios).toContain("        run: bun run check:guide-coverage");
       expect(guideScenarios).toContain("        run: bun run check:public-transcripts");
       expect(guideScenarios).toContain("      - name: Check guide drift");
-      expect(guideScenarios).toContain(guideScenarioRunLine);
-      expect(guideScenarios).toContain(guideScenarioStepWithLiveOutput);
+      if (jobId === "guide-scenarios-darwin-x64") {
+        expect(guideScenarios).toContain(
+          guideScenarioStepWithLiveOutput.replace("test/scenarios/generated/guides/**", "--non-live"),
+        );
+        expect(guideScenarios).not.toContain(guideScenarioRunLine);
+      } else {
+        expect(guideScenarios).toContain(guideScenarioStepWithLiveOutput);
+      }
       expect(guideScenarios.split(guideScenarioLiveOutputEnvLine).length - 1).toBe(1);
       expect(guideScenarios).not.toContain("      - name: Run e2e smoke guide scenarios");
       expect(guideScenarios).not.toContain("      - name: Install Podman");
       expect(guideScenarios).not.toContain("      - name: Download Linux x64 binary artifact");
     }
+    expect(workflow.split("run-guide-scenarios.ts --non-live").length - 1).toBe(1);
   });
 
   test("runs startup and tooling perf budgets as a branch-protectable Linux x64 gate", async () => {
@@ -1204,7 +1234,6 @@ describe("ci workflow", () => {
     const workflow = await readWorkflow();
     const jobs = findIndentedBlock(workflow, "jobs");
     const providerIntegration = findIndentedBlock(jobs, "provider-integration-linux-x64-runner", 2);
-    const providerIntegrationGate = findIndentedBlock(jobs, "provider-integration-linux-x64", 2);
 
     expect(providerIntegration).toContain(
       "    needs: [selection, build-linux-x64, runtime-bundle-linux-x64, container-helper]",
@@ -1215,10 +1244,6 @@ describe("ci workflow", () => {
     expect(providerIntegration).toContain("          LANDO_PROVIDER_TEST_SUITE: ${{ matrix.suite }}");
     expect(providerIntegration).toContain("    runs-on: ${{ matrix.runs-on }}");
     expect(providerIntegration).toContain("    timeout-minutes: 50");
-    expect(providerIntegrationGate).toContain(
-      "    needs: [selection, provider-integration-linux-x64-runner]",
-    );
-    expect(providerIntegrationGate).toContain("always() && !cancelled()");
     expect(providerIntegration).toContain("      - name: Regenerate derived sources");
     expect(providerIntegration.indexOf("Regenerate derived sources")).toBeLessThan(
       providerIntegration.indexOf("Run provider contract tests"),
@@ -1313,10 +1338,17 @@ describe("ci workflow", () => {
       "          bun run test:selection providers-core-live 2>&1 | tee /tmp/lando-provider-test-logs/core-live.log",
     );
     expect(providerIntegration).not.toContain("LANDO_MVP_BINARY_PATH");
-    for (const selection of ["providers-lando", "providers-docker", "services-lando"]) {
+    for (const selection of [
+      "providers-lando",
+      "providers-docker",
+      "services-lando",
+      "services-lando-package-installs",
+    ]) {
       expect(providerIntegration).toContain(`          bun run test:selection ${selection}`);
     }
     expect(providerIntegration).toContain("      - name: Pre-pull container images");
+    expect(providerIntegration).toContain('elif test "${{ matrix.suite }}" = engine; then');
+    expect(providerIntegration).toContain("podman_images+=(docker.io/library/php:8.3-apache-bookworm)");
     expect(providerIntegration).toContain("          for attempt in 1 2 3; do");
     expect(providerIntegration).toContain(
       "            # Every supported Node major is pre-pulled from the service-type table.",
@@ -1374,6 +1406,23 @@ describe("ci workflow", () => {
     );
   });
 
+  test("runs every service integration file exactly once across the two CI selections", async () => {
+    const services = TEST_SELECTIONS.find(({ id }) => id === "services-lando");
+    const installs = TEST_SELECTIONS.find(({ id }) => id === "services-lando-package-installs");
+    if (services === undefined || installs === undefined)
+      throw new Error("Missing service integration selection");
+
+    const files = await collectTestFiles(repoRoot);
+    const formerSelection = files.filter((file) =>
+      /^plugins\/service-lando\/test\/[^/]+\.integration\.test\.ts$/.test(file),
+    );
+    const serviceFiles = resolveTestSelection(services, files);
+    const installFiles = resolveTestSelection(installs, files);
+    expect(serviceFiles).toContain("plugins/service-lando/test/tomcat-config.integration.test.ts");
+    expect(installFiles).toEqual(["plugins/service-lando/test/package-installs.integration.test.ts"]);
+    expect([...serviceFiles, ...installFiles].sort()).toEqual(formerSelection);
+  });
+
   test.skipIf(process.platform === "win32")(
     "partitions all Linux integration commands and propagates a failed suite",
     async () => {
@@ -1388,7 +1437,12 @@ describe("ci workflow", () => {
       const root = await mkdtemp(join(tmpdir(), "lando-ci-provider-suites-"));
       try {
         const script = runBlock.replace(/^ {10}/gm, "").replaceAll("/tmp/lando-provider-test-logs", root);
-        const runSuite = async (suite: string, bunExit = 0, privateNginxEvidence = true) => {
+        const runSuite = async (
+          suite: string,
+          bunExit = 0,
+          privateNginxEvidence = true,
+          failedSelection = "",
+        ) => {
           const receipt = join(root, `${suite}-${bunExit}-${privateNginxEvidence}.txt`);
           const stream = join(root, `${suite}-${bunExit}-${privateNginxEvidence}-stream.txt`);
           const stubs = [
@@ -1399,7 +1453,10 @@ describe("ci workflow", () => {
               if [[ "$*" == "run test:selection providers-core-live" && "$TEST_PRIVATE_NGINX" == true ]]; then
                 echo 'NGINX_ROUTE_CLI_EVIDENCE {"privateFiles":true}'
               fi
-              return "$TEST_BUN_EXIT_CODE"
+              if [[ -z "$TEST_FAIL_SELECTION" || "$*" == "run test:selection $TEST_FAIL_SELECTION" ]]; then
+                return "$TEST_BUN_EXIT_CODE"
+              fi
+              return 0
             }`,
           ].join("\n");
           const proc = Bun.spawn(["/bin/bash", "-e", "-o", "pipefail", "-c", `${stubs}\n${script}`], {
@@ -1410,6 +1467,7 @@ describe("ci workflow", () => {
               TEST_RECEIPT: receipt,
               TEST_STREAM: stream,
               TEST_BUN_EXIT_CODE: String(bunExit),
+              TEST_FAIL_SELECTION: failedSelection,
               TEST_PRIVATE_NGINX: String(privateNginxEvidence),
             },
             stdout: "ignore",
@@ -1447,10 +1505,16 @@ describe("ci workflow", () => {
           "run test:selection providers-sqlite-borrowed-mounts",
           "run test:selection providers-schedule",
           "run test:selection setup-elevation-terminal",
+          "run test:selection services-lando-package-installs",
         ]);
         const services = await runSuite("services");
         expect(services.status).toBe(0);
         expect(services.commands).toEqual(["run test:selection services-lando"]);
+        const failedEngine = await runSuite("engine", 19, true, "services-lando-package-installs");
+        expect(failedEngine.status).toBe(19);
+        expect(failedEngine.commands).toEqual(engine.commands);
+        const failedServices = await runSuite("services", 17);
+        expect(failedServices.status).toBe(17);
         const failed = await runSuite("providers", 23);
         expect(failed.status).toBe(23);
         expect(failed.commands).toEqual(providerCommands);
@@ -1548,7 +1612,7 @@ describe("ci workflow", () => {
     );
     expect(providerIntegration).toContain("      - name: Download current-commit Linux x64 runtime bundle");
     expect(guideScenarios).toContain(
-      "    needs: [selection, static-checks, build-linux-x64, runtime-bundle-linux-x64]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]",
     );
     expect(guideScenarios).toContain("      - name: Download current-commit Linux x64 runtime bundle");
   });
@@ -1606,7 +1670,9 @@ describe("ci workflow", () => {
         2,
       );
       expect(workflow).toContain(`build-${platform}:`);
-      expect(workflow).toContain(`provider-integration-${platform}:`);
+      expect(workflow).toContain(
+        `provider-integration-${platform}${platform === "linux-x64" ? "-runner" : ""}:`,
+      );
       expect(workflow).toContain(`name: lando-${platform}`);
       expect(providerJob.indexOf("Regenerate derived sources")).toBeLessThan(
         providerJob.indexOf("Run provider contract tests"),
@@ -1639,7 +1705,7 @@ describe("ci workflow", () => {
     expect(buildWindows).toContain("    runs-on: windows-11-arm");
     expect(buildWindows).toContain("    timeout-minutes: 35");
     expect(buildWindows).toContain(
-      "    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]",
+      "    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
     );
     expect(buildWindows).not.toContain("Download Linux sidecars");
     expect(buildWindows).not.toContain("linux-sidecars");

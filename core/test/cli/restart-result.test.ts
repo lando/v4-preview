@@ -71,7 +71,7 @@ const decorated = (columns: number): RenderContext => ({
   format: "text",
   columns,
   isTTY: true,
-  noColor: false,
+  colorMode: "auto",
 });
 
 const plainLine =

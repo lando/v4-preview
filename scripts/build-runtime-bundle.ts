@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { RELEASE_REPOSITORY } from "./release-repository.ts";
 
 export interface RuntimeBundleTarget {
   readonly key: string;
@@ -51,16 +52,11 @@ const VERSION_FILE = join(PROVIDER_DIR, "runtime-bundle-version");
 const COMMITTED_MANIFEST = join(PROVIDER_DIR, "runtime-bundle-versions.json");
 const DEFAULT_STAGING_DIR = resolve(import.meta.dir, "..", "dist", "cache", "runtime-bundle");
 
-/** Fallback repository slug when the publishing workflow does not export `GITHUB_REPOSITORY`. */
-export const LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT = "AaronFeledy/core4";
-
 export const resolveRuntimeBundleRepository = (
   env: Record<string, string | undefined> = process.env,
 ): string => {
   const repository = env.GITHUB_REPOSITORY;
-  return repository !== undefined && repository.length > 0
-    ? repository
-    : LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT;
+  return repository !== undefined && repository.length > 0 ? repository : RELEASE_REPOSITORY;
 };
 
 export const releaseBundleBaseUrl = (runtimeVersion: string, repository: string): string =>

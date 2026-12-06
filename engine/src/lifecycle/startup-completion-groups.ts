@@ -18,6 +18,7 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
             provider,
             plan: outcome.builtPlan,
             services: services.map((service) => service.name),
+            credentialUnready: outcome.credentialUnready,
             ...(signal === undefined ? {} : { signal }),
           }),
         ),

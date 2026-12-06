@@ -80,7 +80,6 @@ const servicePlan = (name: "web" | "db"): ServicePlan => ({
   name: ServiceName.make(name),
   type: name === "web" ? "node" : "postgres",
   provider: providerId,
-  primary: name === "web",
   environment: {},
   mounts: [],
   endpoints: [],
@@ -111,7 +110,6 @@ const plan: AppPlan = {
 const companionOf = (parent: ServicePlan): ServicePlan => ({
   ...parent,
   name: ServiceName.make(`${String(parent.name)}-schedule`),
-  primary: false,
   dependsOn: [{ service: parent.name, condition: "service_started", required: true }],
   provenance: { clonedBy: { feature: "test.clone", from: String(parent.name) } },
 });

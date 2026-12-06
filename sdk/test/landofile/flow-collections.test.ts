@@ -164,7 +164,7 @@ describe("Landofile flow collections", () => {
     { text: "['a,b', '{', '}', '[x,y]']", value: ["a,b", "{", "}", "[x,y]"] },
     { text: '["a\\",{b", "c"]', value: ['a",{b', "c"] },
     { text: "[{}, [1, 2], {}]", value: [{}, [1, 2], {}] },
-    { text: "[a}, b]", value: ["a}", "b"] },
+    { text: '["a}", b]', value: ["a}", "b"] },
   ])("v4 preserves supported flow values in $text", ({ text, value }) => {
     // Given
     const content = `value: ${text}\n`;
@@ -172,6 +172,13 @@ describe("Landofile flow collections", () => {
     const result = Effect.runSync(parseLandofile({ file, content, cwd: "/app" }));
     // Then
     expect(result).toEqual({ value });
+  });
+
+  test("rejects stray flow punctuation at its source column", () => {
+    const result = Effect.runSync(
+      Effect.result(parseLandofile({ file, content: "value: [a}, b]", cwd: "/app" })),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { line: 1, column: 10 } });
   });
 
   test("a stray flow closer does not hide a later Compose tag", () => {

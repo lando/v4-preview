@@ -29,7 +29,6 @@ const baseService: ServicePlan = {
   name: serviceName,
   type: "web",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
   environment: { APP_ENV: "test" },
   mounts: [

@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { commandSpecForId, flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
 import { setActiveRendererMode, setActiveResultFormat } from "../../src/cli/compiled-runtime.ts";
 import { nonePolicy, specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { resolveResultFormat } from "../../src/cli/format-flags.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import { lastEnvelope as envelopeOf } from "./subprocess-support";
 

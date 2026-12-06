@@ -12,10 +12,10 @@ import { resolve } from "node:path";
 import { collectTestInventory, isUnitTest } from "./test-ownership.ts";
 import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 import { UNIT_SHARD_COUNT } from "./test-selections.ts";
+import { TEST_TIMINGS_FILE, parseTestTimings } from "./test-timing-data.ts";
+import { runMeasuredUnitShard } from "./unit-shard-timings.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-
-export const TEST_TIMINGS_FILE = ".bun-test-timings.json";
 
 export const unitShardCommands = (): ReadonlyArray<string> =>
   Array.from(
@@ -43,15 +43,13 @@ export const collectShardedTestFiles = async (root: string = REPO_ROOT): Promise
     .filter((entry) => entry.owners.includes("unit"))
     .map((entry) => entry.path);
 
-export const testFileArguments = (files: readonly string[]): readonly string[] =>
-  files.map((path) => `./${path}`);
-
-export const localUnitTestCommand = (files: readonly string[]): readonly string[] => [
+export const localUnitTestCommand = (files: readonly string[], timingsPath?: string): readonly string[] => [
   process.execPath,
   "--no-orphans",
   "test",
   ...SHARD_RUNTIME_FLAGS,
-  ...testFileArguments(files),
+  ...(timingsPath === undefined ? [] : [`--timings=${timingsPath}`, "--update-timings"]),
+  ...files.map((path) => `./${path}`),
 ];
 
 // CreateProcessW accepts at most 32,767 UTF-16 code units. Reserve room
@@ -112,30 +110,6 @@ const parseShardSpec = (spec: string): { readonly index: number; readonly count:
   return { index, count };
 };
 
-const readTimings = async (): Promise<ReadonlyMap<string, number>> => {
-  const document: unknown = await Bun.file(resolve(REPO_ROOT, TEST_TIMINGS_FILE)).json();
-  if (
-    typeof document !== "object" ||
-    document === null ||
-    !("version" in document) ||
-    document.version !== 1 ||
-    !("files" in document) ||
-    typeof document.files !== "object" ||
-    document.files === null ||
-    Array.isArray(document.files)
-  ) {
-    throw new TypeError(`invalid timings document: ${TEST_TIMINGS_FILE}`);
-  }
-  const timings = new Map<string, number>();
-  for (const [file, ms] of Object.entries(document.files)) {
-    if (typeof ms !== "number" || !Number.isSafeInteger(ms) || ms < 0) {
-      throw new TypeError(`invalid timing for ${file} in ${TEST_TIMINGS_FILE}`);
-    }
-    timings.set(file, ms);
-  }
-  return timings;
-};
-
 export const selectUnitShard = (
   files: readonly string[],
   spec: string,
@@ -174,8 +148,22 @@ export const selectUnitShard = (
 
 const runShard = async (spec: string): Promise<void> => {
   const files = await collectShardedTestFiles();
-  const selected = selectUnitShard(files, spec, await readTimings());
+  const baseline = parseTestTimings(
+    await Bun.file(resolve(REPO_ROOT, TEST_TIMINGS_FILE)).json(),
+    TEST_TIMINGS_FILE,
+  );
+  const selected = selectUnitShard(files, spec, baseline);
   console.error(`[test-shards] shard ${spec}: ${selected.length}/${files.length} files`);
+  const path = process.env.LANDO_TEST_SHARD_TIMINGS;
+  const revision = process.env.GITHUB_SHA;
+  if (process.platform === "linux" && path && revision) {
+    process.exitCode = await runMeasuredUnitShard(
+      (timingsPath) => runUnitTestCommand(localUnitTestCommand(selected, timingsPath)),
+      baseline,
+      { path, revision, runner: process.env.RUNNER_NAME ?? "unknown" },
+    );
+    return;
+  }
   process.exitCode = await runLocalUnitTests(selected, runUnitTestCommand);
 };
 

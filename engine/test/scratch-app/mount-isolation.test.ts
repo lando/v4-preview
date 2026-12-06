@@ -56,7 +56,7 @@ test.each([
       root: AbsolutePath.make(root),
       services: {
         [service.name]: service,
-        [name]: { ...service, name, primary: false, mounts: [relativeBind, absolute] },
+        [name]: { ...service, name, mounts: [relativeBind, absolute] },
       },
       fileSync: [{ engineId: "mutagen", session }],
     };

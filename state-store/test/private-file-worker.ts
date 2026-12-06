@@ -82,6 +82,7 @@ export const makeRecordingWorkerSpawn = (
           resolveFirstRequest();
           Promise.resolve(respond(request)).then(
             (outcome) => {
+              if (exitCode !== null) return;
               if (outcome.kind === "exit") {
                 finish(outcome.code);
                 return;
@@ -89,7 +90,9 @@ export const makeRecordingWorkerSpawn = (
               const line = outcome.line ?? JSON.stringify({ id: request.id, ok: outcome.ok ?? true });
               stdoutController?.enqueue(new TextEncoder().encode(`${line}\n`));
             },
-            (cause) => stdoutController?.error(cause),
+            (cause) => {
+              if (exitCode === null) stdoutController?.error(cause);
+            },
           );
           return text.length;
         },

@@ -1,8 +1,8 @@
 name: url-tooling
+primary: web
 services:
   web:
     type: nginx
-    primary: true
     # This lint-only fixture does not serve files from the checkout.
     appMount: false
     webroot: /usr/share/nginx/html

@@ -64,10 +64,10 @@ export const runProxySetupStep = Effect.fn("SetupCommand.runProxySetupStep")(fun
   const proxy = yield* Effect.serviceOption(RouterService);
   if (proxy._tag === "Some") {
     const defaultDomain = yield* resolveProxyDefaultDomain;
-    const { router, routerPin } = yield* resolveRouterConfigForApp();
+    const config = yield* resolveRouterConfigForApp();
     yield* Effect.scoped(
       proxy.value.setup(
-        { defaultDomain, router, routerPin },
+        { defaultDomain, ...config },
         { intent: "configure", hostChanges, reacquirePorts: true },
       ),
     ).pipe(Effect.tapError((cause) => recorder.recordFailure("proxy", cause)));

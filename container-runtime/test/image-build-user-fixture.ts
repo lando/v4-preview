@@ -25,7 +25,6 @@ export const runBuild = (input: {
     name: serviceName,
     type: "node",
     provider: providerId,
-    primary: true,
     artifact: input.artifact,
     environment: {},
     mounts: [],

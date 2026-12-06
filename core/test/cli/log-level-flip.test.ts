@@ -122,12 +122,12 @@ describe("activeLogLevel module state", () => {
   });
 
   test("defaults to none", () => {
-    expect(activeLogLevel).toBe("none");
+    expect(activeLogLevel()).toBe("none");
   });
 
   test("setActiveLogLevel updates the module state", () => {
     const next: LogLevel = "debug";
     setActiveLogLevel(next);
-    expect(activeLogLevel).toBe(next);
+    expect(activeLogLevel()).toBe(next);
   });
 });

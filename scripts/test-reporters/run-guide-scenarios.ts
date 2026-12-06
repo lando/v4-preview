@@ -15,6 +15,7 @@ export const liveOutputEnabled = (env: Readonly<Record<string, string | undefine
   env[LIVE_OUTPUT_ENV] === "1";
 
 export const SMOKE_E2E_FLAG = "--smoke-e2e";
+const NON_LIVE_FLAG = "--non-live";
 const SMOKE_E2E_TEST_NAME_PATTERN = "--test-name-pattern=@smoke.*\\[e2e\\]";
 const GENERATED_GUIDES = "test/scenarios/generated/guides";
 
@@ -22,32 +23,83 @@ const GENERATED_GUIDES = "test/scenarios/generated/guides";
 export const isSmokeE2eScenario = (header: string): boolean =>
   /^\/\/ @layer: e2e$/m.test(header) && /^\/\/ @tags: (?:.*,)?@smoke(?:,.*)?$/m.test(header);
 
-// `--smoke-e2e` names the generated @smoke [e2e] files explicitly, so `bun test --shard=<i>/<n>`
-// splits exactly those files instead of every generated guide file.
-export const expandSmokeE2e = async (
+const hasExplicitE2eLayer = (prefix: string): boolean => {
+  const normalized = prefix.replaceAll("\r\n", "\n");
+  const headerEnd = normalized.indexOf("\n\n");
+  if (!normalized.startsWith("// @generated\n") || headerEnd === -1) return false;
+  const layers = normalized
+    .slice(0, headerEnd)
+    .split("\n")
+    .filter((line) => /^\s*\/\/\s*@layer\b/u.test(line));
+  return layers.length === 1 && layers[0] === "// @layer: e2e";
+};
+
+// The two CI legs use Bun's sorted-path split with a whole-file swap. Keep the
+// cost of Drupal CMS off shard 2 without moving its whole Drupal workload to shard 1.
+const smokeE2eShardOverrides: ReadonlyMap<string, number> = new Map([
+  [`./${GENERATED_GUIDES}/drupal-cms-workflow/serve-docroot.test.ts`, 1],
+  [`./${GENERATED_GUIDES}/node-nuxt/scaffold-and-serve.test.ts`, 2],
+]);
+export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
   root: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<ReadonlyArray<string>> => {
-  if (!args.includes(SMOKE_E2E_FLAG)) return args;
+  const nonLive = args.includes(NON_LIVE_FLAG);
+  if (!nonLive && !args.includes(SMOKE_E2E_FLAG)) return args;
+  if (nonLive && (args.length !== 1 || env.LANDO_GUIDE_E2E === "1")) {
+    throw new Error(
+      `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone without LANDO_GUIDE_E2E=1.`,
+    );
+  }
   const files: string[] = [];
   for await (const path of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
-    if (isSmokeE2eScenario(await Bun.file(join(root, path)).slice(0, 2048).text())) files.push(`./${path}`);
+    const prefix = await Bun.file(join(root, path)).slice(0, 2048).text();
+    const selected = nonLive ? !hasExplicitE2eLayer(prefix) : isSmokeE2eScenario(prefix);
+    if (selected) files.push(`./${path}`);
   }
+  files.sort();
+  if (nonLive) {
+    if (files.length === 0) {
+      throw new Error(
+        `${NON_LIVE_FLAG} found no non-live scenarios under ${GENERATED_GUIDES}; run bun run codegen first.`,
+      );
+    }
+    return files;
+  }
+  const shardFlags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
+  const shardFlag = shardFlags[0] ?? "";
+  const ciShard = /^--shard=([12])\/2$/.exec(shardFlag)?.[1];
+  const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG);
+
+  if (ciShard !== undefined) {
+    if (shardFlags.length !== 1) throw new Error("Pass only one --shard for --smoke-e2e.");
+    const missing = [...smokeE2eShardOverrides.keys()].filter((file) => !files.includes(file));
+    if (missing.length > 0) {
+      throw new Error(
+        `Pinned scenarios missing from the @smoke [e2e] inventory: ${missing.join(", ")}. Regenerate guides or update the shard overrides.`,
+      );
+    }
+    const shard = Number(ciShard);
+    const selected = files.filter(
+      (file, index) => (smokeE2eShardOverrides.get(file) ?? (index % 2) + 1) === shard,
+    );
+    return [...selected, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs.filter((arg) => arg !== shardFlag)];
+  }
+
   if (files.length === 0) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found no @smoke [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
     );
   }
   // Bun passes a shard that receives no files, so a shard count above the file count would hide a skipped leg.
-  const shardCount = Number(
-    /^--shard=\d+\/(\d+)$/.exec(args.find((arg) => arg.startsWith("--shard=")) ?? "")?.[1] ?? 1,
-  );
+  const shardCount = Number(/^--shard=\d+\/(\d+)$/.exec(shardFlag)?.[1] ?? 1);
   if (files.length < shardCount) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${shardCount} shards; lower the shard count`,
     );
   }
-  return [...files.sort(), SMOKE_E2E_TEST_NAME_PATTERN, ...args.filter((arg) => arg !== SMOKE_E2E_FLAG)];
+  return [...files, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
 };
 
 // Response.text() owns the buffered read: a hand-rolled getReader() loop over a
@@ -145,7 +197,7 @@ const runTests = async (
 
 const main = async (): Promise<never> => {
   const cwd = process.cwd();
-  const args = await expandSmokeE2e(Bun.argv.slice(2), cwd);
+  const args = await expandGuideSelection(Bun.argv.slice(2), cwd);
   const live = process.env.LANDO_GUIDE_E2E === "1";
   let exitCode = 1;
   try {

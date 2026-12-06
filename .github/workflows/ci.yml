@@ -3,15 +3,17 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   push:
     branches: [main]
   workflow_dispatch:
 
-# A new push to a pull request supersedes its running checks. Other events get
-# a group of their own, so every main commit keeps its run.
+# New PR commits cancel older runs for the same PR. First attempts for main
+# pushes share one group; newer pushes replace pending runs, not the active one.
+# Main retries, merge-group, and manual runs keep separate per-run groups.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  group: ci-${{ github.event_name == 'push' && github.run_attempt == '1' && 'main' || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -25,6 +27,7 @@ permissions:
 jobs:
 
   selection:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -39,6 +42,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
       - run: bun install --frozen-lockfile
       - name: Select CI profile
         id: select
@@ -65,6 +69,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -73,6 +78,7 @@ jobs:
         run: bun run codegen:check
 
       - name: Typecheck
+        if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
       - name: Native Windows private-file ACL tests
@@ -117,33 +123,12 @@ jobs:
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::${{ matrix.platform }} on ${{ matrix.runs-on }} runs fork-safe portable static gates only; linux-x64 unit tests run as unit-tests-linux-x64 on ubuntu-26.04. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::${{ matrix.platform }} on ${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ubuntu-26.04. Full cross-platform static test portability remains a follow-up portability effort."
 
       - name: Report job timing
         if: always()
         run: |
           echo "::notice title=ci-timing::static-checks/${{ matrix.platform }}/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 35m)"
-
-  static-checks:
-    needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'docs' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
 
   bun-install-isolated-experiment:
     needs: [selection]
@@ -161,6 +146,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Isolated global-store install experiment
         run: BUN_INSTALL_GLOBAL_STORE=1 bun install --linker=isolated --frozen-lockfile
@@ -172,7 +158,7 @@ jobs:
 
   unit-tests-linux-x64-shard:
     needs: [selection, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['container-helper'].result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -190,6 +176,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -208,33 +195,26 @@ jobs:
         run: chmod +x core/container-helper/dist/linux-*/lando-container-helper
 
       - name: Unit test shard
+        id: unit-tests
+        env:
+          LANDO_TEST_SHARD_TIMINGS: ${{ runner.temp }}/unit-test-timings.json
         run: bun run test:unit:shard ${{ matrix.shard }}/4
+
+      - name: Upload shard test timings
+        if: ${{ !cancelled() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: unit-test-timings-${{ steps.unit-tests.outcome == 'failure' && 'failed-' || '' }}${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-test-timings.json
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Report job timing
         if: always()
         run: |
           echo "::notice title=ci-timing::unit-tests-linux-x64-shard/${{ matrix.runs-on }}/${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 25m)"
-
-  unit-tests-linux-x64:
-    needs: [selection, unit-tests-linux-x64-shard]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
 
   process-signal-tests-darwin:
     needs: [selection]
@@ -260,6 +240,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -272,6 +253,9 @@ jobs:
 
       - name: Test exec umask behavior
         run: bun run test:selection exec-umask
+
+      - name: Test loopback forwarder shapes
+        run: bun run test:selection loopback-forwarder-darwin
 
   docs-build:
     needs: [selection]
@@ -288,6 +272,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -349,6 +334,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -384,6 +370,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -409,7 +396,7 @@ jobs:
           retention-days: 14
   container-helper-arm64:
     needs: [selection, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -427,6 +414,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -463,15 +451,42 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Regenerate paired Tomcat catalog
+        run: bun run codegen:tomcat-catalog
+
+      # Gitignored output that the Node service type imports, so bundled plugins need it first.
+      - name: Regenerate Node release table
+        run: bun run codegen:node-releases
+
+      # Gitignored output that container-runtime imports, so bundled plugins need it first.
+      - name: Regenerate provider images manifest
+        run: bun run codegen:provider-images
+
+      - name: Regenerate bundled plugins
+        run: bun run codegen:bundled-plugins
+
+      - name: Regenerate bundled recipes
+        run: bun run codegen:bundled-recipes
+
+      - name: Regenerate Mutagen versions manifest
+        run: bun run codegen:mutagen-versions
+
+      - name: Regenerate OpenTUI native catalog
+        run: bun run codegen:opentui-native-stubs
+
+      - name: Verify bundled codegen is current
+        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
+
       - name: Regenerate derived sources
         run: bun run codegen
 
-      - name: Regenerate schema artifact set
-        run: bun run codegen:schema-snapshot
+      - name: Verify schema artifact set
+        run: bun run test:selection schema-snapshot-artifacts
 
       - name: Verify committed schema fixture is current
         run: |
@@ -507,57 +522,7 @@ jobs:
         run: |
           echo "::notice title=ci-timing::schema-snapshot completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
 
-  bundled-codegen:
-    needs: [selection]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Mark job start
-        run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Regenerate paired Tomcat catalog
-        run: bun run codegen:tomcat-catalog
-
-      # Gitignored output that the Node service type imports, so bundled plugins need it first.
-      - name: Regenerate Node release table
-        run: bun run codegen:node-releases
-
-      # Gitignored output that container-runtime imports, so bundled plugins need it first.
-      - name: Regenerate provider images manifest
-        run: bun run codegen:provider-images
-
-      - name: Regenerate bundled plugins
-        run: bun run codegen:bundled-plugins
-
-      - name: Regenerate bundled recipes
-        run: bun run codegen:bundled-recipes
-
-      - name: Regenerate Mutagen versions manifest
-        run: bun run codegen:mutagen-versions
-
-      - name: Regenerate OpenTUI native catalog
-        run: bun run codegen:opentui-native-stubs
-
-      - name: Verify bundled codegen is current
-        run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json
-
-      - name: Report job timing
-        if: always()
-        run: |
-          echo "::notice title=ci-timing::bundled-codegen completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
-
-  library-api-tests-runner:
+  library-and-recipe-tests:
     needs: [selection]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
     strategy:
@@ -576,100 +541,30 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
       - name: Regenerate derived sources
+        id: codegen
         run: bun run codegen
 
       - name: Run library API tests
         run: bun run test:selection library
 
-      - name: Report job timing
-        if: always()
-        run: |
-          echo "::notice title=ci-timing::library-api-tests/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
-
-  library-api-tests:
-    needs: [selection, library-api-tests-runner]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
-
-  recipe-tests-runner:
-    needs: [selection]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runs-on: [ubuntu-26.04]
-    runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Mark job start
-        run: echo "CI_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Regenerate derived sources
-        run: bun run codegen
-
       - name: Run recipe test layer
+        if: ${{ !cancelled() && steps.codegen.outcome == 'success' }}
         run: bun run test:selection recipes
 
       - name: Report job timing
         if: always()
         run: |
-          echo "::notice title=ci-timing::recipe-tests/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
-
-  recipe-tests:
-    needs: [selection, recipe-tests-runner]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
+          echo "::notice title=ci-timing::library-and-recipe-tests/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 15m)"
 
   guide-scenarios-darwin-arm64:
-    needs: [selection, static-checks]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -692,6 +587,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -730,8 +626,8 @@ jobs:
           echo "::notice title=ci-timing::guide-scenarios-darwin-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   guide-scenarios-darwin-x64:
-    needs: [selection, static-checks]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -754,6 +650,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -784,7 +681,7 @@ jobs:
       - name: Run generated guide scenarios
         env:
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/**
+        run: bun run scripts/test-reporters/run-guide-scenarios.ts --non-live
 
       - name: Report job timing
         if: always()
@@ -792,8 +689,8 @@ jobs:
           echo "::notice title=ci-timing::guide-scenarios-darwin-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   guide-scenarios-linux-arm64:
-    needs: [selection, static-checks]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -816,6 +713,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -854,8 +752,8 @@ jobs:
           echo "::notice title=ci-timing::guide-scenarios-linux-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   guide-scenarios-linux-x64-runner:
-    needs: [selection, static-checks]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
+    needs: [selection, static-checks-platform, container-helper-arm64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -882,6 +780,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -919,30 +818,9 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-scenarios-linux-x64/${{ matrix.runs-on }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
-  guide-scenarios-linux-x64:
-    needs: [selection, guide-scenarios-linux-x64-runner]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
-
   guide-e2e-linux-x64-runner:
-    needs: [selection, static-checks, build-linux-x64, runtime-bundle-linux-x64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -968,6 +846,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1106,6 +985,7 @@ jobs:
           pull_image docker.io/library/postgres:18
           pull_image docker.io/library/httpd:2.4-alpine
           pull_image docker.io/library/redis:7
+          pull_image docker.io/library/ruby:3.3-slim
           pull_image docker.io/library/busybox:1.37
           pull_image docker.io/library/golang:1.22
           pull_image docker.elastic.co/elasticsearch/elasticsearch:8.19.25
@@ -1120,7 +1000,7 @@ jobs:
           pull_image docker.io/library/nginx:1.30-alpine
           pull_image docker.io/opensearchproject/opensearch:2
           pull_image docker.io/library/solr:9
-          pull_image docker.io/library/traefik:v3.3
+          pull_image docker.io/library/traefik:v3.8
           pull_image docker.io/valkey/valkey:8
           docker_pull_image docker.io/library/node:22-alpine
           docker_pull_image docker.io/library/node:22
@@ -1181,30 +1061,9 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
-  guide-e2e-linux-x64:
-    needs: [selection, guide-e2e-linux-x64-runner]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
-
   guide-scenarios-windows-x64:
-    needs: [selection, static-checks]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
+    needs: [selection, static-checks-platform, container-helper-arm64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -1227,6 +1086,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1265,8 +1125,8 @@ jobs:
           echo "::notice title=ci-timing::guide-scenarios-windows-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   guide-scenarios-windows-arm64:
-    needs: [selection, static-checks]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
@@ -1289,6 +1149,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1327,8 +1188,8 @@ jobs:
           echo "::notice title=ci-timing::guide-scenarios-windows-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-darwin-arm64:
-    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -1341,6 +1202,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1418,8 +1280,8 @@ jobs:
           echo "::notice title=ci-timing::build-darwin-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-darwin-x64:
-    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -1432,6 +1294,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1509,8 +1372,8 @@ jobs:
           echo "::notice title=ci-timing::build-darwin-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-linux-arm64:
-    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -1523,6 +1386,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1600,8 +1464,8 @@ jobs:
           echo "::notice title=ci-timing::build-linux-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-linux-x64:
-    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1614,6 +1478,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1691,8 +1556,8 @@ jobs:
           echo "::notice title=ci-timing::build-linux-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
   build-windows-x64:
-    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -1705,6 +1570,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1779,8 +1645,8 @@ jobs:
           echo "::notice title=ci-timing::build-windows-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 35m)"
 
   build-windows-arm64:
-    needs: [selection, static-checks, schema-snapshot, bundled-codegen, library-api-tests, recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 35
     steps:
@@ -1793,6 +1659,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1881,6 +1748,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1930,6 +1798,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -1979,6 +1848,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2001,7 +1871,7 @@ jobs:
 
   perf-budget-linux-x64:
     needs: [selection, build-linux-x64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['build-linux-x64'].result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -2014,6 +1884,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2040,7 +1911,7 @@ jobs:
 
   provider-integration-darwin-arm64:
     needs: [selection, build-darwin-arm64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['build-darwin-arm64'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -2061,6 +1932,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2111,7 +1983,7 @@ jobs:
 
   provider-integration-darwin-x64:
     needs: [selection, build-darwin-x64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['build-darwin-x64'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -2132,6 +2004,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2182,7 +2055,7 @@ jobs:
 
   provider-integration-linux-arm64:
     needs: [selection, build-linux-arm64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['build-linux-arm64'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     steps:
@@ -2203,6 +2076,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2253,7 +2127,7 @@ jobs:
 
   provider-integration-linux-x64-runner:
     needs: [selection, build-linux-x64, runtime-bundle-linux-x64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'providers') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'providers') && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' && needs['container-helper'].result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -2279,6 +2153,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2469,6 +2344,9 @@ jobs:
               docker.io/library/varnish:6
               docker.io/library/varnish:7
             )
+          elif test "${{ matrix.suite }}" = engine; then
+            # The Composer package-install case builds on the stock PHP 8.3 image.
+            podman_images+=(docker.io/library/php:8.3-apache-bookworm)
           fi
           podman_images+=(
             # Every supported Node major is pre-pulled from the service-type table.
@@ -2484,6 +2362,7 @@ jobs:
             docker.io/library/postgres:18
             docker.io/library/httpd:2.4-alpine
             docker.io/library/redis:7
+            docker.io/library/ruby:3.3-slim
             docker.io/library/busybox:1.37
             docker.io/library/golang:1.22
             docker.elastic.co/elasticsearch/elasticsearch:8.19.25
@@ -2498,7 +2377,7 @@ jobs:
             docker.io/library/nginx:1.30-alpine
             docker.io/opensearchproject/opensearch:2
             docker.io/library/solr:9
-            docker.io/library/traefik:v3.3
+            docker.io/library/traefik:v3.8
             docker.io/valkey/valkey:8
           )
           pull_images "${podman_images[@]}" || exit 1
@@ -2549,6 +2428,7 @@ jobs:
               bun run test:selection providers-sqlite-borrowed-mounts 2>&1 | tee /tmp/lando-provider-test-logs/sqlite-borrowed-mounts.log || status=$?
               bun run test:selection providers-schedule 2>&1 | tee /tmp/lando-provider-test-logs/schedule.log || status=$?
               bun run test:selection setup-elevation-terminal 2>&1 | tee /tmp/lando-provider-test-logs/setup-elevation-terminal.log || status=$?
+              bun run test:selection services-lando-package-installs 2>&1 | tee /tmp/lando-provider-test-logs/service-lando-package-installs.log || status=$?
               ;;
             services)
               bun run test:selection services-lando 2>&1 | tee /tmp/lando-provider-test-logs/service-lando-integration.log || status=$?
@@ -2569,6 +2449,19 @@ jobs:
           bun run test:selection providers-mssql-activation 2>&1 | tee /tmp/lando-provider-test-logs/mssql-activation.log || status=$?
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT=1 bun run scripts/test-reporters/run-guide-scenarios.ts test/scenarios/generated/guides/db-creds-apply/mssql-sa-and-database-name.test.ts 2>&1 | tee /tmp/lando-provider-test-logs/mssql-guide.log || status=$?
           exit "$status"
+
+      - name: Run refused router port regressions
+        if: ${{ !cancelled() && matrix.suite == 'engine' }}
+        env:
+          LANDO_SCENARIO_E2E_BINARY: ${{ github.workspace }}/dist/lando
+          LANDO_TEST_REQUIRE_PORT_REFUSAL: "1"
+        run: |
+          trap 'sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0; rm -f "$RUNNER_TEMP/lando-cap"' EXIT
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=1024
+          export LANDO_TEST_CAP_BINARY="$RUNNER_TEMP/lando-cap"
+          cp dist/lando "$LANDO_TEST_CAP_BINARY"
+          sudo setcap cap_net_bind_service=+ep "$LANDO_TEST_CAP_BINARY"
+          bun run test:selection router-refused-ports
 
       - name: Teardown Lando runtime
         if: always()
@@ -2622,30 +2515,9 @@ jobs:
         run: |
           echo "::notice title=ci-timing::provider-integration-linux-x64/${{ matrix.runs-on }}/${{ matrix.suite }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 50m)"
 
-  provider-integration-linux-x64:
-    needs: [selection, provider-integration-linux-x64-runner]
-    if: ${{ always() && !cancelled() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'providers') }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - name: Validate selected job results
-        env:
-          CI_PROFILE: ${{ needs.selection.outputs.profile }}
-          CI_BROAD: ${{ needs.selection.outputs.broad }}
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: bun run scripts/validate-ci.ts
-
-
   provider-integration-windows-x64:
     needs: [selection, build-windows-x64, runtime-bundle-win32-x64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['build-windows-x64'].result == 'success' && needs['runtime-bundle-win32-x64'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -2666,6 +2538,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2738,7 +2611,7 @@ jobs:
 
   provider-integration-windows-arm64:
     needs: [selection, build-windows-arm64, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['build-windows-arm64'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 20
     steps:
@@ -2759,6 +2632,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -2808,8 +2682,8 @@ jobs:
           echo "::notice title=ci-timing::provider-integration-windows-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 20m)"
 
   ci:
-    needs: [selection, static-checks-platform, static-checks, docs-build, schema-snapshot, bundled-codegen, library-api-tests-runner, library-api-tests, recipe-tests-runner, recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-scenarios-linux-x64, guide-e2e-linux-x64-runner, guide-e2e-linux-x64, unit-tests-linux-x64-shard, unit-tests-linux-x64, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, provider-integration-linux-x64, provider-integration-linux-x64-runner, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64]
-    if: ${{ !cancelled() }}
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -2819,6 +2693,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
       - run: bun install --frozen-lockfile
       - name: Validate selected job results
         env:

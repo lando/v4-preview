@@ -354,7 +354,6 @@ describe("hostProxyRunLandoFeature", () => {
       name: ServiceName.make("web"),
       type: "lando",
       provider: ProviderId.make("lando"),
-      primary: true,
       artifact: { kind: "ref" as const, ref: "node:22-alpine" },
       command: [],
       environment: {

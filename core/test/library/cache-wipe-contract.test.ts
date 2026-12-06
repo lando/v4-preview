@@ -127,7 +127,7 @@ const fixture = async () => {
   const name = basename(base).toLowerCase();
   await Bun.write(
     join(appRoot, ".lando.yml"),
-    `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nrouter:\n  enabled: false\nservices:\n  cache:\n    type: redis\n    primary: true\n    home: false\n`,
+    `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nrouter:\n  enabled: false\nprimary: cache\nservices:\n  cache:\n    type: redis\n    home: false\n`,
   );
   const ambient = makeLandoPaths();
   const paths = makeLandoPaths(config);

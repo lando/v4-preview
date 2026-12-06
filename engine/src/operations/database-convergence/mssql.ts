@@ -163,11 +163,19 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
       );
     } else {
       const tab = dbLine.indexOf("\t");
-      const state = tab === -1 ? "" : dbLine.slice(tab + 1).trim();
-      if (state.length > 0 && state.toUpperCase() !== "ONLINE") {
+      const state =
+        tab === -1
+          ? ""
+          : dbLine
+              .slice(tab + 1)
+              .trim()
+              .toUpperCase();
+      if (state.length > 0 && state !== "ONLINE") {
         return yield* Effect.fail(
           context.failure(
             `Database ${desired.database} exists but is not ONLINE; refusing to change policy or recreate it.`,
+            undefined,
+            state === "RECOVERING" ? "transient" : undefined,
           ),
         );
       }
@@ -179,6 +187,13 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
         ...(dbLine.length === 0 ? {} : { database: desired.database }),
       }),
     );
+    // The catalog can report ONLINE before a restarting SQL Server can open the database.
+    if (dbLine.length > 0 && login.state === "database-missing")
+      return yield* context.failure(
+        `SQL Server could not open the existing database ${desired.database} for the requested login.`,
+        login.exitCode,
+        "transient",
+      );
     if (login.state === "rejected") {
       // One sa mutation is reported under both password and rootPassword aliases.
       steps.push(

@@ -1,8 +1,8 @@
 name: expressions-missing-value
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 tooling:
   probe:
     service: app

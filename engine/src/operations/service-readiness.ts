@@ -20,6 +20,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
   readonly signal?: AbortSignal;
   readonly runner?: HealthcheckRunnerShape;
   readonly initial?: ReadonlyMap<string, ServiceRuntimeInfo>;
+  readonly credentialUnready?: ReadonlySet<ServiceName> | undefined;
 }) {
   const runner =
     options.runner ??
@@ -44,9 +45,15 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
     const rows = yield* Effect.forEach(
       targets,
       ({ target, initial }) =>
-        supervision
-          .wait(String(target.service), waitForService(target, initial, runner))
-          .pipe(Effect.tap(progress.complete)),
+        supervision.wait(String(target.service), waitForService(target, initial, runner)).pipe(
+          Effect.map((row) =>
+            options.credentialUnready?.has(target.service) === true &&
+            (row.state === "ready" || row.state === "running")
+              ? { ...row, state: "unhealthy" as const }
+              : row,
+          ),
+          Effect.tap(progress.complete),
+        ),
       { concurrency: "unbounded" },
     );
     return yield* Effect.forEach(

@@ -10,10 +10,10 @@ tags: [docs, php, tooling, debugging, xdebug, phpstorm]
 Set `xdebug: true` (or a mode string) on the PHP service in `.lando.yml`. Lando installs the extension as a checksum-pinned build step, points `client_host` at `debugger.lando.internal`, and connects to an IDE listening on port `9003`. Save the configuration and run `lando start` from the app directory to install it before using the toggle commands below:
 
 ```yaml
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
     xdebug: true
 ```
 
@@ -25,11 +25,15 @@ lando xdebug status
 
 `xdebug: true` works on every PHP version Lando ships. Each PHP version builds one pinned Xdebug release: the newest stable release that supports it, or the newest compatible pre-release if no stable release supports it yet.
 
-The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug off` shows the loaded Xdebug version and whether it is enabled, such as `Xdebug <version> enabled (debug)`. A pre-release version ends in `alpha`, `beta`, or `RC` and a number.
+The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug off` shows the loaded Xdebug version and whether it is enabled, such as `Xdebug <version> enabled (debug)`. A pre-release version ends in `alpha`, `beta`, or `RC` and a number. `lando xdebug status` shows `Service: <name>` on line two.
 
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
 
-If more than one PHP service enables Xdebug, `lando xdebug` targets the primary service if it has Xdebug enabled. Otherwise, it targets the first Xdebug-enabled service by name.
+If more than one PHP service enables Xdebug, `lando xdebug` uses the
+[primary service](../landofile/your-landofile.mdx#choose-the-default-service)
+if it enables Xdebug. Otherwise, it uses the Xdebug-enabled service whose
+name sorts first. To choose a service, use
+[its own Xdebug command](#toggle-xdebug-in-a-second-php-service).
 
 ## Listen in PhpStorm
 
@@ -46,6 +50,41 @@ Allow connections to port `9003` through the firewall on the machine where the I
 Explicit `lando xdebug status` also attempts a TCP connection from the PHP service and closes it immediately. The connection timeout is one second; a hostname not found in the service's local hosts file gets at most one second for DNS resolution first. `Listener: TCP listener reachable` means a TCP listener accepted the connection, not that it accepted Xdebug's DBGp protocol or that a breakpoint will work. Trigger a PHP request with a breakpoint to verify the debug session.
 
 `Listener: TCP connection failed (<reason>)` reports a refused connection, timeout, or unresolved host without failing the status command. Check the address, IDE listener, and firewall before trying again. The `on` and `off` commands still print the current mode and client settings, but do not run this connection diagnostic. Neither ordinary PHP execution nor app lifecycle commands run it.
+
+## Toggle Xdebug in a second PHP service
+
+Use `lando xdebug:<service>` to target any PHP service with Xdebug enabled. Replace `<service>` with the exact key from `.lando.yml`.
+
+This example sets `app` to `debug` and `worker` to `develop`:
+
+```yaml fixture="xdebug-worker/.lando.yml"
+name: xdebug-worker
+primary: app
+services:
+  app:
+    type: "php:8.3"
+    xdebug: true
+  worker:
+    type: "php:8.3"
+    via: cli
+    xdebug: develop
+```
+
+Run `lando start` from the app directory, then toggle the worker by name:
+
+```sh
+lando xdebug:worker status
+lando xdebug:worker off
+lando xdebug:worker on
+```
+
+Turning Xdebug off in `worker` leaves `app` in `debug` mode. Turning it back on restores `develop` in `worker`. The next PHP process in the CLI service uses the new setting.
+
+Check the `Service:` line: `lando xdebug status` shows `Service: app`, and `lando xdebug:worker status` shows `Service: worker`.
+
+`lando help` lists these commands with the `app:` prefix. You can run either `lando app:xdebug:worker status` or `lando xdebug:worker status`. Use the command name, not a `--service` flag, to choose the service.
+
+A `tooling:` entry named `xdebug:worker` in your Landofile overrides Lando's command.
 
 ## Reach a Windows IDE from WSL
 
@@ -130,6 +169,60 @@ lando config unset debugger.host
 expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "service", name: "web86" }]);`} displayCode={`lando help xdebug --format=json`} />
     </Step>
   </Scenario>
+  <Scenario id="service-task-listed" render={false} reason="Each extra Xdebug service gets a fixed-target xdebug:<service> task under its exact service key, the primary keeps xdebug, and a service without xdebug: gets none (#2630).">
+    <Step name="scaffold">
+      <UseFixture name="xdebug-service-names" />
+    </Step>
+    <Step name="verify-listing">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando help --format=json");
+const result = JSON.parse(lastRun.stdout).result;
+type Entry = { readonly canonicalId: string; readonly runs: { readonly targets: unknown } };
+const targetsOf = (entries: ReadonlyArray<Entry>) => Object.fromEntries(entries.filter((entry) => entry.canonicalId.startsWith("app:xdebug")).map((entry) => [entry.canonicalId, entry.runs.targets]));
+const expected = { "app:xdebug": [{ kind: "service", name: "app" }], "app:xdebug:7Worker_Fast.eu": [{ kind: "service", name: "7Worker_Fast.eu" }], "app:xdebug:app": [{ kind: "service", name: "app" }] };
+expect(targetsOf(result.sections.thisApp)).toEqual(expected);
+expect(targetsOf(result.all)).toEqual(expected);
+lastRun = yield* context.runCli("lando --help --renderer=plain");
+const listed = lastRun.stdout.slice(lastRun.stdout.indexOf("THIS APP")).split("\n").map((line) => line.trim().split(" ", 1)[0]);
+expect(listed).toEqual(expect.arrayContaining(Object.keys(expected)));`} displayCode={`lando help --format=json`} />
+    </Step>
+    <Step name="verify-direct-help">
+      <Run runtime="library" code={`for (const name of ["xdebug:7Worker_Fast.eu", "app:xdebug:7Worker_Fast.eu"]) {
+  lastRun = yield* context.runCli("lando help " + name + " --format=json");
+  const target = JSON.parse(lastRun.stdout).result.target;
+  expect(target.canonicalId).toBe("app:xdebug:7Worker_Fast.eu");
+  expect(target.source).toBe("tooling");
+  expect(target.runs.targets).toEqual([{ kind: "service", name: "7Worker_Fast.eu" }]);
+  expect(target.input.flags).toEqual([]);
+}
+lastRun = yield* context.runCli("lando help xdebug --format=json");
+expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "service", name: "app" }]);`} displayCode={`lando help xdebug:7Worker_Fast.eu --format=json`} />
+    </Step>
+    <Step name="verify-short-name-runs">
+      <Run runtime="library" code={`yield* context.runCli("lando start");
+lastRun = yield* context.runCli("lando xdebug:7Worker_Fast.eu status");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando xdebug:7Worker_Fast.eu status`} />
+    </Step>
+    <Step name="verify-mcp-listing">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando mcp --list --tooling --format=json");
+const tools: ReadonlyArray<{ readonly id: string; readonly source: string }> = JSON.parse(lastRun.stdout).result.tools;
+expect(tools.filter((tool) => tool.id.startsWith("app:xdebug")).map((tool) => [tool.id, tool.source])).toEqual([["app:xdebug", "tooling"], ["app:xdebug:7Worker_Fast.eu", "tooling"], ["app:xdebug:app", "tooling"]]);`} displayCode={`lando mcp --list --tooling --format=json`} />
+    </Step>
+  </Scenario>
+  <Scenario id="authored-service-task-wins" render={false} reason="An authored tooling task named xdebug:<service> keeps its own command and target instead of the generated toggle (#2630).">
+    <Step name="scaffold">
+      <UseFixture name="xdebug-authored-task" />
+    </Step>
+    <Step name="verify-authored-task">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando help xdebug:worker --format=json");
+const target = JSON.parse(lastRun.stdout).result.target;
+expect(target.runs).toMatchObject({ targets: [{ kind: "service", name: "app" }], program: "echo" });
+lastRun = yield* context.runCli("lando help --format=json");
+const all: ReadonlyArray<{ readonly canonicalId: string }> = JSON.parse(lastRun.stdout).result.all;
+expect(all.filter((entry) => entry.canonicalId === "app:xdebug:worker")).toHaveLength(1);
+lastRun = yield* context.runCli("lando help xdebug --format=json");
+expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ targets: [{ kind: "service", name: "app" }], program: "sh" });`} displayCode={`lando help xdebug:worker --format=json`} />
+    </Step>
+  </Scenario>
   <Scenario id="invalid-mode-fails" render={false} reason="Unknown xdebug: values must fail closed at plan time with remediation.">
     <Step name="scaffold">
       <UseFixture name="xdebug-invalid" />
@@ -157,13 +250,42 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="status-without-extension" layer="e2e" timeout={600000} render={false} reason="A custom image without the Xdebug extension gets a one-line status failure instead of client diagnostics">
+  <Scenario id="second-service-toggle" layer="e2e" timeout={1200000} render={false} reason="Toggle a second Xdebug service by name and prove the primary keeps its state and each service keeps its own mode (#2630)">
+    <Step name="start">
+      <UseFixture name="xdebug-worker" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="status-names-service">
+      <Verify command="lando xdebug status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(debug\\)\\r?\\nService: app\\r?\\nClient: [\\s\\S]*Listener: " } }} />
+      <Verify command="lando xdebug" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(debug\\)\\r?\\nService: app\\r?\\nClient: (?![\\s\\S]*Listener:)" } }} />
+      <Verify command="lando xdebug:worker status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(develop\\)\\r?\\nService: worker\\r?\\nClient: [\\s\\S]*Listener: " } }} />
+      <Verify command="lando xdebug:worker" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(develop\\)\\r?\\nService: worker\\r?\\nClient: (?![\\s\\S]*Listener:)" } }} />
+    </Step>
+    <Step name="toggle-worker-off">
+      <Verify command="lando xdebug:worker off" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ disabled\\r?\\nClient: (?![\\s\\S]*Service:)" } }} />
+      <Verify command="lando xdebug:worker status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ disabled\\r?\\nService: worker" } }} />
+      <Verify command="lando xdebug status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(debug\\)\\r?\\nService: app" } }} />
+    </Step>
+    <Step name="toggle-worker-on">
+      <Verify command="lando xdebug:worker on" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(develop\\)\\r?\\nClient: (?![\\s\\S]*Service:)" } }} />
+      <Verify command="lando xdebug status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(debug\\)\\r?\\nService: app" } }} />
+    </Step>
+    <Step name="toggle-primary-off">
+      <Verify command="lando xdebug off" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ disabled\\r?\\nClient: (?![\\s\\S]*Service:)" } }} />
+      <Verify command="lando xdebug:worker status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+ enabled \\(develop\\)\\r?\\nService: worker" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="status-without-extension" layer="e2e" timeout={600000} render={false} reason="A custom image without the Xdebug extension gets the failure line and the service name, without client diagnostics">
     <Step name="start">
       <UseFixture name="xdebug-custom-image" />
       <Run command="lando start" />
     </Step>
     <Step name="status">
-      <Verify command="lando xdebug status" expectExit={1} expect={{ stdout: { regex: "Xdebug not installed\\. Install the extension in your image\\.(?![\\s\\S]*Client:)" } }} />
+      <Verify command="lando xdebug status" expectExit={1} expect={{ stdout: { regex: "Xdebug not installed\\. Install the extension in your image\\.\\r?\\nService: app\\r?\\n(?![\\s\\S]*Client:)" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

@@ -71,7 +71,7 @@ esac
         "sh",
         "-c",
         script,
-        "xdebug",
+        ...task.cmd.slice(3),
         ...(options.command === "implicit" ? [] : [options.command ?? "status"]),
       ],
       {
@@ -148,24 +148,31 @@ for (const command of ["on", "off", "implicit"]) {
 
 test.skipIf(!phpAvailable).each([
   ["status", "3.6.0alpha1", "Xdebug 3.6.0alpha1 enabled (debug)"],
+  ["implicit", "3.6.0alpha1", "Xdebug 3.6.0alpha1 enabled (debug)"],
   ["on", "3.5.3", "Xdebug 3.5.3 enabled (debug)"],
   ["off", "3.5.3", "Xdebug 3.5.3 disabled"],
 ])("%s reports the loaded Xdebug version %s", async (command, xdebugVersion, line) => {
   const result = await runStatus({ command, xdebugVersion });
   expect(result.exit).toBe(0);
   expect(result.stderr).toBe("");
-  expect(result.output.split("\n").slice(0, 2)).toEqual([line, "Client: debugger.lando.internal:9003"]);
+  const status = command === "status" || command === "implicit";
+  const lines = [line, ...(status ? ["Service: php"] : []), "Client: debugger.lando.internal:9003"];
+  expect(result.output.split("\n").slice(0, lines.length)).toEqual(lines);
   expect(result.output.includes("Listener:")).toBe(command === "status");
 });
 
-for (const command of ["status", "on", "off"]) {
-  test.skipIf(!phpAvailable)(`${command} fails with one line when the extension is not loaded`, async () => {
+test.skipIf(!phpAvailable).each(["status", "implicit", "on", "off"])(
+  "%s fails before client diagnostics when the extension is not loaded",
+  async (command) => {
     const result = await runStatus({ command, xdebugVersion: "" });
     expect(result.exit).toBe(1);
-    expect(result.output.trim()).toBe("Xdebug not installed. Install the extension in your image.");
+    expect(result.output.trim().split("\n")).toEqual([
+      "Xdebug not installed. Install the extension in your image.",
+      ...(command === "status" || command === "implicit" ? ["Service: php"] : []),
+    ]);
     expect(result.argv).toBeUndefined();
-  });
-}
+  },
+);
 
 for (const [address, kernel, windowsHint] of [
   ["172.27.48.1", "6.6-microsoft-standard-WSL2", true],

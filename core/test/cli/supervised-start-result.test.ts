@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import type { StartAppResult } from "@lando/sdk/app";
+import { renderGlobalStartResult } from "../../src/cli/commands/meta/global-start.ts";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import { connections } from "./connection-fixtures";
+
+test("global start does not claim readiness for an unhealthy service", () => {
+  expect(
+    renderGlobalStartResult({
+      app: "global",
+      servicesStarted: [{ name: "database", state: "unhealthy", connections: [], routes: [] }],
+    }),
+  ).toBe("started: global - database (unhealthy) no endpoints");
+});
 
 test("successful starts with restarting services use warning summaries without claiming complete readiness", () => {
   const result: StartAppResult = {

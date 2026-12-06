@@ -18,7 +18,7 @@ export const recordCliDefect = (cause: Cause.Cause<unknown>, redactor: Redactor,
       }).pipe(
         Effect.provide(
           LandoLogger.layer({
-            logLevel: activeLogLevel,
+            logLevel: activeLogLevel(),
             structured: true,
             writeLine: (line) => io.writeStderr(`${line}\n`),
           }),

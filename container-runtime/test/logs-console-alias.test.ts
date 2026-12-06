@@ -38,7 +38,6 @@ const planFor = (logSources: readonly LogSource[]): AppPlan => ({
       name: service,
       type: "php",
       provider,
-      primary: true,
       artifact: { kind: "ref", ref: "php:8.3" },
       environment: {},
       mounts: [],

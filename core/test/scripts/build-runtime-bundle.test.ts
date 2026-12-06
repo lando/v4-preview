@@ -9,7 +9,6 @@ import { makeDefaultRuntimeBundleDownloader, makePluginArtifactDownload } from "
 import { Downloader } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import {
-  LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT,
   RUNTIME_BUNDLE_TARGETS,
   buildRuntimeBundleManifest,
   computeBundleEntry,
@@ -123,23 +122,20 @@ describe("buildRuntimeBundleManifest (--local)", () => {
 describe("release-mode URL derivation", () => {
   test("resolveRuntimeBundleRepository honors GITHUB_REPOSITORY, else the in-repo default", () => {
     expect(resolveRuntimeBundleRepository({ GITHUB_REPOSITORY: "octo/app" })).toBe("octo/app");
-    expect(resolveRuntimeBundleRepository({ GITHUB_REPOSITORY: "" })).toBe(
-      LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT,
-    );
-    expect(resolveRuntimeBundleRepository({})).toBe(LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT);
-    expect(LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT).toBe("AaronFeledy/core4");
+    expect(resolveRuntimeBundleRepository({ GITHUB_REPOSITORY: "" })).toBe("lando/v4-preview");
+    expect(resolveRuntimeBundleRepository({})).toBe("lando/v4-preview");
   });
 
   test("releaseBundleBaseUrl points at this repository's runtime-v<version> release path", () => {
-    expect(releaseBundleBaseUrl("0.1.0", "AaronFeledy/core4")).toBe(
-      "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.0",
+    expect(releaseBundleBaseUrl("0.1.0", "lando/v4-preview")).toBe(
+      "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.0",
     );
   });
 
   test("releaseBundleUrl derives the in-repo asset URL when no base URL override is given", () => {
     const target = { key: "linux-x64", filename: "lando-runtime-linux-x64.tar.gz" };
-    expect(releaseBundleUrl(target, { runtimeVersion: "0.1.0", repository: "AaronFeledy/core4" })).toBe(
-      "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.0/lando-runtime-linux-x64.tar.gz",
+    expect(releaseBundleUrl(target, { runtimeVersion: "0.1.0", repository: "lando/v4-preview" })).toBe(
+      "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.0/lando-runtime-linux-x64.tar.gz",
     );
   });
 
@@ -148,7 +144,7 @@ describe("release-mode URL derivation", () => {
     expect(
       releaseBundleUrl(target, {
         runtimeVersion: "0.1.0",
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         baseUrl: "https://example.test/bundles///",
       }),
     ).toBe("https://example.test/bundles/lando-runtime-win32-x64.zip");
@@ -158,9 +154,9 @@ describe("release-mode URL derivation", () => {
     for (const target of RUNTIME_BUNDLE_TARGETS) {
       const url = releaseBundleUrl(target, {
         runtimeVersion: "1.2.3",
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
       });
-      expect(url.startsWith("https://github.com/AaronFeledy/core4/releases/download/runtime-v1.2.3/")).toBe(
+      expect(url.startsWith("https://github.com/lando/v4-preview/releases/download/runtime-v1.2.3/")).toBe(
         true,
       );
       expect(url.endsWith(target.filename)).toBe(true);

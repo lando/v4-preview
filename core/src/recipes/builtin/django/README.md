@@ -26,8 +26,9 @@ it in a running app, run `lando restart`. Rebuilds keep installed packages.
 
 For Celery, include `celery[redis]` in the requirements, configure the Celery
 app in `config/celery.py`, and set `CELERY_BROKER_URL` from `REDIS_URL` in
-your Django settings. `lando start` warns while the worker retries with missing
-application code or dependencies. Check `lando logs --service=worker` for readiness, and run
+your Django settings. Install those with `lando pip` before the first
+`lando start`, so the worker stays down until the project exists. Check
+`lando logs --service=worker` for readiness, and run
 `lando restart -s worker` after changing code or dependencies.
 
 ## Generated services

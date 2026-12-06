@@ -118,7 +118,7 @@ const flattenRaw = Effect.fnUntraced(function* (
       new RecipeManifestValidationError({
         source,
         message: "Remote recipe trees cannot evaluate TypeScript.",
-        issues: [validationIssue([], "remote extends hops load YAML only")],
+        issues: [validationIssue(["extends"], "Remote extends hops load YAML only.")],
       }),
     );
   const { extends: _extends, ...portableSource } = value;

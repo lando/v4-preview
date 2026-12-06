@@ -1012,7 +1012,6 @@ const runByteStream = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
 ): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => {
-  const decode = makeAttachDecoder();
   const diagnostic = makeCompletionDiagnosticContext();
   // The stream fiber records the command outcome; the finalizer reads it after that fiber finishes.
   const observed: { exitCode?: number; readonly stderr: string } = {
@@ -1041,6 +1040,7 @@ const runByteStream = (
     Stream.flatMap((name) =>
       Stream.unwrap(
         Effect.gen(function* () {
+          const decoder = makeAttachDecoder();
           const attached = yield* Deferred.make<void, ProviderError>();
           const chunks = yield* Queue.bounded<ExecChunk, ProviderError | Cause.Done>(16);
           yield* Effect.addFinalizer(() => Queue.shutdown(chunks));
@@ -1053,7 +1053,7 @@ const runByteStream = (
             .pipe((self) =>
               Stream.flattenIterable(
                 Stream.map(self, (chunk) =>
-                  decode(chunk).map((frame): ExecChunk => {
+                  decoder.feed(chunk).map((frame): ExecChunk => {
                     if (frame.stream === "stderr") diagnostic.write(frame.payload);
                     return { kind: frame.stream, chunk: new Uint8Array(frame.payload) };
                   }),
@@ -1062,6 +1062,21 @@ const runByteStream = (
             )
             .pipe(
               Stream.runForEach((chunk) => Queue.offer(chunks, chunk)),
+              Effect.andThen(
+                decoder.finish.pipe(
+                  mapFailures(
+                    (cause) =>
+                      new ProviderUnavailableError({
+                        providerId: options.providerId,
+                        operation: "run.attach",
+                        message: cause.message,
+                        details: redactDetails(cause.details, options.redactor),
+                        remediation: cause.remediation,
+                        cause,
+                      }),
+                  ),
+                ),
+              ),
               Effect.andThen(Queue.end(chunks)),
               Effect.catchCause((cause) =>
                 Deferred.failCause(attached, cause).pipe(Effect.andThen(Queue.failCause(chunks, cause))),

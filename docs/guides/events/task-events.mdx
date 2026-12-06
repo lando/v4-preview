@@ -15,10 +15,10 @@ and its event steps run on the host because they use `service: ":host"`.
 
 ```yaml
 name: task-events-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 tooling:
   build:
     service: ":host"

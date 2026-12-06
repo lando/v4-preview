@@ -33,7 +33,6 @@ const redis: ServicePlan = {
   ...web,
   name: ServiceName.make("redis"),
   type: "redis",
-  primary: false,
   command: ["redis-server"],
   endpoints: [
     {
@@ -74,7 +73,6 @@ const twoServicePlan = (): AppPlan => ({
 const api: ServicePlan = {
   ...web,
   name: ServiceName.make("api"),
-  primary: false,
   endpoints: [
     { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 4000 } },
   ],

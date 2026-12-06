@@ -4,12 +4,14 @@ import type { PortNumber, PublicationObservation, ServiceName, StartedService } 
 import type {
   CertificateAuthorityShape,
   EventService,
+  GlobalAppService,
+  GlobalPublishEngine,
   HostChangeApplier,
   ProcessRunner,
 } from "@lando/sdk/services";
 import type { Context, Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
-
+import type { ForwarderHost } from "./loopback-forwarder-host.ts";
 import type {
   AcquisitionFingerprint,
   BindOutcome,
@@ -17,6 +19,7 @@ import type {
   ForwardProbeRole,
   SchemeProbe,
 } from "./port-acquisition.ts";
+import type { HostPathAccess } from "./socket-proxy-ownership.ts";
 import type { SocketProxyServiceType } from "./socket-proxy-units.ts";
 
 export interface ProxyFileSystem {
@@ -36,6 +39,10 @@ export interface ProxyPaths {
 }
 
 export interface ProxyGlobalApp {
+  readonly publishEngine?: (options: {
+    readonly ready: boolean;
+  }) => Effect.Effect<GlobalPublishEngine, unknown>;
+  readonly observePublishPorts?: Context.Service.Shape<typeof GlobalAppService>["observePublishPorts"];
   readonly ensureProviderReady?: Effect.Effect<void, unknown>;
   readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, unknown>;
   readonly occupiedPublishPorts?: (
@@ -50,13 +57,11 @@ export interface ProxyGlobalApp {
   ) => Effect.Effect<ReadonlyArray<Pick<StartedService, "name" | "state">>, unknown>;
 }
 
-export interface SocketProxyDependencies {
+export type { GlobalPublishEngine as PublishEngine } from "@lando/sdk/services";
+
+export interface SocketProxyDependencies extends HostPathAccess {
   readonly user: string;
-  readonly userDataRoot: string;
-  readonly realpath?: (path: string) => Effect.Effect<string, unknown>;
   readonly hasHostSystemd: () => boolean;
-  readonly exists: (path: string) => Effect.Effect<boolean>;
-  readonly readText: (path: string) => Effect.Effect<string, unknown>;
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
   /** setup intent: ensure (default, start path) never installs or replaces a helper; configure may. */
   readonly intent?: "configure" | "ensure";
@@ -115,10 +120,12 @@ export interface TraefikProxyDependencies {
   readonly stateStore: PluginStateStore;
   readonly observeTlsPeer?: typeof observeTlsPeer;
   readonly socketProxy?: SocketProxyDependencies;
+  readonly loopbackForwarder?: ForwarderHost;
   readonly fingerprint?: AcquisitionFingerprint;
   readonly router?: TraefikRouterLists;
   readonly routerPin?: TraefikRouterPin;
   readonly probeBind?: (host: string, port: number) => Effect.Effect<BindOutcome>;
+  readonly probeTcpOpen?: (host: string, port: number) => Effect.Effect<boolean>;
   readonly probeForward?: (
     host: string,
     port: number,

@@ -30,10 +30,10 @@ To try the examples with disposable data, save this as `.lando.yml` in a new app
 
 ```yaml fixture="storage-reset/.lando.yml"
 name: app-lifecycle-reset
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
   db:
     type: mysql
   cache:
@@ -41,7 +41,7 @@ services:
 ```
 
 <Guide>
-  <Scenario id="reset-one-service-storage" render>
+  <Scenario id="reset-one-service-storage" timeout={120000} render>
     <Step name="start">
       <UseFixture name="storage-reset" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"db\"[\\s\\S]*\"name\":\\s*\"cache\"" } }} />
@@ -80,7 +80,7 @@ services:
     </Hidden>
   </Scenario>
 
-  <Scenario id="app-storage-reset-notice-before-delete" render={false} reason="Check the deletion boundary and recovery advice using a disposable provider">
+  <Scenario id="app-storage-reset-notice-before-delete" timeout={120000} render={false} reason="Check the deletion boundary and recovery advice using a disposable provider">
     <Step name="reset-through-app-handle">
       <UseFixture name="storage-reset" />
       <Run runtime="library" displayCode="" code={`const [{ volumeCreationLabels }, { VOLUME_INSTANCE_LABEL }, { CommandResultEnvelope, ProviderId, ServiceName, StreamFrame }, { ProviderUnavailableError }, { makeTestRuntimeProvider, TestRouterService }, { RouterService }, { runCli }, { Layer }] = yield* Effect.promise(() =>

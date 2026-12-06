@@ -364,7 +364,7 @@ export const renderLlmsIndex = (
   const lines = [
     "# Lando",
     "",
-    "> Lando 4 (Core4) documentation: install, configure Landofiles, run services, and script the CLI.",
+    "> Lando 4 preview documentation: install, configure Landofiles, run services, and script the CLI.",
     "",
     "## Machine-readable references",
     "",

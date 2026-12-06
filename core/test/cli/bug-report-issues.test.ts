@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { buildBugReport, renderJsonBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
 
 test("renders structured issues when the error tag has no special renderer", () => {
@@ -137,4 +137,76 @@ test("renders a project-file field path next to the Landofile issue path", () =>
   const output = renderPlainBugReport(report);
 
   expect(output).toMatch(/\/app\/package\.json: services\.app:[^\n]*\(authored packageManager\)/u);
+});
+
+describe("diagnostics at secret-named paths (#3191)", () => {
+  // Given issues and nested failure members whose paths end in secret-named keys, and
+  // diagnostic text that carries a registered value, a pattern secret, and a quoted
+  // value that spans output lines.
+  const error = {
+    _tag: "LandofileValidationError",
+    message: "Landofile has invalid values.",
+    remediation: "Fix each listed value.",
+    issues: [
+      {
+        path: ["services", "web", "environment", "API_TOKEN"],
+        message: 'Unexpected token "+" in expression.',
+      },
+      {
+        path: ["services", "web", "environment", "PASSWORD"],
+        message: "Rejected password=hunter2 here.",
+        suggestion: "Replace registered-secret with a reference.",
+      },
+    ],
+    failures: [
+      {
+        _tag: "LandofileIncludeError",
+        path: ["services", "db", "environment", "DB_PASSWORD"],
+        message: "Expected string",
+        remediation: "Quote the value.",
+        issues: [{ path: ["services", "db", "environment", "SESSION_SECRET"], message: "Missing key" }],
+        failures: [
+          {
+            _tag: "LandofileExpressionError",
+            path: ["services", "db", "environment", "API_KEY"],
+            message: "Unknown function nope().",
+            remediation: "Call a supported function.",
+          },
+        ],
+        outputTail: 'export password="first\nsecond-line"\ndone',
+      },
+    ],
+  };
+  const render = () =>
+    renderPlainBugReport(
+      buildBugReport({
+        error,
+        context: { commandId: "app:start", cacheRoot: "/tmp/lando-cache" },
+        sourceEnv: { SECRET_TOKEN: "registered-secret" },
+      }),
+    );
+
+  test("prints each issue and failure message after its path", () => {
+    // When
+    const output = render();
+    // Then
+    for (const line of [
+      'services.web.environment.API_TOKEN: Unexpected token "+" in expression.',
+      "services.db.environment.DB_PASSWORD: Expected string",
+      "  services.db.environment.SESSION_SECRET: Missing key",
+      "services.db.environment.API_KEY: Unknown function nope().",
+    ])
+      expect(output).toContain(line);
+  });
+
+  test("still masks registered values and secret patterns inside each component", () => {
+    // When
+    const output = render();
+    // Then
+    expect(output).toContain(
+      "services.web.environment.PASSWORD: Rejected password=[redacted] here. Replace [redacted] with a reference.",
+    );
+    for (const secret of ["hunter2", "registered-secret", "first", "second-line"])
+      expect(output).not.toContain(secret);
+  });
 });

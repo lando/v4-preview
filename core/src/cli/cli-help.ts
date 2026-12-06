@@ -4,12 +4,11 @@ import type { OclifArgDefinition, OclifFlagDefinition } from "./compiled-argv";
 import { commandOwnedLandoFlags, specOwnerPolicy } from "./flag-claims";
 import {
   type AdvertisedFlagDefinition,
-  type OptInResultFormat,
   UNIVERSAL_FORMAT_FLAG_NAMES,
   attachedValueSuffix,
-  commandResultFormats,
   formatFlagDefsForCommand,
-} from "./format-flags";
+} from "./format-flag-metadata";
+import { type OptInResultFormat, commandResultFormats } from "./format-flags";
 import { type HelpAliasPolicy, typeableName } from "./help-names";
 import { bold, cyan, dim } from "./help-style";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";

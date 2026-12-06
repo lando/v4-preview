@@ -20,6 +20,7 @@ import {
   probeSocketProxy,
   startSockets,
 } from "./socket-proxy-install.ts";
+import { unsafeSocketProxyArtifact } from "./socket-proxy-ownership.ts";
 import { SOCKET_HELPER_CHANGE } from "./socket-proxy-plan.ts";
 
 export type HelperHopTargets = {
@@ -182,6 +183,7 @@ export const liveSocketProxy = (input: {
     hasHostSystemd,
     exists: hostExists,
     readText: hostReadText,
+    unsafeArtifact: unsafeSocketProxyArtifact,
     processRunner: input.processRunner,
   };
 };

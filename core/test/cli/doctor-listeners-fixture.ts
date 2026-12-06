@@ -49,7 +49,6 @@ export const withListenerApp = async <A>(run: (plan: AppPlan) => Promise<A>): Pr
       name: ServiceName.make("web"),
       type: "python",
       provider: ProviderId.make("docker"),
-      primary: true,
       artifact: { kind: "ref", ref: "python:3" },
       environment: {},
       mounts: [],

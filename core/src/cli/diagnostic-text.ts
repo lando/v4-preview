@@ -12,7 +12,7 @@ export const escapeDiagnosticText = (text: string): string =>
 const ESC = String.fromCharCode(27);
 const dimLine = (line: string): string => `${ESC}[2m${line}${ESC}[22m`;
 
-/** Dim secondary diagnostic lines. Call only after redaction on a TTY lando surface. */
+/** Dim secondary diagnostic lines. Call only after redaction on a decorated lando surface. */
 export const dimBugReportDetails = (text: string): string => {
   const lines = text.split("\n");
   const detailsStart = lines.findIndex((line) => line.startsWith("code: "));

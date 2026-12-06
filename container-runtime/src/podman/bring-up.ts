@@ -13,6 +13,7 @@ import {
   PlanReplanRequiredError,
   ProviderInternalError,
   ProviderUnavailableError,
+  type PublishRefusal,
   ServiceExecError,
   ServiceStartError,
   type ServiceStartLogTail,
@@ -96,6 +97,7 @@ import {
   projectUserNumericCreateUser,
   serviceContainerName,
 } from "../plan.ts";
+import { classifyPublishRefusal } from "../publish-refusal.ts";
 import { StartFailureLogRedactor, redactDetails, redactorFor, withApiReason } from "../redact.ts";
 import { compileServiceProbe } from "../service-probe.ts";
 import {
@@ -246,6 +248,7 @@ export type StartFailureRemediation = (input: {
   readonly operation: string;
   readonly message: string;
   readonly details?: unknown;
+  readonly publishRefusal?: PublishRefusal;
 }) => string | undefined;
 
 export interface BringUpOptions {
@@ -325,6 +328,7 @@ interface StartFailureInput {
   readonly operation: string;
   readonly message: string;
   readonly details?: unknown;
+  readonly publishBody?: string;
   readonly cause?: unknown;
   readonly logTail?: ServiceStartLogTail;
   readonly listener?: ListenerObservation;
@@ -348,6 +352,11 @@ const containerRunning = (body: object): boolean => {
 
 const podmanFailure = (deps: BringUpDeps, input: StartFailureInput) => {
   const redactor = deps.redactor;
+  const publishRefusal =
+    input.publishBody === undefined
+      ? undefined
+      : classifyPublishRefusal(input.publishBody, createAssignedHostPorts(input.service.endpoints));
+  const publishFields = publishRefusal === undefined ? {} : { publishRefusal };
   const message = withApiReason(input.message, input.details, redactor);
   const providerRemediation =
     input.dataVersion === undefined
@@ -356,9 +365,22 @@ const podmanFailure = (deps: BringUpDeps, input: StartFailureInput) => {
           operation: input.operation,
           message,
           ...(input.details === undefined ? {} : { details: input.details }),
+          ...publishFields,
         })
       : undefined;
-  const remediation = providerRemediation ?? input.remediation ?? deps.remediation;
+  const ports = publishRefusal?.hostPorts.join(", ");
+  const singular = publishRefusal?.hostPorts.length === 1;
+  const remediation =
+    providerRemediation ??
+    input.remediation ??
+    (publishRefusal === undefined
+      ? deps.remediation
+      : {
+          occupied: singular
+            ? `Host port ${ports} is already in use. Free it or publish another port, then retry.`
+            : `Host ports ${ports} are already in use. Free them or publish other ports, then retry.`,
+          "permission-denied": `The container engine is not allowed to publish host port${singular ? "" : "s"} ${ports}. Publish a port it allows, then retry.`,
+        }[publishRefusal.reason]);
   return new ServiceStartError({
     providerId: input.service.provider,
     operation: input.operation,
@@ -370,6 +392,7 @@ const podmanFailure = (deps: BringUpDeps, input: StartFailureInput) => {
     ...(input.logTail === undefined ? {} : { logTail: input.logTail }),
     ...(input.listener === undefined ? {} : { listener: input.listener }),
     ...(input.dataVersion === undefined ? {} : { dataVersion: input.dataVersion }),
+    ...publishFields,
   });
 };
 
@@ -850,6 +873,7 @@ const identityFromCreateResponse = (
               operation: "bringUp.create",
               message: `provider-${deps.options.ctx.providerId} container create conflicted but no owned container named ${name} was found.`,
               details: { status: response.status, body: response.body },
+              publishBody: response.body,
             }),
           )
         : Effect.succeed(id),
@@ -862,6 +886,7 @@ const identityFromCreateResponse = (
             operation: "bringUp.create",
             message: `provider-${deps.options.ctx.providerId} could not verify ownership after a container create conflict for ${name}.`,
             details: { status: response.status, body: response.body },
+            publishBody: response.body,
             cause,
           }),
     ),
@@ -922,6 +947,7 @@ const createContainer = Effect.fnUntraced(function* (
           service,
           operation: "bringUp.create",
           message: `provider-${deps.options.ctx.providerId} container create failed with HTTP ${retry.status}.`,
+          publishBody: retry.body,
           details: {
             status: response.status,
             body: response.body,
@@ -937,6 +963,7 @@ const createContainer = Effect.fnUntraced(function* (
         service,
         operation: "bringUp.create",
         message: `provider-${deps.options.ctx.providerId} container create failed with HTTP ${response.status}.`,
+        publishBody: response.body,
         details: { status: response.status, body: response.body },
       }),
     );
@@ -953,6 +980,7 @@ const createContainer = Effect.fnUntraced(function* (
       service,
       operation: "bringUp.create",
       message: `provider-${deps.options.ctx.providerId} container create failed with HTTP ${bindRetry.status}.`,
+      publishBody: bindRetry.body,
       details: {
         status: response.status,
         body: response.body,
@@ -1331,6 +1359,7 @@ const startService = Effect.fnUntraced(function* (
             service,
             operation: "bringUp.start",
             message: `provider-${deps.options.ctx.providerId} container start failed with HTTP ${retry?.status ?? response.status}.`,
+            publishBody: (retry ?? response).body,
             details: {
               status: response.status,
               body: response.body,
@@ -1626,6 +1655,7 @@ export const withServiceStartLogTail = (
         logTail,
         ...(error.listener === undefined ? {} : { listener: error.listener }),
         ...(error.dataVersion === undefined ? {} : { dataVersion: error.dataVersion }),
+        ...(error.publishRefusal === undefined ? {} : { publishRefusal: error.publishRefusal }),
       });
 
 const captureStartFailure = (

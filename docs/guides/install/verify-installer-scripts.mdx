@@ -25,7 +25,7 @@ curl -fsSLO https://get.lando.dev/install.sh
 curl -fsSLO https://get.lando.dev/install.sh.sig
 curl -fsSLO https://get.lando.dev/install.sh.crt
 cosign verify-blob \
-  --certificate-identity-regexp '^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$' \
+  --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --signature install.sh.sig \
   --certificate install.sh.crt \

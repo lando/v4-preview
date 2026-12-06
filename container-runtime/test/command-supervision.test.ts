@@ -32,7 +32,6 @@ const service = (overrides: Readonly<Record<string, unknown>> = {}): ServicePlan
     name: "web",
     type: "node",
     provider: ProviderId.make("lando"),
-    primary: true,
     artifact: { kind: "ref", ref: "node:22" },
     environment: {},
     mounts: [helperBind],

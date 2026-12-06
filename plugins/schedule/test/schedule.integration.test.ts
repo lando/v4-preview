@@ -20,6 +20,7 @@ import {
   reserveLoopbackPort,
   runCli,
   sidecarNames,
+  waitForFile,
   waitForText,
 } from "./schedule-live-support.ts";
 
@@ -154,7 +155,7 @@ for (const cell of cells) {
             "every listed sidecar must be a service lando info lists",
           ).toEqual([...expectedSidecars].sort());
 
-          await waitForText(join(appRoot, "slow-second.txt"), 90_000, "the second run of the slow job");
+          await waitForFile(join(appRoot, "slow-second.txt"), 90_000, "the second run of the slow job");
           expect(
             await Bun.file(join(appRoot, "overlapped.txt")).exists(),
             "a run must not start while the previous run of the same job is going",
@@ -221,7 +222,7 @@ for (const cell of cells) {
             await runCli(cell, appRoot, ["restart"], 600_000),
             `lando restart after editing a job on ${cell.label}`,
           );
-          await waitForText(join(appRoot, "restarted.txt"), 90_000, "the edited job to run");
+          await waitForFile(join(appRoot, "restarted.txt"), 90_000, "the edited job to run");
           const script = expectSuccess(
             await runCli(cell, appRoot, [
               "exec",

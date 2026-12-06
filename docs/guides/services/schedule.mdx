@@ -18,10 +18,10 @@ Put `schedule:` under the service whose code and tools the jobs need. Save this 
 
 ```yaml
 name: schedule-demo
+primary: appserver
 services:
   appserver:
     type: "node:22"
-    primary: true
     environment:
       TZ: "America/Chicago"
     schedule:

@@ -1,8 +1,8 @@
 name: route-numeric-last-label
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     routes:
       - hostname: web.123
         scheme: http

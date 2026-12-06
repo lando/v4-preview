@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { execDataFrames, execEofFrame, execSignalFrame } from "../src/exec-control.ts";
 import { supervisedExecStream } from "../src/exec-supervision.ts";
@@ -28,7 +28,6 @@ const plan = {
       name: service,
       type: "node",
       provider,
-      primary: true,
       artifact: { kind: "ref" as const, ref: "node:22" },
       environment: {},
       mounts: [],
@@ -328,50 +327,51 @@ test.each([true, false])("supervised umask compensation requires no shell (shell
   ]);
 });
 
-test.each(["SIGINT", "SIGTERM"])(
-  "cancellation sends %s and joins the same exec before interruption",
-  async (signal) => {
-    const f = fixture();
-    const started = Deferred.makeUnsafe<void>();
-    const cancelled = Deferred.makeUnsafe<void>();
-    const controller = new AbortController();
-    const api: EngineHttpApi = {
-      ...f.api,
-      stream: (request) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            request.onResponseHead?.();
-            yield* Deferred.succeed(started, undefined);
-            if (request.stdin === undefined) throw new TypeError("Missing control input");
-            const stdin = request.stdin;
-            yield* Effect.promise(async () => {
-              for await (const bytes of stdin) {
-                f.input.push(bytes);
-                if (bytes[0] === 2) break;
-              }
-            });
-            yield* Deferred.succeed(cancelled, undefined);
-            return Stream.empty;
-          }),
+test.each([
+  { signal: "SIGINT", output: Stream.empty },
+  { signal: "SIGTERM", output: Stream.empty },
+  { signal: "SIGTERM", output: Stream.make(frame("unfinished").subarray(0, 10)) },
+])("cancellation with $signal joins the same exec before interruption", async ({ signal, output }) => {
+  const f = fixture();
+  const started = Deferred.makeUnsafe<void>();
+  const cancelled = Deferred.makeUnsafe<void>();
+  const controller = new AbortController();
+  const api: EngineHttpApi = {
+    ...f.api,
+    stream: (request) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          request.onResponseHead?.();
+          yield* Deferred.succeed(started, undefined);
+          if (request.stdin === undefined) throw new TypeError("Missing control input");
+          const stdin = request.stdin;
+          yield* Effect.promise(async () => {
+            for await (const bytes of stdin) {
+              f.input.push(bytes);
+              if (bytes[0] === 2) Deferred.doneUnsafe(cancelled, Effect.void);
+            }
+          }).pipe(Effect.forkScoped);
+          yield* Deferred.await(cancelled);
+          return output;
+        }),
+      ).pipe(Stream.scoped),
+  };
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const child = yield* Stream.runDrain(
+        supervisedExecStream(
+          plan,
+          target,
+          { command: ["payload"], signal: controller.signal },
+          { ...f.options, api },
         ),
-    };
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const child = yield* Stream.runDrain(
-          supervisedExecStream(
-            plan,
-            target,
-            { command: ["payload"], signal: controller.signal },
-            { ...f.options, api },
-          ),
-        ).pipe(Effect.forkChild);
-        yield* Deferred.await(started);
-        controller.abort(signal);
-        return yield* Fiber.await(child);
-      }),
-    );
-    expect(Exit.isFailure(result)).toBe(true);
-    expect(await Effect.runPromise(Deferred.isDone(cancelled))).toBe(true);
-    expect(f.input.at(-1)).toEqual(execSignalFrame(controller.signal));
-  },
-);
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      controller.abort(signal);
+      return yield* Fiber.await(child);
+    }),
+  );
+  expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
+  expect(await Effect.runPromise(Deferred.isDone(cancelled))).toBe(true);
+  expect(f.input.at(-1)).toEqual(execSignalFrame(controller.signal));
+});
