@@ -32,7 +32,7 @@ export class RecipeSourceCompileError extends Schema.TaggedError<RecipeSourceCom
   },
 ) {}
 
-export type RecipeCompileReason = (typeof RECIPE_COMPILE_REASONS)[number];
+type RecipeCompileReason = (typeof RECIPE_COMPILE_REASONS)[number];
 /** One compile finding; `reason` names the check that produced it. */
 export type RecipeCompileIssue = ValidationIssue & { readonly reason: RecipeCompileReason };
 export type RecipeCompileIssues = readonly [RecipeCompileIssue, ...RecipeCompileIssue[]];
@@ -63,7 +63,6 @@ export const recipeSchemaIssues = (
   return first === undefined ? [recipeIssue(reason, authoredPath([]), fallback)] : [first, ...rest];
 };
 
-// Authored source order: options, then the config layers, then files and actions.
 const SECTION_ORDER = ["options", "config", "variants", "configLayers", "files", "postInit", "context"];
 
 const compareSegments = (left: string | number | undefined, right: string | number | undefined) => {
@@ -92,19 +91,14 @@ const authoredOrder = (
     }
     return 0;
   };
-  const [first, ...rest] = [...issues].sort(compare);
-  return first === undefined ? issues : [first, ...rest];
+  return collectedIssues([...issues].sort(compare)) ?? issues;
 };
 
-export const recipeCompileError = (
-  recipeId: string,
-  source: RecipeSource | undefined,
-  collected: RecipeCompileIssues,
-) => {
+export const recipeCompileError = (source: RecipeSource | undefined, collected: RecipeCompileIssues) => {
   const issues = authoredOrder(source, collected);
   const [first] = issues;
   return new RecipeSourceCompileError({
-    recipeId,
+    recipeId: source?.id ?? "",
     reason: issues.every(({ reason }) => reason === first.reason) ? first.reason : "multiple",
     issues,
     message: issues.length === 1 ? first.message : `Recipe source is invalid (${issues.length} issues).`,

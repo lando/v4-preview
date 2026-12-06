@@ -202,7 +202,7 @@ test("reports every independent mistake in one compile, each with its reason, in
   });
 });
 
-test("keeps the shared reason and the issue's own message when every issue has one reason", () => {
+test("keeps the shared reason when every issue has the same reason", () => {
   expect(
     issueCoordinates({
       ...base,

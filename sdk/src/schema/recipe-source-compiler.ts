@@ -120,7 +120,6 @@ export const compileRecipeSource = (
   if (Result.isFailure(parsed))
     return Result.fail(
       recipeCompileError(
-        "",
         undefined,
         recipeSchemaIssues(
           "source-invalid",
@@ -139,7 +138,6 @@ export const compileRecipeSource = (
   if (Result.isFailure(evidence))
     return Result.fail(
       recipeCompileError(
-        source.id,
         source,
         recipeSchemaIssues(
           "source-invalid",
@@ -177,10 +175,10 @@ export const compileRecipeSource = (
       : []),
   ];
   if (Result.isFailure(expression))
-    return Result.fail(recipeCompileError(source.id, source, [...expression.failure, ...independent]));
+    return Result.fail(recipeCompileError(source, [...expression.failure, ...independent]));
   const snapshot = snapshotIssue(source, expression.success);
   const issues = collectedIssues([...independent, ...(snapshot === undefined ? [] : [snapshot])]);
-  if (issues !== undefined) return Result.fail(recipeCompileError(source.id, source, issues));
+  if (issues !== undefined) return Result.fail(recipeCompileError(source, issues));
   const template = { expression: expression.success };
   const assets = evidence.success.assets
     .map((asset) => {
