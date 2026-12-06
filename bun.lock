@@ -49,6 +49,7 @@
         "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
         "@lando/renderer": "workspace:*",
+        "@lando/scaffold": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/source-acquisition": "workspace:*",
         "@lando/state-store": "workspace:*",
@@ -404,6 +405,13 @@
         "effect": "catalog:",
       },
     },
+    "scaffold": {
+      "name": "@lando/scaffold",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lando/sdk": "workspace:*",
+      },
+    },
     "sdk": {
       "name": "@lando/sdk",
       "version": "0.0.0",
@@ -711,6 +719,8 @@
     "@lando/renderer": ["@lando/renderer@workspace:renderer"],
 
     "@lando/renderer-lando": ["@lando/renderer-lando@workspace:plugins/renderer-lando"],
+
+    "@lando/scaffold": ["@lando/scaffold@workspace:scaffold"],
 
     "@lando/schedule": ["@lando/schedule@workspace:plugins/schedule"],
 
