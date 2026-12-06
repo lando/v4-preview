@@ -45,11 +45,13 @@ export interface GitTransport {
   readonly resolve?: (input: {
     readonly url: string;
     readonly ref?: string;
+    readonly hostCredentialOrigin?: string;
     readonly signal?: AbortSignal;
   }) => Promise<string | undefined>;
   readonly fetch: (input: {
     readonly url: string;
     readonly ref?: string;
+    readonly hostCredentialOrigin?: string;
     readonly dest: string;
     readonly signal?: AbortSignal;
   }) => Promise<{ readonly commit: string }>;
@@ -86,6 +88,7 @@ export interface AcquisitionOptions {
   readonly repair?: boolean;
 }
 export interface GitAcquisitionOptions extends AcquisitionOptions {
+  readonly hostCredentialOrigin?: string;
   readonly onStaleFallback?: (commit: string) => void | Promise<void>;
 }
 export interface ArchiveAcquisitionOptions extends AcquisitionOptions {

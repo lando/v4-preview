@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { access, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { SourceAcquisitionError } from "../src/errors.ts";
-import { makeGitTransport } from "../src/git.ts";
+import { type GitTransport, makeHostGitTransportForTest } from "../src/git.ts";
 import {
   disposeTestSourceStore,
   makeTestProcessRunner,
@@ -16,7 +16,7 @@ import { makeBareGitRepo, makeFakeGitTransport } from "./support.ts";
 
 const FULL_SHA = "a".repeat(40);
 
-describe("makeGitTransport (Bun ProcessRunner)", () => {
+describe("makeHostGitTransportForTest (Bun ProcessRunner)", () => {
   test("floating ref from bare repo strips .git and preserves bytes", async () => {
     const repo = await makeBareGitRepo({
       "readme.txt": "hello-git\n",
@@ -24,7 +24,7 @@ describe("makeGitTransport (Bun ProcessRunner)", () => {
     });
     const destRoot = await mkdtemp(join(tmpdir(), "lando-git-dest-"));
     try {
-      const transport = makeGitTransport(makeTestProcessRunner());
+      const transport = makeHostGitTransportForTest(makeTestProcessRunner());
       const dest = join(destRoot, "tree");
       const { commit } = await transport.fetch({ url: repo.bare, ref: "main", dest });
       expect(commit).toBe(repo.commit);
@@ -41,7 +41,7 @@ describe("makeGitTransport (Bun ProcessRunner)", () => {
     const repo = await makeBareGitRepo({ "a.txt": "a\n" });
     const destRoot = await mkdtemp(join(tmpdir(), "lando-git-sha-"));
     try {
-      const transport = makeGitTransport(makeTestProcessRunner());
+      const transport = makeHostGitTransportForTest(makeTestProcessRunner());
       const dest = join(destRoot, "tree");
       const { commit } = await transport.fetch({ url: repo.bare, ref: repo.commit, dest });
       expect(commit.toLowerCase()).toBe(repo.commit.toLowerCase());
@@ -52,7 +52,7 @@ describe("makeGitTransport (Bun ProcessRunner)", () => {
   });
 
   test("rejects invalid git ref before spawn", async () => {
-    const transport = makeGitTransport(makeTestProcessRunner());
+    const transport = makeHostGitTransportForTest(makeTestProcessRunner());
     await expect(
       transport.fetch({ url: "/tmp/nope", ref: "feat/../x", dest: "/tmp/out" }),
     ).rejects.toMatchObject({ kind: "invalid-locator" });
@@ -61,7 +61,7 @@ describe("makeGitTransport (Bun ProcessRunner)", () => {
   test("unreachable remote is fetch-failed or auth", async () => {
     const destRoot = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
     try {
-      const transport = makeGitTransport(makeTestProcessRunner());
+      const transport = makeHostGitTransportForTest(makeTestProcessRunner());
       const result = transport.fetch({
         url: "https://127.0.0.1:1/does-not-exist.git",
         ref: "main",
@@ -161,7 +161,13 @@ describe("SourceSession git acquisition", () => {
     await withTestSources({ git: git.transport }, ({ session }) =>
       Effect.gen(function* () {
         yield* session.acquireGit({ url: "https://example.test/stale.git", ref: "main" });
-        git.nextError = Object.assign(new Error("network down"), { kind: "fetch-failed" });
+        git.nextError = new SourceAcquisitionError({
+          kind: "fetch-failed",
+          transient: true,
+          source: "https://example.test/stale.git",
+          message: "Network down",
+          remediation: "Check network and retry.",
+        });
         const snap = yield* session.acquireGit(
           { url: "https://example.test/stale.git", ref: "main" },
           { onStaleFallback: (commit) => void stale.push(commit) },
@@ -190,6 +196,81 @@ describe("SourceSession git acquisition", () => {
         if (result._tag === "Failure") {
           expect(result.failure.kind).toBe("auth");
         }
+      }),
+    );
+  });
+
+  test.each(["missing-executable", "auth", "integrity-mismatch"])(
+    "%s errors never use a previously cached stale ref",
+    async (kind) => {
+      const git = makeFakeGitTransport();
+      git.setRef("main", FULL_SHA, { "cached.txt": "ok" });
+      const stale: string[] = [];
+      await withTestSources({ git: git.transport }, ({ session }) =>
+        Effect.gen(function* () {
+          yield* session.acquireGit({ url: "https://example.test/private.git", ref: "main" });
+          git.nextError = Object.assign(new Error(kind), { kind });
+          const result = yield* Effect.result(
+            session.acquireGit(
+              { url: "https://example.test/private.git", ref: "main" },
+              { onStaleFallback: (commit) => void stale.push(commit) },
+            ),
+          );
+          expect(result._tag).toBe("Failure");
+          if (result._tag === "Failure") expect(result.failure.kind).toBe(kind);
+          expect(stale).toEqual([]);
+        }),
+      );
+    },
+  );
+
+  test("a malformed remote commit cannot reopen a cached ref", async () => {
+    const git = makeFakeGitTransport();
+    const locator = { url: "https://example.test/repo.git", ref: "main" };
+    git.setRef(locator.ref, FULL_SHA, { "cached.txt": "ok" });
+    await withTestSources({ git: git.transport }, ({ session }) =>
+      Effect.gen(function* () {
+        yield* session.acquireGit(locator);
+        git.setRef(locator.ref, "invalid-commit", { "new.txt": "invalid" });
+        const result = yield* Effect.result(
+          session.acquireGit(locator, {
+            onStaleFallback: () => {
+              throw new Error("unexpected stale cache");
+            },
+          }),
+        );
+        expect(result).toMatchObject({ _tag: "Failure", failure: { kind: "integrity-mismatch" } });
+      }),
+    );
+  });
+
+  test("host credential admission stays with one explicit acquisition", async () => {
+    const seen: Array<[string, string | undefined]> = [];
+    const transport: GitTransport = {
+      resolve: async ({ hostCredentialOrigin }) => {
+        seen.push(["resolve", hostCredentialOrigin]);
+        return undefined;
+      },
+      fetch: async ({ dest, ref, hostCredentialOrigin }) => {
+        seen.push(["fetch", hostCredentialOrigin]);
+        await mkdir(dest, { recursive: true });
+        return { commit: ref === "b".repeat(40) ? ref : FULL_SHA };
+      },
+    };
+    const origin = "https://example.test";
+    const url = `${origin}/private.git`;
+    await withTestSources({ git: transport }, ({ session }) =>
+      Effect.gen(function* () {
+        yield* session.acquireGit({ url, ref: "main" }, { hostCredentialOrigin: origin });
+        yield* session.acquireGit({ url, ref: "main" });
+        yield* session.materializeGit({ url, commit: "b".repeat(40) });
+        expect(seen).toEqual([
+          ["resolve", origin],
+          ["fetch", origin],
+          ["resolve", undefined],
+          ["fetch", undefined],
+          ["fetch", undefined],
+        ]);
       }),
     );
   });

@@ -25,6 +25,7 @@ const recipeKind = (
       return context === "npm" ? "package-not-found" : "recipe-not-found";
     case "invalid-locator":
       return context === "npm" ? "missing-package" : context === "git" ? "clone-failed" : "download-failed";
+    case "missing-executable":
     case "fetch-failed":
       return phase === "metadata"
         ? "registry-failed"

@@ -27,7 +27,11 @@ lando init --source=git --url=<git-url>
 ```
 
 Fetches the repository's default branch, then reads `recipe.yml` from its
-root. Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
+root. Public HTTP and HTTPS Git sources work without installing Git. SSH
+sources use host Git. If the HTTPS server asks for credentials, pass
+`--git-credential-helper` to allow your configured host Git helper for that
+direct recipe URL. This does not grant helpers to inherited recipes or redirects.
+Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
 `--url=https://github.com/acme/lando-recipes.git@v2.1.0`. Add `--path` when
 `recipe.yml` lives in a subdirectory of a monorepo:
 
