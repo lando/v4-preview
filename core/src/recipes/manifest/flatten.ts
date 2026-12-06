@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import {
   RecipeExtendsError,
@@ -10,7 +11,6 @@ import {
 import { validationIssue } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect } from "effect";
-import { BUNDLED_RECIPES } from "../bundled";
 import type {
   RecipeTransportEvidence,
   ResolvedAuthoredSource,
