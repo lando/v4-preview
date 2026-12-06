@@ -232,3 +232,16 @@ test.each([
     expect(result).toMatchObject({ valid: true, violations: [] });
   },
 );
+
+test("reports the registration conflict of a malformed script, which an index rebuild still registers", async () => {
+  // Given a doctor script without front matter: refresh indexes it as an unavailable app:doctor
+  const { root, result } = await lint({ "doctor.bun.sh": "echo hi\n" }, "name: scripts\n");
+  // Then lint reports the conflict that refusal hits, beside the front-matter finding
+  expect(result.violations).toContainEqual(
+    expect.objectContaining({
+      rule: "script.front-matter",
+      reason: "built-in-alias",
+      source: { layer: "script", file: join(root, ".lando", "scripts", "doctor.bun.sh"), path: [] },
+    }),
+  );
+});
