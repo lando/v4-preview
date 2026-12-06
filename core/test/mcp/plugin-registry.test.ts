@@ -4,13 +4,22 @@ import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { dispatchTool } from "@lando/mcp/dispatch";
 import { type McpCommandEntry, validateToolInput } from "@lando/mcp/registry";
 import { RedactionService } from "@lando/redaction/service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { McpToolInputError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { buildMcpListResult } from "../../src/cli/commands/meta/mcp-list";
+import { listMcpCatalog } from "../../src/cli/commands/meta/mcp-list-catalog";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
-import { defaultIdsOf, knownIdsOf, validateMcpAllowlistIds } from "../../src/cli/commands/meta/mcp-registry";
+import {
+  defaultIdsOf,
+  knownIdsOf,
+  mcpRegistryWithToolingEntries,
+  validateMcpAllowlistIds,
+} from "../../src/cli/commands/meta/mcp-registry";
+import { CliInvocation } from "../../src/runtime/invocation-context";
+import { emptyToolingInput } from "../_support/tooling-input";
 import { bundledMcpRegistry, pluginFixtureGraph } from "./plugin-fixture";
 
 const spec: ExecutableCommandSpec = {
@@ -184,6 +193,44 @@ test("a failing loader is excluded and reported without losing sibling commands"
   );
   expect(registry.commandEntries.map((entry) => entry.spec.id)).toEqual([spec.id]);
   expect(registry.diagnostics).toContainEqual(expect.objectContaining({ _tag: "PluginLoadError" }));
+});
+
+test("a plugin id that spells a built-in alias never enters the MCP registry", async () => {
+  // Given a plugin whose canonical id is the built-in alias recipes:list
+  // When the MCP registry admits plugin commands
+  const registry = await Effect.runPromise(
+    registryFor({ ...spec, id: "recipes:list", namespace: "recipes" }),
+  );
+  // Then dispatch's owner, the built-in, keeps the token from it
+  expect(knownIdsOf(registry).has("recipes:list")).toBe(false);
+});
+
+test("an internal or disabled task keeps its id from a same-id plugin in mcp --list", async () => {
+  // Given a plugin app:deploy and an app whose deploy task is internal, so never a tool
+  const plugin = await Effect.runPromise(registryFor({ ...spec, id: "app:deploy", namespace: "app" }));
+  const registry = mcpRegistryWithToolingEntries(plugin, [
+    {
+      id: "app:deploy",
+      summary: "Internal deploy",
+      _tag: "Ready",
+      sourceKind: "tooling",
+      visibility: "internal",
+      input: emptyToolingInput(),
+    },
+  ]);
+  // When the list projects with tooling on
+  const listing = await Effect.runPromise(
+    listMcpCatalog(registry, { allow: ["app:deploy"], deny: [], tooling: true }, []).pipe(
+      Effect.provideService(CliInvocation, {
+        cwd: process.cwd(),
+        env: {},
+        io: createBufferedRendererIO(),
+        setExitCode: () => undefined,
+      }),
+    ),
+  );
+  // Then the plugin is no tool, as dispatch runs the task for app:deploy
+  expect(listing.tools).toEqual([]);
 });
 
 const tether = "app:remote:tether";

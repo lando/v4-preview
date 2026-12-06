@@ -1,3 +1,4 @@
+import { resolveCommandNamespace } from "@lando/engine/commands/ownership";
 import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
@@ -14,6 +15,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { DeprecationService } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
+import { BUILT_IN_COMMAND_FACTS } from "../../built-in-command-facts";
 import { escapeDiagnosticText } from "../../diagnostic-text";
 import { validateEventCommandInput } from "../../event-command-input";
 import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-command-target";
@@ -171,19 +173,28 @@ const projectCandidate = Effect.fnUntraced(function* (candidate: GraphCommandCan
  * Project a contribution graph's selected plugin commands for MCP. Each id keeps exactly the
  * owner the graph selected: a load failure stays that owner's failure instead of exposing a
  * shadowed owner, and never-allowed ids are refused outright, reported only when the owner
- * self-allows one. `sessionIds` (built-ins) win.
+ * self-allows one. A plugin id a built-in owns, as its id or its alias, is never projected.
  */
 export const projectMcpPluginCommands = Effect.fn("Mcp.projectPluginCommands")(function* (
   graph: PluginContributionGraphShape,
-  sessionIds: ReadonlySet<string>,
   redactor: Redactor,
 ) {
   const diagnostics = (graph.diagnostics ?? []).map((diagnostic) =>
     mcpPluginDiagnostic(diagnostic, redactor),
   );
+  const namespace = resolveCommandNamespace({
+    builtIns: BUILT_IN_COMMAND_FACTS,
+    plugins: graph.commands.map((candidate) => ({
+      id: candidate.id,
+      pluginName: candidate.pluginName,
+      provenance: candidate.source,
+      aliases: [],
+    })),
+  });
   const commands = new Map<string, McpGenerationCommand>();
   for (const candidate of graph.commands) {
-    if (sessionIds.has(candidate.id) || commands.has(candidate.id)) continue;
+    if (namespace.command("plugin", candidate.id)?.shadowedBy?.source === "built-in") continue;
+    if (commands.has(candidate.id)) continue;
     if (candidate.descriptor.hidden === true) continue;
     if (isMcpNeverAllowed(candidate.id)) {
       if (candidate.descriptor.mcpAllowed === true) {
@@ -250,11 +261,7 @@ export const mcpRegistryWithPlugins = Effect.fn("Mcp.resolvePluginRegistry")(fun
   if (Option.isNone(available)) return registry;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-  const projection = yield* projectMcpPluginCommands(
-    available.value,
-    new Set(registry.commandEntries.map((entry) => entry.spec.id)),
-    redactor,
-  );
+  const projection = yield* projectMcpPluginCommands(available.value, redactor);
   return {
     ...registry,
     commandEntries: [...registry.commandEntries, ...eligibleMcpEntries(projection)],

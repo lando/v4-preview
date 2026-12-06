@@ -107,7 +107,7 @@ test("tooling catalog is legitimately empty outside an app", async () => {
         }),
       ),
     );
-    expect(catalog).toEqual({ revision: "missing", entries: [], unavailable: [] });
+    expect(catalog).toEqual({ revision: "missing", entries: [], unavailable: [], claims: [] });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

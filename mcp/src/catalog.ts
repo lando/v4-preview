@@ -98,7 +98,9 @@ export const toDescriptor = (spec: McpCommandSpec): McpToolDescriptor => ({
 
 /**
  * One owner per tool id, by the precedence dispatch gives canonical ids: a built-in command, then a
- * tooling task, then a plugin command.
+ * tooling task, then a plugin command. `toolingClaims` lists every task the app's index holds,
+ * including internal and disabled ones that are never tools but still keep their ids from a plugin.
+ * Plugin entries arrive already filtered against every built-in id and alias by the host's projection.
  */
 export const selectMcpOwners = <
   A extends {
@@ -108,6 +110,7 @@ export const selectMcpOwners = <
   },
 >(
   entries: readonly (A | undefined)[],
+  toolingClaims: ReadonlyArray<string> = [],
 ): readonly A[] => {
   const present = entries.filter((entry): entry is A => entry !== undefined);
   const sourceOf = (entry: A): CommandOwnerSource =>
@@ -116,7 +119,10 @@ export const selectMcpOwners = <
     present.filter((entry) => sourceOf(entry) === source).map((entry) => entry.spec.id);
   const namespace = resolveCommandNamespace({
     builtIns: { ids: ids("built-in"), aliases: [], topics: [] },
-    tooling: ids("tooling").map((id) => ({ id, sourceKind: "tooling" as const })),
+    tooling: [...new Set([...ids("tooling"), ...toolingClaims])].map((id) => ({
+      id,
+      sourceKind: "tooling" as const,
+    })),
     plugins: ids("plugin").map((id) => ({ id, pluginName: "", provenance: "", aliases: [] })),
   });
   const owners = new Map<string, A>();

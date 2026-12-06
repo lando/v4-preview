@@ -69,7 +69,7 @@ test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan
                 Effect.tap(() => (path === cache ? Queue.offer(writes, undefined) : Effect.void)),
               ),
           });
-          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost, sessionIds: new Set() });
+          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost });
           const plan = Effect.scoped(
             withAppDiscovery(
               app.root,
@@ -162,7 +162,7 @@ test("planning a service whose plugin failed to import reports that import error
             }),
           );
           const host = yield* Layer.build(runtime.host);
-          const apps = yield* makeMcpAppGenerations({ runtime, host, sessionIds: new Set() });
+          const apps = yield* makeMcpAppGenerations({ runtime, host });
           const planned = yield* Effect.scoped(
             withAppDiscovery(
               app.root,

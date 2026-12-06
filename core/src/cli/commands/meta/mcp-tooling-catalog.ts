@@ -47,7 +47,7 @@ export const toolingCatalogFromCache = (
         return command satisfies never;
     }
   });
-  return { revision, entries, unavailable };
+  return { revision, entries, unavailable, claims: commands.map((command) => command.id) };
 };
 
 export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: McpAppGeneration) {
@@ -102,5 +102,5 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
         ]),
         receipt.payload.entries,
       )
-    : ({ revision: receipt.status, entries: [], unavailable: [] } satisfies McpToolingCatalog);
+    : ({ revision: receipt.status, entries: [], unavailable: [], claims: [] } satisfies McpToolingCatalog);
 });

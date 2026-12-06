@@ -129,6 +129,7 @@ export const buildMcpRuntimeConfig = (
   commandEntries: registry.commandEntries,
   ...(registry.toolingEntries === undefined ? {} : { toolingEntries: registry.toolingEntries }),
   ...(registry.toolingUnavailable === undefined ? {} : { toolingUnavailable: registry.toolingUnavailable }),
+  ...(registry.toolingClaims === undefined ? {} : { toolingClaims: registry.toolingClaims }),
   toolingCatalog: readMcpToolingCatalog,
   // Per-app owners are authorized against the reviewed defaults by their own provenance.
   defaultAllowlist: MCP_DEFAULT_ALLOWLIST,
@@ -215,7 +216,7 @@ export const dispatchMcpCommand = async (params: {
       const catalog = yield* BuiltInCommandCatalog;
       const builtIns = mcpRegistryFromBuiltIns(catalog.entries);
       const tooling = yield* toolingEnabled(params.flags);
-      const session = yield* openMcpSession(params.sessionRuntime, builtIns);
+      const session = yield* openMcpSession(params.sessionRuntime);
       const registry = yield* sessionAppRegistry(builtIns, session, tooling);
       return yield* mcpListResult(registry, params.flags);
     }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal));
@@ -248,7 +249,7 @@ export const dispatchMcpCommand = async (params: {
           const catalog = yield* BuiltInCommandCatalog;
           const builtIns = mcpRegistryFromBuiltIns(catalog.entries);
           const tooling = yield* toolingEnabled(params.flags);
-          const session = yield* openMcpSession(params.sessionRuntime, builtIns);
+          const session = yield* openMcpSession(params.sessionRuntime);
           // A session app that cannot build still serves built-ins; its calls report the failure.
           const sessionApp = yield* Effect.exit(sessionAppRegistry(builtIns, session, tooling));
           const registry = Exit.isSuccess(sessionApp) ? sessionApp.value : builtIns;
