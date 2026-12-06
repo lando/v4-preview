@@ -9,13 +9,17 @@ import { detectTemplateDirective } from "./template-render.ts";
 // Pure memo of an immutable source document; not provenance, never consulted for attribution.
 const sourceEligibility = new WeakMap<SourceDocument, boolean>();
 
-/** A YAML source in a committed layer whose bytes are its authored text, not a rendered template. */
+/**
+ * A YAML source in a committed layer whose bytes are its authored text: not a rendered template,
+ * and not a user-profile include, which stays on the user's machine.
+ */
 export const isCommittedYamlSource = (source: SourceDocument): boolean => {
   const cached = sourceEligibility.get(source);
   if (cached !== undefined) return cached;
   const eligible =
     source.form === "yaml" &&
     ["base", "dist", "upstream", "canonical"].includes(source.layer) &&
+    source.include?.location !== "user" &&
     detectTemplateDirective(source.content) === undefined;
   sourceEligibility.set(source, eligible);
   return eligible;

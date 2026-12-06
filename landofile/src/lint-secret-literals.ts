@@ -57,7 +57,7 @@ const suggestion = (path: ValidationIssuePath, name: string): string => {
  * Secret-named values written as literals in the app's committed Landofile YAML, read file by file
  * as authored: a value another layer overrides is still reported, because git keeps it. Docker
  * Compose files are skipped, since `${secret:...}` would break them for `docker compose`, and so
- * are fragments from outside the app tree.
+ * are remote includes, which the app cannot edit.
  */
 export const secretLiteralWarnings = (
   documents: readonly SourceDocument[],
@@ -66,8 +66,8 @@ export const secretLiteralWarnings = (
   const committed = documents.filter(
     (source) =>
       isCommittedYamlSource(source) &&
-      (source.include === undefined ||
-        (source.include.location === "app" && source.include.kind !== "compose")),
+      source.include?.location !== "remote" &&
+      source.include?.kind !== "compose",
   );
   const publicValues = new Set(authoredPublicCredentialValues(composed));
   for (const source of committed) {
