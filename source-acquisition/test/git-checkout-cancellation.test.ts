@@ -8,7 +8,7 @@ import { checkoutGit } from "../src/git-checkout.ts";
 import { disposeTestSourceStore, makeTestSourceStore, withTestSession } from "../src/testing.ts";
 
 const FILE_COUNT = 70;
-const createFixture = async (root: string, paths: string[]) => {
+const createFixture = async (root: string, paths: string[], executable: readonly string[] = []) => {
   const work = join(root, "work");
   await fs.mkdir(work);
   const client = { promises: fs };
@@ -16,6 +16,7 @@ const createFixture = async (root: string, paths: string[]) => {
   for (const filepath of paths) {
     await fs.mkdir(dirname(join(work, filepath)), { recursive: true });
     await fs.writeFile(join(work, filepath), filepath);
+    if (executable.includes(filepath)) await fs.chmod(join(work, filepath), 0o755);
   }
   await git.add({ fs: client, dir: work, filepath: "." });
   const commit = await git.commit({
@@ -32,6 +33,31 @@ const copyMetadata = async (work: string, dest: string) => {
   // A freshly fetched repository has objects and refs but no checkout index.
   await fs.rm(join(dest, ".git", "index"));
 };
+
+test.skipIf(process.platform === "win32")(
+  "batched checkout preserves Git executable modes on inert text files",
+  async () => {
+    const root = await fs.mkdtemp(join(tmpdir(), "lando-checkout-modes-"));
+    try {
+      const files = ["normal.txt", "executable.txt"];
+      const { work, commit } = await createFixture(root, files, ["executable.txt"]);
+      const { tree } = await git.readTree({ fs: { promises: fs }, dir: work, oid: commit });
+      expect(tree.map(({ path, mode }) => ({ path, mode }))).toEqual([
+        { path: "executable.txt", mode: "100755" },
+        { path: "normal.txt", mode: "100644" },
+      ]);
+      const dest = join(root, "dest");
+      await fs.mkdir(dest);
+      await copyMetadata(work, dest);
+      await checkoutGit(dest, commit);
+      for (const filepath of files) expect(await fs.readFile(join(dest, filepath), "utf8")).toBe(filepath);
+      expect((await fs.stat(join(dest, "normal.txt"))).mode & 0o111).toBe(0);
+      expect((await fs.stat(join(dest, "executable.txt"))).mode & 0o100).toBe(0o100);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 const wait = <A>(promise: Promise<A>) =>
   Effect.runPromise(Effect.promise(() => promise).pipe(Effect.timeout("5 seconds")));
