@@ -71,7 +71,7 @@ If you start your Go server with `command:`, [handle the stop signal](./stop-cle
 
 See the [Go listener reference](../../reference/service-listeners.mdx#go) for the default port and projected variable.
 
-Lando sets `PORT` from the same port used by the internal HTTP endpoint. Go's `net/http`, Echo, and Fiber do not read it automatically. Read it in your application and bind a non-loopback address, for example `http.ListenAndServe(":" + os.Getenv("PORT"), handler)`. The empty host listens on all interfaces so the proxy can reach it.
+Go accepts only `framework: none` (or omit `framework:`). Echo and Fiber use the same port and command configuration as any Go application. Lando sets `PORT` from the same port used by the internal HTTP endpoint. Go's `net/http`, Echo, and Fiber do not read it automatically. Read it in your application and bind a non-loopback address, for example `http.ListenAndServe(":" + os.Getenv("PORT"), handler)`. The empty host listens on all interfaces so the proxy can reach it.
 
 An authored `environment.PORT` must be a literal integer equal to the planned port; a malformed or unequal value fails planning at `services.web.environment.PORT`. This includes inherited `serviceDefaults.environment` and env-file values. Change `port:` instead of overriding `PORT`, and update any hard-coded port in your application.
 

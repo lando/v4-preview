@@ -802,7 +802,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     }),
     framework: Schema.optionalKey(Schema.String).annotate({
       description:
-        "Language or recipe framework preset (for example drupal, laravel, fastapi, rails, or none) that supplies overridable defaults.",
+        "Framework preset selected by the service type (for example fastapi, rails, sinatra, or wordpress). Where supported, presets supply overridable defaults; they do not start application servers.",
     }),
     packageRoot: Schema.optionalKey(Schema.String).annotate({
       description:

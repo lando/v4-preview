@@ -66,8 +66,8 @@ describe("ruby ServiceType — supported versions and frameworks", () => {
     expect([...SUPPORTED_RUBY_VERSIONS]).toEqual(["3.3"]);
   });
 
-  test("exposes rails, none as the supported frameworks", () => {
-    expect([...SUPPORTED_RUBY_FRAMEWORKS]).toEqual(["rails", "none"]);
+  test("exposes rails, sinatra, none as the supported frameworks", () => {
+    expect([...SUPPORTED_RUBY_FRAMEWORKS]).toEqual(["rails", "sinatra", "none"]);
   });
 });
 
@@ -153,6 +153,37 @@ describe("ruby:3.3 ServiceType", () => {
       port: 3000,
       webroot: "/app/public",
     });
+  });
+
+  test("Sinatra uses its conventional port without changing the process or Rails environment", async () => {
+    const plan = await composeRubyPlan(ruby33ServiceType, { type: "ruby:3.3", framework: "sinatra" });
+    expect(plan.endpoints).toEqual([
+      { kind: "internal", port: 4567, protocol: "http", name: "web", primary: true },
+    ]);
+    expect(plan.environment.PORT).toBe("4567");
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app");
+    expect(plan.environment.BINDING).toBeUndefined();
+    expect(plan.environment.RAILS_ENV).toBeUndefined();
+    expect(plan.environment.RAILS_LOG_TO_STDOUT).toBeUndefined();
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
+  });
+
+  test("Sinatra preserves an authored port, webroot, command, and entrypoint", async () => {
+    const plan = await composeRubyPlan(ruby33ServiceType, {
+      type: "ruby:3.3",
+      framework: "sinatra",
+      port: 8081,
+      webroot: "public",
+      command: ["ruby", "app.rb", "-o", "0.0.0.0"],
+      entrypoint: ["bundle", "exec"],
+    });
+    expect(plan.endpoints).toEqual([
+      { kind: "internal", port: 8081, protocol: "http", name: "web", primary: true },
+    ]);
+    expect(plan.environment.PORT).toBe("8081");
+    expect(plan.environment.LANDO_WEBROOT).toBe("/app/public");
+    expect(plan.command).toEqual(["ruby", "app.rb", "-o", "0.0.0.0"]);
+    expect(plan.entrypoint).toEqual(["bundle", "exec"]);
   });
 
   test("derives appName from appRoot basename when no explicit appName is provided", async () => {
@@ -262,13 +293,13 @@ describe("ruby:3.3 ServiceType", () => {
 
   test("rejects unsupported framework values with remediation", async () => {
     await expectRejectsToThrow(
-      composeRubyPlan(ruby33ServiceType, { type: "ruby:3.3", framework: "sinatra" }),
-      /Unsupported Ruby framework "sinatra"\./,
+      composeRubyPlan(ruby33ServiceType, { type: "ruby:3.3", framework: "hanami" }),
+      /Unsupported Ruby framework "hanami"\./,
     );
 
     await expectRejectsToThrow(
-      composeRubyPlan(ruby33ServiceType, { type: "ruby:3.3", framework: "sinatra" }),
-      /Set framework to one of: rails, none/,
+      composeRubyPlan(ruby33ServiceType, { type: "ruby:3.3", framework: "hanami" }),
+      /Set framework to one of: rails, sinatra, none/,
     );
   });
 

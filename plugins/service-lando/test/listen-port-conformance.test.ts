@@ -43,6 +43,7 @@ const mechanisms: Readonly<
   "python/fastapi": { env: "UVICORN_PORT" },
   "python/flask": { env: "FLASK_RUN_PORT" },
   "ruby/rails": { env: "PORT" },
+  "ruby/sinatra": { env: "PORT" },
   meilisearch: { env: "MEILI_HTTP_ADDR", value: `0.0.0.0:${PORT}` },
   localstack: { env: "GATEWAY_LISTEN", value: `0.0.0.0:${PORT}` },
   mailhog: { env: "MH_SMTP_BIND_ADDR", value: `0.0.0.0:${PORT}` },
@@ -77,7 +78,7 @@ const listenerVariants = (family: string): readonly Partial<Pick<ServiceConfig, 
     case "python":
       return [{}, { framework: "django" }, { framework: "fastapi" }, { framework: "flask" }];
     case "ruby":
-      return [{}, { framework: "rails" }];
+      return [{}, { framework: "rails" }, { framework: "sinatra" }];
     default:
       return [{}];
   }

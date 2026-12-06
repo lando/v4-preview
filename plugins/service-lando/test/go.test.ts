@@ -179,14 +179,14 @@ describe("go:1.22 ServiceType", () => {
     expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
   });
 
-  test("rejects framework values outside the supported set with remediation", async () => {
+  test.each(["echo", "fiber"])("rejects unsupported Go framework %s with remediation", async (framework) => {
     await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, { type: "go:1.22", framework: "echo" }),
-      /Unsupported Go framework "echo"\./,
+      composeGoPlan(go122ServiceType, { type: "go:1.22", framework }),
+      new RegExp(`Unsupported Go framework "${framework}"\\.`),
     );
 
     await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, { type: "go:1.22", framework: "echo" }),
+      composeGoPlan(go122ServiceType, { type: "go:1.22", framework }),
       /Set framework to one of: none/,
     );
   });
