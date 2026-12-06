@@ -39,7 +39,7 @@ const unusedVolumesOf = async (overrides: Partial<RuntimeProviderShape>) => {
       ConfigService,
       ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
     ),
-    PluginRegistryLayer.layer,
+    PluginRegistryLayer.layerWith({ user: false }),
     Layer.succeed(PathsService, makeLandoPaths({ env })),
     BunFileSystem.layer,
     Layer.succeed(
