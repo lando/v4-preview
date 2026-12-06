@@ -471,6 +471,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "recipe-composition",
+    guide: "docs/guides/recipes/extending-recipes.mdx",
+    sources: ["core/src/recipes/manifest/flatten.ts", "core/src/recipes/manifest/merge.ts"],
+  },
+  {
     feature: "cli-poweroff",
     guide: "docs/guides/cli/poweroff.mdx",
     sources: ["core/src/cli/command-specs/apps/poweroff.ts"],

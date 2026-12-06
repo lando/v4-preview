@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { evaluateTemplateEither } from "@lando/sdk/expressions";
+import { type ExpressionNode, evaluateTemplateEither } from "@lando/sdk/expressions";
 import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Result } from "effect";
@@ -143,4 +143,72 @@ test("keeps escaped shell and secret text inert beside an authored interpolation
   // Then
   expect(compiled.pendingSites.map((site) => site.path)).toEqual([["services", "app", "command"]]);
   expect(values).toEqual(["echo $HOME ${HOME} ${secret:DB} example"]);
+});
+
+const authored = (value: unknown): ExpressionNode => {
+  if (typeof value === "string")
+    return { kind: "Literal", value: `lando:authoring:base64:${Buffer.from(value).toString("base64")}` };
+  if (Array.isArray(value)) return { kind: "ArrayLiteral", elements: value.map(authored) };
+  if (value !== null && typeof value === "object")
+    return {
+      kind: "ObjectLiteral",
+      entries: Object.entries(value).map(([key, child]) => ({ key, value: authored(child) })),
+    };
+  return { kind: "Literal", value: typeof value === "number" || typeof value === "boolean" ? value : null };
+};
+
+test.each([
+  {
+    site: "an event step env value",
+    config: { events: { "post-start": [{ cmd: "seed", env: { TOKEN: "${secret:DB}" } }] } },
+  },
+  {
+    site: "a tooling var env value",
+    config: {
+      tooling: { deploy: { cmd: "deploy", vars: { token: { sh: "echo", env: { TOKEN: "${secret:DB}" } } } } },
+    },
+  },
+  { site: "a toolingDefaults env value", config: { toolingDefaults: { env: { TOKEN: "${secret:DB}" } } } },
+  {
+    site: "a service environment value",
+    config: { services: { web: { environment: { TOKEN: "${secret:DB}" } } } },
+  },
+  {
+    site: "a service command",
+    config: { services: { web: { command: "run ${secret:DB}" } } },
+    refusedAt: ["services", "web", "command"],
+  },
+  {
+    site: "a tooling description",
+    config: { tooling: { deploy: { cmd: "deploy", description: "{{ args.from }}" } } },
+    refusedAt: ["tooling", "deploy", "description"],
+  },
+] as const)("compilation and snapshot rendering agree on $site", (row) => {
+  // Given the same authored config compiled from source and rendered from a snapshot
+  const compiled = compileRecipeSource({ ...base, config: row.config }, context);
+  const rendered = renderCompiledRecipeSnapshot(
+    {
+      identity: {
+        sourceKind: "local",
+        packageName: "example",
+        recipeId: "example",
+        manifestVersion: "1.0.0",
+        contentDigest: `sha256:${"a".repeat(64)}`,
+      },
+      defaults: {},
+      optionTypes: {},
+      assets: [],
+      template: { expression: authored(row.config) },
+    },
+    {},
+    renderContext,
+  );
+  // Then both admit, or both refuse the same site for the same cause
+  if (!("refusedAt" in row)) {
+    expect([Result.isSuccess(compiled), Result.isSuccess(rendered)]).toEqual([true, true]);
+    return;
+  }
+  if (Result.isSuccess(compiled) || Result.isSuccess(rendered)) throw new Error("Expected both to refuse");
+  expect(compiled.failure.issues.map(({ path }) => path)).toEqual([["config", ...row.refusedAt]]);
+  expect(rendered.failure.message).toBe(compiled.failure.issues[0].message);
 });

@@ -1165,6 +1165,7 @@
       "KeyPathSegment",
       "LANDOFILE_EXPRESSION_SCOPES",
       "LANDOFILE_PLAN_TIME_SCOPES",
+      "LANDOFILE_VALUE_SCOPES",
       "LiteralExpressionNode",
       "LiteralSegment",
       "ObjectLiteralEntry",

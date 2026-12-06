@@ -1,6 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as git from "isomorphic-git";
 
+// isomorphic-git creates parent directories itself using single-level mkdir.
+type CheckoutFilesystem = Pick<
+  typeof fs,
+  "readFile" | "writeFile" | "rmdir" | "unlink" | "stat" | "lstat" | "readdir" | "readlink" | "symlink" | "rm"
+> & { mkdir: (path: string) => Promise<void> };
+
 /**
  * Checkout's non-blocking mode settles each batch before reporting progress. Other phases
  * report progress from concurrent operations, so a rejected callback can return before
@@ -11,7 +17,7 @@ export const checkoutGit = async (
   dir: string,
   ref: string,
   signal?: AbortSignal,
-  filesystem = fs,
+  filesystem: CheckoutFilesystem = fs,
 ): Promise<void> => {
   signal?.throwIfAborted();
   const pending = new Set<Promise<unknown>>();

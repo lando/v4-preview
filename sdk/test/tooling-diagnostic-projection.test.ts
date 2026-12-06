@@ -63,6 +63,11 @@ test("redacts all authored diagnostic strings including credential keys and rela
         source: { layer: "canonical", file: `/${secret}.yml`, path: [secret] },
         related: [{ path: [secret], source: { layer: "env", variable: secret, path: [secret] } }],
       },
+      {
+        path: [secret],
+        message: "Invalid recipe declaration.",
+        source: { layer: "recipe", recipe: secret, file: `/${secret}/recipe.yml`, path: [secret] },
+      },
     ],
   });
   const result = projectToolingDiagnostic(error, createRedactor("secrets", { values: [secret] }));
@@ -76,6 +81,15 @@ test("redacts all authored diagnostic strings including credential keys and rela
         reason: "[redacted]",
         source: { file: "/[redacted].yml", path: ["[redacted]"] },
         related: [{ path: ["[redacted]"], source: { variable: "[redacted]", path: ["[redacted]"] } }],
+      },
+      {
+        path: ["[redacted]"],
+        source: {
+          layer: "recipe",
+          recipe: "[redacted]",
+          file: "/[redacted]/recipe.yml",
+          path: ["[redacted]"],
+        },
       },
     ],
   });

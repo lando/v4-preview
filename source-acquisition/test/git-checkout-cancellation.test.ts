@@ -125,17 +125,17 @@ test("cancelled checkout waits for a concurrent directory mutation before return
     let reached = 0;
     const running = checkoutGit(dest, commit, controller.signal, {
       ...fs,
-      mkdir: async (...args: Parameters<typeof fs.mkdir>) => {
-        const path = normalize(String(args[0]));
-        if (path !== join(dest, "first") && path !== join(dest, "second")) return fs.mkdir(...args);
+      mkdir: async (filepath) => {
+        const path = normalize(filepath);
+        if (path !== join(dest, "first") && path !== join(dest, "second")) return fs.mkdir(filepath);
         reached += 1;
         if (reached === 1) {
           await release.promise;
-          const result = await fs.mkdir(...args);
+          const result = await fs.mkdir(filepath);
           completed = true;
           return result;
         }
-        const result = await fs.mkdir(...args);
+        const result = await fs.mkdir(filepath);
         controller.abort();
         entered.resolve();
         return result;

@@ -1,4 +1,4 @@
-import type { RecipeFile, RecipeSource } from "@lando/sdk/schema";
+import type { RecipeFile } from "@lando/sdk/schema";
 import type {
   ResolvedAuthoredSource,
   ResolvedRecipeEntry,
@@ -11,12 +11,12 @@ export const composeRecipeSources = (
   child: ResolvedAuthoredSource,
 ): ResolvedRecipeSource => {
   const ordered = [...sources, child];
-  const options = new Map<string, NonNullable<RecipeSource["options"]>[string]>();
+  const options = new Map<string, ResolvedRecipeSource["options"][number]>();
   const files = new Map<string, ResolvedRecipeEntry<RecipeFile>>();
   for (const declaration of ordered) {
     for (const [name, option] of Object.entries(declaration.value.options ?? {})) {
       if ("drop" in option) options.delete(name);
-      else options.set(name, option);
+      else options.set(name, { value: option, declaration, prefix: ["options", name] });
     }
     for (const [index, file] of (declaration.value.files ?? []).entries()) {
       if ("drop" in file) files.delete(file.dest);
@@ -38,10 +38,11 @@ export const composeRecipeSources = (
     sources: ordered,
     source: {
       ...metadata,
-      options: Object.fromEntries(options),
+      options: Object.fromEntries([...options].map(([name, { value }]) => [name, value])),
       files: [...files.values()].map(({ value }) => value),
       postInit: postInit.map(({ value }) => value),
     },
+    options: [...options.values()],
     files: [...files.values()],
     postInit,
     configLayers: ordered.flatMap((declaration) => [

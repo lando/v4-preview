@@ -4,6 +4,7 @@ import type {
   RecipeFile,
   RecipePostInitAction,
   RecipeSource,
+  RecipeSourceOption,
 } from "@lando/sdk/schema";
 import type { RecipeDeclaration } from "./manifest/origins";
 
@@ -32,6 +33,12 @@ export interface ResolvedRecipeEntry<Value> extends ResolvedRecipeDeclaration<Va
 export interface ResolvedRecipeSource {
   readonly sources: readonly ResolvedAuthoredSource[];
   readonly source: RecipeSource;
+  /** Composed options in `source.options` order, each with the recipe that declared it. */
+  readonly options: readonly {
+    readonly value: RecipeSourceOption;
+    readonly declaration: ResolvedAuthoredSource;
+    readonly prefix: readonly ["options", string];
+  }[];
   readonly files: readonly ResolvedRecipeEntry<RecipeFile>[];
   readonly postInit: readonly ResolvedRecipeEntry<RecipePostInitAction>[];
   readonly configLayers: readonly {
