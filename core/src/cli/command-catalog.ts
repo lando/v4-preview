@@ -172,8 +172,9 @@ export const buildCommandCatalog = (
     return entry === undefined ? [] : [entry];
   });
   const shadowed = namespace.commands.flatMap((command): ShadowedCatalogEntry[] => {
+    if (command.shadowedBy === undefined || command.owner.source !== "tooling") return [];
     const entry = tooling.get(command.owner.id);
-    if (command.shadowedBy === undefined || entry === undefined) return [];
+    if (entry === undefined) return [];
     return [
       {
         id: entry.id,

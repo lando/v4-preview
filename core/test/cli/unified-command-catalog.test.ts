@@ -94,6 +94,40 @@ test("a colon tooling task owns its bare spelling but a nested script leaves it 
   expect(catalog.resolve("app:db:wait")?.id).toBe("app:db:wait");
 });
 
+test("a plugin that loses a task's id marks only the plugin, never the reachable task, as shadowed", () => {
+  // Given a plugin command whose canonical id equals a task's app:<name> id
+  const descriptor = { id: "app:inspect", summary: "Plugin inspect." };
+  const catalog = buildCommandCatalog(
+    [
+      {
+        id: descriptor.id,
+        summary: descriptor.summary,
+        descriptor,
+        pluginName: "@example/fx",
+        source: "app",
+      },
+    ],
+    commandView(
+      {
+        entries: [
+          {
+            id: "app:inspect",
+            summary: "Tooling inspect.",
+            _tag: "Ready",
+            sourceKind: "tooling",
+            visibility: "public",
+            input: emptyToolingInput(),
+          },
+        ],
+      },
+      undefined,
+    ),
+  );
+  // Then the task owns its id and is not listed as shadowed
+  expect(catalog.resolve("app:inspect")?.source).toBe("tooling");
+  expect(catalog.shadowed).toEqual([]);
+});
+
 test.each([...new Set([...Object.keys(COMMAND_TOPICS), ...HELP_TOPICS])])(
   "plugin aliases cannot claim the registered topic %s",
   (token) => {
