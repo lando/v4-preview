@@ -1,0 +1,229 @@
+import * as fs from "node:fs";
+import { lstat, mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import * as git from "isomorphic-git";
+import { SourceAcquisitionError, displaySource } from "./errors.ts";
+
+/** Transport supplied by the owning runtime. One operation owns its response scope. */
+export interface GitHttpRequest {
+  readonly url: string;
+  readonly method: "GET" | "POST";
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body?: Uint8Array;
+}
+export interface GitHttpResponse {
+  readonly url: string;
+  readonly statusCode: number;
+  readonly statusMessage: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterable<Uint8Array>;
+}
+export type GitHttpRequestFn = (request: GitHttpRequest) => Promise<GitHttpResponse>;
+export type GitHttpClient = <A>(
+  signal: AbortSignal | undefined,
+  run: (request: GitHttpRequestFn) => Promise<A>,
+) => Promise<A>;
+
+/** A challenge at the requested origin; the caller still must authorize host credentials. */
+export class GitHttpAuthenticationRequired extends Error {}
+
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+const DISCOVERY_SUFFIX = "/info/refs";
+const UPLOAD_SUFFIX = "/git-upload-pack";
+
+const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpClient => {
+  let rewrites: { readonly original: string; readonly canonical: string } | undefined;
+  return {
+    async request(input) {
+      signal?.throwIfAborted();
+      const method = input.method ?? "GET";
+      if (method !== "GET" && method !== "POST") throw new Error("Unsupported Git HTTP method");
+      let body: Uint8Array | undefined;
+      if (input.body !== undefined) {
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for await (const chunk of input.body) {
+          signal?.throwIfAborted();
+          size += chunk.byteLength;
+          if (size > MAX_REQUEST_BYTES) throw new Error("Git request exceeds the 8 MiB limit");
+          chunks.push(chunk);
+        }
+        body = new Uint8Array(size);
+        let at = 0;
+        for (const chunk of chunks) {
+          body.set(chunk, at);
+          at += chunk.byteLength;
+        }
+      }
+      const requested = new URL(input.url);
+      if (method === "POST" && requested.pathname === rewrites?.original)
+        requested.pathname = rewrites.canonical;
+      const response = await request({
+        url: requested.href,
+        method,
+        headers: input.headers ?? {},
+        ...(body === undefined ? {} : { body }),
+      });
+      if (response.statusCode === 401 || response.statusCode === 403) {
+        const origin = URL.parse(input.url)?.origin;
+        if (origin !== undefined && URL.parse(response.url)?.origin === origin)
+          throw new GitHttpAuthenticationRequired("Git server requested authentication");
+        throw new SourceAcquisitionError({
+          kind: "auth",
+          source: displaySource(input.url),
+          message: "The authentication challenge did not come from the selected Git origin.",
+          remediation: "Use the Git repository's canonical HTTPS URL and retry.",
+        });
+      }
+      if (response.statusCode !== 200)
+        throw new SourceAcquisitionError({
+          kind: response.statusCode === 404 ? "not-found" : "fetch-failed",
+          source: displaySource(input.url),
+          message: `Git server returned HTTP ${response.statusCode}.`,
+          remediation:
+            response.statusCode === 404
+              ? "Check the Git repository URL and its visibility."
+              : "Check the source and server, then retry.",
+          ...(TRANSIENT_STATUSES.has(response.statusCode) ? { transient: true } : {}),
+        });
+      const effective = URL.parse(response.url);
+      // The Git library does not rebase upload-pack after redirected discovery.
+      if (
+        method === "GET" &&
+        requested.pathname.endsWith(DISCOVERY_SUFFIX) &&
+        effective?.origin === requested.origin &&
+        effective.search === requested.search &&
+        effective.pathname.endsWith(DISCOVERY_SUFFIX)
+      ) {
+        rewrites = {
+          original: requested.pathname.slice(0, -DISCOVERY_SUFFIX.length) + UPLOAD_SUFFIX,
+          canonical: effective.pathname.slice(0, -DISCOVERY_SUFFIX.length) + UPLOAD_SUFFIX,
+        };
+      }
+      return {
+        ...response,
+        body: (async function* () {
+          for await (const chunk of response.body) {
+            signal?.throwIfAborted();
+            yield chunk;
+          }
+        })(),
+      };
+    },
+  };
+};
+
+const safeGitFailure = (source: string, cause: unknown): SourceAcquisitionError =>
+  cause instanceof SourceAcquisitionError
+    ? new SourceAcquisitionError({
+        kind: cause.kind,
+        source: displaySource(source),
+        message: displaySource(cause.message),
+        remediation: displaySource(cause.remediation),
+        ...(cause.expected === undefined ? {} : { expected: displaySource(cause.expected) }),
+        ...(cause.actual === undefined ? {} : { actual: displaySource(cause.actual) }),
+        ...(cause.transient === undefined ? {} : { transient: cause.transient }),
+      })
+    : new SourceAcquisitionError({
+        kind: "fetch-failed",
+        source: displaySource(source),
+        message: "Git HTTP source acquisition failed.",
+        remediation: "Check the source, network connection, and trust settings, then retry.",
+      });
+
+const gitHttpUrl = (source: string) => source.replace(/\/+$/u, "");
+
+const namesFor = (ref: string): readonly string[] =>
+  ref === "HEAD" || ref.startsWith("refs/") ? [ref] : [`refs/tags/${ref}`, `refs/heads/${ref}`];
+
+const findRef = async (http: git.HttpClient, url: string, ref: string) => {
+  const refs = await git.listServerRefs({ http, url, peelTags: true });
+  const names = namesFor(ref);
+  const matches = refs.filter((entry) => names.includes(entry.ref));
+  if (matches.length !== 1) return undefined;
+  const found = matches[0];
+  return found === undefined ? undefined : { ref: found.ref, commit: found.peeled ?? found.oid };
+};
+
+/** Smart HTTP acquisition without executing host Git. */
+export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
+  resolve: async (input: { readonly url: string; readonly ref?: string; readonly signal?: AbortSignal }) => {
+    try {
+      return await httpClient(input.signal, async (request) =>
+        (
+          await findRef(clientFor(request, input.signal), gitHttpUrl(input.url), input.ref ?? "HEAD")
+        )?.commit.toLowerCase(),
+      );
+    } catch (error) {
+      if (error instanceof GitHttpAuthenticationRequired || input.signal?.aborted) throw error;
+      throw safeGitFailure(input.url, error);
+    }
+  },
+  fetch: async (input: {
+    readonly url: string;
+    readonly ref?: string;
+    readonly dest: string;
+    readonly signal?: AbortSignal;
+  }) => {
+    let ownedGit = false;
+    try {
+      return await httpClient(input.signal, async (request) => {
+        const http = clientFor(request, input.signal);
+        const url = gitHttpUrl(input.url);
+        const ref = input.ref ?? "HEAD";
+        const exact = /^[a-f\d]{40}$/iu.test(ref);
+        const selected = exact ? ref.toLowerCase() : ref;
+        input.signal?.throwIfAborted();
+        await mkdir(input.dest, { recursive: true });
+        try {
+          await lstat(join(input.dest, ".git"));
+          throw new Error("Destination already contains Git metadata");
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        }
+        await git.init({ fs, dir: input.dest });
+        ownedGit = true;
+        await git.addRemote({ fs, dir: input.dest, remote: "origin", url });
+        const fetched = await git.fetch({
+          fs,
+          http,
+          dir: input.dest,
+          remote: "origin",
+          url,
+          ref: selected,
+          remoteRef: selected,
+          singleBranch: true,
+          depth: 1,
+          tags: false,
+        });
+        if (fetched.fetchHead === null) throw new Error("Git remote has no commits");
+        const commit = (
+          await git.readCommit({ fs, dir: input.dest, oid: fetched.fetchHead })
+        ).oid.toLowerCase();
+        if (exact && commit !== ref.toLowerCase())
+          throw new SourceAcquisitionError({
+            kind: "fetch-failed",
+            source: displaySource(input.url),
+            message: "Git remote returned a different commit.",
+            remediation: "Fetch the exact requested full commit SHA.",
+            expected: ref.toLowerCase(),
+            actual: commit,
+          });
+        input.signal?.throwIfAborted();
+        await git.checkout({ fs, dir: input.dest, ref: commit, force: true });
+        await rm(join(input.dest, ".git"), { recursive: true, force: true });
+        input.signal?.throwIfAborted();
+        return { commit };
+      });
+    } catch (error) {
+      if (error instanceof GitHttpAuthenticationRequired) {
+        if (ownedGit) await rm(join(input.dest, ".git"), { recursive: true, force: true });
+        throw error;
+      }
+      if (input.signal?.aborted) throw error;
+      throw safeGitFailure(input.url, error);
+    }
+  },
+});

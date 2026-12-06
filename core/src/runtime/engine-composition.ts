@@ -1,6 +1,7 @@
 import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import { resolveUserCacheRoot, resolveUserIncludesDir } from "@lando/engine/cache/paths";
 import { type EngineCompositionInputs, installEngineCompositionIfAbsent } from "@lando/engine/composition";
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
 import { BuildSourceStore } from "@lando/engine/services/build-source-store";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
 import { service as processRunner } from "@lando/engine/services/process-runner";
@@ -43,6 +44,7 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
     });
     const gitOptions = {
       systemCaPems: defaultSystemCaPems,
+      http: makeSourceGitHttp(client, runtime?.requestContext),
       ...(runtime?.resolveNetworkTrust === undefined ? {} : { trust: runtime.resolveNetworkTrust }),
     };
     return {
@@ -58,7 +60,10 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
       resolveUserCacheRoot,
       resolveUserIncludesDir,
       sources: {
-        git: makeGitTransport(processRunner),
+        git: makeGitTransport(processRunner, {
+          systemCaPems: defaultSystemCaPems,
+          http: makeSourceGitHttp(),
+        }),
         npmRegistry: defaultNpmRegistryClient(),
         archive: makeArchiveTransport(),
       },

@@ -285,7 +285,16 @@ ${renderSmokeCommands(platform)}
       - name: Verify compiled two-process native lock
         run: ${testSelectionCommand("compiled-native-lock")}
 
-      - name: Upload ${platform.id} binary
+${
+  platform.id !== "linux-x64"
+    ? ""
+    : `      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}
+        run: ${testSelectionCommand("compiled-git-sources")}
+
+`
+}      - name: Upload ${platform.id} binary
         if: always()
         uses: ${pinnedAction("actions/upload-artifact")}
         with:

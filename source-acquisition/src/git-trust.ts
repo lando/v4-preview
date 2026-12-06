@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ResolvedNetworkTrust, shouldBypassProxy } from "@lando/sdk/network-trust";
@@ -58,7 +58,19 @@ export const withGitTrust = async <A>(
     await writeFile(bundle, pems.join("\n"), { mode: 0o600 });
     // Git for Windows' schannel backend ignores sslCAInfo unless told otherwise.
     const schannel = process.platform === "win32" ? ["-c", "http.schannelUseSSLCAInfo=true"] : [];
-    return await use({ args: [...args, "-c", `http.sslCAInfo=${bundle}`, ...schannel], env, redact });
+    const caPath = trust.trustHost ? undefined : join(temp, "empty-ca");
+    if (caPath !== undefined) await mkdir(caPath, { mode: 0o700 });
+    return await use({
+      args: [
+        ...args,
+        "-c",
+        `http.sslCAInfo=${bundle}`,
+        ...schannel,
+        ...(caPath === undefined ? [] : ["-c", `http.sslCAPath=${caPath}`]),
+      ],
+      env: { ...env, ...(caPath === undefined ? {} : { GIT_SSL_CAPATH: caPath }) },
+      redact,
+    });
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

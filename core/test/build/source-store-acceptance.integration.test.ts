@@ -66,7 +66,11 @@ describe.skipIf(Bun.which("git") === null)("compiled source-store acceptance (re
       const before = server.requests.length;
       await app.run(["app:includes:update"]);
       expect(server.requests.slice(before).filter((request) => request.fetch)).toEqual([]);
-      expect(server.requests.slice(before).some((request) => request.protocol === "version=2")).toBe(true);
+      expect(
+        server.requests
+          .slice(before)
+          .some((request) => request.method === "GET" && request.path.endsWith("/info/refs")),
+      ).toBe(true);
       // Positive control: moving the ref must fetch objects and expose the new fragment.
       await repository.advance([
         { kind: "commit", message: "move main", files: { "fragment.yml": CHANGED } },
@@ -120,13 +124,13 @@ describe.skipIf(Bun.which("git") === null)("compiled source-store acceptance (re
     });
   }, 60_000);
 
-  // A floating ref hangs in ls-remote; a pinned commit hangs mid-fetch with a staging directory to clean up.
+  // A floating ref hangs during reference discovery; a pinned commit hangs mid-fetch with a staging directory to clean up.
   for (const [signal, expected, version, phase] of [
     ["SIGINT", 130, "main", "ref resolution"],
     ["SIGTERM", 143, "0123456789abcdef0123456789abcdef01234567", "fetch"],
   ] as const) {
     test.skipIf(process.platform === "win32")(
-      `${signal} during ${phase} closes the git descendant connection and cleans the store`,
+      `${signal} during ${phase} closes the Git HTTP connection and cleans the store`,
       async () => {
         await withApp(async (app) => {
           const opened = Promise.withResolvers<void>();
@@ -175,7 +179,7 @@ describe.skipIf(Bun.which("git") === null)("compiled source-store acceptance (re
             signaled = true;
             child.kill(signal);
             expect(await bounded(child.exited, "CLI exit")).toBe(expected);
-            await bounded(closed.promise, "git descendant connection close");
+            await bounded(closed.promise, "Git HTTP connection close");
             await bounded(output, "CLI output streams");
             expect((await readdir(app.store)).filter((name) => name.startsWith(".staging-"))).toEqual([]);
             expect(await readdir(join(app.store, ".leases"))).toEqual([]);

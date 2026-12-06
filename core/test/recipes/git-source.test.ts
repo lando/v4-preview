@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { RecipeSourceError } from "@lando/sdk/errors";
+import { SourceAcquisitionError } from "@lando/source-acquisition";
 import { makeGitTransport } from "@lando/source-acquisition/git";
 
 import { resolveGitRecipeSource } from "../../src/recipes/git-source.ts";
@@ -115,7 +116,10 @@ describe("resolveGitRecipeSource", () => {
     });
   });
 
-  test("falls back to a stale cached commit when fetch fails and onWarn is set", async () => {
+  test.each([
+    { name: "classified temporary fetch failure reuses a stale cached commit", transient: true },
+    { name: "unclassified fetch failure does not reuse a stale cached commit", transient: false },
+  ])("$name", async ({ transient }) => {
     await withTempRoot(async (dir) => {
       const storeRoot = join(dir, "sources");
       const url = "https://example.test/auth-service.git";
@@ -131,14 +135,23 @@ describe("resolveGitRecipeSource", () => {
         },
       );
       const warnings: string[] = [];
+      const fail = transient
+        ? new SourceAcquisitionError({
+            kind: "fetch-failed",
+            transient: true,
+            source: url,
+            message: "Temporary network failure",
+            remediation: "Check the connection and retry.",
+          })
+        : new Error("Unclassified fetch failure");
       await withRecipeSources(
         {
           root: storeRoot,
           stateStore,
-          git: makeGitRecipeTransport({ fail: new Error(`Could not resolve host: ${url}`) }),
+          git: makeGitRecipeTransport({ fail }),
         },
         async ({ session }) => {
-          const result = await resolveGitRecipeSource({
+          const result = resolveGitRecipeSource({
             url,
             sources: session,
             ref: "main",
@@ -146,8 +159,13 @@ describe("resolveGitRecipeSource", () => {
               warnings.push(message);
             },
           });
-          expect(result.commitSha).toBe(commitSha);
-          expect(warnings.some((w) => w.includes(commitSha))).toBe(true);
+          if (transient) {
+            expect((await result).commitSha).toBe(commitSha);
+            expect(warnings.some((warning) => warning.includes(commitSha))).toBe(true);
+          } else {
+            await expect(result).rejects.toMatchObject({ kind: "clone-failed" });
+            expect(warnings).toEqual([]);
+          }
         },
       );
     });

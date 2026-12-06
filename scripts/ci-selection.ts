@@ -85,6 +85,9 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
 const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/src/cli/commands/agent-skills.ts",
   "core/src/cli/commands/recipe-init-schemas.ts",
+  "core/test/_support/git-http-server.ts",
+  "core/test/_support/git-recipe-http.ts",
+  "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
   "core/test/build/fixtures/host-execution-process.ts",
   "core/test/build/fixtures/opentui-acceptance-cleanup.ts",
