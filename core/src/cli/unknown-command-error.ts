@@ -1,6 +1,6 @@
 import { UnknownCommandError } from "@lando/sdk/errors";
 
-import { escapeDiagnosticText } from "./diagnostic-text";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 
 export const UNKNOWN_COMMAND_FALLBACK = "Run `lando help --all` to list commands.";
 

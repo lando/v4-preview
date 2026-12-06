@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /**
  * Effect-free environment projection shared by layered config acquisition
  * and cold-start readers. Root discovery and merging live in config-sources.ts.
@@ -67,32 +69,84 @@ const assignDeep = (target: Record<string, unknown>, path: ReadonlyArray<string>
 export const envOverlay = (env: Record<string, string | undefined> = process.env): Record<string, unknown> =>
   envOverlayWithVariables(env).tree;
 
+export interface RejectedEnvSetting {
+  readonly variable: string;
+  readonly path: readonly string[];
+  readonly message: string;
+  readonly suggestion: string;
+  readonly reason?: "env-conflict";
+  readonly related?: ReadonlyArray<{ readonly variable: string; readonly path: readonly string[] }>;
+}
+
+type EnvSetting = { readonly variable: string; readonly path: readonly string[]; readonly value: unknown };
+
+const prefixOf = (prefix: readonly string[], path: readonly string[]): boolean =>
+  prefix.length <= path.length && prefix.every((segment, index) => path[index] === segment);
+
+export const rejectedEnvSettingAffects = (setting: RejectedEnvSetting, path: readonly string[]): boolean =>
+  prefixOf(setting.path, path) || prefixOf(path, setting.path);
+
+const conflict = (first: EnvSetting, others: readonly EnvSetting[]): RejectedEnvSetting => {
+  const names = [first.variable, ...others.map(({ variable }) => variable)].join(", ");
+  return {
+    variable: first.variable,
+    path: first.path,
+    reason: "env-conflict",
+    related: others.map(({ variable, path }) => ({ variable, path })),
+    message: `Conflicting environment settings: ${names}.`,
+    suggestion: `Unset all but one of ${names}.`,
+  };
+};
+
+const ordinal = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+/** Find the first non-object ancestor of a setting, including values inside JSON parents. */
+const blockingPath = (
+  tree: Record<string, unknown>,
+  path: readonly string[],
+): readonly string[] | undefined => {
+  let cursor = tree;
+  for (const [index, segment] of path.slice(0, -1).entries()) {
+    if (!Object.hasOwn(cursor, segment)) return undefined;
+    const value = cursor[segment];
+    if (!isNonArrayObject(value)) return path.slice(0, index + 1);
+    cursor = value;
+  }
+  return undefined;
+};
+
 export const envOverlayWithVariables = (
   env: Record<string, string | undefined>,
-): { readonly tree: Record<string, unknown>; readonly variables: ReadonlyMap<string, string> } => {
+): {
+  readonly tree: Record<string, unknown>;
+  readonly variables: ReadonlyMap<string, string>;
+  readonly rejected: ReadonlyArray<RejectedEnvSetting>;
+} => {
   const overlay: Record<string, unknown> = {};
   const variables = new Map<string, string>();
-  const assign = (name: string, path: readonly string[], value: unknown): void => {
-    if (
-      path.length === 1 &&
-      path[0] !== undefined &&
-      Object.hasOwn(ROOT_ENV_VARIABLES, path[0]) &&
-      value === ""
-    )
-      return;
-    const key = JSON.stringify(path);
+  const rejected: RejectedEnvSetting[] = [];
+  const groups = new Map<string, EnvSetting[]>();
+  const blocked: { readonly path: readonly string[]; readonly settings: readonly EnvSetting[] }[] = [];
+  const applied = new Map<string, readonly EnvSetting[]>();
+  const clearVariablesAt = (path: readonly string[]): void => {
     for (const previous of variables.keys()) {
       const segments: unknown = JSON.parse(previous);
-      if (Array.isArray(segments) && path.every((segment, index) => segments[index] === segment)) {
+      if (Array.isArray(segments) && prefixOf(path, segments)) {
         variables.delete(previous);
       }
     }
+  };
+  const assign = (name: string, path: readonly string[], value: unknown): void => {
+    clearVariablesAt(path);
     assignDeep(overlay, path, value);
-    variables.set(key, name);
+    variables.set(JSON.stringify(path), name);
   };
   for (const [key, value] of Object.entries(rootEnvOverlay(env))) {
     const name = ROOT_ENV_VARIABLES[key];
-    if (name !== undefined) assign(name, [key], value);
+    if (name !== undefined) {
+      assign(name, [key], value);
+      applied.set(JSON.stringify([key]), [{ variable: name, path: [key], value }]);
+    }
   }
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined || !name.startsWith(ENV_OVERLAY_PREFIX)) continue;
@@ -108,20 +162,78 @@ export const envOverlayWithVariables = (
       !(path.length === 2 && (path[1] === "environment" || path[1] === "labels"))
     )
       continue;
-    const parsed = parseOverlayValue(value, path);
+    let parsed = parseOverlayValue(value, path);
     if (path.length === 1 && path[0] === "router" && isNonArrayObject(parsed)) {
       const { portHelper: _portHelper, ...router } = parsed;
-      assign(name, path, router);
-    } else {
-      assign(name, path, parsed);
+      parsed = router;
     }
+    if (
+      path.length === 1 &&
+      path[0] !== undefined &&
+      Object.hasOwn(ROOT_ENV_VARIABLES, path[0]) &&
+      parsed === ""
+    )
+      continue;
+    const key = JSON.stringify(path);
+    const group = groups.get(key) ?? [];
+    group.push({ variable: name, path, value: parsed });
+    groups.set(key, group);
+  }
+  const ordered = [...groups.entries()].sort(
+    ([left, a], [right, b]) => (a[0]?.path.length ?? 0) - (b[0]?.path.length ?? 0) || ordinal(left, right),
+  );
+  for (const [key, group] of ordered) {
+    group.sort((a, b) => ordinal(a.variable, b.variable));
+    const [first, ...others] = group;
+    if (first === undefined) continue;
+    const prior = blocked.find(({ path }) => prefixOf(path, first.path));
+    if (prior !== undefined) {
+      rejected.push(conflict(first, [...others, ...prior.settings]));
+      continue;
+    }
+    const ancestor = blockingPath(overlay, first.path);
+    if (ancestor !== undefined) {
+      let related: readonly EnvSetting[] = [];
+      for (let depth = ancestor.length; depth > 0; depth -= 1) {
+        const owners = applied.get(JSON.stringify(ancestor.slice(0, depth)));
+        if (owners !== undefined) {
+          related = owners;
+          break;
+        }
+      }
+      rejected.push(conflict(first, [...others, ...related]));
+      blocked.push({ path: ancestor, settings: [...group, ...related] });
+      continue;
+    }
+    if (others.some(({ value }) => !isDeepStrictEqual(first.value, value))) {
+      rejected.push(conflict(first, others));
+      blocked.push({ path: first.path, settings: group });
+      continue;
+    }
+    assign(first.variable, first.path, first.value);
+    applied.set(key, group);
   }
   for (const [name, path] of FRIENDLY_ENV_OVERLAYS) {
     const value = env[name];
     if (value === undefined) continue;
     assign(name, path, parseOverlayValue(value, path));
   }
-  return { tree: overlay, variables };
+  for (const { path } of blocked) {
+    let cursor = overlay;
+    let reachable = true;
+    for (const segment of path.slice(0, -1)) {
+      const child = cursor[segment];
+      if (!isNonArrayObject(child)) {
+        reachable = false;
+        break;
+      }
+      cursor = child;
+    }
+    const key = path.at(-1);
+    if (reachable && key !== undefined) delete cursor[key];
+    clearVariablesAt(path);
+  }
+  return { tree: overlay, variables, rejected };
 };
 
 export const ROOT_ENV_VARIABLES: Readonly<Record<string, string>> = {

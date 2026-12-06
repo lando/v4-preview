@@ -2,13 +2,20 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { HostPlatform } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
-import { ROOT_ENV_VARIABLES, envOverlayWithVariables } from "./overlay.ts";
+import {
+  ROOT_ENV_VARIABLES,
+  type RejectedEnvSetting,
+  envOverlayWithVariables,
+  rejectedEnvSettingAffects,
+} from "./overlay.ts";
 import { nonEmpty, normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
 import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
 
 /** Effect-free diagnostic for consumers that have to select state before runtime bootstrap. */
 export class InvalidConfigFile extends Error {
   readonly remediation: string;
+  readonly line: number | undefined;
+  readonly column: number | undefined;
   constructor(
     readonly path: string,
     override readonly cause: Error,
@@ -20,10 +27,19 @@ export class InvalidConfigFile extends Error {
       cause instanceof MinimalYamlError
         ? `Edit ${path}. ${cause.remediation}`
         : `Fix permissions on ${path} or restore it, then retry the config command.`;
+    this.line = cause instanceof MinimalYamlError ? cause.line : undefined;
+    this.column = cause instanceof MinimalYamlError ? cause.column : undefined;
   }
 
   override toString(): string {
     return `${this.message} ${this.remediation}`;
+  }
+}
+
+/** A root cannot be selected without trusting an ambiguous environment setting. */
+export class RejectedEnvRoot extends Error {
+  constructor(readonly rejected: readonly RejectedEnvSetting[]) {
+    super(rejected.map(({ message }) => message).join(" "));
   }
 }
 
@@ -46,6 +62,7 @@ export type ConfigLayer =
       readonly layer: "env";
       readonly tree: Record<string, unknown>;
       readonly variables: ReadonlyMap<string, string>;
+      readonly rejected: ReadonlyArray<RejectedEnvSetting>;
     }
   | {
       readonly layer: "config-file" | "config-drop-in";
@@ -98,7 +115,10 @@ export const readGlobalConfigSources = (inputs: ConfigSourceInputs): readonly Co
     typeof environment.tree.userConfRoot === "string" ? nonEmpty(environment.tree.userConfRoot) : undefined;
   const userConfRoot = hostConf ?? envConf ?? defaults.userConfRoot;
   const layers: ConfigLayer[] = [{ layer: "default", tree: { ...defaults, userConfRoot } }];
-  if (inputs.sources.user) {
+  const discoveryAmbiguous =
+    hostConf === undefined &&
+    environment.rejected.some((setting) => rejectedEnvSettingAffects(setting, ["userConfRoot"]));
+  if (inputs.sources.user && !discoveryAmbiguous) {
     const fileLayer = readLayer(join(userConfRoot, "config.yml"), "config-file");
     layers.push(fileLayer);
     let names: string[] = [];

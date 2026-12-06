@@ -33,9 +33,11 @@ import type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services"
 import {
   type ConfigLayer,
   type ConfigSourceInputs,
+  RejectedEnvRoot,
   mergeGlobalConfigSources,
   readGlobalConfigSources,
 } from "./config-sources.ts";
+import { rejectedEnvSettingAffects } from "./overlay.ts";
 import { joinFor, normalizeHostPlatform } from "./paths-platform.ts";
 
 export type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
@@ -68,7 +70,20 @@ export const resolveLandoRootsFromSources = (
   // A rejected file contributes no tree. A consumer that will act on a root must
   // not mistake that for an absent setting, unless a later layer fixes the root.
   if (required !== undefined) {
+    const fixedBy = (key: keyof LandoRoots): ConfigLayer["layer"] | undefined =>
+      typeof merged[key] === "string" && merged[key] !== "" ? originAt([key]).layer.layer : undefined;
+    const discoveryFixed = fixedBy("userConfRoot") === "host";
+    const unresolved = required.filter((key) => fixedBy(key) !== "host");
+    const dependsOnDiscovery = !discoveryFixed && unresolved.some((key) => fixedBy(key) !== "env");
     for (const [index, layer] of layers.entries()) {
+      if (layer.layer === "env") {
+        const rejected = layer.rejected.filter(
+          (setting) =>
+            unresolved.some((key) => rejectedEnvSettingAffects(setting, [key])) ||
+            (dependsOnDiscovery && rejectedEnvSettingAffects(setting, ["userConfRoot"])),
+        );
+        if (rejected.length > 0) throw new RejectedEnvRoot(rejected);
+      }
       if (!("error" in layer) || layer.error === undefined) continue;
       for (const key of required) {
         if (key === "userConfRoot") continue; // Fixed before discovering any file.
@@ -186,9 +201,12 @@ export const networkTrustCaBundlePath = (
  * App-scoped builders sanitize app names and fingerprint the app root so two
  * apps sharing a `name:` never collide.
  */
-export const makeLandoPaths = (overrides: PathInputs = {}): LandoPaths => {
+export const makeLandoPaths = (
+  overrides: PathInputs = {},
+  required?: readonly (keyof LandoRoots)[],
+): LandoPaths => {
   const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
-  const roots = resolveLandoRootsForPlatform(overrides, platform);
+  const roots = resolveLandoRootsForPlatform(overrides, platform, required);
   return makeLandoPathsFromRoots(roots, platform);
 };
 

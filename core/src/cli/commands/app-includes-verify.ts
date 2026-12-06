@@ -26,10 +26,10 @@ import type {
   ManagedFileTransactionError,
   NotImplementedError,
 } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { TaggedErrorJson } from "@lando/sdk/schema";
 import type { StateStore } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { escapeDiagnosticText } from "../diagnostic-text.ts";
 
 export type {
   IncludeVerifyEntry,

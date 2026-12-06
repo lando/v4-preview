@@ -1,10 +1,32 @@
-import type { ConfigOrigin } from "@lando/paths/config-sources";
+import type { ConfigLayer, ConfigOrigin } from "@lando/paths/config-sources";
+import type { RejectedEnvSetting } from "@lando/paths/overlay";
 import { ConfigError } from "@lando/sdk/errors";
-import {
-  type ValidationIssue,
-  formatValidationIssueLine,
-  formatValidationIssuePath,
-} from "@lando/sdk/schema";
+import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
+
+export const rejectedEnvSettingIssue = ({
+  variable,
+  path,
+  message,
+  suggestion,
+  reason,
+  related,
+}: RejectedEnvSetting): ValidationIssue => ({
+  path,
+  message,
+  suggestion,
+  source: { layer: "env", variable, path },
+  ...(reason === undefined ? {} : { reason }),
+  ...(related === undefined
+    ? {}
+    : {
+        related: related.map(({ variable, path }) => ({ path, source: { layer: "env", variable, path } })),
+      }),
+});
+
+export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
+  stack.flatMap((layer): ValidationIssue[] =>
+    layer.layer === "env" ? layer.rejected.map(rejectedEnvSettingIssue) : [],
+  );
 
 export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigin): ValidationIssue => {
   const { layer } = origin;
@@ -71,8 +93,10 @@ export const globalConfigIssuesError = (
       }),
     ),
   ].sort();
-  const first = issues[0];
-  const detail = `${first === undefined ? "Invalid value." : formatValidationIssueLine({ ...first, message: /[.!?]$/.test(first.message) ? first.message : `${first.message}.` })}${issues.length > 1 ? ` (and ${issues.length - 1} more issues)` : ""}`;
+  const detail =
+    issues.length === 0
+      ? "Invalid value."
+      : `${issues.length} validation ${issues.length === 1 ? "issue" : "issues"}.`;
   const onlyFile = sources.length === 1 && issues.every((issue) => issue.source?.layer === "config-file");
   return new ConfigError({
     path: file,

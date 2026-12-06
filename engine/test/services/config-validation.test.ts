@@ -55,6 +55,33 @@ test("attributes dotted label keys to their environment override", async () => {
   expect(result.failure.remediation).not.toContain("lando config set");
 });
 
+test("appends conflicts with explicit env provenance alongside independently invalid file settings", async () => {
+  await writeFile(join(root, "config.yml"), "router:\n  httpPort: 99999\n");
+  process.env.LANDO_CONFIG__ROUTER__HTTPS_PORT = "8443";
+  process.env.LANDO_CONFIG__ROUTER____HTTPS_PORT = "9443";
+  process.env.LANDO_ROUTER_HTTPS_PORT = "443";
+  const result = await load();
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  expect(result.failure.issues).toMatchObject([
+    { path: ["router", "httpPort"], source: { layer: "config-file", file: join(root, "config.yml") } },
+    {
+      reason: "env-conflict",
+      path: ["router", "httpsPort"],
+      source: { layer: "env", variable: "LANDO_CONFIG__ROUTER__HTTPS_PORT", path: ["router", "httpsPort"] },
+      related: [
+        {
+          path: ["router", "httpsPort"],
+          source: {
+            layer: "env",
+            variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT",
+            path: ["router", "httpsPort"],
+          },
+        },
+      ],
+    },
+  ]);
+});
 test.each([
   {
     host: "hostEvents:\n  pre-start:\n    - echo container\n",
@@ -80,8 +107,7 @@ test.each([
   if (result._tag !== "Failure") return;
   expect(result.failure).toBeInstanceOf(ConfigError);
   expect(result.failure.issues?.map((issue) => issue.path)).toEqual([hostPath, ["router", "httpPort"]]);
-  expect(result.failure.message).toContain(hostPath.length === 1 ? "hostEvents:" : "hostEvents.pre-start[0]");
-  expect(result.failure.message).toContain("(and 1 more issues)");
+  expect(result.failure.message).toContain("2 validation issues.");
   expect(result.failure.remediation).toContain("Edit hostEvents");
   expect(result.failure.remediation).toContain(env ? "environment override" : "lando config unset");
   if (env) expect(result.failure.remediation).not.toContain("lando config set");
@@ -145,6 +171,7 @@ test("attributes unknown notify command ids and suggests the closest registered 
         layer: "env",
         tree: { notify: { commands: ["app:strat"] } },
         variables: new Map([[JSON.stringify(["notify", "commands"]), variable]]),
+        rejected: [],
       },
     ],
     { excessKeys: "error", commandIds: new Set(["app:start", "example:release"]) },
@@ -191,7 +218,9 @@ test("strict validation flags hostEvents ${NAME}, which Lando never expands, and
     "hostEvents.post-start.1.cmd",
     "hostEvents.post-start.2.cmd",
   ]);
-  expect(result.failure.message).toContain("Column 9: Bun Shell needs an explicit source descriptor in >&2.");
+  expect(result.failure.issues?.[0]?.message).toContain(
+    "Column 9: Bun Shell needs an explicit source descriptor in >&2.",
+  );
   expect(result.failure.issues?.[1]).toMatchObject({
     message: "Lando does not expand ${NAME} in hostEvents.",
     suggestion:

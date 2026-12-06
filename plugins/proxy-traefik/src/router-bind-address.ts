@@ -7,7 +7,7 @@
  * normalizes to `127.0.0.1` before Docker publish.
  */
 import { isIP } from "node:net";
-import { envOverlay } from "@lando/paths/overlay";
+import { envOverlayWithVariables, rejectedEnvSettingAffects } from "@lando/paths/overlay";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -29,7 +29,12 @@ const bindFromUnknown = (value: unknown): string | undefined => {
 
 export const routerBindAddressFromEnv = (
   env: Readonly<Record<string, string | undefined>>,
-): string | undefined => bindFromUnknown(envOverlay({ ...env }).router);
+): string | undefined => {
+  const { tree, rejected } = envOverlayWithVariables(env);
+  if (rejected.some((setting) => rejectedEnvSettingAffects(setting, ["router", "bindAddress"])))
+    return undefined;
+  return bindFromUnknown(tree.router);
+};
 
 export const normalizeRouterBindAddress = (value: string): string => {
   const address = stripBrackets(value.trim()).toLowerCase();

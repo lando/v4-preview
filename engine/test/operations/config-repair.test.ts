@@ -109,10 +109,29 @@ test.each(["unset", "edit", "telemetry"] as const)(
         code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
         message: expect.stringContaining("LANDO_ROUTER_HTTPS_PORT"),
         remediation: expect.stringContaining("Unset LANDO_ROUTER_HTTPS_PORT"),
+        issues: [
+          { path: ["router", "httpsPort"], source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT" } },
+        ],
       },
     ]);
   },
 );
+
+test("a conflict outside the config discovery root permits repair and reports the env failure", async () => {
+  await writeFile(join(root, "config.yml"), "router:\n  httpPort: 8080\n");
+  const { result, warnings } = await run(
+    { subcommand: "set", key: "router.httpPort", value: "8081", type: "number" },
+    { LANDO_CONFIG__ROUTER__HTTPS_PORT: "8443", LANDO_CONFIG__ROUTER____HTTPS_PORT: "9443" },
+  );
+  expect(Result.isSuccess(result)).toBe(true);
+  expect(await readFile(join(root, "config.yml"), "utf8")).toContain("httpPort: 8081");
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
+      remediation: expect.stringContaining("LANDO_CONFIG__ROUTER____HTTPS_PORT"),
+    },
+  ]);
+});
 
 test.each(["view", "validate"] as const)(
   "%s failures never include a malformed header secret",
@@ -139,7 +158,7 @@ test("telemetry off preserves unrelated invalid config and warns", async () => {
   // Then
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings).toMatchObject([
-    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", message: expect.stringContaining("router.httpPort") },
+    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", issues: [{ path: ["router", "httpPort"] }] },
   ]);
   expect(await readFile(join(root, "config.yml"), "utf8")).toContain(before);
 });
@@ -159,10 +178,16 @@ test.each([
   expect(Result.isSuccess(result)).toBe(true);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-  expect(warnings[0]?.message).toContain("defaultProvidreId");
-  expect(warnings[0]?.message).toContain("tracing.otlp.headers");
-  expect(warnings[0]?.message).not.toContain("router.httpPort");
-  expect(warnings[0]?.message).toContain("lando config unset");
+  expect(warnings[0]?.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ["defaultProvidreId"],
+        suggestion: expect.stringContaining("lando config unset"),
+      }),
+      expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
+    ]),
+  );
+  expect(warnings[0]?.issues).toHaveLength(2);
   expect(await readFile(join(root, "config.yml"), "utf8")).toStartWith("# my comment\n");
 });
 
@@ -210,6 +235,8 @@ test("raw view preserves a YAML ConfigError instead of attempting schema decode"
   expect(result.failure).toMatchObject({
     _tag: "ConfigError",
     path: join(root, "config.yml"),
+    line: 1,
+    column: 9,
     remediation: expect.stringContaining("YAML syntax"),
   });
   expect("issues" in result.failure ? result.failure.issues : undefined).toBeUndefined();
@@ -237,6 +264,31 @@ test.each([
     options.subcommand === "edit" ? "not valid YAML" : "Invalid YAML in config file",
   );
   expect(result.failure.message).toContain("line 3, column 14");
+  expect(result.failure).toMatchObject(
+    options.subcommand === "edit"
+      ? { _tag: "LandofileWriteValidationError" }
+      : { _tag: "ConfigError", line: 3, column: 14 },
+  );
+});
+
+test("an edited document with a repeated key reports both declarations without saving", async () => {
+  const file = join(root, "config.yml");
+  const original = "renderer: plain\n";
+  await writeFile(file, original);
+  const { result } = await run({
+    subcommand: "edit",
+    editorRunner: async () => ({ kind: "edited", content: `${original}renderer: verbose\n` }),
+  });
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isSuccess(result)) return;
+  expect(result.failure).toMatchObject({
+    _tag: "ConfigError",
+    path: file,
+    line: 2,
+    column: 1,
+    cause: { _tag: "DuplicateYamlKeyError", first: { line: 1, column: 1 }, repeated: { line: 2, column: 1 } },
+  });
+  expect(await readFile(file, "utf8")).toBe(original);
 });
 
 test("inferred set reports an invalid external layer once", async () => {

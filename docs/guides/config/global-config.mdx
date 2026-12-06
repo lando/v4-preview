@@ -82,9 +82,36 @@ Lando reads global config from ordered layers. A later layer wins:
 
 Maps deep-merge across layers. Arrays and scalars replace. `serviceDefaults.environment` and `serviceDefaults.labels` replace as whole maps. A `LANDO_CONFIG__*` env var maps its SCREAMING_SNAKE_CASE path to the matching camelCase key, for example `LANDO_CONFIG__LOG_LEVEL=debug` or `LANDO_CONFIG__ROUTER__HTTP_PORT=8080`.
 
+Within the environment layer, a more specific `LANDO_CONFIG__*` variable overrides the matching key inside a JSON object, regardless of the order you set the variables. For example, `LANDO_CONFIG__ROUTER__HTTPS_PORT=8443` overrides `httpsPort` in `LANDO_CONFIG__ROUTER='{"httpPort":8080,"httpsPort":443}'`. If two `LANDO_CONFIG__*` spellings of the same setting supply different values, or a nested variable tries to set a key under a non-object value, Lando reports a `ConfigError` naming the conflicting variables. Unset or correct those variables before retrying.
+
+  <Scenario id="env-overlay-order" render={false} reason="Regression for order-independent environment settings and conflict attribution">
+    <Step name="order-and-conflict">
+      <Run runtime="library" displayCode="lando config get router --format=json" code={`const parent = ['LANDO_CONFIG__ROUTER', '{"httpPort":8080,"httpsPort":443}'];
+const child = ['LANDO_CONFIG__ROUTER__HTTPS_PORT', '8443'];
+for (const entries of [[parent, child], [child, parent]]) {
+  const result = yield* context.runCli("lando config get router --format=json", { env: Object.fromEntries(entries) });
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).result.value).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
+}
+const conflict = yield* context.runCli("lando config get router --format=json", {
+  env: { LANDO_CONFIG__ROUTER__HTTPS_PORT: "8443", LANDO_CONFIG__ROUTER____HTTPS_PORT: "9443" },
+});
+expect(conflict.exitCode, conflict.stdout + conflict.stderr).toBe(1);
+const envelope = JSON.parse(conflict.stdout);
+expect(envelope.ok).toBe(false);
+expect(envelope.error._tag).toBe("ConfigError");
+expect(envelope.error.issues).toMatchObject([{
+  reason: "env-conflict",
+  path: ["router", "httpsPort"],
+  source: { layer: "env", variable: "LANDO_CONFIG__ROUTER__HTTPS_PORT", path: ["router", "httpsPort"] },
+  related: [{ path: ["router", "httpsPort"], source: { layer: "env", variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT", path: ["router", "httpsPort"] } }],
+}]);`} />
+    </Step>
+  </Scenario>
+
 Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a JSON object to replace the corresponding map for one invocation. Set `serviceDefaults.env_file` in the Landofile, not in `config.yml`.
 
-The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then root env var, then config files, then the platform default.
+The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then environment, then config files, then the platform default. A generic root setting such as `LANDO_CONFIG__USER_DATA_ROOT` takes precedence over the corresponding `LANDO_USER_DATA_ROOT` variable. For settings such as `router.httpPort`, the short alias `LANDO_ROUTER_HTTP_PORT` takes precedence over a valid generic assignment.
 
 Each command resolves config once, at startup, and keeps that snapshot. Long-lived runtimes such as `lando mcp serve` or an embedding host keep the config they started with until you restart them.
 
@@ -446,13 +473,13 @@ Every command that needs global config fails the same way when any layer doesn't
 Each issue names where the bad value came from and the exact fix. With `httpPort: 99999` in `config.yml`, `lando config` prints:
 
 ```
-Invalid config file /home/user/.config/lando/config.yml: router.httpPort: Expected a value between 1 and 65535. Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`.
+Invalid config file /home/user/.config/lando/config.yml: 1 validation issue.
   ↳ Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`. Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.
 code: ConfigError
 commandId: meta:config
+path: /home/user/.config/lando/config.yml
 issues:
 /home/user/.config/lando/config.yml: router.httpPort: Expected a value between 1 and 65535. Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`.
-path: /home/user/.config/lando/config.yml
 logsDir: /home/user/.cache/lando/logs
 cacheDir: /home/user/.cache/lando
 ```
@@ -487,11 +514,11 @@ lando config unset router.httpPort
 lando config edit
 ```
 
-`set` and `unset` let you repair one key at a time. A write fails with `LandofileWriteValidationError` only when it introduces a problem or leaves the written key (or anything beneath it) invalid. The file stays unchanged on rejection. Problems already present elsewhere in `config.yml` don't block the write: the command succeeds and reports each remaining issue and its fix once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in `--format=json`. Issue identity is its path plus its message. `telemetry off` follows the same rule for `telemetry.enabled`; `edit` still requires the whole edited file to be valid.
+`set` and `unset` let you repair one key at a time. A write fails with `LandofileWriteValidationError` only when it introduces a problem or leaves the written key (or anything beneath it) invalid. The file stays unchanged on rejection. Problems already present elsewhere in `config.yml` don't block the write: the command succeeds and reports each remaining issue and its fix once, as a text warning or in the `issues` array of a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in `--format=json`. Issue identity is its path plus its message. `telemetry off` follows the same rule for `telemetry.enabled`; `edit` still requires the whole edited file to be valid.
 
 For example, if `router.httpPort`, `defaultProvidreId`, and `tracing.otlp.headers` are all invalid, unset or fix one of them, then use the warnings to repair the others. Comments in the file stay put. `lando app:config set` / `unset` and `lando global:config set` / `unset` use the same write rule for their Landofiles.
 
-Problems in another config layer never block the write: fixing `config.yml` while `LANDO_ROUTER_HTTP_PORT=99999` is still exported succeeds. Once the candidate file is valid, the command reports the other source and its fix with `LANDO_CONFIG_OTHER_SOURCE_INVALID`. Unset the variable or edit the drop-in it names, then rerun `lando config validate`.
+Problems in another config layer never block the write: fixing `config.yml` while `LANDO_ROUTER_HTTP_PORT=99999` is still exported succeeds. Once the candidate file is valid, the command reports the other source and its fix with `LANDO_CONFIG_OTHER_SOURCE_INVALID`. In JSON, validation details are in that warning's `issues` array. Unset the variable or edit the drop-in it names, then rerun `lando config validate`.
 
   <Scenario id="renamed-service-default" render={false} reason="Check the structured repair for a removed config.yml key">
     <Step name="validate-old-key">
@@ -540,9 +567,8 @@ try {
   const recorded = yield* warnings.list;
   expect(recorded).toHaveLength(1);
   expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-  expect(recorded[0]?.message).toContain("defaultProvidreId");
-  expect(recorded[0]?.message).toContain("tracing.otlp.headers");
-  expect(recorded[0]?.message).not.toContain("router.httpPort");
+  expect(recorded[0]?.issues).toHaveLength(2);
+  expect(recorded[0]?.issues?.map(issue => issue.path)).toEqual(expect.arrayContaining([["defaultProvidreId"], ["tracing", "otlp", "headers"]]));
   const text = yield* Effect.promise(() => fs.readFile(file, "utf8"));
   expect(text.startsWith("# my comment\n")).toBe(true);
 } finally {
@@ -559,7 +585,9 @@ await Effect.runPromise(config({ subcommand: "unset", key: "router.httpPort" }).
 
 Broken YAML syntax is the one case `set` and `unset` cannot repair, since there is no tree to write into. Both `--source raw` and the resolved views fail with the same `Invalid YAML in config file <path>: ...` message, and the error carries no `issues`. The detail is a location, never the rejected text: `Unsupported YAML value at line 2, column 13`, `Malformed YAML at line 1, column 1`, `Block scalars are not supported in config.yml at line 1, column 11`, `YAML reads this unquoted value as a number at line 2, column 13`, `Tabs are not allowed in YAML indentation at line 2, column 1`, or `Malformed YAML indentation at line N, column M`. A line indented to a depth no parent key opened is that last error, never a setting. YAML indents with spaces only, so a tab in indentation is always an error. The `remediation` names the file and the fix for that error. Fix the syntax with `lando config edit` or your own editor.
 
-A duplicate key is also a parse error. Lando names the file and both declarations, without printing either value. In JSON, `error.cause.key` names the key and `error.cause.first` and `.repeated` each carry a one-based `line` and `column`. Use `lando config edit` for `config.yml`, or open the named drop-in directly. Keep the settings you need under one key, then run `lando config validate`. Until you fix a duplicate in `config.yml`, `set` and `unset` leave the file untouched.
+JSON errors also carry `error.line` and `error.column`, both starting at 1. These fields identify the syntax error without parsing the message. They are absent when the error has no source location, such as a file read failure.
+
+A duplicate key is also a parse error. Lando names the file and both declarations, without printing either value. In JSON, `error.line` and `error.column` point to the repeated key. `error.cause.key` names the key and `error.cause.first` and `.repeated` each carry a one-based `line` and `column`. Use `lando config edit` for `config.yml`, or open the named drop-in directly. Keep the settings you need under one key, then run `lando config validate`. Until you fix a duplicate in `config.yml`, `set` and `unset` leave the file untouched.
 
 `lando shellenv` reads its data root from these files before anything else loads. It won't print shell code when `config.yml`, `config.d`, or a drop-in can't be read or parsed, because skipping that file could select the wrong data root. It fails with the same `ConfigError` instead of falling back to the default root. A valid root from a later drop-in or `LANDO_USER_DATA_ROOT` still wins for `shellenv`. That override doesn't make the file valid for commands that need the full config. Likewise, `lando uninstall` needs an unambiguous data root and cache root before it can act.
 
@@ -575,23 +603,23 @@ const noRoots = { LANDO_USER_CONF_ROOT: conf, LANDO_USER_DATA_ROOT: "", LANDO_US
 const bs = String.fromCharCode(92);
 yield* Effect.promise(() => fs.mkdir(join(conf, "config.d"), { recursive: true }));
 const cases = [
-  { text: "logLevel: |\n  debug-canary\n", detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
-  { text: "logLevel: >\n  debug-canary\n", detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
-  { text: "router:\n  httpPort: 8080\n   httpsPort: 8443\n", detail: "Malformed YAML indentation at line 3, column 4", fix: /lando config edit/ },
-  { text: "router:\n\thttpPort: 8080\n", detail: "Tabs are not allowed in YAML indentation at line 2, column 1", fix: /Indent with spaces/ },
-  { text: 'userDataRoot: "C:' + bs + "Users" + bs + 'canary"\n', detail: "at line 1, column 18", fix: /single quotes/ },
-  { text: "logLevel: debug: canary\n", detail: "at line 1, column 16", fix: /Quote the whole value/ },
-  { text: "router:\n  httpPort: 1e3\n", detail: "YAML reads this unquoted value as a number at line 2, column 13", fix: /plain decimal, or quote the value/ },
-  { text: "logLevel: True\n", detail: "YAML reads this unquoted value as a boolean at line 1, column 11", fix: /true or false for a boolean, or quote the value/ },
-  { text: "serviceDefaults:\n  labels:\n    0x1F: canary\n", detail: "YAML reads this unquoted key as a number and changes its spelling at line 3, column 5", fix: /Quote the key/ },
+  { text: "logLevel: |\n  debug-canary\n", line: 1, column: 11, detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
+  { text: "logLevel: >\n  debug-canary\n", line: 1, column: 11, detail: "Block scalars are not supported in config.yml at line 1, column 11", fix: /one quoted string/ },
+  { text: "router:\n  httpPort: 8080\n   httpsPort: 8443\n", line: 3, column: 4, detail: "Malformed YAML indentation at line 3, column 4", fix: /lando config edit/ },
+  { text: "router:\n\thttpPort: 8080\n", line: 2, column: 1, detail: "Tabs are not allowed in YAML indentation at line 2, column 1", fix: /Indent with spaces/ },
+  { text: 'userDataRoot: "C:' + bs + "Users" + bs + 'canary"\n', line: 1, column: 18, detail: "at line 1, column 18", fix: /single quotes/ },
+  { text: "logLevel: debug: canary\n", line: 1, column: 16, detail: "at line 1, column 16", fix: /Quote the whole value/ },
+  { text: "router:\n  httpPort: 1e3\n", line: 2, column: 13, detail: "YAML reads this unquoted value as a number at line 2, column 13", fix: /plain decimal, or quote the value/ },
+  { text: "logLevel: True\n", line: 1, column: 11, detail: "YAML reads this unquoted value as a boolean at line 1, column 11", fix: /true or false for a boolean, or quote the value/ },
+  { text: "serviceDefaults:\n  labels:\n    0x1F: canary\n", line: 3, column: 5, detail: "YAML reads this unquoted key as a number and changes its spelling at line 3, column 5", fix: /Quote the key/ },
 ];
-for (const { text, detail, fix } of cases) {
+for (const { text, detail, fix, line, column } of cases) {
   yield* Effect.promise(() => fs.writeFile(file, text));
-  for (const command of ["lando config validate --format=json", "lando shellenv --format=json", "lando uninstall --dry-run --format=json"]) {
+  for (const command of ["lando config --format=json", "lando config --source raw --format=json", "lando config validate --format=json", "lando shellenv --format=json", "lando uninstall --dry-run --format=json"]) {
     const run = yield* context.runCli(command, { env: noRoots });
     expect(run.exitCode, command + run.stdout).toBe(1);
     const error = JSON.parse(run.stdout).error;
-    expect(error, command).toMatchObject({ _tag: "ConfigError", path: file });
+    expect(error, command).toMatchObject({ _tag: "ConfigError", path: file, line, column });
     expect(error.message, command).toContain("Invalid YAML in config file " + file);
     expect(error.message, command).toContain(detail);
     expect(error.remediation, command).toMatch(fix);
@@ -606,8 +634,22 @@ yield* Effect.promise(() => fs.writeFile(dropIn, "userDataRoot: [\n"));
 yield* Effect.promise(() => fs.writeFile(file, "logLevel: debug\n"));
 const badDropIn = yield* context.runCli("lando shellenv --format=json", { env: noRoots });
 expect(badDropIn.exitCode, badDropIn.stdout).toBe(1);
-expect(JSON.parse(badDropIn.stdout).error).toMatchObject({ _tag: "ConfigError", path: dropIn });
+expect(JSON.parse(badDropIn.stdout).error).toMatchObject({ _tag: "ConfigError", path: dropIn, line: 1, column: 15 });
+const doctor = yield* context.runCli("lando doctor --section global-config --format=json", { env: noRoots });
+expect(doctor.exitCode, doctor.stdout).toBe(1);
+expect(JSON.parse(doctor.stdout).result.checks).toContainEqual(expect.objectContaining({
+  name: "global-config", status: "fail",
+  details: expect.objectContaining({ _tag: "ConfigError", path: dropIn, line: 1, column: 15 }),
+}));
 yield* Effect.promise(() => fs.rm(dropIn));
+yield* Effect.promise(() => fs.mkdir(dropIn));
+const unreadable = yield* context.runCli("lando config --format=json", { env: noRoots });
+expect(unreadable.exitCode, unreadable.stdout).toBe(1);
+const readError = JSON.parse(unreadable.stdout).error;
+expect(readError).toMatchObject({ _tag: "ConfigError", path: dropIn });
+expect(readError).not.toHaveProperty("line");
+expect(readError).not.toHaveProperty("column");
+yield* Effect.promise(() => fs.rmdir(dropIn));
 yield* Effect.promise(() => fs.writeFile(file, 'logLevel: "' + bs + 'x64ebug"\nrouter:\n  httpPort: 8080\n'));
 const decoded = yield* context.runCli("lando config --source raw --format=json", { env: noRoots });
 expect(decoded.exitCode, decoded.stdout).toBe(0);
@@ -631,7 +673,7 @@ for (const verb of ["get serviceDefaults", "get serviceDefaults --source=raw", "
   const run = yield* context.runCli("lando config " + verb + " --format=json", { env });
   expect(run.exitCode).toBe(1);
   expect(JSON.parse(run.stdout).error).toMatchObject({
-    _tag: "ConfigError", path: file,
+    _tag: "ConfigError", path: file, line: 4, column: 1,
     cause: { key: "serviceDefaults", first: { line: 1, column: 1 }, repeated: { line: 4, column: 1 } },
   });
   expect(run.stdout + run.stderr).not.toContain("private-");
@@ -709,10 +751,11 @@ const failure = yield* Effect.flip(
 );
 expect(failure._tag).toBe("ConfigError");
 expect(failure.message).toMatch(/environment override LANDO_CONFIG__ROUTER__HTTP_PORT/);
-expect(failure.message).toMatch(/router\.httpPort/);
+expect(failure.message).toContain("1 validation issue");
 expect(failure.issues).toHaveLength(1);
 const issue = failure.issues?.[0];
 expect(issue?.path).toEqual(["router", "httpPort"]);
+expect(issue?.message).toContain("between 1 and 65535");
 expect(issue?.source).toEqual({
   layer: "env",
   variable: "LANDO_CONFIG__ROUTER__HTTP_PORT",

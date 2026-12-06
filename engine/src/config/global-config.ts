@@ -1,5 +1,5 @@
 import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
-import { AgentEnvPatternError, ConfigError } from "@lando/sdk/errors";
+import { AgentEnvPatternError, type ConfigError } from "@lando/sdk/errors";
 import {
   COLOR_MODES,
   GlobalConfig,
@@ -17,7 +17,8 @@ import {
 import { Result, Schema, type SchemaIssue } from "effect";
 import { hostEventsShellIssues } from "../planner/host-shell-issues.ts";
 import { findAgentEnvPatternNames } from "./agent-env.ts";
-import { attributeConfigIssue, globalConfigIssuesError } from "./global-config-errors.ts";
+import { configFileError } from "./config-file-error.ts";
+import { attributeConfigIssue, globalConfigIssuesError, rejectedEnvIssues } from "./global-config-errors.ts";
 
 const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []): readonly string[] => {
   switch (issue._tag) {
@@ -54,7 +55,7 @@ export const decodeGlobalConfigSources = (
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
     if ("error" in layer && layer.error !== undefined) {
-      return Result.fail(new ConfigError(layer.error));
+      return Result.fail(configFileError(layer.error));
     }
   }
   const merged = mergeGlobalConfigSources(stack);
@@ -188,10 +189,11 @@ export const decodeGlobalConfigSources = (
       }
     }
   }
-  if (issues.length > 0)
+  const rejected = rejectedEnvIssues(stack);
+  if (issues.length > 0 || rejected.length > 0)
     return Result.fail(
       globalConfigIssuesError(
-        issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+        [...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))), ...rejected],
         path,
         cause,
       ),

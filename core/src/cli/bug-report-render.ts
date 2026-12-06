@@ -1,5 +1,5 @@
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { BugReportEnvelope } from "./bug-report";
-import { escapeDiagnosticText } from "./diagnostic-text";
 
 export interface PlainBugReportOptions {
   /** A CLI usage failure ran nothing, so the report omits the log and cache locations. */

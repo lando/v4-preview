@@ -13,6 +13,7 @@ import {
   type NotImplementedError,
   ToolingCommandUnavailableError,
 } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import {
@@ -22,7 +23,6 @@ import {
 } from "./built-in-command-registry";
 import { activeCommandAliases, commandAliasPolicyError } from "./command-alias-policy";
 import { buildCommandCatalog } from "./command-catalog";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { toolingCacheRecovery } from "./tooling-cache-status";
 import { readCliAppCommandCache } from "./tooling-command-cache";

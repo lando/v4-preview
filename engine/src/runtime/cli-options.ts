@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mergeGlobalConfigSources, readGlobalConfigSources } from "@lando/paths/config-sources";
-import { envOverlay } from "@lando/paths/overlay";
+import { envOverlayWithVariables, rejectedEnvSettingAffects } from "@lando/paths/overlay";
 import type { ColorMode, LogLevel } from "@lando/sdk/schema";
 
 import type { BootstrapLevel } from "./bootstrap.ts";
@@ -113,7 +113,9 @@ export const resolveEffectiveCliBootstrap = (
 const telemetryEnabledFromEnvOverlay = (
   env: Readonly<Record<string, string | undefined>>,
 ): boolean | undefined => {
-  const telemetry = envOverlay(env).telemetry;
+  const { tree, rejected } = envOverlayWithVariables(env);
+  if (rejected.some((setting) => rejectedEnvSettingAffects(setting, ["telemetry", "enabled"]))) return false;
+  const telemetry = tree.telemetry;
   if (typeof telemetry !== "object" || telemetry === null || Array.isArray(telemetry)) return undefined;
   const enabled = (telemetry as { readonly enabled?: unknown }).enabled;
   return typeof enabled === "boolean" ? enabled : undefined;
@@ -122,11 +124,15 @@ const telemetryEnabledFromEnvOverlay = (
 const telemetryEnabledFromConfigFile = (
   env: Readonly<Record<string, string | undefined>>,
 ): boolean | undefined => {
-  const config = mergeGlobalConfigSources(
-    readGlobalConfigSources({ env, sources: { user: true, env: true } }).filter(
-      (layer) => layer.layer !== "env",
-    ),
-  ).tree;
+  const layers = readGlobalConfigSources({ env, sources: { user: true, env: true } });
+  // A file Lando could not find or read may hold the opt-out, so telemetry stays off.
+  const hidden = layers.some((layer) =>
+    layer.layer === "env"
+      ? layer.rejected.some((setting) => rejectedEnvSettingAffects(setting, ["userConfRoot"]))
+      : "error" in layer && layer.error !== undefined,
+  );
+  if (hidden) return false;
+  const config = mergeGlobalConfigSources(layers.filter((layer) => layer.layer !== "env")).tree;
   const telemetry = config.telemetry;
   if (typeof telemetry !== "object" || telemetry === null || Array.isArray(telemetry)) return undefined;
   const enabled = (telemetry as { readonly enabled?: unknown }).enabled;

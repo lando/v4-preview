@@ -1,4 +1,5 @@
 import { ToolingDisabledError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect, Exit, Layer } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
@@ -24,7 +25,6 @@ import {
   emitResultLine,
   runCompiledCommand,
 } from "./compiled-runtime";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import { specOwnerPolicy } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";

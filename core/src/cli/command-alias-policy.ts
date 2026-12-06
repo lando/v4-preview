@@ -1,9 +1,9 @@
 import type { AppCommandIndexPayload, CommandIndexEntry } from "@lando/engine/cache/command-index";
 import { reservedTopLevelAliasOwner } from "@lando/engine/operations/reserved-aliases";
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { closestKeys } from "@lando/sdk/schema";
 import { buildCommandCatalog } from "./command-catalog";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "./generated/bundled-command-descriptors";
 import type { PluginCommandRow } from "./plugin-command-catalog";
 

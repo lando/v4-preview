@@ -5782,5 +5782,122 @@
       }
     ],
     "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed."
+  },
+  {
+    "fingerprint": "sha256:4c6336a34df94b15105aa18ff94d3c6608b32208ed118c9afd642b7acee58efe",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The message.warn arm gains an optional issues array using ValidationIssue, which now carries an optional authored line. No previously valid event is rejected."
+  },
+  {
+    "fingerprint": "sha256:ef51936b469716c95e91fb98814393f9eac70fe963c56b5c036dca70d3fc2907",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Terminal result frames carry the expanded CommandWarning with an optional issues array and ValidationIssue with an optional authored line; existing frames remain valid."
+  },
+  {
+    "fingerprint": "sha256:7597a7115bac2cc14ac5686f4e1155d7ee3053621a4d742b53bceef3fcf7443f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Embedded validation issues gain an optional authored line. No existing shutdown observation member or discriminator changes."
+  },
+  {
+    "fingerprint": "sha256:dca190a78df507d07a3fa49896022e019233c946ae8dec885bd7218ad0a872ab",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Help diagnostics embed ValidationIssue, which gains an optional authored line. Existing help data remains valid."
+  },
+  {
+    "fingerprint": "sha256:835b11c7b268088a4cf4580f5c3ede3337e224571bd5e5df8f897ff5bf5c6acf",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Embedded validation issues gain an optional authored line. No existing outcome member or discriminator changes."
+  },
+  {
+    "fingerprint": "sha256:102990ebe16e40cbd02fec29a92f1fe64bb044cbeb867555e8e9d190c621d2f7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Registered command diagnostics embed ValidationIssue, which gains an optional authored line. Existing command descriptors remain valid."
+  },
+  {
+    "fingerprint": "sha256:68b3a12a937392fdfc5bf4e46af33fb070853823ca3f0949f254514441014f22",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The ConfigError details arm gains optional one-based line and column fields for unparseable YAML, and its embedded validation issues gain an optional authored line. Existing report variants and fields are unchanged; errors without an authored location omit both fields."
   }
 ]

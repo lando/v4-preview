@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   type ConfigSourceInputs,
   InvalidConfigFile,
+  RejectedEnvRoot,
   mergeGlobalConfigSources,
   readGlobalConfigSources,
 } from "../src/config-sources.ts";
@@ -69,6 +70,9 @@ test("captures syntax errors independently without discarding the remaining laye
   expect(
     stack.filter((layer) => "error" in layer).map((layer) => ("file" in layer ? layer.file : "")),
   ).toEqual([join(root, "config.yml"), join(root, "config.d", "10-bad.yml")]);
+  for (const layer of stack) {
+    if ("error" in layer) expect(layer.error).toMatchObject({ line: 1, column: 9 });
+  }
   expect(mergeGlobalConfigSources(stack).tree.renderer).toBe("plain");
 });
 
@@ -243,10 +247,59 @@ test("refuses an unresolved data root when an existing config file cannot be rea
   const file = join(input.rootOverrides?.userConfRoot ?? "", "config.yml");
   mkdirSync(file);
   expect(() => resolveLandoRootsFromSources(readGlobalConfigSources(input), ["userDataRoot"])).toThrow(file);
+  expect(() => resolveLandoRootsFromSources(readGlobalConfigSources(input), ["userDataRoot"])).toThrow(
+    expect.objectContaining({ line: undefined, column: undefined }),
+  );
   const overridden = readGlobalConfigSources({ ...input, env: { LANDO_USER_DATA_ROOT: "/explicit" } });
   expect(resolveLandoRootsFromSources(overridden, ["userDataRoot"]).userDataRoot).toBe("/explicit");
 });
 
+test("ambiguous required roots cannot fall back to files or root aliases", () => {
+  const input = fixture();
+  writeFileSync(join(input.rootOverrides?.userConfRoot ?? "", "config.yml"), "userDataRoot: /file/data\n");
+  const env = {
+    LANDO_USER_DATA_ROOT: "/alias",
+    LANDO_CONFIG__USER_DATA_ROOT: "/one",
+    LANDO_CONFIG__user_data_root: "/two",
+  };
+  const stack = readGlobalConfigSources({ ...input, env });
+  expect(() => resolveLandoRootsFromSources(stack, ["userDataRoot"])).toThrow(RejectedEnvRoot);
+  expect(resolveLandoRootsFromSources(stack, ["userConfRoot"]).userConfRoot).toBe(
+    input.rootOverrides?.userConfRoot ?? "",
+  );
+  expect(
+    resolveLandoRootsFromSources(
+      readGlobalConfigSources({ ...input, env, host: { userDataRoot: "/host" } }),
+      ["userDataRoot"],
+    ).userDataRoot,
+  ).toBe("/host");
+  expect(
+    resolveLandoRootsFromSources(
+      readGlobalConfigSources({ ...input, env, sources: { user: true, env: false } }),
+      ["userDataRoot"],
+    ).userDataRoot,
+  ).toBe("/file/data");
+  expect(
+    resolveLandoRootsFromSources(
+      readGlobalConfigSources({ ...input, env: { ...env, LANDO_CONFIG__user_data_root: "" } }),
+      ["userDataRoot"],
+    ).userDataRoot,
+  ).toBe("/one");
+});
+
+test("ambiguous discovery root prevents reading files from a fallback directory", () => {
+  const input = fixture();
+  const env = { LANDO_CONFIG__USER_CONF_ROOT: "/one", LANDO_CONFIG__user_conf_root: "/two" };
+  const rootOverrides = { ...input.rootOverrides, userConfRoot: "" };
+  const stack = readGlobalConfigSources({ ...input, rootOverrides, env });
+  expect(stack.map(({ layer }) => layer)).toEqual(["default", "env", "host"]);
+  expect(() => resolveLandoRootsFromSources(stack, ["userConfRoot"])).toThrow(RejectedEnvRoot);
+  expect(() => resolveLandoRootsFromSources(stack, ["userDataRoot"])).toThrow(RejectedEnvRoot);
+  const fixed = readGlobalConfigSources({ ...input, env });
+  expect(resolveLandoRootsFromSources(fixed, ["userConfRoot"]).userConfRoot).toBe(
+    input.rootOverrides?.userConfRoot ?? "",
+  );
+});
 test.each([
   [String.raw`notes: "bad\q"`, "Invalid YAML escape or Unicode code point at line 1, column 12"],
   ["notes: |", "Block scalars are not supported in config.yml at line 1, column 8"],

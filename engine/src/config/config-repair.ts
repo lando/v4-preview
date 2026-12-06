@@ -71,6 +71,7 @@ export const validateConfigCandidate = Effect.fnUntraced(function* (
       {
         code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
         message: full.failure.message,
+        ...(full.failure.issues === undefined ? {} : { issues: full.failure.issues }),
         remediation: full.failure.remediation ?? "Fix the reported configuration source.",
       },
     ]);
