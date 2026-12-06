@@ -209,6 +209,31 @@ test.each([
   }
 });
 
+test.each([
+  { policy: "  custom:\n    scratch: app:hi\n", path: ["commandAliases", "custom", "scratch"] },
+  { policy: "  disabled: [version, run]\n", path: ["commandAliases", "disabled", 1] },
+])("rejects commandAliases that remap or disable a reserved name at $path", async ({ policy, path }) => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-reserved-alias-"));
+  try {
+    await writeFile(join(root, ".lando.yml"), `name: tooling\ncommandAliases:\n${policy}`);
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then exactly the reserved entry is an error, never the ordinary alias beside it
+    expect(result.valid).toBe(false);
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        rule: "landofile.tooling",
+        reason: "reserved-alias",
+        severity: "error",
+        path,
+      }),
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test.each(["false", "\n    disabled: true"])(
   "overlay %s drops a service type's reserved task",
   async (task) => {

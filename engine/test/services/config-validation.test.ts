@@ -188,6 +188,25 @@ test("authoring validation accepts only built-in and plugin ids as global alias 
   expect(runtime._tag).toBe("Success");
 });
 
+test("authoring validation refuses a global policy that remaps or disables a reserved name", () => {
+  // Given a reserved name under custom (with a valid target) and under disabled, beside ordinary entries
+  const aliasTargetIds = new Set(["app:start", "meta:version"]);
+  const commandAliases = {
+    custom: { up: "app:start", scratch: "meta:version" },
+    disabled: ["version", "init"],
+  };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds });
+  // Then only the reserved entries are issues
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([
+    ["commandAliases", "custom", "scratch"],
+    ["commandAliases", "disabled", 1],
+  ]);
+});
+
 test("strict validation flags hostEvents ${NAME}, which Lando never expands, and :host text Bun Shell can't run", () => {
   // Given a step Bun Shell rejects, one with ${NAME}, and one whose $${NAME} reaches Bun Shell
   const hostEvents = {

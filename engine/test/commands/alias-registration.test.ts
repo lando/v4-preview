@@ -47,6 +47,12 @@ test.each([
     "config",
     undefined,
   ],
+  [
+    "an app binding of a reserved name refuses every route",
+    { app: { custom: { run: "app:greet" } } },
+    "config",
+    "custom-alias",
+  ],
 ] as const)("%s", (_label, layers, token, expected) => {
   expect(check(layers, token)).toBe(expected);
 });

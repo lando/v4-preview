@@ -222,7 +222,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
       {
@@ -259,6 +259,11 @@ export const CONFIG_LINT_RULES = {
         id: "custom-alias",
         summary:
           "The app's `commandAliases.custom` binds the task's bare name to another command; the task still runs as `app:<name>`.",
+      },
+      {
+        id: "reserved-alias",
+        summary:
+          "A `commandAliases.custom` key or `commandAliases.disabled` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
       },
     ],
   },

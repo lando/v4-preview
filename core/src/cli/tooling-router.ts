@@ -1,5 +1,6 @@
 import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compiler";
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
+import { reservedToolingNameOwner } from "@lando/engine/commands/ownership";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
 import {
@@ -66,6 +67,12 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   // Flags are never tooling tokens; bail before app-root/cache so enabled:false
   // and disabled lists cannot capture --help/-h/--version/-V/-v.
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
+  // A reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`) is its built-in's under
+  // every alias policy, so it routes before any app discovery, index read, or Landofile read.
+  const reserved = reservedToolingNameOwner(token) !== undefined;
+  const reservedBuiltIn = reserved ? resolveBuiltInCommand(token) : undefined;
+  if (reservedBuiltIn !== undefined)
+    return { _tag: "built-in", commandId: reservedBuiltIn.spec.id, entry: reservedBuiltIn } as const;
   const name = toolingName(token);
 
   const globalPolicy = options.catalog?.globalAliasPolicy;
@@ -95,18 +102,21 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   // The command a rebuild failure is reported for: the task a binding selected, else the token's own.
   let selected = name === undefined ? undefined : `app:${name}`;
   let receipt = yield* readIndex(false);
+  const lastKnown = receipt?.status === "stale" ? receipt.aliasPolicy : undefined;
   // Never rebuild in front of a built-in: the rebuild's include pinning would run ahead of a command
   // that owns its own Landofile policy. The composed alias policy says whether a built-in owns the token.
   // A host-proxy call never rebuilds and admits only built-ins, so only a built-in alias needs it there.
   if (
     (receipt === null || receipt.status !== "fresh") &&
+    // No policy moves a reserved name, so only a reserved script or task can be left to answer it.
+    !reserved &&
     (builtInAlias !== undefined || options.rebuild !== false)
   ) {
     const unindexed = yield* routeUnindexedToken({
       token,
       entry: builtInAlias,
       appRoot,
-      lastKnown: receipt?.status === "stale" ? receipt.aliasPolicy : undefined,
+      lastKnown,
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     });
     if (unindexed._tag !== "rebuild") return unindexed;

@@ -5,6 +5,39 @@ import {
   formatValidationIssueLine,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
+import { reservedToolingNameOwner } from "../commands/ownership.ts";
+
+/** Global `commandAliases` entries naming a reserved built-in name, which no alias setting moves. */
+export const reservedCommandAliasConfigIssues = (
+  policy:
+    | { readonly custom?: Readonly<Record<string, string>>; readonly disabled?: ReadonlyArray<string> }
+    | undefined,
+): ValidationIssue[] => [
+  ...Object.keys(policy?.custom ?? {}).flatMap((alias) => {
+    const owner = reservedToolingNameOwner(alias);
+    return owner === undefined
+      ? []
+      : [
+          {
+            path: ["commandAliases", "custom", alias],
+            message: `Global alias ${alias} belongs to the built-in ${owner} command, which no commandAliases setting remaps.`,
+            suggestion: `Remove commandAliases.custom.${alias}; ${alias} always runs ${owner}.`,
+          },
+        ];
+  }),
+  ...(policy?.disabled ?? []).flatMap((alias, index) => {
+    const owner = reservedToolingNameOwner(alias);
+    return owner === undefined
+      ? []
+      : [
+          {
+            path: ["commandAliases", "disabled", index],
+            message: `commandAliases.disabled lists ${alias}, which belongs to the built-in ${owner} command and can't be disabled.`,
+            suggestion: `Remove ${alias} from commandAliases.disabled; ${alias} always runs ${owner}.`,
+          },
+        ];
+  }),
+];
 
 /** An issue for each variable the environment overlay refused, attributed to that variable. */
 export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>

@@ -82,6 +82,7 @@ const scriptFinding = (
         case "flag":
           return { kind: "script", reason: "reserved-token", scriptId: script.id, name, reservedFor: name };
         case "canonical":
+        case "reserved":
         case "custom":
         case "name":
           return undefined;
@@ -127,7 +128,10 @@ export const aliasRegistrationFindings = (
     const layer: AliasBindingLayer = globalCustom.has(alias) ? "global" : "app";
     const targetIds = layer === "global" ? globalTargetIds : canonicalIds;
     const head = alias.split(":", 1)[0] ?? alias;
-    if (canonicalIds.includes(alias))
+    const reservedOwner = reservedToolingNameOwner(alias);
+    if (reservedOwner !== undefined)
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: reservedOwner, canonical: false });
+    else if (canonicalIds.includes(alias))
       findings.push({ kind: "custom-alias", layer, alias, reservedFor: alias, canonical: true });
     else if (alias === "help" || alias.startsWith("-"))
       findings.push({ kind: "custom-alias", layer, alias, reservedFor: alias, canonical: false });
@@ -192,16 +196,22 @@ export const aliasRegistrationError = (
     }
     case "custom-alias": {
       const safeAlias = escapeText(finding.alias);
+      const reserved = reservedToolingNameOwner(finding.alias) !== undefined;
+      const safeOwner = escapeText(finding.reservedFor);
       return new CommandAliasConflictError({
         message: finding.canonical
           ? `Top-level alias ${safeAlias} conflicts with canonical command id ${safeAlias}.`
-          : `Top-level alias ${safeAlias} conflicts with reserved command token ${safeAlias}.`,
+          : reserved
+            ? `Top-level alias ${safeAlias} belongs to the built-in ${safeOwner} command, so commandAliases.custom can't remap it.`
+            : `Top-level alias ${safeAlias} conflicts with reserved command token ${safeAlias}.`,
         alias: finding.alias,
         claimedBy: `commandAliases.custom.${finding.alias}`,
         reservedFor: finding.reservedFor,
         remediation: finding.canonical
           ? `Rename commandAliases.custom.${safeAlias}; ${safeAlias} stays callable by its canonical id.`
-          : `Rename commandAliases.custom.${safeAlias}; ${safeAlias} remains reserved for canonical command routing.`,
+          : reserved
+            ? `Remove commandAliases.custom.${safeAlias}; no commandAliases setting remaps or disables ${safeAlias}.`
+            : `Rename commandAliases.custom.${safeAlias}; ${safeAlias} remains reserved for canonical command routing.`,
       });
     }
     case "custom-target": {

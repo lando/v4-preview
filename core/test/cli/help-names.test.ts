@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Spelling } from "@lando/engine/commands/ownership";
-
+import { Effect } from "effect";
+import { builtInHelpNames } from "../../src/cli/built-in-help-names.ts";
 import { commandNames } from "../../src/cli/help-names.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 describe("commandNames", () => {
   const spellings: ReadonlyArray<Spelling> = [
@@ -39,4 +44,27 @@ describe("commandNames", () => {
       extras: [],
     });
   });
+});
+
+test("help for a built-in that owns a reserved name never evaluates the cwd app", async () => {
+  // Given an app whose TypeScript Landofile records each evaluation and binds a custom alias
+  const root = await mkdtemp(join(tmpdir(), "lando-help-reserved-"));
+  try {
+    const marker = join(root, "evaluated");
+    await writeFile(
+      join(root, ".lando.ts"),
+      `await Bun.write(${JSON.stringify(marker)}, "yes");\nexport default { name: "help-reserved", commandAliases: { custom: { sc: "apps:scratch:start" } } };\n`,
+    );
+    // When
+    const names = await Effect.runPromise(
+      builtInHelpNames("apps:scratch:start", undefined).pipe(
+        Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: root }),
+      ),
+    );
+    // Then its reserved name names it, and the app was never read
+    expect(names.primary).toBe("scratch");
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

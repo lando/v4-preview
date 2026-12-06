@@ -216,6 +216,8 @@ tooling:
   run: false
 ```
 
+No `commandAliases` setting moves those names either. A `commandAliases.custom` key or a `commandAliases.disabled` entry that names one is a `landofile.tooling` error with reason `reserved-alias` at that entry, such as `["commandAliases", "custom", "scratch"]`, and `lando start` rejects it too. Remove the entry: `lando scratch` runs the scratch command in every app, and `commandAliases.enabled: false` leaves it alone.
+
 ## Read shadowed tooling names
 
 Another command, or Lando itself, can own a spelling of a tooling task. The task still loads, but typing that spelling doesn't run it, so lint reports a `landofile.tooling` warning at `["tooling", "<name>"]` that names what runs instead and the spelling that still reaches the task. Warnings leave `valid` true, and lint exits `0`. A name Lando reserves outright, such as `run` or `start`, gets the error in [Read reserved tooling names](#read-reserved-tooling-names) instead.

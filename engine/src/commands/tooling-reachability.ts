@@ -47,6 +47,9 @@ const bareShadow = (
           return { reason: "custom-alias", winner: owner };
         case "flag":
           return { reason: "reserved-token", winner: owner };
+        // A reserved built-in name is a tooling error, not a shadow.
+        case "reserved":
+          return undefined;
         case "canonical":
         case "alias":
         case "name":

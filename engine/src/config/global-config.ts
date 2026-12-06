@@ -16,9 +16,15 @@ import {
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Result, Schema, type SchemaIssue } from "effect";
+import { reservedToolingNameOwner } from "../commands/ownership.ts";
 import { hostEventsShellIssues } from "../planner/host-shell-issues.ts";
 import { findAgentEnvPatternNames } from "./agent-env.ts";
-import { attributeConfigIssue, globalConfigIssuesError, rejectedEnvIssues } from "./global-config-errors.ts";
+import {
+  attributeConfigIssue,
+  globalConfigIssuesError,
+  rejectedEnvIssues,
+  reservedCommandAliasConfigIssues,
+} from "./global-config-errors.ts";
 
 const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []): readonly string[] => {
   switch (issue._tag) {
@@ -176,10 +182,12 @@ export const decodeGlobalConfigSources = (
   }
   // Authoring check only, like host steps: an alias whose plugin went away must not stop every command
   // that reads config. Routing refuses that alias with CommandAliasTargetError when it is used.
+  if (options.excessKeys === "error" && Result.isSuccess(decoded))
+    issues.push(...reservedCommandAliasConfigIssues(decoded.success.commandAliases));
   if (options.excessKeys === "error" && Result.isSuccess(decoded) && options.aliasTargetIds !== undefined) {
     const targetIds = options.aliasTargetIds;
     for (const [alias, target] of Object.entries(decoded.success.commandAliases?.custom ?? {})) {
-      if (targetIds.has(target)) continue;
+      if (reservedToolingNameOwner(alias) !== undefined || targetIds.has(target)) continue;
       const closeMatches = closestKeys(target, [...targetIds], Number.POSITIVE_INFINITY, 3);
       issues.push({
         path: ["commandAliases", "custom", alias],

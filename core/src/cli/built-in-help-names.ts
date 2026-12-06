@@ -32,12 +32,19 @@ export const builtInCommandNames = (commandId: string, policy?: CommandAliasPoli
     taskName: false,
   });
 
-/** A built-in's help names under the invocation's effective alias policy, app layer included. */
+/**
+ * A built-in's help names under the invocation's effective alias policy, app layer included. A built-in
+ * that owns a reserved name, such as `scratch` or `init`, runs alike in every directory, so its help
+ * never reads the cwd app.
+ */
 export const builtInHelpNames = Effect.fnUntraced(function* (
   commandId: string,
   globalPolicy: CommandAliasPolicy | undefined,
 ) {
-  const appRoot = yield* findAppRoot((yield* CliInvocation).cwd);
+  const reserved = builtInCommandNamespace()
+    .command("built-in", commandId)
+    ?.spellings.some((spelling) => spelling.kind === "reserved");
+  const appRoot = reserved === true ? undefined : yield* findAppRoot((yield* CliInvocation).cwd);
   const app = appRoot === undefined ? undefined : yield* appAliasPolicy(appRoot);
   return builtInCommandNames(commandId, mergeCommandAliasPolicies(globalPolicy, app));
 });

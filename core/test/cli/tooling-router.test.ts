@@ -939,4 +939,23 @@ test("Given a fresh index whose script an active built-in alias now claims, when
   });
 });
 
+test.each(["scratch", "run", "scratch:list"])(
+  "Given an app that remaps %s, when routing it, then its built-in answers without evaluating the app",
+  async (token) => {
+    await withApp(async (root, cacheRoot) => {
+      // Given a TypeScript Landofile that records each evaluation and binds the reserved name
+      const marker = join(root, "evaluated");
+      await writeFile(
+        join(root, ".lando.ts"),
+        `await Bun.write(${JSON.stringify(marker)}, "yes");\nexport default { name: "router-test", commandAliases: { custom: { ${JSON.stringify(token)}: "app:x" } } };\n`,
+      );
+      // When
+      const route = await Effect.runPromise(resolveToolingRoute(token, { cwd: root, cacheRoot }));
+      // Then
+      expect(route).toMatchObject({ _tag: "built-in", commandId: resolveBuiltInCommand(token)?.spec.id });
+      expect(await Bun.file(marker).exists()).toBe(false);
+    });
+  },
+);
+
 import { emptyToolingInput } from "../_support/tooling-input.ts";

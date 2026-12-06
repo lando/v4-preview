@@ -58,10 +58,11 @@ export type CommandOwner =
   | ({ readonly source: "plugin" } & Omit<PluginCommandClaim, "aliases">);
 
 /**
- * How a command holds a token: its id, a declared alias, a built-in's flag spelling (such as `-v`,
- * which no alias policy touches), a `custom` binding, or a task's own name.
+ * How a command holds a token: its id, a declared alias, a built-in's flag spelling (such as `-v`),
+ * a reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`), a `custom` binding, or a
+ * task's own name. No alias policy touches a flag spelling or a reserved name.
  */
-export type SpellingKind = "canonical" | "alias" | "flag" | "custom" | "name";
+export type SpellingKind = "canonical" | "alias" | "flag" | "reserved" | "custom" | "name";
 
 export interface Spelling {
   readonly token: string;
@@ -213,8 +214,11 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
   for (const { aliases: _aliases, ...plugin } of input.plugins ?? [])
     register({ source: "plugin", ...plugin });
 
+  // A reserved built-in name is claimed like an id: no binding remaps it.
   const customBindings = Object.entries(custom)
-    .filter(([token]) => dispatcherReason(token) === undefined)
+    .filter(
+      ([token]) => dispatcherReason(token) === undefined && reservedToolingNameOwner(token) === undefined,
+    )
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   const claimCustoms = (owner: CommandOwner) => {
     for (const [token, target] of customBindings)
@@ -232,6 +236,7 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     claimCustoms(owner);
     for (const alias of builtInAliases.get(id) ?? [])
       if (dispatcherReason(alias) === "flag") claim(owner, alias, "flag");
+      else if (reservedToolingNameOwner(alias) !== undefined) claim(owner, alias, "reserved");
       else if (aliasAllowed(alias, id)) claim(owner, alias, "alias");
   }
   for (const tooling of input.tooling ?? []) {

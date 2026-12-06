@@ -180,12 +180,22 @@ test("unregistered aliases cannot claim a reserved namespace", async () => {
 });
 
 test("registered colon aliases remain available for explicit app remapping", async () => {
+  await withAliasCache({ custom: { "share:list": "app:greet" } }, async ({ root, cacheRoot }) => {
+    // Given / When
+    const route = await Effect.runPromise(resolveToolingRoute("share:list", { cwd: root, cacheRoot }));
+
+    // Then
+    expect(route).toMatchObject({ _tag: "bun-script", commandId: "app:greet" });
+  });
+});
+
+test("a reserved colon alias keeps its built-in under an app remap", async () => {
   await withAliasCache({ custom: { "scratch:gc": "app:greet" } }, async ({ root, cacheRoot }) => {
     // Given / When
     const route = await Effect.runPromise(resolveToolingRoute("scratch:gc", { cwd: root, cacheRoot }));
 
     // Then
-    expect(route).toMatchObject({ _tag: "bun-script", commandId: "app:greet" });
+    expect(route).toMatchObject({ _tag: "built-in", commandId: "apps:scratch:gc" });
   });
 });
 

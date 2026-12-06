@@ -192,7 +192,8 @@ test.each([
 );
 
 // A reserved scratch name breaks only its own script: invocation refuses it, siblings keep working.
-test.each([{}, { enabled: false }, { disabled: ["run"] }, { custom: { run: "app:run" } }])(
+// No alias policy may name a reserved name (planning rejects one), so only `enabled` can vary here.
+test.each([{}, { enabled: false }])(
   "reserved scratch-name scripts index beside their siblings under alias policy %j",
   async (policy) => {
     // Given

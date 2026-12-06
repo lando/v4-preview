@@ -174,6 +174,17 @@ describe("resolveCommandNamespace alias policy", () => {
       token: "version",
       expected: "tooling:app:version:name",
     },
+    ...[
+      { enabled: false },
+      { disabled: ["run"] },
+      { custom: { run: "app:greet" } },
+      { custom: { run: "app:greet" }, globalCustom: ["run"] },
+    ].map((policy) => ({
+      label: `a reserved name stays its built-in's under ${JSON.stringify(policy)}`,
+      policy,
+      token: "run",
+      expected: "built-in:apps:scratch:run:reserved",
+    })),
     {
       label: "enabled false keeps flag spellings",
       policy: { enabled: false },

@@ -79,7 +79,7 @@ lando hi
 lando app:greet
 ```
 
-Set `enabled: false` to suppress every top-level alias in this app, or add tokens under `disabled` to remove only those shortcuts. Canonical ids remain available.
+Set `enabled: false` to suppress every top-level alias in this app, or add tokens under `disabled` to remove only those shortcuts. Canonical ids remain available, and so do `run`, `scratch`, the `scratch:*` names, and `init`: no `commandAliases` setting moves or disables them, so `lando scratch` never reads the app you run it from. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `reserved-alias`.
 
 The target can also be a plugin command id. With the bundled `@lando/sql` plugin, this makes `lando dump` run `db:export`, and `lando help --format=json` then lists `db:export` with `typeable: "dump"`:
 
@@ -103,6 +103,14 @@ commandAliases:
     <Step name="alias-a-plugin-command">
       <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"db:export\",\"typeable\":\"dump\"" } }} />
     </Step>
+    <Hidden reason="A reserved name keeps its built-in, and lint rejects a binding that tries to remap it">
+      <Step name="refuse-a-reserved-remap">
+        <Run command="lando app:config set commandAliases.custom.scratch app:greet" />
+        <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"reserved-alias\",\"severity\":\"error\",\"path\":\\[\"commandAliases\",\"custom\",\"scratch\"\\]" } }} />
+        <Verify command="lando help scratch:list --format=json" expect={{ stdout: { regex: "\"typeable\":\"scratch:list\"" } }} />
+        <Run command="lando app:config unset commandAliases.custom.scratch" />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
