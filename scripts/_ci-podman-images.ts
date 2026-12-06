@@ -52,6 +52,7 @@ const nightlyDatabaseImages = [
   "docker.io/library/postgres:17",
   "docker.io/library/mongo:8.0",
   "docker.io/library/mongo:8.3",
+  `docker.io/library/${phpImageFor("8.4", "apache")}`,
 ] as const;
 
 const dockerHubMirrorConfig = `          # Only CI Podman pulls read this copy; the managed daemon keeps its own registry config.

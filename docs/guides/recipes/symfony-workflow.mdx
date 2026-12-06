@@ -122,6 +122,33 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+  <Scenario id="framework-env-shadow-env-test" render={false} reason="Defining DATABASE_URL in .env.test while appserver exports DATABASE_URL triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const init = yield* context.runCli("lando init . --recipe symfony --name=symfony-env-shadow --yes");
+expect(init.exitCode, init.stdout).toBe(0);
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".env.test"), "KERNEL_CLASS=App\\\\Kernel\nDATABASE_URL=sqlite:///%kernel.project_dir%/var/test.db\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const lintBody = JSON.parse(lint.stdout).result;
+expect(lintBody.valid).toBe(true);
+expect(lintBody.violations).toContainEqual(expect.objectContaining({
+  rule: "service.framework-env",
+  reason: "php-test-database-url",
+  severity: "warning",
+  path: ["services", "appserver", "environment", "DATABASE_URL"],
+}));
+const start = yield* context.runCli("lando start --format=json");
+expect(start.exitCode, start.stderr).toBe(0);
+const startEnvelope = JSON.parse(start.stdout.trim().split("\n").at(-1) ?? "{}").envelope;
+expect(startEnvelope.warnings).toContainEqual(expect.objectContaining({
+  code: "LANDO_FRAMEWORK_ENV_SHADOWED",
+  context: expect.objectContaining({ service: "appserver", issue: "php-test-database-url", name: "DATABASE_URL" }),
+}));
+yield* context.runCli("lando destroy -y");
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Connect Doctrine and Redis

@@ -504,6 +504,7 @@ jobs:
           pull_image docker.io/library/postgres:17
           pull_image docker.io/library/mongo:8.0
           pull_image docker.io/library/mongo:8.3
+          pull_image docker.io/library/php:8.4-apache-bookworm
           docker_pull_image docker.io/library/node:22-alpine
           docker_pull_image docker.io/library/node:22
           docker_pull_image docker.io/library/alpine:3.20

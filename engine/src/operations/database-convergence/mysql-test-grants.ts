@@ -80,7 +80,14 @@ export const mysqlTestSchemaGrants = (
   database: string,
   partialRevokes: boolean,
 ): readonly MysqlTestSchemaGrant[] => {
-  if (database.length === 0 || isAlreadyTestDatabase(database)) return [];
+  if (
+    database.length === 0 ||
+    database.includes("%") ||
+    database.includes("\\") ||
+    isAlreadyTestDatabase(database)
+  ) {
+    return [];
+  }
 
   const grants: MysqlTestSchemaGrant[] = [];
   const seen = new Set<string>();

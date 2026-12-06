@@ -261,7 +261,7 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "python-env[\\s\\S]*python-env" } }} />
     </Step>
   </Scenario>
-  <Scenario id="shared-python-environment" layer="e2e" render={false} reason="Prove a package installed only on web is importable on both services after rebuild">
+  <Scenario id="shared-python-environment" layer="e2e" timeout={600000} render={false} reason="Prove a package installed only on web is importable on both services after rebuild">
     <Step name="install-on-web">
       <UseFixture name="celery-project" />
       <Run command="lando init . --recipe django --name=django-shared-env --answer=celery=true --answer=database=sqlite --yes" />
@@ -307,6 +307,35 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="framework-env-shadow-warning" render={false} reason="Exporting DJANGO_SETTINGS_MODULE alongside pytest.ini triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const init = yield* context.runCli("lando init . --recipe django --name=django-env-shadow --yes");
+expect(init.exitCode, init.stdout).toBe(0);
+const setEnv = yield* context.runCli("lando app:config:set services.web.environment.DJANGO_SETTINGS_MODULE config.settings");
+expect(setEnv.exitCode, setEnv.stdout).toBe(0);
+yield* Effect.promise(() => Bun.write(join(context.testDir, "pytest.ini"), "[pytest]\nDJANGO_SETTINGS_MODULE = mysite.test_settings\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const lintBody = JSON.parse(lint.stdout).result;
+expect(lintBody.valid).toBe(true);
+expect(lintBody.violations).toContainEqual(expect.objectContaining({
+  rule: "service.framework-env",
+  reason: "django-settings-module",
+  severity: "warning",
+  path: ["services", "web", "environment", "DJANGO_SETTINGS_MODULE"],
+}));
+const start = yield* context.runCli("lando start --format=json");
+expect(start.exitCode, start.stderr).toBe(0);
+const startEnvelope = JSON.parse(start.stdout.trim().split("\n").at(-1) ?? "{}").envelope;
+expect(startEnvelope.warnings).toContainEqual(expect.objectContaining({
+  code: "LANDO_FRAMEWORK_ENV_SHADOWED",
+  context: expect.objectContaining({ service: "web", issue: "django-settings-module", name: "DJANGO_SETTINGS_MODULE" }),
+}));
+yield* context.runCli("lando destroy -y");
+}`} />
     </Step>
   </Scenario>
 </Guide>

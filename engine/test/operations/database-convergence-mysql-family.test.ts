@@ -6,6 +6,7 @@ import { Effect, Exit } from "effect";
 
 import { matchedBatch } from "../../src/operations/database-convergence/matched-probe.ts";
 import { mysqlFamily } from "../../src/operations/database-convergence/mysql-family.ts";
+import { mysqlTestSchemaGrants } from "../../src/operations/database-convergence/mysql-test-grants.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -764,5 +765,12 @@ describe("mysqlFamily matchedBatch test-schema probe", () => {
       ),
     ).toBe(0);
     expect(runCheck("1", "GRANT ALL PRIVILEGES ON `my_app_test`.* TO `lando`@`%`")).not.toBe(0);
+  });
+
+  test("mysqlTestSchemaGrants fails closed on % or backslash in database names", () => {
+    expect(mysqlTestSchemaGrants("my%app", false)).toEqual([]);
+    expect(mysqlTestSchemaGrants("my%app", true)).toEqual([]);
+    expect(mysqlTestSchemaGrants("my\\app", false)).toEqual([]);
+    expect(mysqlTestSchemaGrants("my\\app", true)).toEqual([]);
   });
 });

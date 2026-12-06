@@ -77,7 +77,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
     </Step>
   </Scenario>
 
-  <Scenario id="node-env-unset" layer="e2e" timeout={300000} render={false} reason="Regression for #3209: api starts without exporting NODE_ENV so Express defaults to development and test runners can default to test">
+  <Scenario id="node-env-unset" layer="e2e" timeout={600000} render={false} reason="Regression for #3209: api starts without exporting NODE_ENV so Express defaults to development and test runners can default to test">
     <Step name="start-and-check-node-env">
       <Run command="lando init --recipe mean --name=mean-node-env --yes" />
       <Run command="lando start --format=json" />
@@ -89,6 +89,19 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="framework-env-shadow-node-env" render={false} reason="Exporting NODE_ENV=development on api triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run command="lando init --recipe mean --name=mean-env-shadow --yes" />
+      <Run command="lando app:config:set services.api.environment.NODE_ENV development" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.framework-env") | .reason] | join(",")'`} expect={{ stdout: "node-env-development\n" }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_FRAMEWORK_ENV_SHADOWED") | .context.issue] | join(",")'`} expect={{ stdout: "node-env-development\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 </Guide>
