@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, relative, resolve } from "node:path";
@@ -15,6 +15,9 @@ const repoRoot = resolve(import.meta.dirname, "../../..");
 let workspacePromise: Promise<DevGuidesWorkspace> | undefined;
 const fixtureWorkspace = (): Promise<DevGuidesWorkspace> =>
   (workspacePromise ??= makeDevGuidesWorkspace(repoRoot));
+const prepareFixtureWorkspace = async (): Promise<void> => {
+  await fixtureWorkspace();
+};
 const generatedRoot = (root: string) => resolve(root, "test/scenarios/generated/guides");
 afterAll(async () => {
   const workspace = await workspacePromise?.catch(() => undefined);
@@ -215,6 +218,8 @@ describe("missingGeneratedGuideIds", () => {
 });
 
 describe("pruneOrphanGeneratedGuides", () => {
+  beforeAll(prepareFixtureWorkspace, 60_000);
+
   test("removes generated dirs without a matching guide id and keeps valid ones", async () => {
     const workspace = await fixtureWorkspace();
     const orphanId = "dev-guides-orphan-prune";
@@ -249,10 +254,12 @@ describe("pruneOrphanGeneratedGuides", () => {
       await rm(orphanDir, { force: true, recursive: true });
       await rm(keepDir, { force: true, recursive: true });
     }
-  }, 60000);
+  });
 });
 
 describe.serial("dev:guides one-shot pipeline", () => {
+  beforeAll(prepareFixtureWorkspace, 60_000);
+
   test("fixture guides are outside source discovery and Git's tracked tree", async () => {
     const guideId = "dev-guides-isolation";
     try {
@@ -276,7 +283,7 @@ describe.serial("dev:guides one-shot pipeline", () => {
     } finally {
       await removeGuide(guideId);
     }
-  }, 60000);
+  });
 
   test("runs a green guide and reports a pass", async () => {
     const guideId = "dev-guides-green";
@@ -409,6 +416,8 @@ describe.serial("dev:guides one-shot pipeline", () => {
 });
 
 describe.serial("dev:guides one-shot batch", () => {
+  beforeAll(prepareFixtureWorkspace, 60_000);
+
   test("runs two green guides in one pass and leaves a third guide's output alone", async () => {
     const firstId = "dev-guides-batch-one";
     const secondId = "dev-guides-batch-two";
