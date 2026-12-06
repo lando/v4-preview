@@ -359,7 +359,13 @@ describe("recipe option parity", () => {
       expect(landofile.events).toEqual({ "post-start": [{ task: "wordpress-plugin-sync" }] });
       expect(landofile.tooling?.["wordpress-plugin-sync"]).toMatchObject({
         arguments: false,
-        cmd: ["lando-wordpress-plugin-sync", "plugin", "example", "latest"],
+        cmd: [
+          "/run/lando/helper/engines/lando-container-helper",
+          "wordpress-plugin-sync",
+          "plugin",
+          "example",
+          "latest",
+        ],
       });
       expect(landofile.tooling?.phpunit).toMatchObject({
         wrapper: true,

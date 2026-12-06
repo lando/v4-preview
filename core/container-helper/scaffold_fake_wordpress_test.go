@@ -63,6 +63,13 @@ func runFakeWp(args []string) int {
 		if len(positional) > 1 && positional[1] == "create" {
 			return fakeWpConfigCreate(path, args)
 		}
+		if len(positional) >= 4 && positional[1] == "set" {
+			return fakeWpConfigSet(path, positional[2], positional[3])
+		}
+	case "rewrite":
+		if len(positional) >= 3 && positional[1] == "structure" {
+			return writeMode(filepath.Join(path, ".lando-wp-permalink"), positional[2]+"\n", 0o644)
+		}
 	case "option":
 		if len(positional) >= 4 && positional[1] == "update" {
 			return fakeWpOptionUpdate(path, positional[2], positional[3])
@@ -166,13 +173,31 @@ func fakeWpDownload(path string) int {
 
 func fakeWpConfigCreate(path string, args []string) int {
 	body := fmt.Sprintf(
-		"<?php\ndefine('DB_NAME', '%s');\ndefine('DB_USER', '%s');\ndefine('DB_PASSWORD', '%s');\ndefine('DB_HOST', '%s');\n",
+		"<?php\ndefine('DB_NAME', '%s');\ndefine('DB_USER', '%s');\ndefine('DB_PASSWORD', '%s');\ndefine('DB_HOST', '%s');\ndefine('WP_DEBUG', false);\n%s",
 		wpFlag(args, "dbname"),
 		wpFlag(args, "dbuser"),
 		wpFlag(args, "dbpass"),
 		wpFlag(args, "dbhost"),
+		wpFlag(args, "extra-php"),
 	)
 	return writeMode(filepath.Join(path, "wp-config.php"), body, 0o644)
+}
+
+func fakeWpConfigSet(path, name, value string) int {
+	configPath := filepath.Join(path, "wp-config.php")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return 1
+	}
+	target := "define('" + name + "', false);"
+	replacement := "define('" + name + "', " + value + ");"
+	body := string(data)
+	if strings.Contains(body, target) {
+		body = strings.Replace(body, target, replacement, 1)
+	} else {
+		body += replacement + "\n"
+	}
+	return writeMode(configPath, body, 0o644)
 }
 
 func fakeWpIsInstalled(path string) int {

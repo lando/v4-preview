@@ -97,7 +97,7 @@ func (o wordpressPluginOptions) mountPath() string {
 }
 
 func runWordpressPluginSync(args []string, streams helperIO, crash func(string)) int {
-	o, err := parseWordpressPluginArgs("lando-"+wordpressPluginSyncCommand, args, streams.env)
+	o, err := parseWordpressPluginArgs("lando-container-helper "+wordpressPluginSyncCommand, args, streams.env)
 	if err != nil {
 		return scaffoldResult(err, streams)
 	}

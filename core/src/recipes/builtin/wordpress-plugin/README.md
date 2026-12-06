@@ -38,19 +38,25 @@ If the sync reports a missing mount or header, set `recipe.options.slug` and
 `recipe.options.type` in `.lando.yml` to match the checkout, run `lando restart`,
 then rerun `lando wordpress-plugin-sync`.
 
-## First-run admin
+## First-run admin and debug defaults
 
-The first successful sync installs WordPress and creates this admin user:
+The first successful sync writes `wp-config.php` with `WP_DEBUG` and
+`WP_DEBUG_LOG` enabled (`WP_DEBUG_DISPLAY` false, logging to
+`/app/wp-content/debug.log`) and dynamic `WP_HOME`/`WP_SITEURL` from
+`LANDO_SITE_URL`, configures `/%postname%/` permalinks and standard `.htaccess`
+rewrite rules when absent, installs WordPress, and creates this admin user:
 
+- Admin URL: `<site URL>/wp-admin/`
 - Username: `admin`
 - Email: `admin@<hostname>` from the app's published URL
 - Password: generated once, stored in the site volume sync record before
   `wp core install`, so a kill before or after install retries with that
   password and does not reset the admin account
 
-That password is printed only in the `lando wordpress-plugin-sync` output for an
-install or reinstall, including the `post-start` run on the first `lando start`.
-Later up-to-date syncs do not reprint it. If you lose it, set a new one with
+That password, the admin URL, and the debug log path are printed only in the
+`lando wordpress-plugin-sync` output for an install or reinstall, including the
+`post-start` run on the first `lando start`. Later up-to-date syncs do not
+reprint it. If you lose it, set a new one with
 `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the password
 stored in the sync record is stale, and a reinstall restores the stored one.
 
@@ -71,5 +77,6 @@ version supports every PHP version. Choose a version supported by your project.
 - `lando composer …`: Composer from your current directory so the plugin's
   `composer.json` applies.
 - `lando wordpress-plugin-sync`: Build or update the site to match `.lando.yml`.
-- `lando phpunit …`: PHPUnit through `:php-local`, from your current directory
-  so the plugin's `phpunit.xml.dist` applies.
+- `lando phpunit …`: Run your plugin or theme's own PHPUnit tests through
+  `:php-local`, from your current directory so `phpunit.xml.dist` applies (does
+  not bundle the WordPress core PHPUnit test library).

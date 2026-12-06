@@ -162,7 +162,7 @@ func (f *scaffoldFixture) run(t *testing.T, command string, args ...string) int 
 	case contribSyncCommand:
 		return dispatch("lando-"+command, args, f.streams)
 	case wordpressPluginSyncCommand:
-		return dispatch("lando-"+command, args, f.streams)
+		return dispatch("lando-container-helper", append([]string{command}, args...), f.streams)
 	default:
 		return runCreateProject(args, f.streams, nil)
 	}

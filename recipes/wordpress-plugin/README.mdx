@@ -37,16 +37,22 @@ that volume, so plugin sites render right away while your repository holds only
 the plugin or theme. Bundled plugins are skipped, and a theme checkout that
 shares a bundled theme's slug is never overwritten.
 
-The first sync prints the generated admin username `admin`, email
-`admin@<hostname>`, and password. That password is stored before
-`wp core install`, so a kill before or after install retries with that
-password and does not reset the admin account. That password is shown only in
-the `lando wordpress-plugin-sync` output for an install or reinstall. Reset it
-later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the
-password stored in the sync record is stale, and a reinstall restores the
+The first sync configures `WP_DEBUG` and `WP_DEBUG_LOG` (writing PHP notices to
+`/app/wp-content/debug.log` with `WP_DEBUG_DISPLAY` off so HTML and `/wp-json/`
+responses stay clean), binds `WP_HOME` and `WP_SITEURL` to `LANDO_SITE_URL`,
+sets `/%postname%/` permalinks with standard `.htaccess` rewrite rules if no
+`.htaccess` exists, and prints the admin login URL, username `admin`, email
+`admin@<hostname>`, generated password, and debug log path. That password is
+stored before `wp core install`, so a kill before or after install retries with
+that password and does not reset the admin account. That password is shown only
+in the `lando wordpress-plugin-sync` output for an install or reinstall. Reset
+it later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that,
+the password stored in the sync record is stale, and a reinstall restores the
 stored one.
 
-Run PHPUnit from the plugin root so `phpunit.xml.dist` applies:
+Run your plugin or theme's own PHPUnit tests from the checkout root so
+`phpunit.xml.dist` applies (this recipe does not bundle the WordPress core
+PHPUnit test library):
 
 {/* lando-lint: not-e2e PHPUnit needs a started site with vendor/bin/phpunit installed */}
 ```sh
@@ -95,7 +101,7 @@ volumes, including the WordPress site at `/app`.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-wordpress-plugin-sync\",\\s*\"plugin\",\\s*\"example\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"/run/lando/helper/engines/lando-container-helper\",\\s*\"wordpress-plugin-sync\",\\s*\"plugin\",\\s*\"example\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: ":php-local" } }} />
     </Step>
     <Step name="cleanup">
@@ -118,7 +124,7 @@ volumes, including the WordPress site at `/app`.
     </Step>
   </Scenario>
 
-  <Scenario id="plugin-smoke" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove that start builds a working WordPress site around a plugin checkout">
+  <Scenario id="plugin-smoke" layer="e2e" timeout={900000} tags={["@smoke"]} render={false} reason="Prove that start builds a working WordPress site around a Composer-backed plugin checkout">
     <Step name="init">
       <UseFixture name="example-plugin" />
       <Run command="lando init . --recipe wordpress-plugin --name=wp-plugin-smoke --yes --answer=slug=example" />
@@ -127,6 +133,9 @@ volumes, including the WordPress site at `/app`.
       <Run command="lando start" />
       <Verify command="lando wp plugin list" expect={{ stdout: { regex: "example\\s+active" } }} />
       <Verify command="lando wp theme list" expect={{ stdout: { regex: "\\bactive\\b" } }} />
+      <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "<!-- example-plugin-active -->" } }} />
+      <Fetch url="{{route:appserver}}/wp-json/" expect={{ status: 200, headers: { "Content-Type": { regex: "application/json" } } }} />
+      <Fetch url="{{route:appserver}}/.lando-wordpress-plugin-sync-complete" expect={{ status: 403 }} />
       <Verify command="lando wordpress-plugin-sync" expect={{ stdout: { regex: "is up to date" } }} />
     </Step>
     <Step name="cleanup">

@@ -68,7 +68,13 @@ test("plugin start syncs the site and tooling delivers argv from the right direc
     );
     await invoke("start");
     expect(commands).toContainEqual({
-      command: ["lando-wordpress-plugin-sync", "plugin", "my-plugin", "6.7.1"],
+      command: [
+        "/run/lando/helper/engines/lando-container-helper",
+        "wordpress-plugin-sync",
+        "plugin",
+        "my-plugin",
+        "6.7.1",
+      ],
       cwd: "/app",
     });
     commands.length = 0;
@@ -80,7 +86,16 @@ test("plugin start syncs the site and tooling delivers argv from the right direc
 
     const extension = "/app/wp-content/plugins/my-plugin";
     expect(commands).toEqual([
-      { command: ["lando-wordpress-plugin-sync", "plugin", "my-plugin", "6.7.1"], cwd: "/app" },
+      {
+        command: [
+          "/run/lando/helper/engines/lando-container-helper",
+          "wordpress-plugin-sync",
+          "plugin",
+          "my-plugin",
+          "6.7.1",
+        ],
+        cwd: "/app",
+      },
       {
         command: ["sh", "-c", expect.any(String), "php-local", "phpunit", "--filter", "ExampleTest"],
         cwd: extension,

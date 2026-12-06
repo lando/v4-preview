@@ -1,6 +1,5 @@
-import type { RecipeConfigLayer, RecipeSource, RecipeSourceOption } from "@lando/sdk/schema";
-import { composerOption, composerTool, phpAppserver, phpOption } from "../source-php.ts";
-import { defaultRoutes } from "../source-web.ts";
+import type { RecipeSource, RecipeSourceOption } from "@lando/sdk/schema";
+import { composerOption, composerTool, phpAppserver, phpOption, phpWebVariantsFor } from "../source-php.ts";
 import { wordpressPluginMountTarget, wordpressPluginSyncArgv } from "./stack.ts";
 
 const pluginDir = "/app";
@@ -31,38 +30,12 @@ const pluginAppserver = {
 
 const pluginToolingDir = { dir: pluginDir } as const;
 
-const wordpressPluginWebVariants = [
-  {
-    when: '{{ eq(options.webserver, "apache") }}',
-    config: {
-      services: {
-        appserver: {
-          allowOverride: true,
-          port: 80,
-          routes: defaultRoutes,
-          uploadDirs: ["wp-content/uploads"],
-        },
-      },
-    },
-  },
-  {
-    when: '{{ eq(options.webserver, "nginx") }}',
-    config: {
-      services: {
-        appserver: { via: "fpm", environment: { LANDO_SITE_URL: "{{ services.edge.url }}" } },
-        edge: {
-          type: "nginx",
-          backend: "appserver",
-          webroot: pluginDir,
-          uploadDirs: ["wp-content/uploads"],
-          routes: defaultRoutes,
-          appMount: pluginAppMount,
-          mounts: [`${pluginSiteVolume}:ro`],
-        },
-      },
-    },
-  },
-] as const satisfies readonly RecipeConfigLayer[];
+const wordpressPluginWebVariants = phpWebVariantsFor({
+  webroot: pluginDir,
+  uploadDirs: ["wp-content/uploads"],
+  fpmAppserver: { environment: { LANDO_SITE_URL: "{{ services.edge.url }}" } },
+  edge: { appMount: pluginAppMount, mounts: [`${pluginSiteVolume}:ro`] },
+});
 
 const wordpressPluginDatabase = {
   type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0"] },

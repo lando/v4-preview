@@ -2,12 +2,43 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
+
+const wordpressPluginExtraPHP = `if ( ! defined( 'WP_DEBUG_LOG' ) ) {
+	define( 'WP_DEBUG_LOG', true );
+}
+if ( ! defined( 'WP_DEBUG_DISPLAY' ) ) {
+	define( 'WP_DEBUG_DISPLAY', false );
+}
+$lando_site_url = getenv( 'LANDO_SITE_URL' );
+if ( $lando_site_url !== false && $lando_site_url !== '' ) {
+	if ( ! defined( 'WP_HOME' ) ) {
+		define( 'WP_HOME', rtrim( $lando_site_url, '/' ) );
+	}
+	if ( ! defined( 'WP_SITEURL' ) ) {
+		define( 'WP_SITEURL', rtrim( $lando_site_url, '/' ) );
+	}
+}
+`
+
+const wordpressPluginHtaccess = `# BEGIN WordPress
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteBase /
+RewriteRule ^index\.php$ - [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule . /index.php [L]
+</IfModule>
+# END WordPress
+`
 
 func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 	if testPassword := envValue(s.streams.env, "LANDO_TEST_WORDPRESS_ADMIN_PASSWORD"); testPassword != "" {
@@ -101,6 +132,11 @@ func convergeWordpressPlugin(o wordpressPluginOptions, s *scaffold) error {
 			return err
 		}
 		s.point("wordpress-url")
+	}
+	if didInstall || previous.hasPendingAdmin() {
+		if err := o.wpSetupPermalinks(s); err != nil {
+			return err
+		}
 	}
 	if err := o.wpActivate(s); err != nil {
 		return err
@@ -330,12 +366,48 @@ func (o wordpressPluginOptions) wpConfig(s *scaffold) error {
 		"--dbuser=" + o.dbUser,
 		"--dbpass=" + o.dbPass,
 		"--dbhost=" + o.dbHost,
+		"--extra-php=" + wordpressPluginExtraPHP,
 		"--skip-check",
 		"--force",
 	}
 	if err := o.runWp(s, args...); err != nil {
 		return fmt.Errorf("WordPress plugin sync: WP-CLI config create failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
 	}
+	if err := o.runWp(s, "config", "set", "WP_DEBUG", "true", "--raw"); err != nil {
+		return fmt.Errorf("WordPress plugin sync: WP-CLI config set WP_DEBUG failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
+	}
+	return nil
+}
+
+func (o wordpressPluginOptions) wpSetupPermalinks(s *scaffold) error {
+	if err := o.runWpCore(s, "rewrite", "structure", "/%postname%/"); err != nil {
+		return fmt.Errorf("WordPress plugin sync: WP-CLI rewrite structure failed; fix the WP-CLI error, then rerun lando wordpress-plugin-sync: %w", err)
+	}
+	htaccess := filepath.Join(o.appRoot, ".htaccess")
+	if pathExists(htaccess) {
+		return nil
+	}
+	file, err := os.CreateTemp(o.appRoot, ".htaccess.tmp.")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := file.Chmod(0o644); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if _, err := file.WriteString(wordpressPluginHtaccess); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Sync(); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(file.Name(), htaccess); err != nil {
+		return err
+	}
+	syncDir(o.appRoot)
 	return nil
 }
 
@@ -393,11 +465,13 @@ func (o wordpressPluginOptions) composerInstall(s *scaffold) error {
 func printWordpressPluginAdmin(s *scaffold, desired wordpressPluginSyncRecord) error {
 	_, err := fmt.Fprintf(
 		s.streams.stdout,
-		"Installed WordPress at %s.\n\nAdmin username: %s\nAdmin email: %s\nAdmin password: %s\n\nThis password is generated once and stored in the site volume. lando wordpress-plugin-sync prints it when it installs or reinstalls WordPress. Reset it with: lando wp user update admin --user_pass=NEWPASSWORD\n",
+		"Installed WordPress at %s.\n\nAdmin URL: %s/wp-admin/\nAdmin username: %s\nAdmin email: %s\nAdmin password: %s\nDebug log: %s/wp-content/debug.log\n\nThis password is generated once and stored in the site volume. lando wordpress-plugin-sync prints it when it installs or reinstalls WordPress. Reset it with: lando wp user update admin --user_pass=NEWPASSWORD\n",
 		s.appRoot,
+		desired.URL,
 		desired.Admin.User,
 		desired.Admin.Email,
 		desired.Admin.Password,
+		s.appRoot,
 	)
 	return err
 }

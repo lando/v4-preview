@@ -30,16 +30,22 @@ that volume, so plugin sites render right away while your repository holds only
 the plugin or theme. Bundled plugins are skipped, and a theme checkout that
 shares a bundled theme's slug is never overwritten.
 
-The first sync prints the generated admin username `admin`, email
-`admin@<hostname>`, and password. That password is stored before
-`wp core install`, so a kill before or after install retries with that
-password and does not reset the admin account. That password is shown only in
-the `lando wordpress-plugin-sync` output for an install or reinstall. Reset it
-later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that, the
-password stored in the sync record is stale, and a reinstall restores the
+The first sync configures `WP_DEBUG` and `WP_DEBUG_LOG` (writing PHP notices to
+`/app/wp-content/debug.log` with `WP_DEBUG_DISPLAY` off so HTML and `/wp-json/`
+responses stay clean), binds `WP_HOME` and `WP_SITEURL` to `LANDO_SITE_URL`,
+sets `/%postname%/` permalinks with standard `.htaccess` rewrite rules if no
+`.htaccess` exists, and prints the admin login URL, username `admin`, email
+`admin@<hostname>`, generated password, and debug log path. That password is
+stored before `wp core install`, so a kill before or after install retries with
+that password and does not reset the admin account. That password is shown only
+in the `lando wordpress-plugin-sync` output for an install or reinstall. Reset
+it later with `lando wp user update admin --user_pass=NEWPASSWORD`. After that,
+the password stored in the sync record is stale, and a reinstall restores the
 stored one.
 
-Run PHPUnit from the plugin root so `phpunit.xml.dist` applies:
+Run your plugin or theme's own PHPUnit tests from the checkout root so
+`phpunit.xml.dist` applies (this recipe does not bundle the WordPress core
+PHPUnit test library):
 
 ```sh
 lando phpunit

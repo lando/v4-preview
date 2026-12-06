@@ -82,6 +82,14 @@ func wordpressPluginCoreCall(appRoot, url string, args ...string) []string {
 	return append(args, "--skip-plugins", "--skip-themes", "--url="+url, "--path="+appRoot)
 }
 
+func wordpressPluginConfigCalls(appRoot, dbName, dbUser, dbPass, dbHost string) [][]string {
+	path := "--path=" + appRoot
+	return [][]string{
+		{"config", "create", "--dbname=" + dbName, "--dbuser=" + dbUser, "--dbpass=" + dbPass, "--dbhost=" + dbHost, "--extra-php=" + wordpressPluginExtraPHP, "--skip-check", "--force", path},
+		{"config", "set", "WP_DEBUG", "true", "--raw", path},
+	}
+}
+
 func wordpressPluginInstallCalls(appRoot, mount, version, url, dbName, dbUser, dbPass, dbHost, slug string, theme bool) [][]string {
 	path := "--path=" + appRoot
 	activate := []string{"plugin", "activate", slug, "--url=" + url, path}
@@ -90,14 +98,15 @@ func wordpressPluginInstallCalls(appRoot, mount, version, url, dbName, dbUser, d
 	}
 	calls := [][]string{
 		{"core", "download", "--version=" + version, "--path=" + wordpressPluginStagePath(appRoot)},
-		{"config", "create", "--dbname=" + dbName, "--dbuser=" + dbUser, "--dbpass=" + dbPass, "--dbhost=" + dbHost, "--skip-check", "--force", path},
 	}
+	calls = append(calls, wordpressPluginConfigCalls(appRoot, dbName, dbUser, dbPass, dbHost)...)
 	if mount != "" {
 		calls = append(calls, []string{"--working-dir=" + mount, "install", "--no-interaction"})
 	}
 	calls = append(calls,
 		wordpressPluginCoreCall(appRoot, url, "core", "is-installed"),
 		[]string{"core", "install", "--url=" + url, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", "--skip-plugins", "--skip-themes", path},
+		wordpressPluginCoreCall(appRoot, url, "rewrite", "structure", "/%postname%/"),
 		activate,
 	)
 	return calls
@@ -180,13 +189,26 @@ func TestWordpressPluginSyncInstallsAroundMount(t *testing.T) {
 		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
 	}
 	stdout := f.stdout.String()
-	if !strings.Contains(stdout, "Admin username: admin") ||
+	if !strings.Contains(stdout, "Admin URL: "+wordpressPluginTestURL+"/wp-admin/") ||
+		!strings.Contains(stdout, "Admin username: admin") ||
 		!strings.Contains(stdout, "Admin email: admin@example.lndo.site") ||
 		!strings.Contains(stdout, "Admin password: "+wordpressPluginTestPassword) ||
+		!strings.Contains(stdout, "Debug log: "+f.appRoot+"/wp-content/debug.log") ||
 		!strings.Contains(stdout, "lando wordpress-plugin-sync prints it") {
 		t.Fatalf("first install did not print admin credentials: %s", stdout)
 	}
 	assertWordpressPluginCalls(t, f, wordpressPluginInstallCalls(f.appRoot, "", "latest", wordpressPluginTestURL, "wordpress", "wordpress", "wordpress", "database:3306", "example", false)...)
+	configData, err := os.ReadFile(filepath.Join(f.appRoot, "wp-config.php"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"define('WP_DEBUG', true);", "WP_DEBUG_LOG", "WP_DEBUG_DISPLAY", "WP_HOME", "WP_SITEURL", "LANDO_SITE_URL"} {
+		if !strings.Contains(string(configData), want) {
+			t.Fatalf("wp-config.php missing %q:\n%s", want, string(configData))
+		}
+	}
+	assertFileText(t, filepath.Join(f.appRoot, ".htaccess"), wordpressPluginHtaccess)
+	assertFileText(t, filepath.Join(f.appRoot, ".lando-wp-permalink"), "/%postname%/\n")
 	after, err := os.Stat(mount)
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatalf("mount directory was replaced: %v", err)
@@ -309,12 +331,13 @@ func TestWordpressPluginSyncReinstallsWhenDatabaseChanges(t *testing.T) {
 		t.Fatalf("database sync exited %d: %s", code, f.stderr.String())
 	}
 	path := "--path=" + f.appRoot
-	assertWordpressPluginCalls(t, f,
-		[]string{"config", "create", "--dbname=other", "--dbuser=wordpress", "--dbpass=wordpress", "--dbhost=database:3306", "--skip-check", "--force", path},
+	assertWordpressPluginCalls(t, f, append(
+		wordpressPluginConfigCalls(f.appRoot, "other", "wordpress", "wordpress", "database:3306"),
 		wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "core", "is-installed"),
 		[]string{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", "--skip-plugins", "--skip-themes", path},
+		wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "rewrite", "structure", "/%postname%/"),
 		[]string{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
-	)
+	)...)
 	if !strings.Contains(f.stdout.String(), "Admin password: "+wordpressPluginTestPassword) {
 		t.Fatalf("database reinstall did not reprint the stored password: %s", f.stdout.String())
 	}
@@ -340,12 +363,13 @@ func TestWordpressPluginSyncReinstallsWhenDatabaseIdentityChanges(t *testing.T) 
 		t.Fatalf("identity sync exited %d: %s", code, f.stderr.String())
 	}
 	path := "--path=" + f.appRoot
-	assertWordpressPluginCalls(t, f,
-		[]string{"config", "create", "--dbname=wordpress", "--dbuser=wordpress", "--dbpass=wordpress", "--dbhost=database:3306", "--skip-check", "--force", path},
+	assertWordpressPluginCalls(t, f, append(
+		wordpressPluginConfigCalls(f.appRoot, "wordpress", "wordpress", "wordpress", "database:3306"),
 		wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "core", "is-installed"),
 		[]string{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", "--skip-plugins", "--skip-themes", path},
+		wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "rewrite", "structure", "/%postname%/"),
 		[]string{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
-	)
+	)...)
 	if !strings.Contains(f.stdout.String(), "Admin password: "+wordpressPluginTestPassword) {
 		t.Fatalf("identity reinstall did not reprint the stored password: %s", f.stdout.String())
 	}
@@ -391,6 +415,7 @@ func TestWordpressPluginSyncMigratesRecordWithoutDatabaseIdentity(t *testing.T) 
 	assertWordpressPluginCalls(t, f,
 		wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "core", "is-installed"),
 		[]string{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + wordpressPluginTestPassword, "--admin_email=admin@example.lndo.site", "--skip-email", "--skip-plugins", "--skip-themes", path},
+		wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "rewrite", "structure", "/%postname%/"),
 		[]string{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
 	)
 	record = loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
@@ -476,6 +501,7 @@ func TestWordpressPluginSyncKeepsInstallPasswordAcrossInstallWindow(t *testing.T
 				return [][]string{
 					wordpressPluginCoreCall(appRoot, wordpressPluginTestURL, "core", "is-installed"),
 					{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + firstPassword, "--admin_email=admin@example.lndo.site", "--skip-email", "--skip-plugins", "--skip-themes", path},
+					wordpressPluginCoreCall(appRoot, wordpressPluginTestURL, "rewrite", "structure", "/%postname%/"),
 					{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
 				}
 			},
@@ -488,6 +514,7 @@ func TestWordpressPluginSyncKeepsInstallPasswordAcrossInstallWindow(t *testing.T
 				path := pathFor(appRoot)
 				return [][]string{
 					wordpressPluginCoreCall(appRoot, wordpressPluginTestURL, "core", "is-installed"),
+					wordpressPluginCoreCall(appRoot, wordpressPluginTestURL, "rewrite", "structure", "/%postname%/"),
 					{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
 				}
 			},
@@ -643,13 +670,17 @@ func TestWordpressPluginSyncAppliesChangedInputsAfterInterruptedInstall(t *testi
 			t.Fatalf("retry exited %d: %s", code, f.stderr.String())
 		}
 		path := "--path=" + f.appRoot
-		assertWordpressPluginCalls(t, f,
-			[]string{"core", "download", "--version=6.6.2", "--path=" + wordpressPluginStagePath(f.appRoot)},
-			[]string{"config", "create", "--dbname=other", "--dbuser=wordpress", "--dbpass=wordpress", "--dbhost=database:3306", "--skip-check", "--force", path},
+		want := [][]string{
+			{"core", "download", "--version=6.6.2", "--path=" + wordpressPluginStagePath(f.appRoot)},
+		}
+		want = append(want, wordpressPluginConfigCalls(f.appRoot, "other", "wordpress", "wordpress", "database:3306")...)
+		want = append(want,
 			wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "core", "is-installed"),
 			[]string{"core", "install", "--url=" + wordpressPluginTestURL, "--title=example", "--admin_user=admin", "--admin_password=" + firstPassword, "--admin_email=admin@example.lndo.site", "--skip-email", "--skip-plugins", "--skip-themes", path},
+			wordpressPluginCoreCall(f.appRoot, wordpressPluginTestURL, "rewrite", "structure", "/%postname%/"),
 			[]string{"plugin", "activate", "example", "--url=" + wordpressPluginTestURL, path},
 		)
+		assertWordpressPluginCalls(t, f, want...)
 		record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
 		if !record.valid() || record.WordPress != "6.6.2" || record.Database.Name != "other" || record.Admin.Password != firstPassword {
 			t.Fatalf("retry did not record updated inputs with preserved password: %+v", record)
@@ -673,6 +704,7 @@ func TestWordpressPluginSyncAppliesChangedInputsAfterInterruptedInstall(t *testi
 			wordpressPluginCoreCall(f.appRoot, renamed, "core", "is-installed"),
 			wordpressPluginCoreCall(f.appRoot, renamed, "option", "update", "siteurl", renamed),
 			wordpressPluginCoreCall(f.appRoot, renamed, "option", "update", "home", renamed),
+			wordpressPluginCoreCall(f.appRoot, renamed, "rewrite", "structure", "/%postname%/"),
 			[]string{"plugin", "activate", "example", "--url=" + renamed, path},
 		)
 		record := loadWordpressPluginSyncRecord(wordpressPluginMarker(f))
@@ -718,4 +750,15 @@ func TestWordpressPluginSyncRebuildsWhenCoreOrThemesAreIncomplete(t *testing.T) 
 			)
 		})
 	}
+}
+
+func TestWordpressPluginSyncPreservesExistingHtaccess(t *testing.T) {
+	f := newWordpressPluginFixture(t)
+	wordpressPluginTestMount(t, f, "plugin", "example", "example.php", "<?php\n/** Plugin Name: Example */\n")
+	const custom = "# custom rewrite rules\n"
+	writeContribTestFile(t, filepath.Join(f.appRoot, ".htaccess"), custom)
+	if code := runWordpressPluginSyncArgs(t, f, "plugin", "example", "latest"); code != 0 {
+		t.Fatalf("sync exited %d: %s", code, f.stderr.String())
+	}
+	assertFileText(t, filepath.Join(f.appRoot, ".htaccess"), custom)
 }
