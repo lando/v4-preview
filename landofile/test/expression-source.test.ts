@@ -46,6 +46,10 @@ test.each([
   expect({ template: printed, value }).toEqual({ template: original, value: expected });
 });
 
+test.each(["\b", "\f", "\x07", '"', "\n", "\\"])("round-trips expression string %j", (value) => {
+  const original = parse(`{{ ${JSON.stringify(value)} }}`);
+  expect(Result.getOrThrow(evaluateTemplateEither(parse(templateSource(original)), {}))).toBe(value);
+});
 test.each([
   ["0.0000001", 1e-7],
   ["1000000000000000000000", 1e21],
