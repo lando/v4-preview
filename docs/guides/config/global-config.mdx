@@ -441,7 +441,7 @@ lando config get router --source raw --format=json
 
 ### Check global command aliases
 
-`commandAliases` sets top-level command shortcuts for every app and for directories outside an app. Each app's Landofile `commandAliases` layers over it; [Set aliases for every app](../tooling/defaults-and-aliases.mdx#set-aliases-for-every-app) covers the merge rule. A global `custom` target must be a built-in or plugin command id, including an installed plugin's. `lando config set` refuses any other target, and `lando config validate` reports one that arrived another way, such as a hand edit or a `LANDO_CONFIG__` variable, both at the alias. A binding to an app's tooling task such as `app:greet` fails with the issue path `commandAliases.custom.hi`:
+`commandAliases` sets top-level command shortcuts for every app and for directories outside an app. Each app's Landofile `commandAliases` layers over it; [Set aliases for every app](../tooling/defaults-and-aliases.mdx#set-aliases-for-every-app) covers the merge rule. A global `custom` target must be a built-in or plugin command id, including an installed plugin's. `lando config set` refuses any other target, and `lando config validate` reports one that arrived another way, such as a hand edit or a `LANDO_CONFIG__` variable, both at the alias. A binding to an app's tooling task such as `app:greet` fails at the issue path `commandAliases.custom.hi`, and the remediation names the closest built-in and plugin ids:
 
 ```sh
 lando config set commandAliases.custom.hi app:greet
@@ -456,7 +456,7 @@ Other commands keep loading config with such a binding, so removing a plugin doe
       <Verify command="lando config validate --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="refuse-a-task-target">
-      <Verify command="lando config set commandAliases.custom.hi app:greet --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
+      <Verify command="lando config set commandAliases.custom.hi app:greet --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\"Choose a built-in or installed plugin command id such as [^\"]*\"[\\s\\S]*\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
     </Step>
     <Hidden reason="Validate reports a target from any layer; runtime loading tolerates it and the alias refuses">
       <Step name="validate-reports-unknown-target">

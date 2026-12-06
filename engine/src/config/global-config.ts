@@ -8,6 +8,7 @@ import {
   type LandoCommandWarning,
   RENDERER_MODES,
   type ValidationIssue,
+  closestKeys,
   formatHostEventsIssueMessage,
   formatValidationIssuePath,
   hostEventsSemanticIssues,
@@ -177,15 +178,17 @@ export const decodeGlobalConfigSources = (
   // that reads config. Routing refuses that alias with CommandAliasTargetError when it is used.
   if (options.excessKeys === "error" && Result.isSuccess(decoded) && options.aliasTargetIds !== undefined) {
     const targetIds = options.aliasTargetIds;
-    for (const [alias, target] of Object.entries(decoded.success.commandAliases?.custom ?? {}))
-      if (!targetIds.has(target))
-        issues.push({
-          path: ["commandAliases", "custom", alias],
-          message: "Unknown canonical command id.",
-          suggestion:
-            suggestionForUnknownKey(target, [...targetIds]) ??
-            "Choose a built-in or plugin command id. Bind an alias to an app's tooling task in that app's Landofile instead.",
-        });
+    for (const [alias, target] of Object.entries(decoded.success.commandAliases?.custom ?? {})) {
+      if (targetIds.has(target)) continue;
+      const closeMatches = closestKeys(target, [...targetIds], Number.POSITIVE_INFINITY, 3);
+      issues.push({
+        path: ["commandAliases", "custom", alias],
+        message: `Global alias ${alias} targets ${target}, which is not a built-in or plugin command id.`,
+        suggestion: `Choose a built-in or installed plugin command id${
+          closeMatches.length === 0 ? "" : ` such as ${closeMatches.join(", ")}`
+        }. A global alias can't run an app's tooling task; bind that alias in the app's Landofile commandAliases instead.`,
+      });
+    }
   }
   if (options.excessKeys === "error" && Result.isSuccess(decoded) && decoded.success.agentEnv !== undefined) {
     const agentEnv = decoded.success.agentEnv;
