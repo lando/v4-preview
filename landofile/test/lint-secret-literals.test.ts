@@ -347,6 +347,7 @@ describe("git file state", () => {
         ".lando.local.yml holds STRIPE_SECRET_KEY, GITHUB_TOKEN, and API_TOKEN as literals, and git does not ignore the file.",
     });
     expect(findings[0]?.suggestion).toStartWith("Add .lando.local.yml to .gitignore");
+    expect(findings[0]?.suggestion).toContain("If you committed a real credential, rotate it");
   });
 
   test("quotes a tracked local include path that a shell would split", () => {

@@ -240,7 +240,7 @@ const localFileFinding = (file: SecretLiteralFile, state: GitFileState | undefin
         suggestion:
           state === "tracked"
             ? `Run git rm --cached ${shellPath(name)}, then add ${name} to .gitignore.${ROTATE} See ${GUIDE}.`
-            : `Add ${name} to .gitignore so git never commits it. See ${GUIDE}.`,
+            : `Add ${name} to .gitignore so git never commits it.${ROTATE} See ${GUIDE}.`,
         source: { file: file.source.file, layer: file.source.layer, path: first.path },
       },
       "fragment",
