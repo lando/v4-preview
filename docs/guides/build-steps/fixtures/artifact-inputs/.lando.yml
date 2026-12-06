@@ -1,0 +1,19 @@
+name: artifact-inputs
+services:
+  image:
+    type: compose
+    image: alpine:3.20
+  dockerfile:
+    type: compose
+    build:
+      context: .
+      dockerfile: Dockerfile
+  inline:
+    type: compose
+    build:
+      dockerfile_inline: FROM alpine:3.20
+  scripted:
+    type: lando
+    image: alpine:3.20
+    build:
+      artifact: echo built
