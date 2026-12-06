@@ -823,18 +823,54 @@ const uniqueValues = (values: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
   return unique;
 };
 
-const jsonSchemaAcceptedValues = (
-  jsonSchema: JsonObject | undefined,
-  root: JsonObject = jsonSchema ?? {},
-): ReadonlyArray<unknown> => {
-  const values: unknown[] = [];
-  const collect = (schema: JsonObject): void => {
-    const resolved = resolveLocalSchemaRef(schema, root) ?? schema;
-    values.push(...jsonSchemaEnumValues(resolved));
-    for (const branch of unionBranches(resolved, root)) collect(branch);
+type FiniteChoices = {
+  values: ReadonlyArray<unknown>;
+  hasLiteral: boolean;
+};
+
+const combineFiniteChoices = (
+  choices: ReadonlyArray<FiniteChoices | undefined>,
+): FiniteChoices | undefined => {
+  if (choices.some((choice) => choice === undefined)) return undefined;
+  return {
+    values: uniqueValues(choices.flatMap((choice) => choice?.values ?? [])),
+    hasLiteral: choices.some((choice) => choice?.hasLiteral === true),
   };
-  if (jsonSchema !== undefined) collect(jsonSchema);
-  return uniqueValues(values);
+};
+
+// Only list a finite set of literal choices. An open branch prevents an
+// exhaustive list, but a boolean branch is finite and a never branch adds
+// no values. Leave plain boolean fields to the Type column.
+const jsonSchemaAcceptedValues = (
+  input: unknown,
+  root: JsonObject,
+  seen: ReadonlySet<JsonObject> = new Set(),
+): FiniteChoices | undefined => {
+  if (input === false) return { values: [], hasLiteral: false };
+  const schema = jsonObject(input);
+  if (schema === undefined || seen.has(schema)) return undefined;
+  const forbidden = jsonObject(schema.not);
+  if (schema.not === true || (forbidden !== undefined && Object.keys(forbidden).length === 0))
+    return { values: [], hasLiteral: false };
+
+  const next = new Set(seen).add(schema);
+  const literals = jsonSchemaEnumValues(schema);
+  if (literals.length > 0) return { values: uniqueValues(literals), hasLiteral: true };
+
+  const ref = localRefTarget(schema, root);
+  if (ref !== undefined) return jsonSchemaAcceptedValues(ref, root, next);
+
+  const branches = Array.isArray(schema.anyOf) ? schema.anyOf : schema.oneOf;
+  if (Array.isArray(branches) && branches.length > 0)
+    return combineFiniteChoices(branches.map((branch) => jsonSchemaAcceptedValues(branch, root, next)));
+  if (
+    schema.type === "boolean" &&
+    schema.not === undefined &&
+    schema.allOf === undefined &&
+    schema.if === undefined
+  )
+    return { values: [true, false], hasLiteral: false };
+  return undefined;
 };
 
 const jsonSchemaTypes = (
@@ -883,23 +919,14 @@ const fieldType = (
   return property === undefined ? "—" : astFieldType(property);
 };
 
-const literalValues = (ast: AST.AST): ReadonlyArray<unknown> => {
-  const unwrapped = schemaReferenceAst(unwrapUndefinedUnion(ast));
-  if (unwrapped._tag === "Literal" && "literal" in unwrapped) return [unwrapped.literal];
-  if (AST.isUnion(unwrapped)) return unwrapped.types.flatMap(literalValues);
-  return [];
-};
-
 const acceptedValues = (
-  property: AST.PropertySignature | undefined,
   jsonSchemas: ReadonlyArray<JsonObject | undefined>,
   jsonSchemaRoot: JsonObject,
 ): string => {
-  const values = uniqueValues(
-    jsonSchemas.flatMap((jsonSchema) => jsonSchemaAcceptedValues(jsonSchema, jsonSchemaRoot)),
+  const choices = combineFiniteChoices(
+    jsonSchemas.map((schema) => jsonSchemaAcceptedValues(schema, jsonSchemaRoot)),
   );
-  const fallbackValues = values.length > 0 || property === undefined ? values : literalValues(property.type);
-  return fallbackValues.length > 0 ? fallbackValues.map(codeValue).join(", ") : "—";
+  return choices?.hasLiteral && choices.values.length > 0 ? choices.values.map(codeValue).join(", ") : "—";
 };
 
 const formattedJsonValue = (value: unknown): string =>
@@ -950,12 +977,6 @@ const defaultValues = (
 };
 
 const schemaExamples = (ast: AST.AST): string => exampleValues(AST.resolveAt("examples")(ast));
-
-const schemaAcceptedValues = (ast: AST.AST, jsonSchema: JsonObject): string => {
-  const values = jsonSchemaAcceptedValues(jsonSchema, jsonSchema);
-  const fallbackValues = values.length > 0 ? values : literalValues(ast);
-  return fallbackValues.length > 0 ? fallbackValues.map(codeValue).join(", ") : "—";
-};
 
 type SchemaReferenceField = {
   readonly name: string;
@@ -1086,7 +1107,7 @@ const renderFieldRows = (fields: ReadonlyArray<SchemaReferenceField>): ReadonlyA
         fieldType(field.property, field.jsonSchemas, field.jsonSchemaRoot),
         markdownTextCell(publishedFieldDescription(field.jsonSchemas, field.jsonSchemaRoot) ?? "—"),
         defaultValues(field.jsonSchemas, field.jsonSchemaRoot),
-        acceptedValues(field.property, field.jsonSchemas, field.jsonSchemaRoot),
+        acceptedValues(field.jsonSchemas, field.jsonSchemaRoot),
         field.property === undefined ? "—" : examples(field.property),
         propertyNotice === undefined ? "—" : markdownTextCell(formatDeprecationNotice(propertyNotice)),
         field.property === undefined || getLayerMergeRule(field.property.type) === undefined
@@ -1213,7 +1234,7 @@ export const renderSchemaReferenceMarkdown = <S extends SchemaLike>(
       [
         schemaTypes.length > 0 ? schemaTypes.map(codeValue).join(", ") : "—",
         defaultValue(jsonSchema),
-        schemaAcceptedValues(ast, jsonSchema),
+        acceptedValues([jsonSchema], jsonSchema),
         schemaExamples(schema.ast),
       ]
         .map(markdownCell)
