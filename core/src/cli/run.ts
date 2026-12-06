@@ -213,6 +213,7 @@ const runCompiledCli = async (
         protocolStdout: false,
         commandAbsent: false,
         payloadStdout: inferStdout,
+        diagnosticOutputArgv: rawArgv,
       }),
   });
   if (owner === "handled") return;

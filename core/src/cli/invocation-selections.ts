@@ -194,6 +194,8 @@ export const applyInvocationSelections = async (
     readonly ownership?: { readonly taskName: string };
     /** Parsed argv requests the owner's stdout payload grant, so machine failures move to stderr. */
     readonly payloadStdout?: PayloadStdoutIntent;
+    /** Before routing, raw argv selects diagnostic output without selecting command options. */
+    readonly diagnosticOutputArgv?: ReadonlyArray<string>;
   },
 ): Promise<boolean> => {
   let rendererSelected = false;
@@ -228,7 +230,7 @@ export const applyInvocationSelections = async (
         : error;
     setActiveCommandId(commandId);
     const output = preCommandOutputMode({
-      argv: globals,
+      argv: selection.diagnosticOutputArgv ?? globals,
       env: context.env,
       configRenderer: configGlobals.renderer,
     });
