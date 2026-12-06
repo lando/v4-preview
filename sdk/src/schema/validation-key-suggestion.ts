@@ -1,11 +1,11 @@
-const defaultMaxDistance = (left: string, right: string): number =>
-  Math.min(left.length, right.length) <= 4 ? 1 : 2;
+const defaultMaxDistance = (typed: string): number => (typed.length <= 4 ? 1 : 2);
 
 /**
  * Candidates within `maxDistance` Damerau-Levenshtein edits of `unknownKey`,
  * closest first (ties sort lexically), at most `limit` of them. Without an
- * explicit `maxDistance`, short names allow one edit and longer names two, so
- * a short typo never matches an unrelated short name.
+ * explicit `maxDistance`, a typed name of four characters or fewer allows one
+ * edit and a longer one two, the budget unknown commands use, so a short typo
+ * never matches an unrelated short name.
  */
 export const closestKeys = (
   unknownKey: string,
@@ -16,7 +16,7 @@ export const closestKeys = (
   allowedKeys
     .filter((key) => key !== unknownKey)
     .map((key) => ({ key, distance: damerauLevenshtein(unknownKey, key) }))
-    .filter(({ key, distance }) => distance <= (maxDistance ?? defaultMaxDistance(unknownKey, key)))
+    .filter(({ distance }) => distance <= (maxDistance ?? defaultMaxDistance(unknownKey)))
     .sort((left, right) => left.distance - right.distance || left.key.localeCompare(right.key))
     .slice(0, limit)
     .map(({ key }) => key);

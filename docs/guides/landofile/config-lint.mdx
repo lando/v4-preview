@@ -175,7 +175,7 @@ A malformed endpoint scalar is an indexed finding. For example,
 with a message that names the accepted `protocol:port` or `name=protocol:port`
 form (and `kind` objects). The `source.path` keeps the authored index.
 
-An unknown key gets a `suggestion` naming the closest allowed key when the typo is close: one edit when either name has four characters or fewer, two edits otherwise. `imgae` suggests `image` and `tpye` suggests `type`, but `nope` gets no suggestion, even though it is two edits from `type`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
+An unknown key gets a `suggestion` naming the closest allowed key when the typo is close: one edit when the unknown name has four characters or fewer, two edits otherwise. `imgae` suggests `image` and `tpye` suggests `type`, but `nope` gets no suggestion, even though it is two edits from `type`. A key nowhere near anything valid gets a plain unknown-key message instead. Unknown keys are schema-only violations, never a `NotImplementedError`.
 
 A removed spelling such as `workingDirectory` or `dockerfileInline` is one `landofile.validation` finding with `reason: "key.renamed"`. The `suggestion` names the canonical key (`working_dir`, `dockerfile_inline`). Match on `reason` rather than the message.
 

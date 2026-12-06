@@ -129,7 +129,7 @@ describe("validation issues", () => {
     expect(Result.isFailure(result)).toBe(true);
   });
 
-  // Short names allow one edit and longer names two, so a short typo never names an unrelated short key.
+  // A typed name of four characters or fewer allows one edit and a longer one two.
   test.each([
     ["imgae", ["image", "type"], "image"],
     ["lowr", ["lower", "upper"], "lower"],
@@ -138,6 +138,7 @@ describe("validation issues", () => {
     ["tpye", ["type", "image"], "type"],
     ["webrot", ["webroot", "webserver"], "webroot"],
     ["nope", ["ne", "not"], undefined],
+    ["settt", ["set", "get", "unset"], "set"],
     ["ab", ["xy", "cd"], undefined],
     ["zzzzzz", ["image", "type"], undefined],
   ])("suggests for %s among %j: %s", (unknown, allowed, expected) => {
