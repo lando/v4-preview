@@ -1,55 +1,15 @@
 import { Result } from "effect";
-import {
-  LANDOFILE_EXPRESSION_SCOPES,
-  LANDOFILE_VALUE_SCOPES,
-  admitExpression,
-} from "../expressions/admission.ts";
-import type { ExpressionNode, ExpressionTemplate } from "../expressions/ast.ts";
+import { admitExpression } from "../expressions/admission.ts";
+import type { ExpressionNode } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { evaluateExpressionEither } from "../expressions/evaluator.ts";
 import { parseExpressionEither } from "../expressions/parser.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
-import {
-  INVOCATION_SCOPES,
-  commandShellAt,
-  executableExpressionPath,
-  servicePortExpression,
-} from "../landofile/execution-sites.ts";
+import { commandShellAt } from "../landofile/execution-sites.ts";
+import { recipeConfigExpressionPolicy } from "../recipes/config-expression-policy.ts";
 import type { LandofileSourceValue } from "./landofile-source.ts";
 import type { RecipeSource } from "./recipe-source.ts";
 import { type RecipeCompileIssue, recipeIssue, recipeOptionSuggestion } from "./recipe-source-error.ts";
-
-/**
- * Admit an authored recipe config string at `path` when it reads only scopes the resulting Landofile
- * admits there: load and plan scopes everywhere, invocation scopes at executable tooling and event
- * positions, the self `service` fact where a service process may read it, and secrets only at
- * binding sites.
- */
-const admitConfigExpression = (template: ExpressionTemplate, path: readonly (string | number)[]) => {
-  const self = servicePortExpression(template, path);
-  const bindingSite =
-    (path[0] === "services" &&
-      ((path[2] === "environment" && path.length === 4) ||
-        (path[2] === "creds" && (path[3] === "password" || path[3] === "rootPassword")))) ||
-    (path[0] === "tooling" && path.includes("env"));
-  return admitExpression(template, {
-    knownScopes: LANDOFILE_EXPRESSION_SCOPES,
-    admittedScopes: [
-      ...LANDOFILE_VALUE_SCOPES,
-      ...(executableExpressionPath(path) ? INVOCATION_SCOPES : []),
-      ...(self === "supported" || self === "route-fact" ? ["service"] : []),
-      ...(bindingSite ? ["secrets"] : []),
-    ],
-    helpers: "pure",
-    shellParameters: "reject",
-    secretReferences: bindingSite ? "admit" : "reject",
-  });
-};
-
-export const recipeConfigExpressionAdmitted = (
-  template: ExpressionTemplate,
-  path: readonly (string | number)[],
-): boolean => admitConfigExpression(template, path)._tag === "Admitted";
 
 /** Every expression site in one materialized layer, each checked on its own. */
 export const validateSourceConfig = (
@@ -71,7 +31,7 @@ export const validateSourceConfig = (
     bareShellParameters: "preserve",
   });
   if (Result.isFailure(parsed)) return fail(parsed.failure.message);
-  const admission = admitConfigExpression(parsed.success, path);
+  const admission = admitExpression(parsed.success, recipeConfigExpressionPolicy(parsed.success, path));
   if (admission._tag === "Rejected") {
     const { message, suggestion } = expressionCauseText(admission.causes[0], {
       shell: commandShellAt(path),

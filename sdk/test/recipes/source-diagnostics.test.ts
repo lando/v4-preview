@@ -271,3 +271,36 @@ test("reports an exceeded variant budget alongside a layer mistake without expan
     ],
   });
 });
+
+test("reports every independent secret declaration failure at its authored path", () => {
+  // Given one secret without a sink, one bound twice, and an action binding an undeclared secret
+  const bindB = { type: "command", cmd: "login", stdin: { prompt: "b" } };
+  const source = {
+    ...base,
+    options: { a: stdinSecret, b: stdinSecret },
+    postInit: [bindB, bindB, { type: "command", cmd: "deploy", secretEnv: { KEY: "c" } }],
+  };
+  // When
+  const result = compileRecipeSource(source, context);
+  // Then
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      reason: "secret-invalid",
+      issues: [
+        {
+          path: ["options", "a", "disposition"],
+          message: "Secret disposition does not resolve to a matching sink.",
+        },
+        {
+          path: ["options", "b", "disposition"],
+          message: "Secret disposition matches more than one action sink.",
+        },
+        {
+          path: ["postInit", 2, "secretEnv", "KEY"],
+          message: "Secret action binding must name a declared secret option.",
+        },
+      ],
+    },
+  });
+});

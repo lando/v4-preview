@@ -172,7 +172,9 @@ export const compileRecipeSource = (
     ...options.issues,
     ...conditionIssues(source),
     ...assetIssues(source, evidence.success.assets),
-    ...(secrets !== undefined && Result.isFailure(secrets) ? [secretIssue(source, secrets.failure)] : []),
+    ...(secrets !== undefined && Result.isFailure(secrets)
+      ? secrets.failure.map((error) => secretIssue(source, error))
+      : []),
   ];
   if (Result.isFailure(expression))
     return Result.fail(recipeCompileError(source.id, source, [...expression.failure, ...independent]));
