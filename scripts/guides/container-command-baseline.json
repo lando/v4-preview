@@ -364,7 +364,6 @@
     "lando composer require symfony/orm-pack",
     "lando console --version",
     "lando console about",
-    "lando create-project symfony/skeleton",
     "lando psql",
     "lando redis-cli ping"
   ],

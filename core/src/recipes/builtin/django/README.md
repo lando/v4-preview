@@ -16,9 +16,9 @@ You can change port `8000` in the Landofile.
 
 The `web` service and optional Celery `worker` receive `DATABASE_URL` for
 the chosen database and `REDIS_URL` for Redis. Lando resolves PostgreSQL credentials from
-the database service when it builds the app plan. Both services use
-`DJANGO_SETTINGS_MODULE: config.settings`; edit their `environment` fields if
-your project uses another settings module.
+the database service when it builds the app plan. Neither service exports
+`DJANGO_SETTINGS_MODULE`, so `manage.py`, `pytest.ini`, and `config/celery.py`
+choose the settings module.
 
 The `web` and `worker` services share `/app/.venv` automatically.
 Run `lando start` on a fresh clone to install `requirements.txt`. After editing

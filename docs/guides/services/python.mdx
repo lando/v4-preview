@@ -53,7 +53,7 @@ tooling:
     cmd: python
 ```
 
-The `django` preset sets `DJANGO_SETTINGS_MODULE=config.settings`, and `flask` sets `FLASK_APP=app`. Without a framework, the service stays plain Python.
+The `django` preset uses port `8000` and leaves `DJANGO_SETTINGS_MODULE` unset so `manage.py`, `pytest.ini`, and `pyproject.toml` choose your settings module. The `flask` preset uses port `5000`, sets `FLASK_RUN_HOST=0.0.0.0`, and derives `FLASK_RUN_PORT` from `port:` while leaving `FLASK_APP` unset so Flask auto-discovers `wsgi.py`, `app.py`, or `.flaskenv`. Without a framework, the service stays plain Python.
 
 If a Python worker needs to finish its current job before exiting, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal).
 
@@ -124,6 +124,32 @@ When the router isn't on ports 80 and 443, `lando info` shows the port it chose,
       <UseFixture name="python-unsupported-webroot" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="framework-presets-do-not-shadow" render={false} reason="Verify django and flask presets plan their expected default ports (8000 and 5000)">
+    <Step name="plan-django-and-flask">
+      <UseFixture name="python-presets" />
+      <Run command="lando app:config:lint --format=json" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\"django_app\"[\\s\\S]*?\"port\":8000" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\"flask_app\"[\\s\\S]*?\"port\":5000" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="framework-presets-live-env" layer="e2e" timeout={600000} render={false} reason="Prove django and flask containers omit DJANGO_SETTINGS_MODULE and FLASK_APP while keeping Flask host and port defaults">
+    <Step name="check-preset-runtime-env">
+      <UseFixture name="python-presets" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec django_app -- printenv DJANGO_SETTINGS_MODULE" expectExit={1} />
+      <Verify command="lando exec django_app -- printenv PORT" expect={{ stdout: { regex: "^8000\\s*$" } }} />
+      <Verify command="lando exec flask_app -- printenv FLASK_APP" expectExit={1} />
+      <Verify command="lando exec flask_app -- printenv FLASK_RUN_HOST" expect={{ stdout: { regex: "^0\\.0\\.0\\.0\\s*$" } }} />
+      <Verify command="lando exec flask_app -- printenv FLASK_RUN_PORT" expect={{ stdout: { regex: "^5000\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

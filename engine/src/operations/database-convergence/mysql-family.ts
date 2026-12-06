@@ -25,6 +25,8 @@ const NATIVE_PLUGINS = new Set([
 ]);
 const USER_MAX = 32;
 const DATABASE_MAX = 64;
+const TEST_DATABASE_SUFFIX = "_test";
+const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).length;
 
 const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 const account = (user: string, host: string): string =>
@@ -106,23 +108,48 @@ const grantPattern = (database: string, partialRevokes: boolean): string =>
     ? `${quoteMysqlIdentifier(database)}.*`
     : `${quoteMysqlIdentifier(database.replaceAll("_", "\\_"))}.*`;
 
-const hasDirectDatabaseGrant = (
-  grants: readonly string[],
-  database: string,
-  partialRevokes: boolean,
-): boolean => {
-  const scopes = [
-    `${quoteMysqlIdentifier(database)}.*`,
-    `${database}.*`,
-    grantPattern(database, partialRevokes),
-  ];
-  return grants.some((grant) => {
+const testSchemaGrantPattern = (database: string, partialRevokes: boolean): string | undefined => {
+  if (database.toLowerCase().endsWith(TEST_DATABASE_SUFFIX)) return undefined;
+  if (partialRevokes) {
+    const exact = `${database}${TEST_DATABASE_SUFFIX}`;
+    return utf8ByteLength(exact) <= DATABASE_MAX ? `${quoteMysqlIdentifier(exact)}.*` : undefined;
+  }
+  const escaped = database.replaceAll("_", "\\_");
+  const wildcard = `${escaped}\\_test%`;
+  if (utf8ByteLength(wildcard) <= DATABASE_MAX) return `${quoteMysqlIdentifier(wildcard)}.*`;
+  const exact = `${escaped}\\_test`;
+  return utf8ByteLength(exact) <= DATABASE_MAX ? `${quoteMysqlIdentifier(exact)}.*` : undefined;
+};
+
+const hasGrantOnScopes = (grants: readonly string[], scopes: readonly string[]): boolean =>
+  grants.some((grant) => {
     if (!/GRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+/iu.test(grant)) return false;
     return scopes.some((scope) => {
       const escaped = scope.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
       return new RegExp(`\\sON\\s+${escaped}\\s+TO\\s`, "iu").test(grant);
     });
   });
+
+const hasDirectDatabaseGrant = (
+  grants: readonly string[],
+  database: string,
+  partialRevokes: boolean,
+): boolean =>
+  hasGrantOnScopes(grants, [
+    `${quoteMysqlIdentifier(database)}.*`,
+    `${database}.*`,
+    grantPattern(database, partialRevokes),
+  ]);
+
+const hasTestDatabaseGrant = (
+  grants: readonly string[],
+  database: string,
+  partialRevokes: boolean,
+): boolean => {
+  const pattern = testSchemaGrantPattern(database, partialRevokes);
+  if (pattern === undefined) return true;
+  const scopes = partialRevokes ? [pattern, `${database}${TEST_DATABASE_SUFFIX}.*`] : [pattern];
+  return hasGrantOnScopes(grants, scopes);
 };
 
 const privilegeDenied = (result: ClientResult): boolean =>
@@ -272,6 +299,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
+    const testGrant = testSchemaGrantPattern(desired.database, catalog.partialRevokes);
+
     if (appRow === undefined) {
       steps.push(
         step(
@@ -293,6 +322,18 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           ),
         ),
       );
+      if (testGrant !== undefined) {
+        steps.push(
+          step(
+            ["user"],
+            socketRequest(
+              context,
+              adminCredential,
+              `GRANT ALL PRIVILEGES ON ${testGrant} TO ${account(desired.user, "%")};`,
+            ),
+          ),
+        );
+      }
     } else {
       yield* requireNativePlugin(context, appRow, "login");
       const login = yield* context.run(
@@ -336,7 +377,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           context.failure("Could not read grants for the application login.", grantsResult.exitCode),
         );
       }
-      if (!hasDirectDatabaseGrant(lines(grantsResult.stdout), desired.database, catalog.partialRevokes)) {
+      const grantLines = lines(grantsResult.stdout);
+      if (!hasDirectDatabaseGrant(grantLines, desired.database, catalog.partialRevokes)) {
         steps.push(
           step(
             ["user"],
@@ -344,6 +386,21 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
               context,
               adminCredential,
               `GRANT ALL PRIVILEGES ON ${grantPattern(desired.database, catalog.partialRevokes)} TO ${account(desired.user, "%")};`,
+            ),
+          ),
+        );
+      }
+      if (
+        testGrant !== undefined &&
+        !hasTestDatabaseGrant(grantLines, desired.database, catalog.partialRevokes)
+      ) {
+        steps.push(
+          step(
+            ["user"],
+            socketRequest(
+              context,
+              adminCredential,
+              `GRANT ALL PRIVILEGES ON ${testGrant} TO ${account(desired.user, "%")};`,
             ),
           ),
         );
