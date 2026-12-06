@@ -76,7 +76,7 @@ lando meta recipes validate ./tool-runner --format=json
 
 `historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
 
-A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, `error.issues` identifies the field in the recipe and explains what is wrong. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
+A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe, explains what is wrong, and carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
 
 ## Init from a local directory
 
@@ -221,6 +221,7 @@ expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","webroot"\\]' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"kind":\\s*"type"' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "Expected string" }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"invalid-field",\\s*"file":\\s*"[^"]*invalid-field[\\\\/]+recipe\\.yml"' }} />
       <Run command="lando init --recipe=./invalid-field --name=demo-app --yes --format=json" expectExit={1} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","webroot"\\]' }} />
       <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"kind":\\s*"type"' }} />

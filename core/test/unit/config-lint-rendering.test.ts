@@ -58,6 +58,26 @@ test("script findings use the script path relative to the Landofile directory", 
   expect(text).not.toContain("(root)");
 });
 
+test.each([
+  [
+    { layer: "recipe", recipe: "lamp", path: ["config", "services", "appserver"] },
+    "    in recipe lamp, authored as config.services.appserver (fragment)",
+  ],
+  [
+    {
+      layer: "recipe",
+      recipe: "base",
+      file: "/recipes/base/recipe.yml",
+      path: ["config", "services", "appserver"],
+    },
+    "    at /recipes/base/recipe.yml:3:5, authored as config.services.appserver (recipe base; fragment)",
+  ],
+] as const)("names the declaring recipe of a recipe-sourced finding %#", (source, line) => {
+  expect(renderConfigLintViolations([excessKey({ scopes: ["fragment"], source })])).toEqual([
+    expect.stringContaining(line),
+  ]);
+});
+
 test("config lint text visibly escapes terminal controls", () => {
   // Given
   const violation: ConfigLintViolation = {

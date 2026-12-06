@@ -86,6 +86,33 @@ test("round-trips a bounded script diagnostic with located issues", () => {
   ).toBeNull();
 });
 
+test.each([
+  { layer: "recipe", recipe: "lamp", path: ["variants", 0, "when"] },
+  { layer: "recipe", recipe: "child", file: "/recipes/child/recipe.yml", path: ["config"] },
+  { layer: "project-file", file: "/app/.nvmrc", path: [] },
+])("retains a diagnostic issue located in source %j", (source) => {
+  // Given one issue carrying the source
+  const issue = { path: ["tooling", "run"], message: "Invalid tooling.", source };
+  // When / Then the decoder keeps it
+  expect(
+    decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [unavailableWithIssues([issue])] }))
+      ?.entries,
+  ).toMatchObject([{ diagnostic: { issues: [issue] } }]);
+});
+
+test.each([
+  { layer: "recipe", path: [] },
+  { layer: "recipe", recipe: "lamp", file: 1, path: [] },
+  { layer: "recipe", recipe: "lamp", variable: "HOME", path: [] },
+])("rejects a malformed recipe source %j", (source) => {
+  // Given
+  const issue = { path: ["tooling", "run"], message: "Invalid tooling.", source };
+  // When / Then
+  expect(
+    decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [unavailableWithIssues([issue])] })),
+  ).toBeNull();
+});
+
 test("accepts readsRouteFacts only on a Ready bun-script entry", () => {
   // Given one script entry that reads route facts and one tooling entry carrying the same flag
   const script = {

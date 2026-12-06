@@ -94,7 +94,7 @@ export const compileResolvedRecipe = Effect.fn("RecipeSource.compileResolved")(f
         configLayers: current.configLayers.map(({ value }) => value),
         parents,
       }),
-    ).pipe(mapFailures((error) => compileDiagnostic(current, error, resolution.sources.at(-1))));
+    ).pipe(mapFailures((error) => compileDiagnostic(current, error)));
     return {
       manifest: freezeRecipeData(manifest),
       snapshot: manifest.snapshot,

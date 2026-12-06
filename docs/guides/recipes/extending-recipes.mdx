@@ -108,6 +108,22 @@ lando init --recipe=./ --name=demo-app --yes
     </Step>
   </Scenario>
 
+  <Scenario id="inherited-mistake-names-parent" render>
+    <Step name="validate-dropped-option">
+      <UseFixture name="lamp-drop-php" />
+      <Run command="lando meta recipes validate ./ --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"lamp",\\s*"path"' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="inherited-mistake-local-parent" render={false} reason="A local parent's issue carries the path of the parent's recipe.yml.">
+    <Step name="validate-local-child">
+      <UseFixture name="local-parent-mistake" />
+      <Run command="lando meta recipes validate ./child --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"parent",\\s*"file":\\s*"[^"]*parent[\\\\/]+recipe\\.yml"' }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="rejects-missing-parent" render={false} reason="Missing parent is RecipeExtendsError">
     <Step name="validate-missing-parent">
       <UseFixture name="missing-parent" />
@@ -118,6 +134,30 @@ lando init --recipe=./ --name=demo-app --yes
 </Guide>
 
 The generated `.lando.yml` has `lamp`'s appserver, database, and tooling with the webroot moved to `web`, `recipe.id: lamp-child`, and `recipe.options` recording all four answers. The producer identity Lando records for the child is its own; it also carries the parent's content evidence, so a parent upgrade shows up as a change.
+
+## Find the recipe behind a validation error
+
+A child inherits its parent's declarations, so a validation error can come from the parent. Every issue in `error.issues` about a declaration carries a `source` that names the recipe declaring it. Dropping `php` while `lamp`'s config still reads `{{ recipe.php }}` is an easy way to see this. Save this `recipe.yml` in a directory named `lamp-drop-php`:
+
+```yaml fixture="lamp-drop-php/recipe.yml"
+id: lamp-drop-php
+title: Lamp without PHP choice
+description: Drops an option that lamp's config still reads.
+version: 0.1.0
+extends: lamp
+options:
+  php:
+    drop: true
+config:
+```
+
+Validate it from that directory:
+
+```sh
+lando meta recipes validate ./ --format=json
+```
+
+The command exits `1` with `RecipeManifestValidationError`. Each issue's `source.layer` is `recipe` and `source.recipe` is `lamp`, and `source.path` points at the reference inside `lamp`'s own source, not at your child. There's no `source.file` because `lamp` is bundled. An issue from a local parent also carries `source.file`, the absolute path of that parent's `recipe.yml` or `recipe.ts`, and an issue in your own recipe names your recipe the same way. Remove the `php` drop and validation passes again.
 
 ## Next
 
