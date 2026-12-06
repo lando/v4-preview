@@ -3,7 +3,7 @@ import type { StoragePruneResult } from "@lando/sdk/app";
 import type { Redactor } from "@lando/sdk/secrets";
 import { DateTime, type Effect } from "effect";
 import { escapeDiagnosticText } from "../diagnostic-text";
-import { heldAdvice } from "./storage";
+import { heldAdvice, leftoverContainers } from "./storage";
 
 type Preview = Effect.Success<ReturnType<typeof previewStoragePrune>>;
 
@@ -21,9 +21,18 @@ export const storagePruneConfirmation = (
 ): string => {
   const count = preview.volumes.filter(({ candidate }) => candidate !== undefined).length;
   const noun = count === 1 ? "volume" : "volumes";
+  const containers = new Set(
+    preview.volumes.flatMap(({ candidate }) => candidate?.containers.map(({ container }) => container) ?? []),
+  ).size;
+  const leftovers =
+    containers === 0
+      ? ""
+      : ` and remove ${containers} leftover ${containers === 1 ? "container" : "containers"} of removed services`;
   return [
-    `Delete ${count} unused ${noun} of ${preview.app}? No service in the Landofile mounts ${count === 1 ? "it" : "them"}. Lando takes no snapshot.`,
+    `Delete ${count} unused ${noun} of ${preview.app}${leftovers}? No service in the Landofile mounts ${count === 1 ? "it" : "them"}. Lando takes no snapshot.`,
     ...preview.volumes.map(({ listed: { store, createdAt, usage }, candidate }) => {
+      if (candidate !== undefined && candidate.containers.length > 0)
+        return `  ${store} (${createdOn(createdAt, timeZone)}; held only by ${leftoverContainers(candidate.containers)})`;
       if (candidate !== undefined)
         return usage.kind === "helpers"
           ? `  ${store} (${createdOn(createdAt, timeZone)}; held only by Lando data helpers)`
@@ -32,6 +41,7 @@ export const storagePruneConfirmation = (
         case "held":
           return `Kept: ${store} (mounted by container ${usage.holders.join(", ")}; ${heldAdvice(usage.heldBy, "rerun")})`;
         case "helpers":
+        case "removed-service":
         case "unheld":
         case "unproven":
           return `Kept: ${store} (Lando could not prove it created this volume)`;
@@ -44,9 +54,18 @@ export const storagePruneConfirmation = (
     .join("\n");
 };
 
-export const renderStoragePruneResult = ({ removed, skipped }: StoragePruneResult): string => {
-  if (removed.length === 0 && skipped.length === 0) return "No unused volumes to prune.";
+export const renderStoragePruneResult = ({
+  containersRemoved,
+  removed,
+  skipped,
+}: StoragePruneResult): string => {
+  if (removed.length === 0 && skipped.length === 0 && containersRemoved.length === 0)
+    return "No unused volumes to prune.";
   return [
+    ...containersRemoved.map(
+      ({ service, container }) =>
+        `Removed: leftover container of removed service ${service} (${container.slice(0, 12)})`,
+    ),
     ...removed.map(({ store }) => `Deleted: ${store}`),
     ...skipped.map((entry) => {
       switch (entry.reason) {

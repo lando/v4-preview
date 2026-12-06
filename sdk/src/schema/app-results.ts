@@ -232,7 +232,12 @@ const StorageListStore = Schema.Struct({
 
 const VolumeHeldBy = Schema.Literals(["app", "other"]).annotate({
   description:
-    "`app` when every holder other than a Lando data helper is a container of this app, which `lando start` removes or recreates once the Landofile no longer matches it; `other` when a holder is a container Lando does not manage for this app.",
+    "`app` when every non-helper holder belongs to this app or a superseded realization at its root on the same provider; `other` when a holder could not be attributed to this app.",
+});
+
+const RemovedServiceContainer = Schema.Struct({
+  service: Schema.NonEmptyString.annotate({ description: "Service no longer defined by the app." }),
+  container: Schema.NonEmptyString.annotate({ description: "Exact native container ID." }),
 });
 
 const StorageUnusedVolume = Schema.Struct({
@@ -248,8 +253,17 @@ const StorageUnusedVolume = Schema.Struct({
       kind: Schema.Literal("unheld").annotate({ description: "Identity and no holders verified." }),
     }),
     Schema.Struct({
+      kind: Schema.Literal("removed-service").annotate({
+        description:
+          "Every non-helper holder is a verified leftover of a service removed from the current app. Prune can remove these containers after approval if no live helper remains.",
+      }),
+      containers: Schema.NonEmptyArray(RemovedServiceContainer).annotate({
+        description: "Removed-service containers mounting this volume.",
+      }),
+    }),
+    Schema.Struct({
       kind: Schema.Literal("held").annotate({
-        description: "One or more containers still mount the volume.",
+        description: "One or more non-helper containers mount the volume and cannot all be removed by prune.",
       }),
       holders: Schema.NonEmptyArray(Schema.String).annotate({ description: "Names of holding containers." }),
       heldBy: VolumeHeldBy,
@@ -297,6 +311,9 @@ export const StoragePruneCandidate = Schema.Struct({
   coordinationKey: VolumeIdentity.fields.coordinationKey,
   generation: VolumeIdentity.fields.generation,
   engine: Schema.NonEmptyString.annotate({ description: "Identity of the provider's owning engine." }),
+  containers: Schema.Array(RemovedServiceContainer).annotate({
+    description: "Exact leftover containers of removed services approved for removal with the volume.",
+  }),
 }).annotate({ description: "The exact volume identity frozen before a prune decision." });
 export type StoragePruneCandidate = typeof StoragePruneCandidate.Type;
 
@@ -307,6 +324,9 @@ const PruneVolumeFields = {
 
 export const StoragePruneResult = Schema.Struct({
   app: Schema.String.annotate({ description: "The app whose unused storage was considered." }),
+  containersRemoved: Schema.Array(RemovedServiceContainer).annotate({
+    description: "Removed-service containers deleted during this prune, each reported once.",
+  }),
   removed: Schema.Array(Schema.Struct(PruneVolumeFields)).annotate({
     description: "Unused volumes that were deleted.",
   }),

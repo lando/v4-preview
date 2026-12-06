@@ -12,11 +12,42 @@ import type {
 import { DateTime, Effect, Exit } from "effect";
 
 /** The one human notice for services the Landofile no longer defines. */
-const removalNotice = (services: ReadonlyArray<string>): string => {
+export const removalNotice = (services: ReadonlyArray<string>, purpose: "start" | "prune"): string => {
   const names = services.join(", ");
   const one = services.length === 1;
-  return `${names} ${one ? "is" : "are"} no longer defined in the Landofile, so Lando removed ${one ? "its container" : "their containers"}. Named volumes were kept.`;
+  return `${names} ${one ? "is" : "are"} no longer defined in the Landofile, so Lando removed ${one ? "its container" : "their containers"}.${purpose === "start" ? " Named volumes were kept." : ""}`;
 };
+
+/** Both convergence and prune address an already ownership-verified observation by native ID. */
+export const removeObservedService = Effect.fnUntraced(function* (
+  provider: Pick<RuntimeProviderShape, "bringDownObserved">,
+  observation: ServiceRuntimeInfo,
+  context: {
+    readonly app: AppRef;
+    readonly events: EventService["Service"];
+    readonly providerId: AppPlan["provider"];
+    readonly onRemoved: () => void;
+  },
+) {
+  const lifecycle = { appRef: context.app, serviceName: observation.service, providerId: context.providerId };
+  yield* context.events.publish(
+    PreServiceStopEvent.make({
+      ...lifecycle,
+      eventName: "pre-service-stop",
+      timestamp: DateTime.nowUnsafe(),
+    }),
+  );
+  const result = yield* provider.bringDownObserved(observation, "remove");
+  if (result.action === "removed") context.onRemoved();
+  yield* context.events.publish(
+    PostServiceStopEvent.make({
+      ...lifecycle,
+      eventName: "post-service-stop",
+      timestamp: DateTime.nowUnsafe(),
+    }),
+  );
+  return result;
+});
 
 /** The deduplicated, sorted union of every removed-service list an operation collected. */
 export const mergeRemovedServices = (
@@ -88,28 +119,10 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
   const outcome = yield* Effect.forEach(
     candidates,
     (observation) =>
-      Effect.gen(function* () {
-        const serviceEvent = {
-          appRef: execution.app,
-          serviceName: observation.service,
-          providerId: plan.provider,
-        };
-        yield* execution.events.publish(
-          PreServiceStopEvent.make({
-            ...serviceEvent,
-            eventName: "pre-service-stop",
-            timestamp: DateTime.nowUnsafe(),
-          }),
-        );
-        const result = yield* provider.bringDownObserved(observation, "remove");
-        if (result.action === "removed") removed.push(String(observation.service));
-        yield* execution.events.publish(
-          PostServiceStopEvent.make({
-            ...serviceEvent,
-            eventName: "post-service-stop",
-            timestamp: DateTime.nowUnsafe(),
-          }),
-        );
+      removeObservedService(provider, observation, {
+        ...execution,
+        providerId: plan.provider,
+        onRemoved: () => removed.push(String(observation.service)),
       }),
     { discard: true },
   ).pipe(Effect.exit);
@@ -117,7 +130,7 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
   // Removals are committed as they happen, so announce them even when a later one fails.
   if (removed.length > 0)
     yield* execution.events.publish(
-      MessageInfoEvent.make({ body: removalNotice(removed), timestamp: DateTime.nowUnsafe() }),
+      MessageInfoEvent.make({ body: removalNotice(removed, "start"), timestamp: DateTime.nowUnsafe() }),
     );
   if (Exit.isFailure(outcome)) return yield* Effect.failCause(outcome.cause);
   return removed;

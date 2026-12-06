@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   type ResolvedAppTarget,
   type UserAppResolution,
@@ -8,21 +9,23 @@ import {
 import { LANDOFILE_NAME } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
-import { type LandofileProvenance, versionConstraintsFor } from "@lando/landofile/provenance";
+import { type LandofileProvenance, provenanceOf, versionConstraintsFor } from "@lando/landofile/provenance";
 import {
   type VersionConstraintEntry,
   evaluateVersionConstraints,
   isVersionConstraintSkipped,
 } from "@lando/landofile/version-constraint";
 import { AppResolveError, LandofileParseError, LandofileVersionConstraintError } from "@lando/sdk/errors";
-import type {
+import {
   AbsolutePath,
-  LandoCommandWarning,
-  LandofileShape,
-  LoadScopedLandofile,
+  type LandoCommandWarning,
+  type LandofileShape,
+  type LoadScopedLandofile,
+  planAppIdentity,
 } from "@lando/sdk/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { canonicalAppRoot } from "../operations/app-root-identity.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { scopedLandofileRuntimeInputs, withReadOnlyLandofile } from "../services/landofile-live.ts";
@@ -168,8 +171,27 @@ export const resolveDesiredAppTargetReadOnly = withReadOnlyLandofile(desiredTarg
 const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(function* (
   root: AbsolutePath,
   readOnly: boolean,
+  source?: ResolvedAppTarget["source"],
 ) {
-  const landofile = yield* loadUserLandofileAt(yield* LandofileService, root);
+  if (source?.kind === "inline")
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "landofile",
+      message: "An inline Landofile cannot be reloaded from this app root.",
+      remediation: "Open the app with its Landofile path before managing storage.",
+    });
+  const file = source === undefined ? undefined : join(root, source.name);
+  const landofile =
+    file === undefined
+      ? yield* loadUserLandofileAt(yield* LandofileService, root)
+      : yield* loadUserLandofileFile(file);
+  if (file !== undefined && !provenanceOf(landofile)?.documents.some((doc) => doc.file === file))
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "landofile",
+      message: `The selected Landofile ${file} was not loaded.`,
+      remediation: "Restore the selected Landofile or reopen the app with its current Landofile path.",
+    });
   if (landofile.context.appRoot !== root)
     return yield* Effect.fail(
       new AppResolveError({
@@ -195,10 +217,24 @@ const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(f
         remediation: "Run the command from the app root that owns this Landofile.",
       }),
     );
-  return { plan, root: plan.root, app: userAppRef(plan), landofile } satisfies ResolvedAppTarget;
+  return {
+    plan,
+    root: plan.root,
+    app: userAppRef(plan),
+    landofile,
+    ...(source === undefined ? {} : { source }),
+  } satisfies ResolvedAppTarget;
 });
 
 export const resolveDesiredAppTargetAtRoot = (root: AbsolutePath) => desiredTargetAtRoot(root, false);
-/** Like `resolveDesiredAppTargetAtRoot`, but refuses an unfinished transaction instead of repairing it. */
-export const resolveDesiredAppTargetAtRootReadOnly = (root: AbsolutePath) =>
-  withReadOnlyLandofile(desiredTargetAtRoot(root, true));
+/**
+ * Reloads the target's own Landofile at its pinned root, never falling back from an explicit source
+ * to directory discovery. `readOnly` refuses an unfinished transaction instead of repairing it.
+ */
+export const reloadAppTarget = (target: ResolvedAppTarget, options: { readonly readOnly: boolean }) =>
+  canonicalAppRoot(planAppIdentity(target.plan).appRoot).pipe(
+    Effect.flatMap((root) => {
+      const reload = desiredTargetAtRoot(AbsolutePath.make(root), options.readOnly, target.source);
+      return options.readOnly ? withReadOnlyLandofile(reload) : reload;
+    }),
+  );

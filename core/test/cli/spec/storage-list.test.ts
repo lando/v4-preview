@@ -73,7 +73,27 @@ test("an unused volume held by containers says how to free it, by who holds them
     },
   });
   expect(storageListSpec.render(result).split("\n").slice(-2)).toEqual([
-    "  old (mounted by example--old; run `lando start` to remove containers of services the Landofile no longer defines, then run `lando storage:prune`)",
+    "  old (mounted by example--old; run `lando start` to reconcile this app's containers, then run `lando storage:prune`)",
     "  other (mounted by mine; remove containers Lando doesn't manage for this app with your container runtime, then run `lando storage:prune`)",
   ]);
+});
+
+test("the unused volume listing identifies each removed service and the container prune would remove", () => {
+  const rendered = storageListSpec.render({
+    app: "example",
+    stores: [],
+    unused: {
+      observed: true,
+      volumes: [
+        {
+          store: "records",
+          usage: { kind: "removed-service", containers: [{ service: "archiver", container: "native-271" }] },
+        },
+      ],
+    },
+  });
+  const row = rendered.split("\n").find((line) => line.includes("records"));
+  expect(row).toContain("archiver");
+  expect(row).toContain("native-271");
+  expect(row).toContain("storage:prune");
 });

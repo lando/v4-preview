@@ -15,6 +15,7 @@ import {
   invocationResult,
   storageTestApp,
   unusedVolumes,
+  withRemovedDbService,
   withUnusedDbVolumes,
 } from "../../_support/storage-reset-cli";
 
@@ -101,17 +102,27 @@ test.each(["text", "json", "yaml"] as const)(
     ),
 );
 
-test("a confirmed prompt removes exactly the previewed volumes", () =>
+test("a confirmed prompt names and removes the shared leftover container and both previewed volumes", () =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const app = yield* storageTestApp;
-        yield* withUnusedDbVolumes(app);
+        yield* withRemovedDbService(app);
         const seeded = makeTestInteractionService({ answers: { confirm: "yes" } });
         const interaction = InteractionService.of({ ...seeded.service, isInteractive: Effect.succeed(true) });
         const run = yield* Effect.promise(() => runPrompt(app, interaction, "json"));
         expect(seeded.transcript()).toHaveLength(1);
         const result = pruneResult(run.stdout);
+        expect(result.containersRemoved).toEqual([{ service: "db", container: expect.any(String) }]);
+        const [removed] = result.containersRemoved;
+        if (!removed) throw new TypeError("No removed container");
+        const shortId = removed.container.slice(0, 12);
+        expect(seeded.transcript()[0]?.message).toContain(
+          `held only by the leftover container of removed service ${removed.service} (${shortId})`,
+        );
+        expect(storagePruneSpec.render(result)).toContain(
+          `Removed: leftover container of removed service ${removed.service} (${shortId})`,
+        );
         expect(storeNames(result.removed)).toEqual(dbVolumes);
         expect(result.skipped).toEqual([]);
         expect(yield* unusedVolumes(app)).toEqual([]);
@@ -133,6 +144,7 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
             usage: { kind: "unheld" },
           },
           candidate: {
+            containers: [],
             ownerRoot: AbsolutePath.make("/app"),
             engine: "lando",
             nativeName: "old",
@@ -163,6 +175,7 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
             usage: { kind: "helpers", holders: ["lando-helper"] },
           },
           candidate: {
+            containers: [],
             ownerRoot: AbsolutePath.make("/app"),
             engine: "lando",
             nativeName: "export",
@@ -180,7 +193,7 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
   expect(message.split("\n")).toEqual([
     "Delete 2 unused volumes of fixture\\u001b? No service in the Landofile mounts them. Lando takes no snapshot.",
     "  old-[redacted]\\u000aforged (created 2026-11-30)",
-    "Kept: queue (mounted by container queue\\u0007-1; run `lando start` to remove containers of services the Landofile no longer defines, then rerun `lando storage:prune`)",
+    "Kept: queue (mounted by container queue\\u0007-1; run `lando start` to reconcile this app's containers, then rerun `lando storage:prune`)",
     "Kept: cache (mounted by container mine; remove containers Lando doesn't manage for this app with your container runtime, then rerun `lando storage:prune`)",
     "  export (creation date unknown; held only by Lando data helpers)",
   ]);
@@ -189,6 +202,7 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
 test("a held skip names how to free the volume by who holds it", () => {
   const rendered = storagePruneSpec.render({
     app: "fixture",
+    containersRemoved: [],
     removed: [],
     skipped: [
       { store: "queue", scope: "service", reason: "held", holders: ["fixture--queue"], heldBy: "app" },
@@ -197,7 +211,7 @@ test("a held skip names how to free the volume by who holds it", () => {
     ],
   });
   expect(rendered.split("\n")).toEqual([
-    "Kept: queue (mounted by container fixture--queue; run `lando start` to remove containers of services the Landofile no longer defines, then rerun `lando storage:prune`)",
+    "Kept: queue (mounted by container fixture--queue; run `lando start` to reconcile this app's containers, then rerun `lando storage:prune`)",
     "Kept: cache (mounted by container mine; remove containers Lando doesn't manage for this app with your container runtime, then rerun `lando storage:prune`)",
     "Kept: files (in use)",
   ]);

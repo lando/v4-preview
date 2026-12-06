@@ -1,17 +1,12 @@
 import type { StoragePruneCandidate } from "@lando/sdk/app";
 import { FileSyncStopError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, type DataStorePlan, type VolumeIdentity } from "@lando/sdk/schema";
+import type { DataStorePlan, VolumeIdentity } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import {
-  type ResolvedAppTarget,
-  resolveDesiredAppTargetAtRootReadOnly,
-} from "../landofile/app-resolution.ts";
+import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { observeRuntime, prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { readJournal } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
-import { appLockTarget } from "./app-mutation-lock.ts";
-import { canonicalAppRoot } from "./app-root-identity.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { resolveStorageOwner, unusedAppVolumes } from "./storage-list.ts";
 
@@ -26,12 +21,17 @@ export const owningEngine = (provider: RuntimeProviderShape): string => {
   return fingerprint === undefined ? provider.id : `${provider.id}@${fingerprint}`;
 };
 
-export const frozenIdentity = (engine: string, identity: VolumeIdentity): StoragePruneCandidate => ({
+export const frozenIdentity = (
+  engine: string,
+  identity: VolumeIdentity,
+  containers: StoragePruneCandidate["containers"],
+): StoragePruneCandidate => ({
   ownerRoot: identity.ownerRoot,
   engine,
   nativeName: identity.nativeName,
   coordinationKey: identity.coordinationKey,
   generation: identity.generation,
+  containers,
 });
 
 export const approvalKey = (candidate: StoragePruneCandidate): string =>
@@ -41,17 +41,18 @@ export const approvalKey = (candidate: StoragePruneCandidate): string =>
     candidate.nativeName,
     candidate.coordinationKey,
     candidate.generation,
+    candidate.containers.map(({ container, service }) => JSON.stringify([container, service])).sort(),
   ]);
 
 /**
- * Only a volume this Lando created, with an exact native binding, that nothing holds or only Lando
- * data helpers hold, can become a candidate. The locked recheck removes helpers it proves stale.
+ * Freeze only a created, exactly bound volume whose holders are helpers or removable services.
  */
 export const candidateOf = (row: InventoryRow, engine: string): Candidate | undefined => {
   if (!("binding" in row)) return undefined;
   switch (row.listed.usage.kind) {
     case "unheld":
     case "helpers":
+    case "removed-service":
       break;
     case "held":
       return undefined;
@@ -61,7 +62,11 @@ export const candidateOf = (row: InventoryRow, engine: string): Candidate | unde
   const identity = row.binding.identity;
   const { scope, store } = row.listed;
   if (identity?.origin !== "created" || scope === undefined || scope === "global") return undefined;
-  return { store: { name: store, scope, kind: "data" }, identity: frozenIdentity(engine, identity) };
+  const containers = row.listed.usage.kind === "removed-service" ? row.listed.usage.containers : [];
+  return {
+    store: { name: store, scope, kind: "data" },
+    identity: frozenIdentity(engine, identity, containers),
+  };
 };
 
 const inventoryUnavailable = (providerId: string, readiness: Readiness) =>
@@ -92,7 +97,7 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
       message: "An unfinished accelerated start prevents pruning this app's storage.",
       remediation: `Run \`${recordedStartCommand(pending)}\` to finish the start, then retry storage:prune.`,
     });
-  const owned = yield* resolveStorageOwner({ app, plan, command: "storage:prune" });
+  const owned = yield* resolveStorageOwner({ app, plan });
   const { provider } = owned;
   if (readiness === "prepare" && owned.applied) yield* prepareTeardownOwners([provider], "storage:prune");
   else {
@@ -108,11 +113,5 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
         return runtime satisfies never;
     }
   }
-  return { plan: owned.plan, provider, rows: yield* unusedAppVolumes(owned.plan, provider) };
+  return { ...owned, rows: yield* unusedAppVolumes(owned) };
 });
-
-/** Reloads the desired plan, read-only, at exactly the root the held app lock pinned. */
-export const lockedTarget = (initial: ResolvedAppTarget) =>
-  canonicalAppRoot(String(appLockTarget(initial.plan).root)).pipe(
-    Effect.flatMap((root) => resolveDesiredAppTargetAtRootReadOnly(AbsolutePath.make(root))),
-  );

@@ -1,4 +1,4 @@
-import { failureOutcomeFromCause, mapFailures } from "@lando/sdk/command-result";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import {
   type AppPlan,
@@ -25,6 +25,7 @@ import {
 import { Clock, Context, Effect, Exit } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { inUseHolders } from "./volume-delete-refusal.ts";
 import { retireDeletedVolumeInitialization } from "./volume-initialization.ts";
 import {
   type LocatedPlanVolume,
@@ -250,12 +251,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         yield* input.onAttempt?.(volume.ref) ?? Effect.void;
         const deletion = yield* Effect.exit(restore(provider.removeVolume(volume.ref, volume.generation)));
         if (Exit.isFailure(deletion)) {
-          const primary = failureOutcomeFromCause(deletion.cause);
-          if (
-            primary.kind === "typed" &&
-            primary.error instanceof VolumeOperationError &&
-            primary.error.inUseBy !== undefined
-          ) {
+          if (inUseHolders(deletion.cause) !== undefined) {
             yield* input.onInUse?.(volume.ref) ?? Effect.void;
           }
           return yield* Effect.failCause(deletion.cause);

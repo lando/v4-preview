@@ -2,7 +2,6 @@ import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import { unusedAppVolumeMatcher } from "@lando/container-runtime/planned-volume-proof";
 import type { StorageListResult } from "@lando/sdk/app";
-import { AppResolveError } from "@lando/sdk/errors";
 import {
   type AppPlan,
   type AppRef,
@@ -10,19 +9,26 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-import { type ResolvedAppTarget, resolveDesiredAppTargetReadOnly } from "../landofile/app-resolution.ts";
+import {
+  type ResolvedAppTarget,
+  reloadAppTarget,
+  resolveDesiredAppTargetReadOnly,
+} from "../landofile/app-resolution.ts";
 import { sameVolumeLocation } from "../lifecycle/volume-location.ts";
-import { requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
+import {
+  ambiguousAppPlacement,
+  requireOwningEngine,
+  resolveAppPlacement,
+} from "../providers/app-placement.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
-import { ownedContainers } from "./stop-selection.ts";
+import { type StorageOwner, classifyStorageHolders } from "./storage-holders.ts";
 import { mountedVolumes, selectedStore } from "./storage-reset-planned.ts";
 import { classifyServiceStorageReset, selectStorageReset } from "./storage-reset-selection.ts";
 
 type Store = StorageListResult["stores"][number];
-type Unused = Extract<StorageListResult["unused"], { observed: true }>["volumes"][number];
 const metadataLookup = { metadataOnly: true } as const;
 
 /**
@@ -33,51 +39,28 @@ const metadataLookup = { metadataOnly: true } as const;
 export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function* (input: {
   readonly app: AppRef;
   readonly plan: AppPlan;
-  readonly command: "storage:list" | "storage:prune";
 }) {
-  const { app, plan, command } = input;
+  const { app, plan } = input;
   const placement = yield* resolveAppPlacement(app, plan.provider);
   const records = [...(placement.plan === undefined ? [] : [placement.plan]), ...placement.superseded];
   const owners = [...new Set(records.map(({ provider }) => provider))];
-  if (owners.length > 1)
-    return yield* new AppResolveError({
-      reason: "ambiguous",
-      detail: "provider-resources",
-      message: `App ${plan.name} has applied plans on runtime providers ${owners.join(", ")}.`,
-      remediation: `Run \`lando start\` to retire the superseded realization, then retry ${command}.`,
-    });
+  if (owners.length > 1) return yield* ambiguousAppPlacement(app, plan.root, owners);
   const [owner] = owners;
   const providerId = owner ?? plan.provider;
   const registry = yield* RuntimeProviderRegistry;
   yield* registry.readAppliedPlanStrict({ id: plan.id, provider: providerId });
   const provider = yield* registry.select(providerId);
   yield* requireOwningEngine(provider, app.kind, records);
-  return { provider, applied: owner !== undefined, plan: { ...plan, provider: providerId } };
+  return {
+    provider,
+    superseded: placement.superseded,
+    applied: owner !== undefined,
+    plan: { ...plan, provider: providerId },
+  };
 });
 
-type Holder = Effect.Success<ReturnType<RuntimeProviderShape["volumeHolders"]>>[number];
-
-/**
- * `app` when every holder other than a Lando data helper is a container of this app on this
- * provider: `lando start` removes the containers of services the Landofile no longer defines and
- * recreates drifted ones. Helpers carry no app labels and have their own wait advice.
- */
-export const heldByOf = Effect.fnUntraced(function* (
-  plan: AppPlan,
-  provider: Pick<RuntimeProviderShape, "list">,
-  holders: readonly Holder[],
-) {
-  const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
-  const appContainers = new Set(ownedContainers(plan, observed).map(({ containerId }) => containerId));
-  return holders.every(({ id, helper }) => helper === true || appContainers.has(id))
-    ? ("app" as const)
-    : ("other" as const);
-});
-
-export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* (
-  plan: AppPlan,
-  provider: Pick<RuntimeProviderShape, "list" | "listVolumes" | "locateVolume" | "volumeHolders">,
-) {
+export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* (owner: StorageOwner) {
+  const { plan, provider } = owner;
   const volumes = yield* provider.listVolumes({ app: planDataId(plan) }, { requireComplete: true });
   const registry = yield* RuntimeProviderRegistry;
   const readOwnership = registry.resourceOwnership;
@@ -114,13 +97,7 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
         )
           return unproven;
         const holders = yield* provider.volumeHolders(ref);
-        const [first, ...rest] = holders.map(({ name }) => name);
-        const usage: Unused["usage"] =
-          first === undefined
-            ? { kind: "unheld" }
-            : holders.every(({ helper }) => helper === true)
-              ? { kind: "helpers", holders: [first, ...rest] }
-              : { kind: "held", holders: [first, ...rest], heldBy: yield* heldByOf(plan, provider, holders) };
+        const { usage } = yield* classifyStorageHolders(owner, holders);
         return { volume, binding, listed: { ...listed, usage } };
       }),
   );
@@ -157,10 +134,16 @@ const plannedStores = (plan: AppPlan): readonly Omit<Store, "presence">[] =>
   });
 
 export const listAppStorage = Effect.fn("AppStorage.list")(function* (target?: ResolvedAppTarget) {
-  const desired = yield* reconcileAppDataIdentity(target ?? (yield* resolveDesiredAppTargetReadOnly), {
-    readOnly: true,
-  });
-  const { plan, provider } = yield* resolveStorageOwner({ ...desired, command: "storage:list" });
+  const desired = yield* reconcileAppDataIdentity(
+    yield* target === undefined
+      ? resolveDesiredAppTargetReadOnly
+      : reloadAppTarget(target, { readOnly: true }),
+    {
+      readOnly: true,
+    },
+  );
+  const owner = yield* resolveStorageOwner(desired);
+  const { plan, provider } = owner;
   const runtime = yield* observeRuntime(provider);
   const stores = yield* Effect.forEach(plannedStores(plan), (store) =>
     (runtime.kind === "running"
@@ -175,7 +158,7 @@ export const listAppStorage = Effect.fn("AppStorage.list")(function* (target?: R
   );
   const unused: StorageListResult["unused"] =
     runtime.kind === "running"
-      ? yield* unusedAppVolumes(plan, provider).pipe(
+      ? yield* unusedAppVolumes(owner).pipe(
           Effect.map((volumes) => ({
             observed: true as const,
             volumes: volumes.map(({ listed }) => listed),

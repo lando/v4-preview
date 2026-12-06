@@ -6,6 +6,7 @@ import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import {
   AbsoluteContainerPath,
+  AppId,
   type AppPlan,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   PortNumber,
@@ -16,8 +17,9 @@ import { ManagedFileTransactionGuard, type RuntimeProviderShape, StateStore } fr
 import { Effect, Layer, Result } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
+import { pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
-import { web } from "./start-progress-topology-support.ts";
+import { appliedPlanRecord, web } from "./start-progress-topology-support.ts";
 import {
   db,
   dbStore,
@@ -30,6 +32,58 @@ import {
 } from "./storage-reset-app-support.ts";
 
 const runList = (f: ReturnType<typeof fixture>) => listAppStorage(f.target).pipe(Effect.provide(f.layer));
+
+test("a renamed same-provider realization's holders still belong to the app", async () => {
+  const prior = { ...desired, id: AppId.make("before-rename") };
+  const provider = resetProvider();
+  const f = fixture({
+    prior,
+    wanted: { ...desired, stores: [], services: {} },
+    provider,
+    harness: {
+      listVolumes: () => provider.listVolumes({}),
+    },
+  });
+  await f.seed();
+  expect((await Effect.runPromise(runList(f))).unused).toMatchObject({
+    observed: true,
+    volumes: expect.arrayContaining([
+      {
+        store: queueStore,
+        scope: "service",
+        usage: { kind: "held", holders: [expect.any(String)], heldBy: "app" },
+      },
+    ]),
+  });
+  const before = await f.generations();
+  const pruned = await Effect.runPromise(pruneAppStorage(undefined, f.target).pipe(Effect.provide(f.layer)));
+  expect(pruned).toMatchObject({
+    removed: [],
+    containersRemoved: [],
+    skipped: expect.arrayContaining([
+      { store: queueStore, scope: "service", reason: "held", holders: [expect.any(String)], heldBy: "app" },
+    ]),
+  });
+  expect(await f.generations()).toEqual(before);
+});
+
+test("split placement directs storage users to provider-specific retirement", async () => {
+  const f = fixture({
+    harness: {
+      appliedPlans: [
+        appliedPlanRecord(desired),
+        appliedPlanRecord({
+          ...desired,
+          id: AppId.make("before-rename"),
+          provider: ProviderId.make("docker"),
+        }),
+      ],
+    },
+  });
+  const failure = await Effect.runPromise(Effect.flip(runList(f)));
+  expect(failure.remediation).toContain("lando destroy --provider=docker");
+  expect(failure.remediation).toContain("lando destroy --provider=lando");
+});
 
 test("reset eligibility is per mount even when a store is mounted whole and by subpath", async () => {
   const home = { name: "home", kind: "data", scope: "service" } as const;
@@ -205,8 +259,15 @@ test("removed stores report existing holders, then no holders when the container
   const observed = await Effect.runPromise(runList(f));
   expect(observed.unused).toMatchObject({
     observed: true,
-    // The leftover container belongs to this app, so `lando start` can remove it.
-    volumes: [{ store: queueStore, usage: { kind: "held", holders: [expect.any(String)], heldBy: "app" } }],
+    volumes: [
+      {
+        store: queueStore,
+        usage: {
+          kind: "removed-service",
+          containers: [{ service: queue, container: (await f.inspect(queue)).containerId }],
+        },
+      },
+    ],
   });
   await Effect.runPromise(
     Effect.scoped(

@@ -17,7 +17,8 @@ const runStoragePruneCommand = Effect.fn("StoragePruneCommand.run")(function* (i
   // lock before the prompt.
   const interactive = yield* canRequestConfirmation;
   const preview = yield* previewStoragePrune(undefined, interactive ? { prepare: true } : undefined);
-  if (preview.volumes.length === 0) return { app: preview.app, removed: [], skipped: [] };
+  if (preview.volumes.length === 0)
+    return { app: preview.app, containersRemoved: [], removed: [], skipped: [] };
   const approved = preview.volumes.flatMap(({ candidate }) => (candidate === undefined ? [] : [candidate]));
   if (approved.length > 0) {
     const redaction = yield* RedactionService;

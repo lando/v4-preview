@@ -400,6 +400,7 @@ export interface PruneStorageOptions {
 
 export type StoragePruneError =
   | AppPlanResolutionError
+  | EventError
   | AppDataIdentityError
   | AppLockTimeoutError
   | AppPlacementError
@@ -413,7 +414,7 @@ export type StoragePruneError =
 export interface AppStorageApi {
   /** Read the desired stores and observe unused volumes without preparing the runtime. */
   readonly list: () => Effect.Effect<StorageListResult, StorageListError>;
-  /** Delete unused volumes that nothing, or only stale Lando data helpers, holds, without taking a snapshot. */
+  /** Remove unused volumes and their verified removed-service holders, without taking a snapshot. */
   readonly prune: (options?: PruneStorageOptions) => Effect.Effect<StoragePruneResult, StoragePruneError>;
   /** Reset the selected stores without a snapshot, then start the affected services. */
   readonly reset: (

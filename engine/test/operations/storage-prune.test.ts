@@ -26,7 +26,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
@@ -218,6 +218,7 @@ test("reports a volume something else removed after the locked inventory as gone
 
   expect(await Effect.runPromise(f.prune())).toEqual({
     app: desired.name,
+    containersRemoved: [],
     removed: [],
     skipped: [{ store: queueStore, scope: "service", reason: "gone" }],
   });
@@ -246,6 +247,7 @@ test("a holder found at the recheck that is this app's container beside a live h
 
   expect(Schema.encodeUnknownSync(StoragePruneResultSchema)(result)).toEqual({
     app: desired.name,
+    containersRemoved: [],
     removed: [],
     skipped: [
       {
@@ -391,6 +393,7 @@ test("a volume that vanishes between the recheck and the delete is reported gone
 
   expect(await Effect.runPromise(f.prune())).toEqual({
     app: desired.name,
+    containersRemoved: [],
     removed: [],
     skipped: [{ store: queueStore, scope: "service", reason: "gone" }],
   });
@@ -476,6 +479,34 @@ test("an ambiguous in-use failure fails the prune and reports the delete as unco
     error: refusal,
     failureContext: { storagePruned: [], storagePruneUnconfirmed: [queueStore] },
   });
+});
+
+test("a compound in-use refusal stops the prune with both reasons and the pending volume", async () => {
+  const provider = resetProvider();
+  const refusal = inUseRefusal([]);
+  const crash = new Error("cleanup failed");
+  const f = pruneFixture({
+    provider,
+    harness: {
+      providerOverrides: {
+        removeVolume: (ref, generation) =>
+          ref.store === dbStore
+            ? Effect.failCause(Cause.combine(Cause.fail(refusal), Cause.die(crash)))
+            : provider.removeVolume(ref, generation),
+      },
+    },
+  });
+  await f.seedUnheld();
+  const before = await f.generations();
+  const exit = await Effect.runPromiseExit(f.prune());
+  if (!Exit.isFailure(exit)) throw new TypeError("Combined failure was swallowed");
+  expect(exit.cause.reasons).toHaveLength(2);
+  expect(exit.cause.reasons.some((reason) => reason._tag === "Die" && reason.defect === crash)).toBe(true);
+  expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+    error: { _tag: "VolumeOperationError", operation: "removeVolume", inUseBy: [] },
+    failureContext: { storagePruned: [], storagePruneUnconfirmed: [dbStore] },
+  });
+  expect(await f.generations()).toEqual(before);
 });
 
 test("a provider failure keeps its error, reports deletion progress, and a rerun converges", async () => {

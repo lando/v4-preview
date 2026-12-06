@@ -104,10 +104,21 @@ type HeldBy = Extract<
 >["heldBy"];
 
 /** How to free a volume held by containers, then prune it (`rerun` when prune already ran). */
+/** Native IDs are shortened the way container runtimes print them; JSON keeps the full ID. */
+export const leftoverContainers = (
+  containers: readonly { readonly service: string; readonly container: string }[],
+): string =>
+  containers
+    .map(
+      ({ service, container }) =>
+        `the leftover container of removed service ${service} (${container.slice(0, 12)})`,
+    )
+    .join(", ");
+
 export const heldAdvice = (heldBy: HeldBy, prune: "run" | "rerun"): string => {
   switch (heldBy) {
     case "app":
-      return `run \`lando start\` to remove containers of services the Landofile no longer defines, then ${prune} \`lando storage:prune\``;
+      return `run \`lando start\` to reconcile this app's containers, then ${prune} \`lando storage:prune\``;
     case "other":
       return `remove containers Lando doesn't manage for this app with your container runtime, then ${prune} \`lando storage:prune\``;
     default:
@@ -161,6 +172,8 @@ export const renderStorageListResult = ({ stores, unused }: StorageListResult): 
       ? ["None."]
       : unused.volumes.map(({ store, usage }) => {
           switch (usage.kind) {
+            case "removed-service":
+              return `${store} (held only by ${leftoverContainers(usage.containers)}; \`lando storage:prune\` removes both)`;
             case "held":
               return `${store} (mounted by ${usage.holders.join(", ")}; ${heldAdvice(usage.heldBy, "run")})`;
             case "helpers":

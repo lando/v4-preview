@@ -1,27 +1,28 @@
-import { AGENT_SESSION_LABEL } from "@lando/container-runtime/labels";
 import type { PruneStorageOptions, StoragePruneResult } from "@lando/sdk/app";
-import { annotateFailureContext, primaryFailureReason } from "@lando/sdk/command-result";
-import { VolumeOperationError } from "@lando/sdk/errors";
+import { annotateFailureContext } from "@lando/sdk/command-result";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import { type AppPlan, planDataId } from "@lando/sdk/schema";
-import { EventService, type ProviderError, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import { planDataId } from "@lando/sdk/schema";
+import { EventService, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect, Exit, Ref } from "effect";
-import { type ResolvedAppTarget, resolveDesiredAppTargetReadOnly } from "../landofile/app-resolution.ts";
+import {
+  type ResolvedAppTarget,
+  reloadAppTarget,
+  resolveDesiredAppTargetReadOnly,
+} from "../landofile/app-resolution.ts";
 import { withHeldVolumesRemoved, withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { inUseHolders } from "../lifecycle/volume-delete-refusal.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
-import { heldByOf } from "./storage-list.ts";
+import type { StorageOwner } from "./storage-holders.ts";
+import { releaseCandidate } from "./storage-prune-recheck.ts";
 import {
   type Candidate,
   type InventoryRow,
   approvalKey,
   candidateOf,
-  frozenIdentity,
-  lockedTarget,
   observePruneTarget,
   owningEngine,
 } from "./storage-prune-target.ts";
-import { proveOwnedVolume } from "./storage-reset.ts";
 
 type Removed = StoragePruneResult["removed"][number];
 type Skipped = StoragePruneResult["skipped"][number];
@@ -44,63 +45,33 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
     options?.prepare === true
       ? yield* withAppMutationLock(
           appLockTarget(initial.plan),
-          lockedTarget(initial).pipe(Effect.flatMap((current) => observePruneTarget(current, "prepare"))),
+          reloadAppTarget(initial, { readOnly: true }).pipe(
+            Effect.flatMap((current) => observePruneTarget(current, "prepare")),
+          ),
         )
-      : yield* observePruneTarget(initial, "observe");
+      : yield* observePruneTarget(
+          target === undefined ? initial : yield* reloadAppTarget(target, { readOnly: true }),
+          "observe",
+        );
   const engine = owningEngine(provider);
   const volumes = rows.map((row) => ({ listed: row.listed, candidate: candidateOf(row, engine)?.identity }));
   return { app: plan.name, target: initial, volumes };
 });
 
-/** Decides, under the held locks, whether a candidate must be kept; `undefined` lets it go. */
-const recheckCandidate = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
-  readonly provider: RuntimeProviderShape;
-  readonly candidate: Candidate;
-}): Effect.fn.Return<Outcome | undefined, ProviderError> {
-  const { plan, provider, candidate } = input;
-  const reported = { store: candidate.store.name, scope: candidate.store.scope };
-  const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider });
-  switch (proof.kind) {
-    case "absent":
-      return { kind: "skipped", skip: { ...reported, reason: "gone" } };
-    case "unproven":
-      return { kind: "skipped", skip: { ...reported, reason: "unproven", detail: proof.detail } };
-    case "present":
-      break;
-    default:
-      return proof satisfies never;
-  }
-  const current = approvalKey(frozenIdentity(owningEngine(provider), proof.identity));
-  if (current !== approvalKey(candidate.identity) || Object.hasOwn(proof.labels, AGENT_SESSION_LABEL))
-    return { kind: "skipped", skip: { ...reported, reason: "not-approved" } };
-  const ref = { app: planDataId(plan), store: candidate.store.name, scope: candidate.store.scope };
-  const holders = yield* provider.volumeHolders(ref, { reclaimStaleHelpers: true });
-  const [first, ...rest] = holders.map(({ name }) => name);
-  if (first === undefined) return undefined;
-  return {
-    kind: "skipped",
-    skip: holders.every(({ helper }) => helper === true)
-      ? { ...reported, reason: "helpers", holders: [first, ...rest] }
-      : {
-          ...reported,
-          reason: "held",
-          holders: [first, ...rest],
-          heldBy: yield* heldByOf(plan, provider, holders),
-        },
-  };
-});
-
 const removeCandidate = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
-  readonly provider: RuntimeProviderShape;
+  readonly owner: StorageOwner;
+  readonly removedContainers: Map<string, StoragePruneResult["containersRemoved"][number]>;
   readonly candidate: Candidate;
   readonly progress: Ref.Ref<DeletionProgress>;
 }) {
-  const { plan, provider, candidate, progress } = input;
+  const {
+    owner: { plan, provider },
+    candidate,
+    progress,
+  } = input;
   const { name, scope } = candidate.store;
   const events = yield* EventService;
-  const kept = yield* recheckCandidate(input);
+  const kept = yield* releaseCandidate(input.owner, candidate, input.removedContainers);
   if (kept !== undefined) return kept;
   const deleted = yield* Ref.make(false);
   // The app and volume locks protect this recheck from every operation that honors them. No
@@ -140,13 +111,12 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
     ),
   }).pipe(
     Effect.catchCause((cause) => {
-      const primary = primaryFailureReason(cause);
-      const refusal = primary?._tag === "Fail" ? primary.error : undefined;
+      const holders = inUseHolders(cause);
       // The engine refused a delete because something uses the volume; it may not name the holder.
-      return refusal instanceof VolumeOperationError && refusal.inUseBy !== undefined
+      return holders !== undefined
         ? Effect.succeed<Outcome>({
             kind: "skipped",
-            skip: { store: name, scope, reason: "held", holders: refusal.inUseBy },
+            skip: { store: name, scope, reason: "held", holders },
           })
         : Effect.failCause(cause);
     }),
@@ -163,6 +133,7 @@ const keptRow = (row: InventoryRow, candidate: Candidate | undefined): Skipped =
     case "held":
       return { ...reported, reason: "held", holders: usage.holders, heldBy: usage.heldBy };
     case "helpers":
+    case "removed-service":
     case "unheld":
       return candidate === undefined
         ? { ...reported, reason: "unproven", detail: "it is not a volume this Lando created" }
@@ -177,7 +148,11 @@ const executePrune = Effect.fnUntraced(function* (input: {
   readonly approved: PruneStorageOptions["approved"];
   readonly progress: Ref.Ref<DeletionProgress>;
 }) {
-  const { plan, provider, rows } = yield* observePruneTarget(yield* lockedTarget(input.initial), "prepare");
+  const owner = yield* observePruneTarget(
+    yield* reloadAppTarget(input.initial, { readOnly: true }),
+    "prepare",
+  );
+  const { plan, provider, rows } = owner;
   const engine = owningEngine(provider);
   const approvals = input.approved === undefined ? undefined : new Set(input.approved.map(approvalKey));
   const skipped: Skipped[] = [];
@@ -192,6 +167,7 @@ const executePrune = Effect.fnUntraced(function* (input: {
     else skipped.push(keptRow(row, candidate));
   }
   const removed: Removed[] = [];
+  const removedContainers = new Map<string, StoragePruneResult["containersRemoved"][number]>();
   if (candidates.length > 0) {
     // Delete in the canonical physical order the volume locks use, independent of listing order.
     candidates.sort(({ identity: left }, { identity: right }) =>
@@ -209,7 +185,7 @@ const executePrune = Effect.fnUntraced(function* (input: {
       ownershipTolerantStores: new Set(stores.map(({ name }) => name)),
       body: () =>
         Effect.forEach(candidates, (candidate) =>
-          removeCandidate({ plan, provider, candidate, progress: input.progress }),
+          removeCandidate({ owner, removedContainers, candidate, progress: input.progress }),
         ),
     });
     for (const outcome of outcomes) {
@@ -225,7 +201,12 @@ const executePrune = Effect.fnUntraced(function* (input: {
       }
     }
   }
-  return { app: plan.name, removed, skipped } satisfies StoragePruneResult;
+  return {
+    app: plan.name,
+    containersRemoved: [...removedContainers.values()],
+    removed,
+    skipped,
+  } satisfies StoragePruneResult;
 });
 
 /**

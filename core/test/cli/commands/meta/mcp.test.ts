@@ -30,7 +30,12 @@ import {
 import { runCli } from "../../../../src/cli/index.ts";
 import { serviceLayer } from "../../../../src/mcp-command-executor";
 import { CliInvocation } from "../../../../src/runtime/invocation-context";
-import { storageTestApp, unusedVolumes, withUnusedDbVolumes } from "../../../_support/storage-reset-cli";
+import {
+  storageTestApp,
+  unusedVolumes,
+  withRemovedDbService,
+  withUnusedDbVolumes,
+} from "../../../_support/storage-reset-cli";
 
 const entry = (id: string, summary: string): Extract<McpCommandEntry, { readonly kind: "command" }> => ({
   kind: "command" as const,
@@ -200,7 +205,12 @@ test("storage prune elicitation lists the volumes it would delete, and a decline
     Effect.scoped(
       Effect.gen(function* () {
         const app = yield* storageTestApp;
-        yield* withUnusedDbVolumes(app);
+        yield* withRemovedDbService(app);
+        const holder = (yield* app.provider.provider.list({ includeUnplanned: true })).find(
+          (row) => row.service === "db",
+        );
+        const container = holder?.containerId;
+        if (!container) throw new TypeError("Missing db container");
         const layer = pruneMcpLayer(app);
         yield* Effect.gen(function* () {
           const service = yield* McpService;
@@ -217,8 +227,11 @@ test("storage prune elicitation lists the volumes it would delete, and a decline
               ? Reflect.get(reverse.params, "message")
               : undefined;
           if (typeof message !== "string") throw new TypeError("Missing elicitation message.");
-          expect(message).toContain("Delete 2 unused volumes of storage-fixture?");
+          expect(message).toContain(
+            "Delete 2 unused volumes of storage-fixture and remove 1 leftover container of removed services?",
+          );
           expect(message).toContain("Lando takes no snapshot.");
+          expect(message).toContain(`removed service db (${container.slice(0, 12)})`);
           expect(message).toMatch(/^ {2}lando-storage-fixture--db--mysql-data \(/mu);
           expect(message).toMatch(/^ {2}lando-storage-fixture--db--home--\S+ \(/mu);
           yield* client.send({ jsonrpc: "2.0", id: reverse.id, result: { action: "decline" } });

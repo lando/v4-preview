@@ -1,0 +1,198 @@
+import { expect, test } from "bun:test";
+import { AbsolutePath, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
+import { byTag, web } from "./start-progress-topology-support.ts";
+import {
+  db,
+  desired,
+  fixture,
+  queue,
+  queueStore,
+  resetProvider,
+  volumeMount,
+  webStore,
+} from "./storage-reset-app-support.ts";
+
+const wanted = {
+  ...desired,
+  services: { [web.name]: web },
+  stores: desired.stores.filter((store) => store.name === webStore),
+};
+
+test("approval binds the set of service and native ID pairs, not their array order", async () => {
+  const provider = resetProvider();
+  const prior = {
+    ...desired,
+    stores: desired.stores.filter((s) => s.name === queueStore),
+    services: Object.fromEntries(
+      [db, queue].map((name) => [name, { ...web, name, mounts: [volumeMount(queueStore, "/data")] }]),
+    ),
+  };
+  const f = fixture({ provider, prior, wanted, harness: { listVolumes: provider.listVolumes } });
+  await f.seed();
+  const preview = await Effect.runPromise(previewStoragePrune(f.target).pipe(Effect.provide(f.layer)));
+  const candidate = preview.volumes[0]?.candidate;
+  if (!candidate) throw new TypeError("Missing shared volume");
+  const [a, b] = candidate.containers;
+  if (!a || !b) throw new TypeError("Missing shared volume holders");
+  const prune = (containers: typeof candidate.containers) =>
+    Effect.runPromise(
+      pruneAppStorage({ approved: [{ ...candidate, containers }] }, f.target).pipe(Effect.provide(f.layer)),
+    );
+  const swapped = await prune([
+    { ...a, service: b.service },
+    { ...b, service: a.service },
+  ]);
+  expect(swapped).toMatchObject({
+    containersRemoved: [],
+    removed: [],
+    skipped: [{ reason: "not-approved" }],
+  });
+  const approved = await prune([b, a]);
+  expect(approved.containersRemoved).toHaveLength(2);
+  expect(approved.containersRemoved).toEqual(expect.arrayContaining([a, b]));
+  expect(approved.removed.map((v) => v.store)).toEqual([queueStore]);
+});
+
+test.each(["preview", "locked recheck"] as const)(
+  "a replacement container after %s is never approved by its service name",
+  async (stage) => {
+    const provider = resetProvider();
+    const prior = {
+      ...desired,
+      stores: desired.stores.filter((store) => store.name === queueStore),
+      services: { [queue]: { ...web, name: queue, mounts: [volumeMount(queueStore, "/data")] } },
+    };
+    const replace = Effect.gen(function* () {
+      const original = yield* provider.inspect({ app: prior.id, service: queue });
+      yield* provider.bringDownObserved(original, "remove");
+      yield* Effect.scoped(provider.apply(prior, { reconcile: false }));
+    });
+    const f = fixture({
+      provider,
+      prior,
+      wanted,
+      harness: {
+        listVolumes: provider.listVolumes,
+        providerOverrides: {
+          volumeHolders: (ref, opts) =>
+            opts?.reclaimStaleHelpers && stage === "locked recheck"
+              ? replace.pipe(Effect.andThen(provider.volumeHolders(ref)))
+              : provider.volumeHolders(ref),
+        },
+      },
+    });
+    await f.seed();
+    const original = await f.inspect(queue);
+    if (!original.containerId) throw new TypeError("Missing seeded queue container");
+    const before = await f.generation(queueStore);
+    const preview = await Effect.runPromise(previewStoragePrune(f.target).pipe(Effect.provide(f.layer)));
+    const approved = preview.volumes.flatMap(({ candidate }) => (candidate ? [candidate] : []));
+    expect(approved.map(({ containers }) => containers)).toEqual([
+      [{ container: original.containerId, service: queue }],
+    ]);
+    if (stage === "preview") await Effect.runPromise(replace);
+    const result = await Effect.runPromise(
+      pruneAppStorage({ approved }, f.target).pipe(Effect.provide(f.layer)),
+    );
+    expect(result).toMatchObject({
+      containersRemoved: [],
+      removed: [],
+      skipped: [{ store: queueStore, reason: "not-approved" }],
+    });
+    expect((await f.inspect(queue)).containerId).not.toBe(original.containerId);
+    expect(await f.generation(queueStore)).toBe(before);
+    expect(byTag(f.events, "pre-service-stop")).toEqual([]);
+  },
+);
+
+test("a stopped removed service is taken down once across its two approved volumes", async () => {
+  const provider = resetProvider();
+  const extra = { name: "queue-home", scope: "service", kind: "data" } as const;
+  const prior = {
+    ...desired,
+    stores: [...desired.stores, extra],
+    services: {
+      ...desired.services,
+      [queue]: {
+        ...web,
+        name: queue,
+        mounts: [volumeMount(queueStore, "/data"), volumeMount(extra.name, "/home")],
+      },
+    },
+  };
+  const f = fixture({
+    provider,
+    prior,
+    wanted: { ...wanted, stores: desired.stores.filter((s) => s.name !== queueStore) },
+    harness: { listVolumes: provider.listVolumes },
+  });
+  await f.seed();
+  const holder = await f.inspect(queue);
+  if (!holder.containerId) throw new TypeError("Missing seeded queue container");
+  await Effect.runPromise(provider.bringDownObserved(holder, "stop"));
+  const result = await Effect.runPromise(pruneAppStorage(undefined, f.target).pipe(Effect.provide(f.layer)));
+  expect(result.containersRemoved).toEqual([{ container: holder.containerId, service: queue }]);
+  expect(result.removed.map((v) => v.store).sort()).toEqual([queueStore, extra.name]);
+  expect(byTag(f.events, "pre-service-stop").map((e) => e.serviceName)).toEqual([queue]);
+  expect(byTag(f.events, "post-service-stop").map((e) => e.serviceName)).toEqual([queue]);
+});
+
+test.each([true, false])(
+  "unlabelled holder needs an exact container adoption receipt (matching ID: %s)",
+  async (matching) => {
+    const provider = resetProvider();
+    const identity = { ...planAppIdentity(desired), dataRoot: AbsolutePath.make("/lando/data") };
+    const prior = { ...desired, identity };
+    let adoptedId = "";
+    const f = fixture({
+      provider,
+      prior,
+      wanted: { ...wanted, identity, stores: desired.stores.filter((s) => s.name !== queueStore) },
+      harness: {
+        listVolumes: provider.listVolumes,
+        resourceOwnership: () =>
+          Effect.succeed({
+            appRoot: prior.root,
+            ownerKey: identity.ownerKey,
+            providerId: prior.provider,
+            appIds: [prior.id],
+            members: [
+              {
+                kind: "container",
+                appId: prior.id,
+                service: queue,
+                nativeName: "legacy-queue",
+                nativeId: matching ? adoptedId : "replaced-id",
+                dataRoot: identity.dataRoot,
+              },
+            ],
+          }),
+        providerOverrides: {
+          list: (query) =>
+            provider.list(query).pipe(
+              Effect.map((rows) =>
+                rows.map((row) => {
+                  if (row.service !== queue) return row;
+                  const { [LANDO_DATA_ROOT_LABEL]: _dataRoot, ...labels } = row.labels ?? {};
+                  return { ...row, nativeName: "legacy-queue", labels };
+                }),
+              ),
+            ),
+        },
+      },
+    });
+    await f.seed();
+    const holder = await f.inspect(queue);
+    if (!holder.containerId) throw new TypeError("Missing seeded queue container");
+    adoptedId = holder.containerId;
+    const result = await Effect.runPromise(
+      pruneAppStorage(undefined, f.target).pipe(Effect.provide(f.layer)),
+    );
+    expect(result.containersRemoved).toEqual(matching ? [{ service: queue, container: adoptedId }] : []);
+    expect(result.removed.map((v) => v.store)).toEqual(matching ? [queueStore] : []);
+    if (!matching)
+      expect(result.skipped).toMatchObject([{ store: queueStore, reason: "held", heldBy: "other" }]);
+  },
+);

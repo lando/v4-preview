@@ -83,7 +83,7 @@ export const invocationResult = (stdout: string) => {
 type StorageTestApp = Effect.Success<typeof storageTestApp>;
 
 /** Runs an app operation from the app root through the library, on the app's own runtime. */
-const atApp = <A, E, R>(app: StorageTestApp, operation: Effect.Effect<A, E, R>) =>
+export const atApp = <A, E, R>(app: StorageTestApp, operation: Effect.Effect<A, E, R>) =>
   withAppDiscovery(app.root, operation).pipe(
     Effect.provide(
       app.runtime().pipe(
@@ -99,8 +99,8 @@ const atApp = <A, E, R>(app: StorageTestApp, operation: Effect.Effect<A, E, R>) 
     ),
   );
 
-/** Starts the app, then drops `db` from the Landofile and starts again, so its volumes are unused. */
-export const withUnusedDbVolumes = (app: StorageTestApp) =>
+/** Leaves the old db container mounting both unused volumes. */
+export const withRemovedDbService = (app: StorageTestApp) =>
   Effect.gen(function* () {
     yield* atApp(app, startApp());
     yield* Effect.promise(() =>
@@ -109,8 +109,10 @@ export const withUnusedDbVolumes = (app: StorageTestApp) =>
         app.landofile.replace("  db:\n    type: mysql\n    depends_on:\n      - base\n", ""),
       ),
     );
-    yield* atApp(app, startApp());
   });
+
+export const withUnusedDbVolumes = (app: StorageTestApp) =>
+  withRemovedDbService(app).pipe(Effect.andThen(atApp(app, startApp())));
 
 /** The app's unused volumes, as `lando storage:list` observes them. */
 export const unusedVolumes = (app: StorageTestApp) =>
