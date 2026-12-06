@@ -441,7 +441,7 @@ lando config get router --source raw --format=json
 
 ### Check global command aliases
 
-`commandAliases` sets top-level command shortcuts for every app and for directories outside an app. Each app's Landofile `commandAliases` layers over it; [Set aliases for every app](../tooling/defaults-and-aliases.mdx#set-aliases-for-every-app) covers the merge rule. A global `custom` target must be a built-in or plugin command id, including an installed plugin's. `lando config set` refuses any other target, and `lando config validate` reports one that arrived another way, such as a hand edit or a `LANDO_CONFIG__` variable, both at the alias. A binding to an app's tooling task such as `app:greet` fails at the issue path `commandAliases.custom.hi`, and the remediation names the closest built-in and plugin ids:
+`commandAliases` sets top-level command shortcuts for every app and for directories outside an app. Each app's Landofile `commandAliases` layers over it; [Set aliases for every app](../tooling/defaults-and-aliases.mdx#set-aliases-for-every-app) covers the merge rule. A global `custom` target must be a built-in or installed plugin command id. `lando config set` refuses any other target, and `lando config validate` reports one that arrived another way, such as a hand edit or a `LANDO_CONFIG__` variable. A binding to an app's tooling task such as `app:greet` fails at the issue path `commandAliases.custom.hi`, and the remediation names the closest built-in and plugin ids:
 
 ```sh
 lando config set commandAliases.custom.hi app:greet

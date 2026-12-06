@@ -119,7 +119,7 @@ lando config set commandAliases.custom.v4 meta:version
 lando v4
 ```
 
-`lando config set` and `lando config validate` reject a global `custom` target that isn't a built-in or plugin command id; see [Check global command aliases](../config/global-config.mdx#check-global-command-aliases).
+[Check global command aliases](../config/global-config.mdx#check-global-command-aliases) shows how `lando config set` and `lando config validate` report any other target.
 
 An app's `commandAliases` layers over the global one, key by key:
 

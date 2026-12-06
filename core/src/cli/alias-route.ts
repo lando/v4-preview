@@ -14,8 +14,6 @@ import { escapeDiagnosticText } from "./diagnostic-text";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import type { ToolingRoute } from "./tooling-route";
 
-/** Routing a token by who owns it under the effective alias policy, with or without a fresh index. */
-
 interface PluginCatalogOption {
   /** The invocation's plugin catalog, which also carries the global alias policy. */
   readonly catalog?: PluginCommandCatalog | undefined;
@@ -95,12 +93,6 @@ export interface UnindexedAliasInput extends PluginCatalogOption {
   readonly lastKnown: CommandAliasPolicy | undefined;
 }
 
-/**
- * Route a built-in alias while the app's command index is missing or stale, so a `commandAliases` edit
- * takes effect on the next command without a rebuild in front of every built-in. The app's fully
- * composed policy is read read-only (no include acquisition, pin publication, or planning) and layered
- * over the global one. `rebuild` means the alias now names a task or script: rebuild, then route.
- */
 /** What a policy makes of an alias token, without plugin metadata: a built-in, disabled, or a binding. */
 const aliasIntent = (policy: CommandAliasPolicy | undefined, token: string): string => {
   const owner = builtInCommandNamespace(policy).lookup(token);
@@ -148,6 +140,12 @@ const routeByPolicy = Effect.fnUntraced(function* (
   return { _tag: "rebuild" } as const;
 });
 
+/**
+ * Route a built-in alias while the app's command index is missing or stale, so a `commandAliases` edit
+ * takes effect on the next command without a rebuild in front of every built-in. The app's fully
+ * composed policy is read without include acquisition, pin publication, or planning, and layered over
+ * the global one. `rebuild` means the alias now names a task or script: rebuild, then route.
+ */
 export const routeUnindexedAlias = Effect.fnUntraced(function* (
   input: UnindexedAliasInput,
 ): Effect.fn.Return<ToolingRoute | { readonly _tag: "rebuild" }, CommandAliasUnresolvedError> {
@@ -168,11 +166,7 @@ export const routeUnindexedAlias = Effect.fnUntraced(function* (
       message: `Lando can't tell what \`lando ${safeToken}\` runs: this app's Landofile commandAliases changed it when Lando last read them, and the Landofile now fails to load. ${escapeDiagnosticText(error.message)}`,
       alias: token,
       commandId: entry.spec.id,
-      loadError: {
-        _tag: error._tag,
-        message: error.message,
-        ...(error.remediation === undefined ? {} : { remediation: error.remediation }),
-      },
+      loadError: error,
       remediation: `${error.remediation === undefined ? "Fix the Landofile error above." : escapeDiagnosticText(error.remediation)} To run the built-in anyway, use \`lando ${entry.spec.id}\`.`,
     }),
   );

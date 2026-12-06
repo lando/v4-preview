@@ -207,9 +207,11 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
   for (const { aliases: _aliases, ...plugin } of input.plugins ?? [])
     register({ source: "plugin", ...plugin });
 
+  const customBindings = Object.entries(custom)
+    .filter(([token]) => dispatcherReason(token) === undefined)
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   const claimCustoms = (owner: CommandOwner) => {
-    for (const [token, target] of Object.entries(custom).sort(([left], [right]) => left.localeCompare(right)))
-      if (target === owner.id && dispatcherReason(token) === undefined) claim(owner, token, "custom");
+    for (const [token, target] of customBindings) if (target === owner.id) claim(owner, token, "custom");
   };
   const aliasAllowed = (token: string, id: string) =>
     policyActive && !disabled.has(token) && !boundElsewhere(token, id);
@@ -265,11 +267,10 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     const reserved = reservedKind(token);
     return reserved === undefined ? { kind: "unowned" } : { kind: "reserved", reason: reserved };
   };
-  const resolved = new Map<string, ResolvedCommand>(commands);
   return {
-    commands: [...resolved.values()],
+    commands: [...commands.values()],
     lookup,
-    command: (source, id) => resolved.get(keyOf(source, id)),
+    command: (source, id) => commands.get(keyOf(source, id)),
     conflicts,
   };
 };

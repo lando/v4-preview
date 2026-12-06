@@ -172,6 +172,21 @@ describe("resolveCommandNamespace alias policy", () => {
     expect(lookup(policy, token)).toBe(expected);
   });
 
+  test("custom bindings claim in code-unit order, whatever the host locale", () => {
+    const namespace = resolveCommandNamespace({
+      builtIns,
+      tooling: tooling("greet"),
+      policy: { custom: { b: "app:greet", B: "app:greet", a: "app:greet" } },
+    });
+    expect(namespace.command("tooling", "app:greet")?.spellings.map((spelling) => spelling.token)).toEqual([
+      "app:greet",
+      "B",
+      "a",
+      "b",
+      "greet",
+    ]);
+  });
+
   test("custom can never take a canonical id or a dispatcher token", () => {
     const namespace = resolveCommandNamespace({
       builtIns,

@@ -118,8 +118,8 @@ const readDetailed = async (
 export const readAppCommandCacheForCwdDetailed = (
   options: ReadAppCommandCacheOptions = {},
 ): Effect.Effect<AppCommandCacheReadResult, CacheError | LandofileFormConflictError> =>
-  Effect.flatMap(resolveCommandIndexScope(options), (scoped) => {
-    return resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
+  Effect.flatMap(resolveCommandIndexScope(options), (scoped) =>
+    resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
       Effect.flatMap((source) =>
         source === undefined
           ? Effect.succeed<AppCommandCacheReadResult>({ status: "missing" })
@@ -136,8 +136,8 @@ export const readAppCommandCacheForCwdDetailed = (
                     }),
             }),
       ),
-    );
-  });
+    ),
+  );
 
 export const readFreshAppCommandCacheForCwd = (
   options: ReadAppCommandCacheOptions = {},

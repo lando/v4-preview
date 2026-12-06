@@ -226,8 +226,8 @@ const writeAppCommandCacheTask = async (
 export const readAppCommandCache = (
   options: WriteAppCommandCacheOptions,
 ): Effect.Effect<AppCommandIndexPayload | null, CacheError | LandofileFormConflictError> =>
-  Effect.flatMap(resolveCommandIndexScope(options), (scoped) => {
-    return resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
+  Effect.flatMap(resolveCommandIndexScope(options), (scoped) =>
+    resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
       Effect.flatMap((source) =>
         source === undefined
           ? Effect.succeed(null)
@@ -242,14 +242,14 @@ export const readAppCommandCache = (
                 }),
             }),
       ),
-    );
-  });
+    ),
+  );
 
 export const writeAppCommandCacheStrict = (
   options: WriteAppCommandCacheOptions,
 ): Effect.Effect<string | undefined, CacheError | LandofileFormConflictError> =>
-  Effect.flatMap(resolveCommandIndexScope(options), (scoped) => {
-    return resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
+  Effect.flatMap(resolveCommandIndexScope(options), (scoped) =>
+    resolveAppCommandCacheSource(scoped.cwd, scoped.roots).pipe(
       Effect.flatMap((source) =>
         source === undefined
           ? Effect.succeed(undefined)
@@ -272,8 +272,8 @@ export const writeAppCommandCacheStrict = (
                     }),
             }),
       ),
-    );
-  });
+    ),
+  );
 
 export const writeAppCommandCache = (
   options: WriteAppCommandCacheOptions,

@@ -200,12 +200,12 @@ test("skips a shadowed script body when a local load failure leaves a diagnostic
 const script = "# ---\n# summary: Fixture\n# ---\necho hi\n";
 
 test.each([
-  { file: "info.bun.sh", landofile: "", reason: "built-in-command-id", fixes: false },
-  { file: "doctor.bun.sh", landofile: "", reason: "built-in-alias", fixes: true },
-  { file: "help.bun.sh", landofile: "", reason: "reserved-token", fixes: false },
+  { file: "info.bun.sh", reason: "built-in-command-id", fixes: false },
+  { file: "doctor.bun.sh", reason: "built-in-alias", fixes: true },
+  { file: "help.bun.sh", reason: "reserved-token", fixes: false },
 ])("reports script $file, which an index rebuild refuses, as $reason", async (row) => {
   // When
-  const { root, result } = await lint({ [row.file]: script }, `name: scripts\n${row.landofile}`);
+  const { root, result } = await lint({ [row.file]: script }, "name: scripts\n");
   // Then
   expect(result.valid).toBe(false);
   expect(result.violations).toEqual([

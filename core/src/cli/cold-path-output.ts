@@ -1,10 +1,11 @@
+import type { CommandAliasPolicy } from "@lando/engine/commands/ownership";
 import { CORE_VERSION } from "@lando/engine/version";
 import { getRecipeCatalog } from "../recipes/catalog";
 import { renderRecipeCatalog } from "../recipes/catalog-render";
 import { builtInCommandNamespace } from "./built-in-command-facts";
 import { COMMAND_TOPICS } from "./command-topics";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
-import { type HelpAliasPolicy, commandNames } from "./help-names";
+import { commandNames } from "./help-names";
 import {
   helpColorMode,
   shouldStyleHelp,
@@ -29,7 +30,7 @@ export type ThisAppHelpRow = {
 export type ColdHelpStyle = {
   readonly style?: boolean;
   readonly thisAppRows?: ReadonlyArray<ThisAppHelpRow>;
-  readonly aliasPolicy?: HelpAliasPolicy;
+  readonly aliasPolicy?: CommandAliasPolicy;
   readonly toolingMetadata?: ToolingMetadataStatus;
   readonly pluginRows?: ReadonlyArray<ThisAppHelpRow>;
   readonly pluginNotice?: string;
@@ -110,7 +111,7 @@ const isDeferred = (entry: ManifestCommand): boolean =>
   "deferred" in entry.spec && entry.spec.deferred !== undefined;
 const isCommon = (entry: ManifestCommand): boolean => COMMON_ID_SET.has(entry.spec.id);
 
-const toRow = (entry: ManifestCommand, aliasPolicy?: HelpAliasPolicy): ThisAppHelpRow => {
+const toRow = (entry: ManifestCommand, aliasPolicy?: CommandAliasPolicy): ThisAppHelpRow => {
   const spellings = builtInCommandNamespace(aliasPolicy).command("built-in", entry.spec.id)?.spellings ?? [];
   const name = commandNames(entry.spec.id, spellings, { taskName: false });
   return {
@@ -125,7 +126,7 @@ const catalogEntries = (): readonly ManifestCommand[] => Object.values(COMMAND_R
 
 const visibleEntries = (): readonly ManifestCommand[] => catalogEntries().filter((entry) => !isHidden(entry));
 
-export const visibleHelpRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] =>
+export const visibleHelpRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] =>
   visibleEntries().map((entry) => toRow(entry, aliasPolicy));
 
 const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length));
@@ -152,7 +153,7 @@ const usageBlock = (usage: string, style: StyleFns): readonly string[] => [
 const byPrimary = (left: ThisAppHelpRow, right: ThisAppHelpRow): number =>
   left.primary.localeCompare(right.primary) || left.canonicalId.localeCompare(right.canonicalId);
 
-export const commonRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] => {
+export const commonRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] => {
   const byId = new Map(visibleEntries().map((entry) => [entry.spec.id, entry] as const));
   return COMMON_COMMAND_IDS.flatMap((id) => {
     const entry = byId.get(id);
@@ -193,7 +194,7 @@ const topicEntries = (topic: HelpTopic): readonly ManifestCommand[] => {
   }
 };
 
-const authoringRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] =>
+const authoringRows = (aliasPolicy?: CommandAliasPolicy): readonly ThisAppHelpRow[] =>
   visibleEntries()
     .filter((entry) => AUTHORING_IDS.has(entry.spec.id) && !isDeferred(entry))
     .map((entry) => toRow(entry, aliasPolicy))

@@ -184,11 +184,10 @@ export const buildCommandCatalog = (
       },
     ];
   });
-  type Provenance = PluginCommandRow["source"];
   const winnerOf = (
     owner: CommandOwner | undefined,
   ): {
-    readonly source: Provenance | "built-in" | "tooling" | "core";
+    readonly source: PluginCommandRow["source"] | "built-in" | "tooling" | "core";
     readonly pluginName?: string;
     readonly commandId?: string;
   } => {

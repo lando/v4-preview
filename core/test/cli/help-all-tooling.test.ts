@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
+import type { CommandAliasPolicy } from "@lando/engine/commands/ownership";
 import { Effect, Schema } from "effect";
 import { HelpCatalogResult } from "../../src/cli/compiled-help.ts";
-import type { HelpAliasPolicy } from "../../src/cli/help-names.ts";
 
 const cliEntry = resolve(import.meta.dirname, "../../bin/lando.ts");
 const decodeCatalog = Schema.decodeUnknownSync(Schema.Struct({ result: HelpCatalogResult }));
@@ -28,7 +28,7 @@ const policies = [
   },
 ] as const satisfies readonly {
   readonly name: string;
-  readonly policy: HelpAliasPolicy;
+  readonly policy: CommandAliasPolicy;
   readonly primary: string;
   readonly extras: readonly string[];
 }[];

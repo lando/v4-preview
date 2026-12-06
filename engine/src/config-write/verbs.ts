@@ -94,13 +94,9 @@ const failureRemediation = (
   const schemaRejected = issues.some((issue) => issue.kind !== undefined);
   const summary = schema === undefined ? undefined : configKeySummary(schema, selector.path);
   const suggestion = issues.find((issue) => issue.suggestion !== undefined)?.suggestion;
-  const lead = schemaRejected
-    ? summary === undefined
-      ? ""
-      : `\`${selector.key}\` takes ${summary}. `
-    : suggestion === undefined
-      ? ""
-      : `${suggestion} `;
+  const takes = summary === undefined ? "" : `\`${selector.key}\` takes ${summary}. `;
+  const fix = suggestion === undefined ? "" : `${suggestion} `;
+  const lead = schemaRejected ? takes : fix;
   const typeHint = new Set(identities).size > 1 ? ", or pass `--type` to force how the value is parsed" : "";
   return `${lead}Fix the reported issue(s)${typeHint}, then retry the write. The file was left unchanged.`;
 };

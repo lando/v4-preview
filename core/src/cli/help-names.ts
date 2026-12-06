@@ -1,6 +1,4 @@
-import type { CommandAliasPolicy, Spelling } from "@lando/engine/commands/ownership";
-
-export type HelpAliasPolicy = CommandAliasPolicy;
+import type { Spelling } from "@lando/engine/commands/ownership";
 
 export type TypeableName = {
   readonly primary: string;
