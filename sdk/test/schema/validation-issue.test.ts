@@ -387,6 +387,7 @@ describe("schema issue traversal", () => {
       [
         ["{{ env.FLAG +}}", 'Unexpected token "+" in expression.', undefined],
         ["${FLAG:=x}", 'Unsupported shell parameter operator ":=".', undefined],
+        ['{{ default(env.FLAG, "a\\q") }}', "Invalid escape in expression string.", undefined],
         ["x {{ unknown.flag }}", 'Expression references unknown scope "unknown".', checkScope],
         [
           "{{ srvices.db.url }}",
