@@ -46,6 +46,7 @@ const warningsFor = (input: {
   readonly content?: string;
   readonly include?: SourceDocument["include"];
   readonly git?: GitFileState | undefined;
+  readonly hostsComplete?: boolean;
 }) => {
   const content = input.content ?? "";
   const file = input.layer === "local" ? "/app/.lando.local.yml" : "/app/.lando.yml";
@@ -59,7 +60,11 @@ const warningsFor = (input: {
     ...(input.include === undefined ? {} : { include: input.include }),
   };
   const states = new Map<string, GitFileState>(input.git === undefined ? [] : [[file, input.git]]);
-  return secretLiteralWarnings(secretLiteralFiles([source], input.document), states, "/app");
+  return secretLiteralWarnings(
+    secretLiteralFiles([source], input.document, input.hostsComplete ?? true),
+    states,
+    "/app",
+  );
 };
 
 test.each([...FIRE_KEYS])("warns for a committed literal under %s without printing it", (key) => {
@@ -245,6 +250,8 @@ test.each([
   ["a service network alias", `mysql://app:${CANARY}@db.alias/app`],
   ["localhost", `postgres://app:${CANARY}@localhost:5432/app`],
   ["a loopback address", `postgres://app:${CANARY}@127.0.0.1/app`],
+  ["another loopback address", `postgres://app:${CANARY}@127.1.2.3/app`],
+  ["the IPv6 loopback address", `postgres://app:${CANARY}@[::1]/app`],
   ["a host gateway", `postgres://app:${CANARY}@host.containers.internal/app`],
   ["the proxy domain", `https://admin:${CANARY}@app.lndo.site/`],
 ])("stays quiet for a URL password that only reaches %s", (_label, url) => {
@@ -269,6 +276,28 @@ test("stays quiet for a URL without a password or with a published default passw
   ).toEqual([]);
 });
 
+test.each(["PUBLIC_DATABASE_URL", "KC_BOOTSTRAP_ADMIN_URL", "DB_PASSWORD"])(
+  "judges a URL credential by its host even under the name %s",
+  (name) => {
+    const findings = warningsFor({
+      document: serviceEnv({ [name]: `postgres://app:${CANARY}@db.example.com/app` }),
+    });
+    expect(findings.map(({ message }) => message)).toEqual([
+      `${name} holds a URL with a password, written as a literal in a committed Landofile.`,
+    ]);
+  },
+);
+
+test("does not guess a URL host is external when a failed load may have dropped services", () => {
+  const document = serviceEnv({
+    DATABASE_URL: `postgres://app:${CANARY}@ghost/app`,
+    STRIPE_SECRET_KEY: CANARY,
+  });
+  expect(warningsFor({ document, hostsComplete: false }).map(({ path }) => path.at(-1))).toEqual([
+    "STRIPE_SECRET_KEY",
+  ]);
+});
+
 test.each(["KC_BOOTSTRAP_ADMIN_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD", "DOCKER_INFLUXDB_INIT_PASSWORD"])(
   "stays quiet for the container bootstrap credential %s in a service environment",
   (name) => {
@@ -290,15 +319,15 @@ describe("git file state", () => {
     expect(warningsFor({ document: committed, git: "ignored" })).toEqual([]);
   });
 
-  test.each([
-    ["git tracks the file", "tracked" as const, true],
-    ["git state is unknown", undefined, true],
-    ["the file has never been added", "untracked" as const, false],
-  ])("asks to rotate a committed credential only when it may be in history: %s", (_label, git, rotate) => {
-    const [finding] = warningsFor({ document: committed, git });
-    expect(finding?.reason).toBe("committed-file");
-    expect(finding?.suggestion?.includes("rotate it")).toBe(rotate);
-  });
+  test.each(["tracked", "untracked", undefined] as const)(
+    "reports a committed layer whose git state is %s, with rotation advice",
+    (git) => {
+      const [finding, ...rest] = warningsFor({ document: committed, git });
+      expect(rest).toEqual([]);
+      expect(finding?.reason).toBe("committed-file");
+      expect(finding?.suggestion).toContain("If you committed a real credential, rotate it");
+    },
+  );
 
   test.each([undefined, "ignored" as const])("stays quiet for a local layer when git state is %s", (git) => {
     expect(warningsFor({ document: committed, layer: "local", git })).toEqual([]);
@@ -315,9 +344,27 @@ describe("git file state", () => {
       reason: "local-file-not-ignored",
       path: ["services", "web", "environment", "STRIPE_SECRET_KEY"],
       message:
-        ".lando.local.yml holds STRIPE_SECRET_KEY and 2 other credentials as literals, and git does not ignore the file.",
+        ".lando.local.yml holds STRIPE_SECRET_KEY, GITHUB_TOKEN, and API_TOKEN as literals, and git does not ignore the file.",
     });
     expect(findings[0]?.suggestion).toStartWith("Add .lando.local.yml to .gitignore");
+  });
+
+  test("quotes a tracked local include path that a shell would split", () => {
+    const source: SourceDocument = {
+      file: "/app/local config/it's.yml",
+      form: "yaml",
+      layer: "local",
+      document: committed,
+      content: "",
+      digest: sha256Hex(""),
+      include: { kind: "landofile", location: "app" },
+    };
+    const [finding] = secretLiteralWarnings(
+      secretLiteralFiles([source], committed, true),
+      new Map([[source.file, "tracked"]]),
+      "/app",
+    );
+    expect(finding?.suggestion).toStartWith(`Run git rm --cached 'local config/it'\\''s.yml', then add`);
   });
 
   test("tells how to untrack a local layer git tracks", () => {
@@ -491,15 +538,14 @@ describe("app config lint", () => {
     expect(findings).toEqual([]);
   });
 
-  test("reports a literal when an include fails to load", async () => {
+  test("reports a named literal but no URL host guess when an include fails to load", async () => {
     await write(
       ".lando.yml",
-      landofile(`    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n`).replace(
-        "name: secret-lint\n",
-        "name: secret-lint\nincludes: [./claims-name.yml]\n",
-      ),
+      landofile(
+        `    environment:\n      STRIPE_SECRET_KEY: ${CANARY}\n      DATABASE_URL: postgres://app:${CANARY}@cache/app\n`,
+      ).replace("name: secret-lint\n", "name: secret-lint\nincludes: [./claims-name.yml]\n"),
     );
-    await write("claims-name.yml", "name: not-allowed\n");
+    await write("claims-name.yml", "name: not-allowed\nservices:\n  cache:\n    type: redis\n");
     const { valid, findings } = await lint();
     expect(valid).toBe(false);
     expect(findings.map(({ path }) => path)).toEqual([

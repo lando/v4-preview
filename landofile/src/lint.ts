@@ -255,6 +255,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   const literalFiles = secretLiteralFiles(
     assembled?.provenance.documents ?? documents,
     assembled?.value ?? composed,
+    recordedFailures.length === 0 && blockedLoad === undefined,
   );
   const gitFileStates = inputs?.ports.gitFileStates;
   const gitStates =

@@ -70,9 +70,9 @@ function* bindingSiteLiterals(
   }
 }
 
-/** Service names and network aliases of the app, plus loopback and local-only domains. */
+/** Service names and network aliases of the app, plus local-only addresses. */
 const localHosts = (composed: unknown): ReadonlySet<string> => {
-  const hosts = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
+  const hosts = new Set(["localhost", "0.0.0.0", "[::1]"]);
   const services = isPlainRecord(composed) ? unwrap(composed.services) : undefined;
   for (const [name, service] of Object.entries(isPlainRecord(services) ? services : {})) {
     hosts.add(name.toLowerCase());
@@ -85,7 +85,9 @@ const localHosts = (composed: unknown): ReadonlySet<string> => {
 };
 
 const isLocalHost = (host: string, hosts: ReadonlySet<string>): boolean =>
-  hosts.has(host) || [".localhost", ".internal", ".lndo.site"].some((suffix) => host.endsWith(suffix));
+  hosts.has(host) ||
+  host.startsWith("127.") ||
+  [".localhost", ".internal", ".lndo.site"].some((suffix) => host.endsWith(suffix));
 
 const decoded = (text: string): string => {
   try {
@@ -117,18 +119,25 @@ const urlCredential = (value: string): { readonly host: string; readonly passwor
   return { host: host.toLowerCase(), password: decoded(rest.slice(colon + 1, at)) };
 };
 
+type Context = {
+  readonly publicValues: ReadonlySet<string>;
+  readonly hosts: ReadonlySet<string>;
+  /** False when a failed load may have dropped a service, so a host missing from `hosts` proves nothing. */
+  readonly hostsComplete: boolean;
+};
+
+/** A URL credential is judged by its host alone; the name-based exclusions never exempt one. */
 const literalKind = (
   path: ValidationIssuePath,
   name: string,
   value: string,
-  publicValues: ReadonlySet<string>,
-  hosts: ReadonlySet<string>,
+  { publicValues, hosts, hostsComplete }: Context,
 ): Literal["kind"] | undefined => {
   if (path[0] === "services" && path[2] === "creds") return undefined;
   if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return undefined;
   const url = urlCredential(value);
   if (url !== undefined)
-    return isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
+    return !hostsComplete || isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
       ? undefined
       : "url-credential";
   if (!isSecretStructuralName(name)) return undefined;
@@ -152,6 +161,7 @@ const literalKind = (
 export const secretLiteralFiles = (
   documents: readonly SourceDocument[],
   composed: unknown,
+  hostsComplete: boolean,
 ): readonly SecretLiteralFile[] => {
   const scanned = documents.filter(
     (source) =>
@@ -164,17 +174,17 @@ export const secretLiteralFiles = (
   for (const source of scanned) {
     for (const value of authoredPublicCredentialValues(source.document)) publicValues.add(value);
   }
-  const hosts = localHosts(composed);
+  const context: Context = { publicValues, hosts: localHosts(composed), hostsComplete };
   return scanned.flatMap((source) => {
     const literals = [...bindingSiteLiterals(source.document)].flatMap(({ path, name, value }) => {
-      const kind = literalKind(path, name, value, publicValues, hosts);
+      const kind = literalKind(path, name, value, context);
       return kind === undefined ? [] : [{ path, name, kind }];
     });
     return literals.length === 0 ? [] : [{ source, committed: COMMITTED_LAYERS.has(source.layer), literals }];
   });
 };
 
-const committedSuggestion = ({ path, name, kind }: Literal, state: GitFileState | undefined): string => {
+const committedSuggestion = ({ path, name, kind }: Literal): string => {
   const reference =
     kind === "url-credential"
       ? "Replace the password in the URL with a ${secret:...} reference"
@@ -182,7 +192,7 @@ const committedSuggestion = ({ path, name, kind }: Literal, state: GitFileState 
         ? `Set ${name} to \${secret:${name}}`
         : "Replace the value with a ${secret:...} reference";
   const elsewhere = path[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
-  return `${reference}, or move the value to ${elsewhere}.${state === "untracked" ? "" : ROTATE} See ${GUIDE}.`;
+  return `${reference}, or move the value to ${elsewhere}.${ROTATE} See ${GUIDE}.`;
 };
 
 const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefined) =>
@@ -199,7 +209,7 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
               literal.kind === "url-credential"
                 ? `${literal.name} holds a URL with a password, written as a literal in a committed Landofile.`
                 : `${literal.name} is a secret-named value written as a literal in a committed Landofile.`,
-            suggestion: committedSuggestion(literal, state),
+            suggestion: committedSuggestion(literal),
             source: { file: file.source.file, layer: file.source.layer, path: literal.path },
           },
           "fragment",
@@ -207,17 +217,18 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
         ),
       );
 
+const nameList = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** Quote a path for a shell when it holds anything but plain path characters. */
+const shellPath = (path: string): string =>
+  /^[\w./-]+$/u.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+
 /** One finding per local file git would keep, since one `.gitignore` line fixes all of its values. */
 const localFileFinding = (file: SecretLiteralFile, state: GitFileState | undefined, appRoot: string) => {
   const [first] = file.literals;
   if (first === undefined || (state !== "tracked" && state !== "untracked")) return [];
   const name = relative(appRoot, file.source.file).split(sep).join("/");
-  const names = [...new Set(file.literals.map((literal) => literal.name))];
-  const others = names.length - 1;
-  const held =
-    others === 0
-      ? `${names[0]} as a literal`
-      : `${names[0]} and ${others} other credential${others === 1 ? "" : "s"} as literals`;
+  const held = [...new Set(file.literals.map((literal) => literal.name))];
   return [
     attributeLintIssue(
       {
@@ -225,10 +236,10 @@ const localFileFinding = (file: SecretLiteralFile, state: GitFileState | undefin
         reason: state === "tracked" ? "local-file-tracked" : "local-file-not-ignored",
         severity: "warning",
         path: first.path,
-        message: `${name} holds ${held}, and git ${state === "tracked" ? "tracks the file" : "does not ignore the file"}.`,
+        message: `${name} holds ${nameList.format(held)} as ${held.length === 1 ? "a literal" : "literals"}, and git ${state === "tracked" ? "tracks the file" : "does not ignore the file"}.`,
         suggestion:
           state === "tracked"
-            ? `Run git rm --cached ${name}, then add ${name} to .gitignore.${ROTATE} See ${GUIDE}.`
+            ? `Run git rm --cached ${shellPath(name)}, then add ${name} to .gitignore.${ROTATE} See ${GUIDE}.`
             : `Add ${name} to .gitignore so git never commits it. See ${GUIDE}.`,
         source: { file: file.source.file, layer: file.source.layer, path: first.path },
       },

@@ -59,7 +59,6 @@ describe.skipIf(Bun.which("git") === null)("with host git", () => {
 });
 
 test("leaves every file unknown when git cannot run", async () => {
-  await mkdir(join(root, ".git"));
   const missingGit = {
     run: () =>
       Effect.fail(

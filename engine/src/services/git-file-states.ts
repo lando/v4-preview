@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import type { GitFileState } from "@lando/landofile/ports";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -9,14 +8,7 @@ type Runner = ProcessRunner["Service"];
 const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 const key = (file: string): string => (caseInsensitive ? resolve(file).toLowerCase() : resolve(file));
 
-const insideWorkTree = (root: string): boolean => {
-  for (let directory = resolve(root); ; directory = dirname(directory)) {
-    if (existsSync(join(directory, ".git"))) return true;
-    if (dirname(directory) === directory) return false;
-  }
-};
-
-/** Runs git in `root`; a missing binary, a timeout, or a nonzero exit yields no output. */
+/** Runs git in `root`; a missing binary, a timeout, or a nonzero exit (outside a work tree, 128) yields no output. */
 const git = (runner: Runner, root: string, args: readonly string[], stdin?: string) =>
   runner
     .run({
@@ -43,7 +35,7 @@ export const gitFileStates =
   (root: string, files: readonly string[]): Effect.Effect<ReadonlyMap<string, GitFileState>> =>
     Effect.gen(function* () {
       const states = new Map<string, GitFileState>();
-      if (files.length === 0 || !insideWorkTree(root)) return states;
+      if (files.length === 0) return states;
       const pathspecs = files.map((file) => relative(root, file).split(sep).join("/"));
       const listed = yield* git(runner, root, [
         "ls-files",
