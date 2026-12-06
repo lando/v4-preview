@@ -74,6 +74,18 @@ test.each([
     "unsupported-expression",
   ],
   [
+    '{{ lowr(load("note.txt")) }}',
+    'Expression calls unknown helper "lowr".',
+    'Did you mean "lower"?',
+    undefined,
+  ],
+  [
+    '{{ load("note.txt") | which }}',
+    'Expression helpers "which", "load" do not run at this field.',
+    "Use load() or import() as the whole value, with a literal path and no scope reads.",
+    "unsupported-expression",
+  ],
+  [
     "{{ host.os }}",
     'Expression scope "host" is not available at this field.',
     "Scopes this field can read: app, proxy, recipe, env, services, secrets.",

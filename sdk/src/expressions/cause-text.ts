@@ -1,3 +1,4 @@
+import { SECRET_BINDING_SITES_SUGGESTION } from "../landofile/secret-binding-sites.ts";
 import { PUBLIC_ROUTE_FACTS } from "../schema/environment-value.ts";
 import { suggestionForUnknownKey } from "../schema/validation-key-suggestion.ts";
 import { type ExpressionCause, LANDOFILE_EXPRESSION_SCOPES } from "./admission.ts";
@@ -88,8 +89,7 @@ export const expressionCauseText = (
     case "SecretNotAdmitted":
       return {
         message: "Secret references are not available at this field.",
-        suggestion:
-          "Reference a secret only in a service environment value, creds.password, creds.rootPassword, or a tooling env value.",
+        suggestion: SECRET_BINDING_SITES_SUGGESTION,
       };
     case "Composite":
       return {

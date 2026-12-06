@@ -7,13 +7,14 @@ import {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import {
+  type ExpressionCause,
   admitExpression,
   containsExpressionOpener,
   containsReservedBinding,
   evaluateTemplateEither,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
-import { isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
+import { eligibleBindingPath, isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
 import { executionSiteAt, servicePortExpression } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
@@ -22,7 +23,11 @@ import { authoredSiteId } from "./compiled-sites.ts";
 import { recordExpressionEnvironment } from "./environment-dependencies.ts";
 import { compileExtraHostParts, deferredExtraHostKey, extraHostListPath } from "./extra-host-sites.ts";
 import { includeEntryPath } from "./include-condition-shape.ts";
-import { decodeImplicitFileRef, makeLandofileLoadHelperOverrides } from "./load-expression-decoders.ts";
+import {
+  LANDOFILE_LOAD_HELPER_NAMES,
+  decodeImplicitFileRef,
+  makeLandofileLoadHelperOverrides,
+} from "./load-expression-decoders.ts";
 import { normalizeLoadExpressionFailure } from "./load-expression-failure.ts";
 import { LandofileFileSession } from "./load-expression-file.ts";
 import { expressionRefusal, loadSitePolicy, unsupportedFormRefusal } from "./load-expression-refusal.ts";
@@ -39,7 +44,7 @@ import {
 import { loadExpressionFailureKind } from "./load-failures.ts";
 import type { LandofileReferencedFile } from "./provenance.ts";
 import { routeUrlSiteError } from "./route-url-expression.ts";
-import { eligibleBindingPath, isLoweredSecretReferenceSite } from "./secret-reference.ts";
+import { isLoweredSecretReferenceSite } from "./secret-reference.ts";
 import { servicePortSiteError } from "./service-port-sites.ts";
 import { deferredToolingScopeError } from "./tooling-deferred-scopes.ts";
 import { loweredSecretRefusal } from "./tooling-shell-binding.ts";
@@ -61,6 +66,10 @@ export type ResolveLandofileLoadExpressionError =
   | LandofileLoadOutsideRootError
   | LandofileParseError
   | LandofileValidationError;
+
+const loadHelpers: ReadonlySet<string> = new Set(LANDOFILE_LOAD_HELPER_NAMES);
+const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
+  cause._tag === "HelperNotAdmitted" && cause.names.every((name) => loadHelpers.has(name));
 
 export const resolveLandofileLoadExpressions = (
   options: ResolveLandofileLoadExpressionsOptions,
@@ -231,9 +240,14 @@ export const resolveLandofileLoadExpressions = (
             });
             return value;
           }
-          // A refused template still runs when it is one whole load or import of a literal path.
+          // A template refused only for load helpers still runs as one whole load or import of a literal path.
           const expression = templateExpression(parsed.success);
-          if (expression === undefined || !containsLoad(expression) || containsContextPath(expression)) {
+          if (
+            !admission.causes.every(refusesOnlyLoadHelpers) ||
+            expression === undefined ||
+            !containsLoad(expression) ||
+            containsContextPath(expression)
+          ) {
             throw expressionRefusal(options.source, path, admission.causes[0]);
           }
           const depth = callDepth(expression);

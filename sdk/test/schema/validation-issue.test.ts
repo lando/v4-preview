@@ -427,8 +427,8 @@ describe("schema issue traversal", () => {
     ],
     [
       "environment",
-      "{{ length(app.name) }}",
-      'Plan-time scope "app" can only fill text fields, but the expression returns a number.',
+      '{{ eq(app.name, "web") }}',
+      'Plan-time scope "app" can only fill text fields, but the expression returns a boolean.',
       planTimeFix,
     ],
     ["mailFrom", "x {{ env.FLAG }}", ...composite],
@@ -444,6 +444,12 @@ describe("schema issue traversal", () => {
     [
       "allowOverride",
       "{{ lower(app.name) }}",
+      'Plan-time scope "app" can only fill text fields.',
+      planTimeFix,
+    ],
+    [
+      "allowOverride",
+      "{{ length(app.name) }}",
       'Plan-time scope "app" can only fill text fields.',
       planTimeFix,
     ],
@@ -465,4 +471,18 @@ describe("schema issue traversal", () => {
       { path: ["services", "api", field, ...(field === "environment" ? ["NOTE"] : [])], message, suggestion },
     ]);
   });
+
+  // A planner text site renders a finite number as text.
+  test.each([[{ environment: { NOTE: "{{ length(app.name) }}" } }], [{ webroot: "{{ length(app.name) }}" }]])(
+    "accepts a plan-time number at a text field: %j",
+    (service) => {
+      // Given / When
+      const result = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative)(
+        { services: { api: service } },
+        authoredDecode,
+      );
+      // Then
+      expect(Result.isSuccess(result)).toBe(true);
+    },
+  );
 });

@@ -1,7 +1,7 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
 import { admitExpression, landofileFragmentPolicy } from "../expressions/admission.ts";
-import type { ExpressionAnalysis } from "../expressions/analysis.ts";
+import { type ExpressionAnalysis, ExpressionValueKind } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
 import { expressionCauseText } from "../expressions/cause-text.ts";
 import { containsExpressionOpener, parseExpressionEither } from "../expressions/parser.ts";
@@ -13,14 +13,8 @@ import {
 import { JSON_SCHEMA_FIELD_PROVENANCE_KEY } from "./json-schema-field-provenance.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
-export const AuthoringExpressionExpectedType = Schema.Literals([
-  "string",
-  "number",
-  "boolean",
-  "array",
-  "object",
-  "unknown",
-]).annotate({
+// The published name for the expression value kinds, as an authoring site requires them.
+export const AuthoringExpressionExpectedType = ExpressionValueKind.annotate({
   identifier: "AuthoringExpressionExpectedType",
   title: "Authoring expression expected type",
   description: "Value kind required by the authoring site, or unknown for unconstrained sites.",

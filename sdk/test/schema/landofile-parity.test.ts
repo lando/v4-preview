@@ -156,6 +156,10 @@ const AUTHORING_PUBLISHED_GAPS = new Map<string, string>([
     "Unknown helper and scope names require parsed expression analysis.",
   ],
   [
+    "docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml",
+    "Plan-time result kinds at text sites require parsed expression analysis.",
+  ],
+  [
     "docs/guides/expressions/fixtures/expressions-plan-time-typed-field/.lando.yml",
     "Planner-scope rejection requires parsed scope analysis.",
   ],
@@ -342,6 +346,7 @@ const structuralFixtureOverrides = new Map([
   ["docs/guides/expressions/fixtures/expressions-malformed-string-literal/.lando.yml", true],
   // Unknown names and site refusals are still strings at text sites; analysis refuses them.
   ["docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml", true],
+  ["docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml", true],
 ]);
 
 async function loadCorpus() {

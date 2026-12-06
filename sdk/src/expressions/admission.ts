@@ -101,10 +101,12 @@ const valueCause = (
   if (!template.whole) return value.kind === "string" ? undefined : { _tag: "Composite" };
   if (value.kind === "unknown") return undefined;
   const planTime = [...analysis.scopes].filter((scope) => value.planTimeScopes.includes(scope));
-  const returns = analysis.kind === "unknown" || analysis.kind === "string" ? undefined : analysis.kind;
-  // Plan-time scopes fill only text, so a text site refuses a non-text result and any other site refuses the scope.
+  // Plan-time scopes fill only text fields, where a number renders as text. Any other known result
+  // fails at a text field too, so every arm of a multi-kind field names it and reports it once.
   if (planTime.length > 0) {
-    if (returns !== undefined) return { _tag: "PlanTimeScope", names: planTime, returns };
+    const kind = analysis.kind;
+    if (kind === "boolean" || kind === "array" || kind === "object")
+      return { _tag: "PlanTimeScope", names: planTime, returns: kind };
     return value.kind === "string" ? undefined : { _tag: "PlanTimeScope", names: planTime };
   }
   return value.kind !== "not-text" && analysis.kind !== "unknown" && analysis.kind !== value.kind

@@ -58,7 +58,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["fragment", "effective", "planning"],
     severities: ["error"],
     summary:
-      "Unknown keys, invalid service keys, wrong literal types, and missing required fields in authored files, effective configuration, or the final plan; unsupported planning operations.",
+      "Unknown keys, invalid service keys, wrong literal types, and missing required fields in authored files, effective configuration, or the final plan; malformed expressions, expressions naming an unknown scope or helper, and expressions whose result a field does not accept; unsupported planning operations.",
     examplePaths: ["services.web.imgae"],
     reasons: [
       { id: "environment.bare-entry", summary: "An environment list entry has no `=`." },

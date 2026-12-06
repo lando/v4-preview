@@ -660,6 +660,10 @@
       "digest": "babdc1923cc8b573016e9956b0077dd31231ae7350b269eb6fd1626c7f9f2d62"
     },
     {
+      "fixture": "docs/guides/expressions/fixtures/expressions-plan-time-text-results",
+      "digest": "b1bc7411bbc9d72b31c4f1b9b3bd03fb91789f8410b2ef3f04bc8bdeeaefcea7"
+    },
+    {
       "fixture": "docs/guides/expressions/fixtures/expressions-plan-time-typed-field",
       "invalid": {
         "status": "invalid",
