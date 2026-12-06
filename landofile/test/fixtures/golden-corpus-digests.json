@@ -45,6 +45,17 @@
       "digest": "667f239361896ac252d75ee35ffed7d81873006ebd4fcc4aace1e3ff48d45e73"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/artifact-inputs",
+      "digest": "236f4e6d277bff0c4d50a89583dc83fab5fa3d815057b7a95e5227cdf90ccec3"
+    },
+    {
+      "fixture": "docs/guides/build-steps/fixtures/artifact-key-rejected",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-demo",
       "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
     },
@@ -1640,6 +1651,10 @@
     {
       "fixture": "docs/guides/ruby/fixtures/ruby-unmounted-webroot",
       "digest": "03cac783553c63c735d82f0c694c227a9530ad616cea2762db78258687ae06b8"
+    },
+    {
+      "fixture": "docs/guides/ruby/fixtures/sinatra-preset",
+      "digest": "40011e8ee92b90e60f7a21c64b84d60cee856324e8edfae9ce987304e7c89232"
     },
     {
       "fixture": "docs/guides/schedule/fixtures/schedule-demo",
