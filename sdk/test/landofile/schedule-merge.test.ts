@@ -10,12 +10,10 @@ const job = (name: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 const web = (schedule: unknown) => ({ services: { web: { schedule } } });
-const merged = (...layers: ReadonlyArray<unknown>): unknown => {
-  const document: unknown = mergeLandofiles(layers.map(web));
-  return Schema.decodeUnknownSync(
+const merged = (...layers: ReadonlyArray<unknown>): unknown =>
+  Schema.decodeUnknownSync(
     Schema.Struct({ services: Schema.Struct({ web: Schema.Struct({ schedule: Schema.Unknown }) }) }),
-  )(document).services.web.schedule;
-};
+  )(mergeLandofiles(layers.map(web))).services.web.schedule;
 
 describe("schedule layer merge", () => {
   test("merges same-name jobs in place and appends new names in the higher layer's order", () => {
@@ -50,7 +48,7 @@ describe("schedule layer merge", () => {
   });
 
   test("a reset removes the inherited list", () => {
-    expect(mergeLandofiles([web([job("a")]), { services: { web: { schedule: reset() } } }])).toEqual({
+    expect(mergeLandofiles([web([job("a")]), web(reset())])).toEqual({
       services: { web: {} },
     });
   });
