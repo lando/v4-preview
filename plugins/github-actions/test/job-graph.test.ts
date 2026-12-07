@@ -229,6 +229,31 @@ it("uses transitive failure ancestry and actual completion order for matrix job 
   expect(after.legs.find((leg) => leg.jobId === "after")?.state).toBe("ready");
 });
 
+it("keeps an unfinished ancestor unknown instead of reading it as skipped", async () => {
+  const workflow = await parsed(
+    `${simple()}  middle:
+    needs: build
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo middle
+  rescue:
+    needs: middle
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo rescue
+`,
+  );
+  const initial = await Effect.runPromise(scheduleWorkflow(workflow));
+  expect(initial.jobs.find((job) => job.id === "middle")?.state).toBe("skipped");
+  expect(initial.jobs.find((job) => job.id === "rescue")?.state).toBe("deferred");
+  const failed = await Effect.runPromise(
+    advanceSchedule(initial, { completions: [{ legId: present(initial.legs[0]).id, outcome: "failure" }] }),
+  );
+  expect(failed.legs.find((leg) => leg.jobId === "rescue")?.state).toBe("ready");
+});
+
 it("captures facts and limits and freezes returned planning views", async () => {
   const workflow = await parsed(
     `${simple()}  after:

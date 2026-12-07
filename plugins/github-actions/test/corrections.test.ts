@@ -228,17 +228,18 @@ it("keeps finite and null defaults plus pure nonfinite expression semantics", as
 });
 it("incomplete needs enumeration defers while result access and short circuits stay known", async () => {
   const facts = { needs: { build: { result: "success" as const } } };
-  for (const text of [
-    "toJSON(needs.build)",
-    "toJSON(needs)",
-    "needs.build.*",
-    "needs.*.*",
-    "toJSON(needs.*)",
+  for (const [text, reference] of [
+    ["toJSON(needs.build)", "needs.build"],
+    ["toJSON(needs)", "needs"],
+    ["needs.build.*", "needs.build.*"],
+    ["needs.*.*", "needs.*.*"],
+    ["toJSON(needs.*)", "needs.*"],
   ])
     expect(await run(evaluateContextExpression(text, "job.if", facts, source, success))).toEqual({
       kind: "deferred",
       reason: "context-unavailable",
       depends: ["needs"],
+      references: [reference],
     });
   for (const text of [
     "needs.build.result == 'success'",
@@ -253,7 +254,7 @@ it("incomplete needs enumeration defers while result access and short circuits s
         evaluateContextExpression(
           "toJSON(needs)",
           "job.if",
-          { needs: { build: { result: "success", outputs: {} } } },
+          { needs: { build: { result: "success", outputs: { values: {}, complete: true } } } },
           source,
           success,
         ),

@@ -8,21 +8,19 @@ export interface DependsInput {
   /** Context roots the field may read. */
   readonly allowed: readonly string[];
   readonly facts: ContextFacts;
-  /** Whether the status functions can answer at this phase. */
-  readonly statusKnown: boolean;
-  /** The root that stopped evaluation, when the evaluator named one. */
-  readonly stopped?: ContextRoot;
+  /** The status functions the known facts cannot decide. */
+  readonly unknownStatus: readonly string[];
+  /** The roots that stopped evaluation, where the evaluator named them. */
+  readonly stopped: readonly ContextRoot[];
 }
-
-const statusCalls = ["success", "failure", "cancelled"];
 
 /**
  * Every root a deferred expression waits on: the ones it references that have no
- * facts at this phase, the status functions when no status snapshot exists, and the
- * partly-known root (`github`, `vars`, a partial `needs`) that actually stopped it.
+ * facts at this phase, the status functions it calls that the facts cannot decide, and
+ * the partly-known roots (`github`, `vars`, a partial `needs`) that actually stopped it.
  */
 export const deferredDepends = (input: DependsInput): readonly ContextRoot[] => {
-  const found = new Set<ContextRoot>(input.stopped === undefined ? [] : [input.stopped]);
+  const found = new Set<ContextRoot>(input.stopped);
   const open: readonly string[] = input.facts.open ?? [];
   for (const ast of input.asts) {
     for (const name of expressionContextNames(ast))
@@ -33,7 +31,7 @@ export const deferredDepends = (input: DependsInput): readonly ContextRoot[] => 
         Object.getOwnPropertyDescriptor(input.facts, name)?.value === undefined
       )
         found.add(name);
-    if (!input.statusKnown && expressionFunctionNames(ast).some((name) => statusCalls.includes(name)))
+    if (expressionFunctionNames(ast).some((name) => input.unknownStatus.includes(name)))
       found.add("job-status");
   }
   return contextRoots.filter((root) => found.has(root));

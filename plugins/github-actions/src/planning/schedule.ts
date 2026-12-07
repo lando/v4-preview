@@ -7,15 +7,16 @@ import {
   loadActionMetadata,
   parseActionReference,
 } from "../actions/source/index.ts";
-import { type ContextFacts, type Status, type StatusSnapshot, evaluateCondition } from "../contexts/index.ts";
+import type { ContextFacts, NeedFacts, Status, StatusSnapshot } from "../contexts/index.ts";
 import { languageError } from "../language/errors.ts";
 import { expressionDataFromUnknownSync } from "../language/expressions.ts";
 import type { ParsedWorkflowLanguage } from "../language/parse.ts";
 import { tokenSource } from "../language/template.ts";
 import { type PlanningError, planningError } from "./errors.ts";
 import { validateJobGraph } from "./graph.ts";
-import { evaluateLegFields, evaluateStrategy, jobMapping } from "./job-fields.ts";
-import { type MatrixLeg, expandMatrixWithBudget } from "./matrix.ts";
+import { classifyCondition, expandJob } from "./job-evaluation.ts";
+import { jobMapping } from "./job-fields.ts";
+import type { MatrixLeg } from "./matrix.ts";
 import { detectFeatures } from "./registry.ts";
 
 export interface ScheduleOptions {
@@ -120,37 +121,46 @@ const aggregate = (legs: readonly ScheduledLeg[]): Status | undefined => {
   if (legs.some((leg) => leg.conclusion === "cancelled")) return "cancelled";
   return legs.length > 0 && legs.every((leg) => leg.conclusion === "skipped") ? "skipped" : "success";
 };
+const resultOf = (
+  id: string,
+  jobs: readonly ScheduledJob[],
+  legs: readonly ScheduledLeg[],
+): Status | undefined => {
+  const job = jobs.find((candidate) => candidate.id === id);
+  if (job?.state === "skipped") return "skipped";
+  return job?.state === "expanded" ? aggregate(legs.filter((leg) => leg.jobId === id)) : undefined;
+};
+// Direct needs and every ancestor's result, each unknown until its legs conclude.
 const dependencyFacts = (
   job: ScheduledJob,
   jobs: readonly ScheduledJob[],
   legs: readonly ScheduledLeg[],
   cancelled: boolean,
   facts: ContextFacts,
-): { facts: ContextFacts; snapshot: StatusSnapshot | undefined; complete: boolean } => {
-  const needs: Record<string, { result: Status; outputs?: Record<string, string> }> = Object.create(null);
-  let complete = true;
+): { facts: ContextFacts; snapshot: StatusSnapshot; complete: boolean } => {
+  const needs: Record<string, NeedFacts> = Object.create(null);
   for (const id of job.needs) {
     const needed = jobs.find((candidate) => candidate.id === id);
     const neededLegs = legs.filter((leg) => leg.jobId === id);
-    const result =
-      needed?.state === "skipped"
-        ? "skipped"
-        : needed?.state === "expanded"
-          ? aggregate(neededLegs)
-          : undefined;
-    if (result === undefined) {
-      complete = false;
-      continue;
-    }
+    const result = resultOf(id, jobs, legs);
     const ordered = [...neededLegs].sort(
       (left, right) => (left.completionOrder ?? 0) - (right.completionOrder ?? 0),
     );
+    // A leg without resolved outputs could overwrite any name, so none is known until all are.
+    const outputsKnown =
+      result !== undefined &&
+      (needed?.outputResolution !== "external-job-facts-required" ||
+        neededLegs.every((leg) => leg.outputs !== undefined));
     needs[id] = {
-      result,
-      ...(needed?.outputResolution === "external-job-facts-required" &&
-      neededLegs.some((leg) => leg.outputs === undefined)
-        ? {}
-        : { outputs: Object.fromEntries(ordered.flatMap((leg) => Object.entries(leg.outputs ?? {}))) }),
+      ...(result === undefined ? {} : { result }),
+      ...(outputsKnown
+        ? {
+            outputs: {
+              values: Object.fromEntries(ordered.flatMap((leg) => Object.entries(leg.outputs ?? {}))),
+              complete: true,
+            },
+          }
+        : {}),
     };
   }
   const { needs: _needs, matrix: _matrix, strategy: _strategy, ...baseFacts } = facts;
@@ -161,16 +171,14 @@ const dependencyFacts = (
     for (const need of jobs.find((candidate) => candidate.id === id)?.needs ?? []) collect(need);
   };
   for (const id of job.needs) collect(id);
-  const ancestorJobs = [...ancestorIds].map((id) => ({
-    result:
-      jobs.find((candidate) => candidate.id === id)?.state === "skipped"
-        ? ("skipped" as const)
-        : (aggregate(legs.filter((leg) => leg.jobId === id)) ?? ("skipped" as const)),
-  }));
+  const ancestorJobs = [...ancestorIds].map((id) => {
+    const result = resultOf(id, jobs, legs);
+    return result === undefined ? {} : { result };
+  });
   return {
-    facts: { ...baseFacts, ...(complete ? { needs } : {}) },
-    complete,
-    snapshot: complete ? { cancelled, previousSteps: [], ancestorJobs } : undefined,
+    facts: { ...baseFacts, needs },
+    complete: job.needs.every((id) => needs[id]?.result !== undefined),
+    snapshot: { cancelled, previousSteps: [], ancestorJobs },
   };
 };
 const admitLimits = (options: ScheduleOptions): Effect.Effect<void, PlanningError> => {
@@ -197,82 +205,60 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
     if (job === undefined) return yield* Effect.fail(planningError("job-invalid", state.parsed.source));
     if (job.state !== "deferred") continue;
     const raw = rawJob(state.parsed, job.id);
-    if (raw === undefined) return yield* Effect.fail(planningError("job-invalid", state.parsed.source));
+    const parsedJob = state.parsed.workflow.jobs.find((candidate) => candidate.id.value === job.id);
+    if (raw === undefined || parsedJob === undefined)
+      return yield* Effect.fail(planningError("job-invalid", state.parsed.source));
     const file = state.parsed.source.file;
     const dependency = dependencyFacts(job, jobs, legs, state.cancelled, state.options.facts ?? {});
-    const condition = yield* evaluateCondition(
-      state.conditions[job.id] ?? "success()",
-      "job.if",
-      dependency.facts,
-      dependency.snapshot,
-      tokenSource(raw.find("if") ?? raw, file),
-    );
-    if (condition.kind === "deferred") continue;
-    if (!condition.value) {
+    const condition = yield* classifyCondition({
+      text: state.conditions[job.id] ?? "success()",
+      hasNeeds: job.needs.length > 0,
+      facts: dependency.facts,
+      snapshot: dependency.snapshot,
+      source: tokenSource(raw.find("if") ?? raw, file),
+    });
+    if (condition.status === "never") {
       jobs[index] = { ...job, state: "skipped" };
       continue;
     }
-    const strategy = yield* evaluateStrategy(raw, dependency.facts, file);
-    if (strategy.kind === "deferred") continue;
-    const maximum = strategy.value.maxParallel ?? state.options.maxParallel ?? 4;
-    const failFast = strategy.value.failFast;
-    const remaining =
-      (state.options.maxJobs ?? 256) - jobs.reduce((total, job) => total + job.expansionBudget, 0);
-    if (remaining < 1)
-      return yield* Effect.fail(
-        planningError("workflow-matrix-limit", tokenSource(raw.find("strategy") ?? raw, file)),
-      );
-    const expansion =
-      strategy.value.matrix === undefined
-        ? { legs: [{}], budgetUsed: 1 }
-        : yield* expandMatrixWithBudget(strategy.value.matrix, {
-            maxJobs: remaining,
-            source: tokenSource(raw.find("strategy") ?? raw, file),
-          });
-    const matrices = expansion.legs;
-    if (legs.length + matrices.length > (state.options.maxJobs ?? 256))
-      return yield* Effect.fail(planningError("workflow-matrix-limit", tokenSource(raw, file)));
-    if (matrices.length === 0) {
+    if (condition.status !== "always") continue;
+    const maxJobs = state.options.maxJobs ?? 256;
+    const expansion = yield* expandJob({
+      job: parsedJob,
+      raw,
+      facts: dependency.facts,
+      remaining: maxJobs - jobs.reduce((total, job) => total + job.expansionBudget, 0),
+      file,
+    });
+    const strategy = expansion.strategy;
+    if (strategy.status !== "known") continue;
+    if (strategy.legs.length === 0) {
       jobs[index] = { ...job, state: "skipped", expansionBudget: expansion.budgetUsed };
       continue;
     }
+    const cap = state.options.maxParallel ?? 4;
     const next: ScheduledLeg[] = [];
-    for (let matrixIndex = 0; matrixIndex < matrices.length; matrixIndex++) {
-      const matrix = matrices[matrixIndex];
-      if (matrix === undefined)
-        return yield* Effect.fail(planningError("matrix-invalid", state.parsed.source));
-      const facts = {
-        ...dependency.facts,
-        matrix,
-        strategy: {
-          "job-index": matrixIndex,
-          "job-total": matrices.length,
-          "max-parallel": maximum,
-          "fail-fast": failFast,
-        },
-      };
-      const fields = yield* evaluateLegFields(raw, facts, file);
+    for (const [matrixIndex, leg] of strategy.legs.entries()) {
+      const { continueOnError, timeoutMinutes, runner } = leg;
       if (
-        fields.continueOnError.kind === "deferred" ||
-        fields.timeoutMinutes.kind === "deferred" ||
-        fields.runner.kind === "deferred"
-      ) {
-        next.length = 0;
+        continueOnError.kind === "deferred" ||
+        timeoutMinutes.kind === "deferred" ||
+        runner.kind === "deferred"
+      )
         break;
-      }
       next.push({
         id: `job-${index}-leg-${matrixIndex}`,
         jobId: job.id,
-        matrix,
+        matrix: leg.matrix,
         state: "waiting",
         active: false,
-        continueOnError: fields.continueOnError.value,
-        timeoutMs: fields.timeoutMinutes.value * 60000,
-        maxParallel: Math.min(maximum, state.options.maxParallel ?? 4),
-        failFast,
+        continueOnError: continueOnError.value,
+        timeoutMs: timeoutMinutes.value * 60000,
+        maxParallel: Math.min(strategy.maxParallel ?? cap, cap),
+        failFast: strategy.failFast,
       });
     }
-    if (next.length !== matrices.length) continue;
+    if (next.length !== strategy.legs.length) continue;
     jobs[index] = { ...job, state: "expanded", expansionBudget: expansion.budgetUsed };
     legs.push(...next);
   }
@@ -296,16 +282,16 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       if (leg.state === "running") {
         const raw = rawJob(state.parsed, owner.id);
         const source = tokenSource(raw?.find("if") ?? raw ?? state.parsed.token, state.parsed.source.file);
-        const condition = yield* evaluateCondition(
-          state.conditions[owner.id] ?? "success()",
-          "job.if",
-          dependency.facts,
-          dependency.snapshot,
+        const condition = yield* classifyCondition({
+          text: state.conditions[owner.id] ?? "success()",
+          hasNeeds: owner.needs.length > 0,
+          facts: dependency.facts,
+          snapshot: dependency.snapshot,
           source,
-        );
-        if (condition.kind === "deferred")
+        });
+        if (condition.status !== "always" && condition.status !== "never")
           return yield* Effect.fail(languageError("context-unavailable", source));
-        if (condition.value) continue;
+        if (condition.status === "always") continue;
       }
       legs[index] = { ...leg, state: "cancel-requested", cancellation: "workflow" };
       continue;

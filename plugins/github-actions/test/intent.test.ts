@@ -63,7 +63,7 @@ it("names every context a deferred field waits on", async () => {
   );
   expect(planned.get("gated")?.condition).toMatchObject({
     status: "runtime",
-    depends: ["needs", "job-status"],
+    depends: ["vars", "needs"],
   });
   expect(planned.get("both")?.legs[0]?.runsOn).toEqual({ status: "runtime", depends: ["vars", "needs"] });
   expect(planned.get("fan")?.strategy).toEqual({ status: "runtime", depends: ["vars", "needs"] });
