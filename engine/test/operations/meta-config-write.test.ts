@@ -346,6 +346,40 @@ describe("meta config edit via injected editor seam", () => {
     expect(await readConfig()).toBe("renderer: plain\n");
   });
 
+  test("keeps the buffer when the other save left config.yml unparseable", async () => {
+    // Roots come from config.yml and the environment here, so the broken save can't name the data root.
+    const env = { XDG_DATA_HOME: join(dir, "xdg"), HOME: dir };
+    const recovery = join(dir, "xdg", "lando", "config-recovery");
+    await seed("renderer: json\n");
+    const broken = "renderer: [json\n";
+    const buffer = "renderer: plain\n";
+    const result = await Effect.runPromise(
+      config({
+        subcommand: "edit",
+        configPath: configPath(),
+        editorRunner: async () => {
+          await writeFile(configPath(), broken);
+          return { kind: "edited", content: buffer };
+        },
+      }).pipe(
+        Effect.result,
+        Effect.provideService(GlobalConfigSources, {
+          env,
+          sources: { user: true, env: true },
+          rootOverrides: { userConfRoot: dir },
+        }),
+      ),
+    );
+    const names = await readdir(recovery);
+    expect(names).toEqual([expect.stringMatching(/-config\.yml$/u)]);
+    expect(await readFile(join(recovery, names[0] ?? ""), "utf8")).toBe(buffer);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ConfigWriteConflictError", recoveryFile: join(recovery, names[0] ?? "") },
+    });
+    expect(await readConfig()).toBe(broken);
+  });
+
   test("a dry run reports the merge and writes nothing", async () => {
     await seed("renderer: json\nlogLevel: debug\n");
     const result = await run(

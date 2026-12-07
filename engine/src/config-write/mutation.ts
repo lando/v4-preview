@@ -151,25 +151,28 @@ const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRea
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   content: string,
 ) {
-  const dir = yield* store.recoveryDir;
   const stamp = DateTime.formatIso(yield* DateTime.now).replaceAll(":", "-");
-  const file = join(dir, `${stamp}-${randomUUID().slice(0, 8)}-${basename(store.file).replace(/^\.+/u, "")}`);
-  return yield* PrivateFileAccessService.pipe(
-    Effect.flatMap((access) =>
-      Effect.tryPromise(() => mkdir(dir, { recursive: true, mode: 0o700 })).pipe(
-        Effect.andThen(
-          Effect.scoped(
-            writeFileAtomicScoped(file, content, {
-              mode: 0o600,
-              privateFileAccess: access.enforce,
-              createOnly: true,
-            }),
+  const name = `${stamp}-${randomUUID().slice(0, 8)}-${basename(store.file).replace(/^\.+/u, "")}`;
+  return yield* store.recoveryDir.pipe(
+    Effect.flatMap((dir) =>
+      PrivateFileAccessService.pipe(
+        Effect.flatMap((access) =>
+          Effect.tryPromise(() => mkdir(dir, { recursive: true, mode: 0o700 })).pipe(
+            Effect.andThen(
+              Effect.scoped(
+                writeFileAtomicScoped(join(dir, name), content, {
+                  mode: 0o600,
+                  privateFileAccess: access.enforce,
+                  createOnly: true,
+                }),
+              ),
+            ),
           ),
         ),
+        Effect.as(join(dir, name)),
       ),
     ),
     Effect.provide(PrivateFileAccessService.layer),
-    Effect.as(file),
     Effect.catch((cause) => Effect.succeed({ unsaved: cause })),
   );
 });

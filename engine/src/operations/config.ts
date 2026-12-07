@@ -167,17 +167,21 @@ const installationStore = (path: string) =>
     ready: Effect.void,
     readFailure: (cause) => configReadError(path, cause),
     writeFailure: (cause) => configWriteError(path, cause),
+    // The conflicting save may have left config.yml unreadable, so fall back to the roots it can't set.
     recoveryDir: GlobalConfigSources.pipe(
-      Effect.flatMap((inputs) =>
-        withConfigRootResolution(() =>
-          configEditRecoveryDir(
-            resolveLandoRoots(
-              { ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources: inputs.sources },
-              ["userDataRoot"],
-            ).userDataRoot,
-          ),
-        ),
-      ),
+      Effect.flatMap((inputs) => {
+        const recoveryDir = (sources: typeof inputs.sources) =>
+          withConfigRootResolution(() =>
+            configEditRecoveryDir(
+              resolveLandoRoots({ ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources }, [
+                "userDataRoot",
+              ]).userDataRoot,
+            ),
+          );
+        return recoveryDir(inputs.sources).pipe(
+          Effect.catch(() => recoveryDir({ ...inputs.sources, user: false })),
+        );
+      }),
     ),
   }).lockedBy<ConfigError>((body) =>
     PrivateFileAccessService.pipe(
