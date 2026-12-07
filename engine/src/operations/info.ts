@@ -263,7 +263,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
   let plan: AppPlan;
   let landofile: LoadScopedLandofile | undefined;
   const resolution = target === undefined ? yield* resolveInfoTarget : undefined;
-  const observedTarget = target ?? (resolution?.kind === "resolved" ? resolution.target : undefined);
+  const observedTarget = target ?? resolution?.target;
   if (observedTarget !== undefined) {
     plan = observedTarget.plan;
     if (options?.deep === true) {
@@ -278,17 +278,17 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
         ));
     }
   } else {
-    landofile = resolution?.kind === "resolved" ? resolution.landofile : undefined;
+    landofile = resolution?.landofile;
     if (landofile === undefined) ({ plan, landofile } = yield* planDesiredApp);
     else plan = yield* planLoadedApp(landofile);
   }
 
   const resolvedApplied =
-    resolution?.kind === "resolved"
-      ? (resolution.target?.plan ?? (resolution.exact && resolution.root === plan.root ? null : undefined))
-      : undefined;
+    resolution === undefined
+      ? undefined
+      : (resolution.target?.plan ?? (resolution.exact && resolution.root === plan.root ? null : undefined));
   const observedPlan =
-    resolvedApplied === null ? plan : (resolvedApplied ?? (yield* observedAppPlan(plan, true)));
+    resolvedApplied === undefined ? yield* observedAppPlan(plan, true) : (resolvedApplied ?? plan);
   let desired: AppPlan | null = target?.plan ?? plan;
   if (observedTarget !== undefined && target === undefined) {
     desired =

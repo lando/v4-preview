@@ -38,12 +38,11 @@ const resolveAppliedTargetEvidence = resolveAppliedLogsTarget.pipe(
 export const resolveAppliedTarget = resolveAppliedTargetEvidence.pipe(Effect.map(({ target }) => target));
 
 export const resolveInfoTarget = resolveAppliedTargetEvidence.pipe(
-  Effect.map((evidence) => ({ kind: "resolved" as const, ...evidence })),
   Effect.catchIf(
     (error) =>
       error instanceof AppliedStateVersionError ||
       (error instanceof ProviderUnavailableError && error.operation === "applied-state.read"),
-    () => Effect.succeed({ kind: "protected" as const }),
+    () => Effect.succeed(undefined),
   ),
 );
 
