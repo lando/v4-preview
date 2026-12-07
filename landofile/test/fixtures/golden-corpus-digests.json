@@ -251,12 +251,20 @@
       "digest": "9af58cc2876625db8d252f8d3e0135ff558c57f81bd7bdc5d8189b911f9e3a14"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-reserved-builtins",
+      "digest": "c2089eedcf7a576ef5f485c26c900a192af356fb02703b4b6d2f0ac9c01a82d1"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-script-names",
+      "digest": "73a32af6a646f9952a3099689e2624c4f7b8f247649d5841a9e2844a31fff7c5"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-scripts",
       "digest": "8915d062ed66e315386002f280dc0ab4abec22ca9c1602ccb1f3bc0c005f8686"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-disabled",
-      "digest": "9247ae93db5aac645c0d61e90eaad56e1cf7f137c6fa451c5d6eb4baf2c3c1c7"
+      "digest": "90e76971d066b72bd6a4e20743a9d8fdeed166cd1f7222c9358d20bd59845177"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-fixed",
@@ -276,6 +284,10 @@
         "status": "invalid",
         "tag": "LandofileIncludeError"
       }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
+      "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unsupported-scopes",

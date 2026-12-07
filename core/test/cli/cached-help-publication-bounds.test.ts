@@ -11,7 +11,7 @@ import { ToolingCompileError } from "@lando/sdk/errors";
 import { LandofileShape } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
-import { HelpCatalogResult } from "../../src/cli/compiled-help";
+import { HelpCatalogResult } from "../../src/cli/help-catalog";
 import { fixtureProvenance } from "../provenance-support.ts";
 
 const cli = resolve(import.meta.dirname, "../../bin/lando.ts");

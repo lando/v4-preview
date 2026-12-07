@@ -50,6 +50,29 @@ A script or agent that needs the exact rule for one command can ask for it.
 `lando help exec --format=json` reports `"afterName":"command-tail"`, and
 `lando help bun --format=json` reports `"afterName":"none"`.
 
+The same target says what the name you typed runs, and why, in
+`result.target.resolution`, under your app's `commandAliases`:
+
+| Field | What it tells you |
+| --- | --- |
+| `typed` | The command name as you typed it. |
+| `kind` | How that name reached the command: `canonical` (its id, such as `app:start`), `alias` (a built-in or plugin alias), `custom` (a `commandAliases.custom` binding), `name` (a tooling task's own name), or `flag` (a built-in's flag spelling). |
+| `layer` | Only for `custom`: `app`, because the app's Landofile made the binding. |
+| `fixed` | `true` when no `commandAliases` setting can move the name, such as `start`, which always runs `app:start`. |
+
+`canonicalId` is the command that runs. Check it before you run a name you
+didn't choose, such as one an app's Landofile may have remapped:
+
+```sh
+lando help ship --format=json
+```
+
+With `commandAliases.custom.ship: app:stamp` in the Landofile, `resolution` is
+`{"typed":"ship","kind":"custom","layer":"app","fixed":false}` and
+`canonicalId` is `app:stamp`. Text help prints the same answer as one line under
+the summary, such as `lando ship runs app:stamp (commandAliases.custom in this
+app's Landofile).` or `lando start always runs app:start.`
+
 On success the envelope wraps the command's typed result under `result` with
 `ok: true`. On failure it carries the tagged error JSON under `error` with
 `ok: false`. A process that finishes unsuccessfully also retains its typed
@@ -231,6 +254,32 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
       <Verify command="lando stamp abc1234 --format=yaml" expect={{ stdout: { regex: "exitCode: 0[\\s\\S]*stdout:.*stamped abc1234" } }} />
     </Step>
     <Step name="cleanup-project-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="read-what-a-name-runs" render>
+    <Step name="bind-a-custom-name">
+      <UseFixture name="project-script" />
+      <Run command="lando app:config set commandAliases.custom.ship app:stamp" />
+    </Step>
+    <Step name="read-the-resolution">
+      <Verify command="lando help ship --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:stamp\"[\\s\\S]*\"resolution\":\\{\"typed\":\"ship\",\"kind\":\"custom\",\"layer\":\"app\",\"fixed\":false\\}" } }} />
+      <Verify command="lando help start --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:start\"[\\s\\S]*\"resolution\":\\{\"typed\":\"start\",\"kind\":\"alias\",\"fixed\":true\\}" } }} />
+    </Step>
+    <Hidden reason="Both help syntaxes, every kind, and the text line report the routed verdict">
+      <Step name="every-kind-and-syntax">
+        <Verify command="lando ship --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"ship\",\"kind\":\"custom\",\"layer\":\"app\",\"fixed\":false\\}" } }} />
+        <Verify command="lando stamp --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"stamp\",\"kind\":\"name\",\"fixed\":false\\}" } }} />
+        <Verify command="lando version --help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"meta:version\"[\\s\\S]*\"resolution\":\\{\"typed\":\"version\",\"kind\":\"alias\",\"fixed\":false\\}" } }} />
+        <Verify command="lando meta:version --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"meta:version\",\"kind\":\"canonical\",\"fixed\":false\\}" } }} />
+        <Verify command="lando scratch:list --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"scratch:list\",\"kind\":\"alias\",\"fixed\":true\\}" } }} />
+        <Verify command="lando help ship" expect={{ stdout: { regex: "lando ship runs app:stamp \\(commandAliases\\.custom in this app's Landofile\\)\\." } }} />
+        <Verify command="lando start --help" expect={{ stdout: { regex: "lando start always runs app:start\\." } }} />
+        <Verify command="lando help recipes --format=json" expect={{ stdout: { regex: "\"command\":\"cli:help\"", not: { regex: "\"resolution\"" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-resolution">
       <Cleanup />
     </Step>
   </Scenario>

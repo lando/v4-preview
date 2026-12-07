@@ -84,7 +84,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       const landofile = {
         name: "alias-app",
         commandAliases: {
-          disabled: ["stop", "stop"],
+          disabled: ["list", "list"],
           custom: { zed: "app:known", hi: "app:known" },
         },
       };
@@ -112,7 +112,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       // Then
       expect(payload?.aliasPolicy).toEqual({
         enabled: true,
-        disabled: ["stop"],
+        disabled: ["list"],
         custom: { hi: "app:known", zed: "app:known" },
       });
     });

@@ -8,8 +8,16 @@ import type {
 import { canonicalIdFromRelativePath } from "@lando/landofile/bun-sh-discovery";
 import type { ToolingCommandUnavailableError } from "@lando/sdk/errors";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
-import { type HelpAliasPolicy, type TypeableName, typeableName } from "./help-names";
+import type { HelpTokenResolution } from "./help-command-descriptor";
+import type { TypeableName } from "./help-names";
 import type { ToolingRebuildFailure } from "./tooling-cache-status";
+
+/** The task a token names, if any task could hold it: a bare name, or `app:<name>`. */
+export const toolingName = (token: string): string | undefined => {
+  if (token.startsWith("-")) return undefined;
+  if (token.startsWith("app:")) return token.slice("app:".length) || undefined;
+  return token.includes(":") ? undefined : token;
+};
 
 export type ToolingAvailability =
   | Pick<ReadyCommandIndexEntry, "_tag" | "input" | "service" | "wrapper" | "runs" | "readsRouteFacts">
@@ -22,13 +30,30 @@ type ToolingRouteMetadata = {
   readonly summary: string;
   readonly hidden: boolean;
   readonly availability: ToolingAvailability;
-  readonly aliasPolicy?: NonNullable<AppCommandIndexPayload["aliasPolicy"]>;
+  /** The spellings that reach this task, from the command namespace that routed it. */
+  readonly names: TypeableName;
+  /** How the typed token reached this task, from the same namespace. */
+  readonly resolution: HelpTokenResolution;
 };
+
+/** The spellings that reach a routed task, and how the typed token reached it. */
+export type ToolingReach = Pick<ToolingRouteMetadata, "names" | "resolution">;
 
 export type ToolingRoute =
   | { readonly _tag: "not-tooling" }
-  | { readonly _tag: "built-in"; readonly commandId: string; readonly entry: BuiltInCommandEntry }
-  | { readonly _tag: "plugin"; readonly commandId: string; readonly token: string }
+  | {
+      readonly _tag: "built-in";
+      readonly commandId: string;
+      readonly entry: BuiltInCommandEntry;
+      readonly resolution: HelpTokenResolution;
+    }
+  | {
+      readonly _tag: "plugin";
+      readonly commandId: string;
+      /** The token that loads the plugin command, which a binding may have replaced. */
+      readonly token: string;
+      readonly resolution: HelpTokenResolution;
+    }
   | { readonly _tag: "alias-disabled"; readonly token: string }
   | {
       readonly _tag: "cache-miss";
@@ -61,23 +86,10 @@ export type ToolingRoute =
 
 export type NormalizedToolingRoute = Extract<ToolingRoute, { readonly _tag: "tooling" | "bun-script" }>;
 
-/** The name a user types for a tooling route: implicit namespace strip plus any alias policy. */
-export const toolingTypeableName = (canonicalId: string, aliasPolicy?: HelpAliasPolicy): TypeableName =>
-  typeableName({
-    canonicalId,
-    builtInAliases: [],
-    implicitNamespaceStrip: true,
-    ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-  });
-
-export const normalizedToolingRoute = (
-  entry: CommandIndexEntry,
-  aliasPolicy: AppCommandIndexPayload["aliasPolicy"],
-): Extract<ToolingRoute, { readonly _tag: "tooling" }> => {
-  let availability: ToolingAvailability;
+export const toolingAvailability = (entry: CommandIndexEntry): ToolingAvailability => {
   switch (entry._tag) {
     case "Ready":
-      availability = {
+      return {
         _tag: "Ready",
         input: entry.input,
         ...(entry.service === undefined ? {} : { service: entry.service }),
@@ -85,37 +97,39 @@ export const normalizedToolingRoute = (
         ...(entry.runs === undefined ? {} : { runs: entry.runs }),
         ...(entry.readsRouteFacts === undefined ? {} : { readsRouteFacts: entry.readsRouteFacts }),
       };
-      break;
     case "Disabled":
-      availability = { _tag: "Disabled", source: entry.source };
-      break;
+      return { _tag: "Disabled", source: entry.source };
     case "Unavailable":
-      availability = { _tag: "Unavailable", diagnostic: entry.diagnostic };
-      break;
+      return { _tag: "Unavailable", diagnostic: entry.diagnostic };
     default:
       return entry satisfies never;
   }
-  return {
-    availability,
-    hidden: entry.visibility === "internal",
-    _tag: "tooling" as const,
-    commandId: entry.id,
-    name: entry.id.startsWith("app:") ? entry.id.slice("app:".length) : entry.id,
-    summary: entry.summary,
-    ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-  };
 };
+
+export const normalizedToolingRoute = (
+  entry: CommandIndexEntry,
+  reach: ToolingReach,
+): Extract<ToolingRoute, { readonly _tag: "tooling" }> => ({
+  availability: toolingAvailability(entry),
+  hidden: entry.visibility === "internal",
+  _tag: "tooling" as const,
+  commandId: entry.id,
+  name: entry.id.startsWith("app:") ? entry.id.slice("app:".length) : entry.id,
+  summary: entry.summary,
+  ...reach,
+});
 
 export const bunScriptRoute = (
   entry: CommandIndexEntry,
   appRoot: string,
   cache: AppCommandIndexPayload,
+  reach: ToolingReach,
 ): Extract<ToolingRoute, { readonly _tag: "bun-script" }> => {
   const relativePath = cache.sourceScripts?.find(
     (script) => canonicalIdFromRelativePath(script.relativePath)?.id === entry.id,
   )?.relativePath;
   return {
-    ...normalizedToolingRoute(entry, cache.aliasPolicy),
+    ...normalizedToolingRoute(entry, reach),
     _tag: "bun-script",
     appRoot,
     ...(relativePath === undefined ? {} : { relativePath }),

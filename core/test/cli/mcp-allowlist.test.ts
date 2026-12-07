@@ -13,6 +13,7 @@ import type { McpCommandSpec } from "@lando/mcp/registry";
 import { McpAllowlistConflictError } from "@lando/sdk/errors";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 
@@ -77,6 +78,7 @@ describe("MCP allowlist forbidden-id guard", () => {
       computeMcpDefaultAllowlist([{ id, mcpAllowed: true, flags: { yes: { type: "boolean" } } }]),
     ).toEqual([]);
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: [],
       effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
     });
@@ -144,6 +146,7 @@ describe("MCP default allowlist derivation", () => {
     (id) => {
       const registry = mcpRegistryFromBuiltIns(builtInCommandEntries);
       const catalog = buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
         commandEntries: registry.commandEntries,
         effective: computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST, allow: [id] }),
       });

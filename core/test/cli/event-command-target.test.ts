@@ -220,6 +220,39 @@ describe("resolveEventCommandTarget", () => {
     expect(target.spec.id).toBe("app:lint");
   });
 
+  test("a tooling task outranks a plugin command with the same app: id, as in dispatch", async () => {
+    // Given
+    let pluginLoads = 0;
+    const spec = makePluginSpec("app:lint", "app");
+    const context = makeRuntimeContext(spec.id, async () => {
+      pluginLoads += 1;
+      return spec;
+    });
+
+    // When
+    const target = await Effect.runPromise(
+      resolveEventCommandTarget("app:lint", context, [builtInEntry], makePlan()),
+    );
+
+    // Then
+    expect(target.kind).toBe("tooling");
+    expect(pluginLoads).toBe(0);
+  });
+
+  test("a plugin command still answers an app: id no task or script claims", async () => {
+    // Given
+    const spec = makePluginSpec("app:report", "app");
+    const context = makeRuntimeContext(spec.id, () => Promise.resolve(spec));
+
+    // When
+    const target = await Effect.runPromise(
+      resolveEventCommandTarget("app:report", context, [builtInEntry], makePlan()),
+    );
+
+    // Then
+    expect(target).toMatchObject({ kind: "plugin", spec: { id: "app:report" } });
+  });
+
   test("resolves a namespaced app tooling target", async () => {
     // Given
     const plan = attachEffectiveTooling(makePlan(), {

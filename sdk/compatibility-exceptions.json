@@ -1139,6 +1139,17 @@
     "justification": "The meta:setup result becomes a union discriminated by dryRun: `lando setup --dry-run` returns the planned host changes (each with its exact commands and, when a step reads input, the manual commands a person can run instead), what this run would do with each (`approval`: approved, will-ask, will-skip, blocked, or not-offered) and the flags that approve it without a terminal (`approvedBy`), and how a run would get administrator access (`elevation`), while a finished setup adds dryRun: false and one hostChanges outcome per planned change, with the digest of any input a step piped to root. Consumers that read a finished setup keep every field they read before."
   },
   {
+    "fingerprint": "sha256:779424c21412454e23e9e904dde2dae130ded77d8b92d0dacaf4d7a6153ccf23",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased, output only. Every targeted-help result (`result.target`, never a catalog row) gains the required `resolution` object (`typed`, `kind`, optional `layer`, `fixed`): the resolver's verdict on the token as typed, which only grows the output. Help rows and the targeted-help result for a tooling task gain the optional `shadowedBy` string, the command id that answers the task's canonical id when no spelling reaches the task; rows without it are unchanged. The `script.front-matter` and `landofile.tooling` rule descriptions in `ConfigLintRuleId` are reworded for the new reachability reasons and for reserved names and fixed aliases (the short names of `app:` built-ins, documented by the new `fixed-alias` reason) that no `commandAliases` entry may remap or disable. No branch, required field, or literal is removed."
+  },
+  {
     "fingerprint": "sha256:7a37c0e45a79ab5a43215f59cc66aa3a229e0b58153ee50956efb0625ba2918d",
     "changeKind": "unsupported-construct",
     "locations": [

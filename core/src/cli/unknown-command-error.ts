@@ -1,3 +1,4 @@
+import { reservedToolingNameOwner } from "@lando/engine/commands/reserved-tokens";
 import { UnknownCommandError } from "@lando/sdk/errors";
 
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
@@ -15,6 +16,20 @@ export interface UnknownCommandGuidance {
   readonly remediation?: string;
   readonly suggestions?: ReadonlyArray<string>;
 }
+
+/**
+ * Remediation for a reserved name no registered built-in answers yet, such as `create` or an unknown
+ * `scratch:*` command: the name stays Lando's, so no task or plugin answers it either.
+ */
+export const reservedNameGuidance = (token: string): UnknownCommandGuidance | undefined => {
+  const owner = reservedToolingNameOwner(token);
+  if (owner === undefined) return undefined;
+  return token.startsWith("scratch:")
+    ? {
+        remediation: `\`lando ${token}\` is reserved for Lando's scratch commands (${owner}). Run \`lando help scratch\` to list them.`,
+      }
+    : { remediation: `\`lando ${token}\` is reserved for ${owner}, which is not available yet.` };
+};
 
 export const unknownCommandError = (
   commandToken: string,

@@ -11,13 +11,14 @@ import {
 import type { AppPlan, Environment, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
 import { resolveScriptPath, runHostScript } from "../services/host-tooling-engine.ts";
 import { recoverToolingShellResult } from "../services/tooling-shell-result.ts";
 import { resolveBunShellScriptEnv } from "./bun-script-env.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";
-import { commandAliasConflictError, reservedTopLevelAliasOwner } from "./reserved-aliases.ts";
+import { commandAliasConflictError } from "./reserved-aliases.ts";
 import {
   type PreparedBunShellScript,
   bunShellScriptEnvironment,
@@ -155,7 +156,7 @@ export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(func
   if (script === undefined) return undefined;
 
   const toolingLookupKey = options.name.startsWith("app:") ? options.name.slice(4) : options.name;
-  const reservedOwner = reservedTopLevelAliasOwner(toolingLookupKey);
+  const reservedOwner = reservedToolingNameOwner(toolingLookupKey);
   if (reservedOwner !== undefined) {
     return yield* Effect.fail(
       commandAliasConflictError(toolingLookupKey, `script-backed tooling task ${script.id}`),

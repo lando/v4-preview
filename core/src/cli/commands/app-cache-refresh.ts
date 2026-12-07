@@ -144,7 +144,10 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
   const plan = yield* planner.plan(landofile, capabilities);
   yield* publishHostShellWarnings(plan);
-  yield* publishCommandWarnings(toolingNameShadowWarnings(plan, landofile.document.commandAliases));
+  const manifests = yield* pluginRegistry.list;
+  yield* publishCommandWarnings(
+    toolingNameShadowWarnings(plan, landofile.document.commandAliases, manifests),
+  );
 
   const cwd = options.cwd ?? (yield* discoveryCwd());
   const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });
@@ -214,13 +217,13 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     } satisfies LandoCommandWarning;
     yield* publishCommandWarnings([warning]);
   }
-  const manifests = yield* pluginRegistry.list;
-  const aliasError = commandAliasRegistrationError(
-    landofile.document.commandAliases,
-    entries.map((entry) => entry.id),
+  const aliasError = commandAliasRegistrationError({
+    app: landofile.document.commandAliases,
     entries,
-    manifests.flatMap((manifest) => (manifest.contributes?.commands ?? []).map((command) => command.id)),
-  );
+    pluginIds: manifests.flatMap((manifest) =>
+      (manifest.contributes?.commands ?? []).map((command) => command.id),
+    ),
+  });
   if (aliasError !== undefined) yield* Effect.fail(aliasError);
 
   yield* makeSubscriberRegistrationClosure(manifests).close({

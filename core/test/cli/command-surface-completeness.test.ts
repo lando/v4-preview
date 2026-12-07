@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
-import { HELP_TOPICS, renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
-import { buildCommandCatalog, commandDescriptorAliases } from "../../src/cli/command-catalog.ts";
-import { buildHelpCatalog } from "../../src/cli/compiled-help.ts";
+import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
+import { renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
+import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
   BUNDLED_COMMAND_DESCRIPTORS,
   BUNDLED_PLUGIN_MANIFESTS,
 } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
+import { buildHelpCatalog } from "../../src/cli/help-catalog.ts";
 import { pluginHelpRows } from "../../src/cli/plugin-command-help.ts";
+import { HELP_TOPICS } from "../../src/cli/root-help-topics.ts";
 
 const plugins = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   id: descriptor.id,

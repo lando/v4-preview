@@ -1,14 +1,20 @@
-import type { AppCommandIndexPayload } from "@lando/engine/cache/command-index";
+import type { AppCommandIndexPayload, CommandIndexEntry } from "@lando/engine/cache/command-index";
+import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
+import {
+  type CommandNamespace,
+  type CommandOwner,
+  type ResolvedCommand,
+  resolveCommandNamespace,
+} from "@lando/engine/commands/ownership";
+import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import type { ManifestDiagnostic } from "@lando/engine/plugins/manifest-selection";
 import type { CommandContribution } from "@lando/sdk/schema";
-import { HELP_TOPICS } from "./cold-path-output";
-import { COMMAND_TOPICS } from "./command-topics";
+import { BUILT_IN_COMMAND_FACTS } from "./built-in-command-facts";
 import type { DeferredCommandPlan } from "./deferred-commands";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
-import type { HelpAliasPolicy } from "./help-names";
-import { typeableName } from "./help-names";
+import { commandNames } from "./help-names";
 import type { PluginCommandRow } from "./plugin-command-catalog";
-import { type ToolingAvailability, normalizedToolingRoute } from "./tooling-route";
+import { type ToolingAvailability, toolingAvailability } from "./tooling-route";
 
 interface CommandCatalogIdentity {
   readonly id: string;
@@ -26,30 +32,22 @@ export type CommandCatalogEntry = CommandCatalogIdentity &
     | { readonly source: "built-in" | "plugin" }
     | { readonly source: "tooling"; readonly availability: ToolingAvailability }
   );
+/** A tooling task no spelling reaches, because another command holds its canonical id. */
+export interface ShadowedCatalogEntry {
+  readonly id: string;
+  readonly summary: string;
+  readonly hidden: boolean;
+  readonly availability: ToolingAvailability;
+  readonly shadowedBy: CommandOwner;
+}
 export interface CommandCatalog {
   readonly entries: readonly CommandCatalogEntry[];
+  readonly shadowed: readonly ShadowedCatalogEntry[];
   readonly byToken: ReadonlyMap<string, CommandCatalogEntry>;
   readonly diagnostics: readonly ManifestDiagnostic[];
   readonly resolve: (token: string) => CommandCatalogEntry | undefined;
+  readonly namespace: CommandNamespace;
 }
-export const commandDescriptorAliases = (descriptor: CommandContribution): readonly string[] => {
-  const top = descriptor.topLevelAlias;
-  const aliases =
-    top === true
-      ? [descriptor.id.replace(/^[^:]+:/u, "")]
-      : top === false || top === undefined
-        ? []
-        : Array.isArray(top)
-          ? top
-          : [top];
-  return [
-    ...new Set(
-      [...aliases, ...(descriptor.aliases ?? [])].map((alias) =>
-        typeof alias === "string" ? alias : alias.name,
-      ),
-    ),
-  ];
-};
 export const commandDescriptorNotice = (descriptor: CommandContribution, token: string) => {
   if (token === descriptor.id) return descriptor.deprecated;
   const top = descriptor.topLevelAlias;
@@ -60,11 +58,6 @@ export const commandDescriptorNotice = (descriptor: CommandContribution, token: 
   const alias = aliases.find((entry) => typeof entry !== "string" && entry.name === token);
   return typeof alias === "object" ? alias.deprecated : undefined;
 };
-const reservedTopics: ReadonlySet<string> = new Set([...Object.keys(COMMAND_TOPICS), ...HELP_TOPICS]);
-const reserved = (token: string) =>
-  reservedTopics.has(token) ||
-  ["help", "run"].includes(token) ||
-  /^(scratch:|global:|meta:plugin:|meta:global:|plugin:|-)/u.test(token);
 const builtIns: Readonly<
   Record<
     string,
@@ -75,136 +68,155 @@ const builtIns: Readonly<
         readonly mcpAllowed?: boolean;
         readonly deferred?: DeferredCommandPlan;
       };
-      readonly aliases: readonly string[];
       readonly hidden: boolean;
     }
   >
 > = COMMAND_REGISTRY_MANIFEST.commands;
 
+/** An app's indexed commands with the alias policy the index holds. */
+export interface CommandView {
+  readonly entries: ReadonlyArray<CommandIndexEntry>;
+  readonly policy: CommandAliasPolicy | undefined;
+}
+
+export const commandView = (
+  cache: Pick<AppCommandIndexPayload, "entries" | "aliasPolicy"> | null | undefined,
+): CommandView => ({
+  entries: cache?.entries ?? [],
+  policy: cache?.aliasPolicy,
+});
+
+/** Summaries, availability, and help names projected onto the one command namespace. */
 export const buildCommandCatalog = (
   plugins: readonly PluginCommandRow[] = [],
-  cache?: Pick<AppCommandIndexPayload, "entries" | "aliasPolicy"> | null,
+  view?: CommandView | null,
 ): CommandCatalog => {
-  const policy: HelpAliasPolicy | undefined = cache?.aliasPolicy;
-  const entries: CommandCatalogEntry[] = [];
-  const byToken = new Map<string, CommandCatalogEntry>();
-  const diagnostics: ManifestDiagnostic[] = [];
-  const add = (entry: CommandCatalogEntry) => {
-    entries.push(entry);
-    byToken.set(entry.id, entry);
-  };
-  for (const command of Object.values(builtIns))
-    add({
-      id: command.spec.id,
-      summary: command.spec.summary,
-      source: "built-in",
-      hidden: command.hidden === true,
-      tokens: [],
-      primary: command.spec.id,
-      extras: [],
-      ...(command.spec.mcpAllowed === undefined ? {} : { mcpAllowed: command.spec.mcpAllowed }),
-      ...(command.spec.deferred === undefined ? {} : { deferred: command.spec.deferred }),
-    });
-  for (const command of cache?.entries ?? [])
-    if (!byToken.has(command.id))
-      add({
-        id: command.id,
-        summary: command.summary,
-        availability: normalizedToolingRoute(command, cache?.aliasPolicy).availability,
-        source: "tooling",
-        hidden: command.visibility === "internal",
-        tokens: [],
-        primary: command.id,
-        extras: [],
-      });
-  for (const plugin of plugins)
-    if (
-      !byToken.has(plugin.id) &&
-      !Object.values(builtIns).some((entry) => entry.aliases.includes(plugin.id))
-    )
-      add({
-        id: plugin.id,
-        summary: plugin.summary,
-        source: "plugin",
-        hidden: plugin.descriptor.hidden === true,
-        tokens: [],
-        primary: plugin.id,
-        extras: [],
-        plugin,
-        ...(plugin.descriptor.mcpAllowed === undefined ? {} : { mcpAllowed: plugin.descriptor.mcpAllowed }),
-      });
-  const publish = (entry: CommandCatalogEntry, aliases: readonly string[]) => {
-    const accepted: string[] = [];
-    for (const token of aliases) {
-      if (
-        policy?.enabled === false ||
-        policy?.disabled?.includes(token) ||
-        (policy?.custom?.[token] !== undefined && policy.custom[token] !== entry.id)
-      )
-        continue;
-      const winner = byToken.get(token);
-      if (
-        (winner !== undefined && winner.id !== entry.id) ||
-        (entry.source === "plugin" && reserved(token) && policy?.custom?.[token] !== entry.id)
-      ) {
-        if (entry.plugin !== undefined && diagnostics.length < 100)
-          diagnostics.push({
-            _tag: "CommandAliasConflictError",
-            message: `Alias ${token} for ${entry.id} (${entry.plugin.pluginName}) is ignored because ${
-              winner === undefined ? "Lando reserves it" : `${winner.id} owns it`
-            }.`,
-            remediation: `Run \`lando ${entry.id}\`, or give the plugin command a different alias.`,
-            winner:
-              winner === undefined
-                ? { source: "core" }
-                : winner.plugin === undefined
-                  ? { source: winner.source === "tooling" ? "tooling" : "built-in", commandId: winner.id }
-                  : {
-                      source: winner.plugin.source,
-                      pluginName: winner.plugin.pluginName,
-                      commandId: winner.id,
-                    },
-            loser: { pluginName: entry.plugin.pluginName, source: entry.plugin.source, commandId: entry.id },
-          });
-        continue;
-      }
-      accepted.push(token);
-      byToken.set(token, entry);
-    }
-    const name = typeableName({
-      canonicalId: entry.id,
-      builtInAliases: entry.source === "tooling" ? [] : accepted,
-      ...(policy === undefined ? {} : { aliasPolicy: policy }),
-    });
-    const resolved = {
-      ...entry,
-      primary: name.primary,
-      extras: name.extras,
-      tokens: [...new Set([entry.id, ...accepted])],
+  const tooling = new Map((view?.entries ?? []).map((entry) => [entry.id, entry]));
+  const pluginRows = new Map(plugins.map((row) => [row.id, row]));
+  const namespace = resolveCommandNamespace({
+    builtIns: BUILT_IN_COMMAND_FACTS,
+    tooling: [...tooling.values()].map((entry) => ({ id: entry.id, sourceKind: entry.sourceKind })),
+    plugins: plugins.map((row) => ({
+      id: row.id,
+      pluginName: row.pluginName,
+      provenance: row.source,
+      aliases: commandDescriptorAliases(row.descriptor),
+    })),
+    policy: view?.policy,
+  });
+  const project = (command: ResolvedCommand): CommandCatalogEntry | undefined => {
+    const { owner, spellings } = command;
+    const names = commandNames(owner.id, spellings, { taskName: false });
+    const identity = {
+      id: owner.id,
+      tokens: spellings.map((spelling) => spelling.token),
+      primary: names.primary,
+      extras: names.extras,
     };
-    entries[entries.indexOf(entry)] = resolved;
-    for (const token of resolved.tokens) byToken.set(token, resolved);
+    switch (owner.source) {
+      case "built-in": {
+        const entry = builtIns[owner.id];
+        if (entry === undefined) return undefined;
+        return {
+          ...identity,
+          summary: entry.spec.summary,
+          source: "built-in",
+          hidden: entry.hidden === true,
+          ...(entry.spec.mcpAllowed === undefined ? {} : { mcpAllowed: entry.spec.mcpAllowed }),
+          ...(entry.spec.deferred === undefined ? {} : { deferred: entry.spec.deferred }),
+        };
+      }
+      case "tooling": {
+        const entry = tooling.get(owner.id);
+        if (entry === undefined) return undefined;
+        return {
+          ...identity,
+          summary: entry.summary,
+          source: "tooling",
+          availability: toolingAvailability(entry),
+          hidden: entry.visibility === "internal",
+        };
+      }
+      case "plugin": {
+        const row = pluginRows.get(owner.id);
+        if (row === undefined) return undefined;
+        return {
+          ...identity,
+          summary: row.summary,
+          source: "plugin",
+          hidden: row.descriptor.hidden === true,
+          plugin: row,
+          ...(row.descriptor.mcpAllowed === undefined ? {} : { mcpAllowed: row.descriptor.mcpAllowed }),
+        };
+      }
+      default:
+        return owner satisfies never;
+    }
   };
-  const nestedScripts = new Set(
-    (cache?.entries ?? []).flatMap((command) =>
-      command.sourceKind === "bun-script" && command.id.slice(4).includes(":") ? [command.id] : [],
-    ),
-  );
-  for (const entry of [...entries]) {
-    const aliases =
-      entry.source === "built-in"
-        ? (builtIns[entry.id]?.aliases ?? [])
-        : entry.source === "tooling"
-          ? [entry.id.slice(4)].filter(
-              (token) => !token.includes(":") || (!reserved(token) && !nestedScripts.has(entry.id)),
-            )
-          : entry.plugin === undefined
-            ? []
-            : commandDescriptorAliases(entry.plugin.descriptor);
-    const customs = Object.entries(policy?.custom ?? {})
-      .filter(([, id]) => id === entry.id)
-      .map(([token]) => token);
-    publish(entry, [...customs, ...aliases]);
-  }
-  return { entries, byToken, diagnostics, resolve: (token) => byToken.get(token) };
+  const entries = namespace.commands.flatMap((command) => {
+    if (command.spellings.length === 0) return [];
+    const entry = project(command);
+    return entry === undefined ? [] : [entry];
+  });
+  const shadowed = namespace.commands.flatMap((command): ShadowedCatalogEntry[] => {
+    if (command.shadowedBy === undefined || command.owner.source !== "tooling") return [];
+    const entry = tooling.get(command.owner.id);
+    if (entry === undefined) return [];
+    return [
+      {
+        id: entry.id,
+        summary: entry.summary,
+        hidden: entry.visibility === "internal",
+        availability: toolingAvailability(entry),
+        shadowedBy: command.shadowedBy,
+      },
+    ];
+  });
+  const winnerOf = (
+    owner: CommandOwner | undefined,
+  ): {
+    readonly source: PluginCommandRow["source"] | "built-in" | "tooling" | "core";
+    readonly pluginName?: string;
+    readonly commandId?: string;
+  } => {
+    if (owner === undefined) return { source: "core" };
+    switch (owner.source) {
+      case "built-in":
+      case "tooling":
+        return { source: owner.source, commandId: owner.id };
+      case "plugin": {
+        const row = pluginRows.get(owner.id);
+        return row === undefined
+          ? { source: "core" }
+          : { source: row.source, pluginName: row.pluginName, commandId: owner.id };
+      }
+      default:
+        return owner satisfies never;
+    }
+  };
+  const byToken = new Map<string, CommandCatalogEntry>();
+  for (const entry of entries) for (const token of entry.tokens) byToken.set(token, entry);
+  const diagnostics = namespace.conflicts.slice(0, 100).flatMap((conflict): ManifestDiagnostic[] => {
+    const loser = pluginRows.get(conflict.loser.id);
+    if (loser === undefined) return [];
+    return [
+      {
+        _tag: "CommandAliasConflictError",
+        ...(conflict.token === conflict.loser.id
+          ? {
+              message: `Command ${conflict.token} (${conflict.loser.pluginName}) is ignored because Lando reserves its name.`,
+              remediation: "Give the plugin command an id in the plugin's own namespace.",
+            }
+          : {
+              message: `Alias ${conflict.token} for ${conflict.loser.id} (${conflict.loser.pluginName}) is ignored because ${
+                conflict.winner === undefined ? "Lando reserves it" : `${conflict.winner.id} owns it`
+              }.`,
+              remediation: `Run \`lando ${conflict.loser.id}\`, or give the plugin command a different alias.`,
+            }),
+        winner: winnerOf(conflict.winner),
+        loser: { pluginName: loser.pluginName, source: loser.source, commandId: loser.id },
+      },
+    ];
+  });
+  return { entries, shadowed, byToken, diagnostics, resolve: (token) => byToken.get(token), namespace };
 };

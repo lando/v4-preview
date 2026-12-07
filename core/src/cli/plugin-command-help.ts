@@ -4,15 +4,18 @@ import { invocationColorMode } from "./color-selection";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy } from "./flag-claims";
 import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
+import type { HelpTokenResolution } from "./help-command-descriptor";
 import { commandHelpInput } from "./help-command-input";
 import { typeableName } from "./help-names";
 import { redactHelpText } from "./help-redaction";
 import { shouldStyleHelp } from "./help-style";
 import { printMachineHelpTarget } from "./help-target";
-import type { PluginCommandCatalog, PluginCommandDiagnostic } from "./plugin-command-catalog";
+import type { PluginCommandCatalog } from "./plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { renderPluginOwnedCommandHelp } from "./plugin-owned-command-input";
 import { renderPreCommandFailure } from "./spec/command-boundary";
+import { resolutionLine } from "./token-resolution";
 
 const renderHelpFailure = (error: PluginCommandDiagnostic, context?: CliInvocationContext): Promise<void> =>
   renderPreCommandFailure({
@@ -23,9 +26,14 @@ const renderHelpFailure = (error: PluginCommandDiagnostic, context?: CliInvocati
     resultFormat: activeResultFormat(),
   });
 
+/**
+ * Help for the plugin command `token` loads. `resolution` is routing's verdict on the typed token when
+ * routing chose the command, which may have replaced the token; otherwise the plugin catalog's own.
+ */
 export const tryPluginCommandHelp = async (
   token: string,
   catalog: PluginCommandCatalog,
+  resolution?: HelpTokenResolution,
 ): Promise<boolean> => {
   const row = await catalog.resolve(token);
   if (row === undefined) return false;
@@ -44,6 +52,7 @@ export const tryPluginCommandHelp = async (
   const aliases = row.tokens?.filter((token) => token !== row.id) ?? [];
   const name = typeableName({ canonicalId: row.id, builtInAliases: aliases });
   const definitions = pluginFlagDefinitions(spec);
+  const reached = resolution ?? row.resolution;
   const format = activeResultFormat();
   if (isEnvelopeResultFormat(format)) {
     await printMachineHelpTarget(
@@ -59,6 +68,7 @@ export const tryPluginCommandHelp = async (
         implementation: "validated",
         input: commandHelpInput(spec, definitions),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(spec, definitions)),
+        resolution: reached,
       },
       format,
       catalog.context,
@@ -68,6 +78,7 @@ export const tryPluginCommandHelp = async (
       await redactHelpText(
         renderPluginOwnedCommandHelp(spec, {
           aliases,
+          resolution: resolutionLine(reached, { id: row.id, source: "plugin" }),
           styled: shouldStyleHelp({
             isTTY: catalog.context?.io.stdoutIsTTY === true,
             colorMode: invocationColorMode(catalog.context),

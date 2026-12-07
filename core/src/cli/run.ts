@@ -8,7 +8,7 @@ import { type CliInvocationContext, processInvocationContext } from "../runtime/
 import { rejectBuiltInCliInput } from "./built-in-cli-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
-import { isHelpTopic } from "./cold-path-output";
+import { isHelpTopic } from "./cold-help-rows";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
 import type { CommandTokens } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
@@ -34,6 +34,7 @@ import { applyFailureOutputMode } from "./failure-output";
 import { isEnvelopeResultFormat } from "./format-flags";
 import { install as installCompiledDecoders } from "./generated/compiled-decoders.mjs";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./generated/host-proxy-allowlist";
+import { printAllHelp, printHelpCatalogPage, printRootHelpPage } from "./help-pages";
 import {
   HOST_PROXY_CALL_COMMAND,
   type HostProxyLandoCall,
@@ -50,7 +51,8 @@ import {
   splitInvocation,
 } from "./invocation";
 import { inferFailurePayloadStdout, renderInvocationFailure } from "./invocation-failure";
-import { type InvocationOwner, ownerPolicy, resolveInvocationOwner } from "./invocation-owner";
+import { resolveInvocationOwner } from "./invocation-owner";
+import { type InvocationOwner, ownerPolicy } from "./invocation-owner-policy";
 import {
   type PayloadStdoutIntent,
   applyInvocationSelections,
@@ -67,17 +69,10 @@ import { readConfigCliGlobals } from "./renderer-mode-resolution";
 import { setActiveLogLevel } from "./renderer-mode-state";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { runBuiltInCommand } from "./run-built-in-command";
-import {
-  dispatchHelpTarget,
-  printAllHelp,
-  printHelpCatalogPage,
-  printRootHelpPage,
-  rejectUnknownHelpFlags,
-} from "./run-help";
+import { dispatchHelpTarget, rejectUnknownHelpFlags } from "./run-help";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
-import { toolingTypeableName } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
@@ -160,7 +155,7 @@ const runCompiledCli = async (
   context: CliInvocationContext,
 ): Promise<void> => {
   if (signal?.aborted) return;
-  const catalog = createPluginCommandCatalog(signal, undefined, context);
+  const catalog = createPluginCommandCatalog({ signal, context });
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
     throw hostProxyDenied("cli:internal");
@@ -244,10 +239,7 @@ const runCompiledCli = async (
     });
     return;
   }
-  const toolingTaskName =
-    owner.kind === "tooling"
-      ? toolingTypeableName(owner.route.commandId, owner.route.aliasPolicy).primary
-      : undefined;
+  const toolingTaskName = owner.kind === "tooling" ? owner.route.names.primary : undefined;
   let toolingOwnership: { readonly taskName: string } | undefined;
   if (owner.kind === "tooling" && toolingTaskName !== undefined) {
     switch (owner.route.availability._tag) {
@@ -342,9 +334,10 @@ const runCompiledCli = async (
   const failUnknown = (argv: ReadonlyArray<string>, suggest = true) =>
     failUnknownCommand(argv, catalog, suggest, context);
 
-  const runBuiltInOwner = async (
-    entry: Extract<InvocationOwner, { kind: "built-in" }>["entry"],
-  ): Promise<void> => {
+  const runBuiltInOwner = async ({
+    entry,
+    resolution,
+  }: Extract<InvocationOwner, { kind: "built-in" }>): Promise<void> => {
     if (entry.spec.id === "meta:mcp") {
       const terminator = tokens.argv.indexOf("--");
       const beforeTerminator = terminator === -1 ? tokens.argv : tokens.argv.slice(0, terminator);
@@ -356,12 +349,12 @@ const runCompiledCli = async (
       const separator = tail.indexOf("--");
       const beforeSeparator = separator === -1 ? tail : tail.slice(0, separator);
       if (beforeSeparator.length > 0 && beforeSeparator.every((arg) => arg === "-h" || arg === "--help")) {
-        await dispatchHelpTarget(entry.spec.id, catalog, signal);
+        await dispatchHelpTarget(entry.spec.id, catalog, signal, resolution);
         return;
       }
     }
     if (split.help) {
-      await dispatchHelpTarget(entry.spec.id, catalog, signal);
+      await dispatchHelpTarget(entry.spec.id, catalog, signal, resolution);
       return;
     }
     if (split.version) {
@@ -434,7 +427,7 @@ const runCompiledCli = async (
       return;
     }
     case "built-in":
-      await runBuiltInOwner(owner.entry);
+      await runBuiltInOwner(owner);
       return;
     case "tooling": {
       const route = owner.route;
@@ -449,7 +442,7 @@ const runCompiledCli = async (
               id: route.commandId,
               ...(route._tag === "bun-script" ? { source: route._tag } : {}),
             },
-            route.aliasPolicy,
+            route,
             context,
           );
         return;
@@ -489,7 +482,7 @@ const runCompiledCli = async (
     }
     case "plugin": {
       if (split.help) {
-        await tryPluginCommandHelp(owner.token, catalog);
+        await tryPluginCommandHelp(owner.token, catalog, owner.resolution);
         return;
       }
       if (split.version) {

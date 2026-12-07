@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-
+import { isHelpTopic } from "../../src/cli/cold-help-rows.ts";
 import {
-  isHelpTopic,
   renderColdAllHelp,
   renderColdRootHelp,
   renderColdTopicHelp,

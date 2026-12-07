@@ -2,127 +2,27 @@ import { ToolingDisabledError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect, Exit, Layer } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
+import { builtInCommandNamespace } from "./built-in-command-facts";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
-import {
-  type HelpTopic,
-  isHelpTopic,
-  renderColdAllHelp,
-  renderColdRootHelp,
-  renderColdTopicHelp,
-} from "./cold-path-output";
-import { invocationColorMode } from "./color-selection";
+import { printBuiltInHelp } from "./built-in-help-names";
+import { isHelpTopic } from "./cold-help-rows";
 import { splitCommandTokens } from "./command-tokens";
-import {
-  pluginRowsForCache,
-  printCommandHelp,
-  printHelpCatalogJson,
-  printToolingHelp,
-  thisAppHelpRowsFromCache,
-} from "./compiled-help";
-import {
-  activeRendererMode,
-  activeResultFormat,
-  emitResultLine,
-  runCompiledCommand,
-} from "./compiled-runtime";
+import { printToolingHelp } from "./compiled-help";
+import { activeRendererMode, activeResultFormat, runCompiledCommand } from "./compiled-runtime";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import { specOwnerPolicy } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { isEnvelopeResultFormat } from "./format-flags";
-import { redactHelpText } from "./help-redaction";
-import { shouldStyleHelp } from "./help-style";
+import type { HelpTokenResolution } from "./help-command-descriptor";
+import { printHelpCatalogPage, printTopicHelp } from "./help-pages";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
-import { pluginHelpRows, printPluginTopicHelp, tryPluginCommandHelp } from "./plugin-command-help";
+import { printPluginTopicHelp, tryPluginCommandHelp } from "./plugin-command-help";
 import { renderPreCommandFailure } from "./spec/command-boundary";
-import { toolingMetadataStatus } from "./tooling-cache-status";
-import { readCliAppCommandCache } from "./tooling-command-cache";
+import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { resolveToolingRoute, toolingRouteFailure } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { unknownCommandError } from "./unknown-command-error";
-
-const readHelpCache = async (context?: CliInvocationContext) => {
-  const operation = Effect.result(readCliAppCommandCache({ includeScriptInventory: true }));
-  const exit = await Effect.runPromiseExit(
-    context === undefined ? operation : operation.pipe(Effect.provideService(CliInvocation, context)),
-  );
-  if (Exit.isFailure(exit)) throw exit.cause;
-  const result = exit.value;
-  switch (result._tag) {
-    case "Failure":
-      await renderAliasResolutionFailure(result.failure, context);
-      return undefined;
-    case "Success":
-      return {
-        cache: result.success.status === "fresh" ? result.success.payload : null,
-        toolingMetadata: toolingMetadataStatus(result.success),
-      };
-    default:
-      return result satisfies never;
-  }
-};
-
-const pluginConflictNotice = (diagnostics: readonly { readonly message: string }[]): string => {
-  const shown = diagnostics.slice(0, 3).map((diagnostic) => `  ${diagnostic.message}`);
-  const more = diagnostics.length - shown.length;
-  return [
-    "Plugin command conflicts:",
-    ...shown,
-    ...(more > 0 ? [`  ...and ${more} more. Run \`lando help --format=json\` for details.`] : []),
-  ].join("\n");
-};
-
-const coldHelpStyle = (catalog: PluginCommandCatalog) => ({
-  style: shouldStyleHelp({
-    isTTY: catalog.context?.io.stdoutIsTTY === true,
-    colorMode: invocationColorMode(catalog.context),
-    rendererMode: activeRendererMode(),
-  }),
-});
-
-export const printAllHelp = async (
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(),
-): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
-  if (result === undefined) return;
-  const { cache, toolingMetadata } = result;
-  const plugins = await catalog.list();
-  await emitResultLine(
-    await redactHelpText(
-      renderColdAllHelp({
-        ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
-        pluginRows: pluginHelpRows(pluginRowsForCache(plugins.rows, cache)),
-        ...(plugins.metadata.status === "unavailable"
-          ? {
-              pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,
-            }
-          : (plugins.metadata.diagnostics?.length ?? 0) > 0
-            ? { pluginNotice: pluginConflictNotice(plugins.metadata.diagnostics ?? []) }
-            : {}),
-        ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
-      }),
-      catalog.context,
-      toolingMetadata,
-    ),
-    catalog.context,
-  );
-};
-
-const printTopicHelp = async (topic: HelpTopic, catalog: PluginCommandCatalog): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
-  if (result === undefined) return;
-  const { cache } = result;
-  await emitResultLine(
-    renderColdTopicHelp(topic, {
-      ...coldHelpStyle(catalog),
-      ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
-    }),
-    catalog.context,
-  );
-};
 
 export const rejectUnknownHelpFlags = async (
   argv: ReadonlyArray<string>,
@@ -144,52 +44,30 @@ export const rejectUnknownHelpFlags = async (
   return true;
 };
 
-export const printRootHelpPage = async (
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(),
-): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-  const result = await readHelpCache(catalog.context);
-  if (result === undefined) return;
-  const { cache, toolingMetadata } = result;
-  const plugins = await catalog.list();
-  await emitResultLine(
-    await redactHelpText(
-      renderColdRootHelp(undefined, {
-        ...coldHelpStyle(catalog),
-        thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
-        ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
-        ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
-      }),
-      catalog.context,
-      toolingMetadata,
-    ),
-    catalog.context,
-  );
-};
-
-export const printHelpCatalogPage = async (
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(),
-): Promise<void> => {
-  const result = await readHelpCache(catalog.context);
-  if (result === undefined) return;
-  const format = activeResultFormat();
-  await printHelpCatalogJson(
-    result.cache,
-    isEnvelopeResultFormat(format) ? format : "json",
-    result.toolingMetadata,
-    await catalog.list(),
-    catalog.context,
-  );
-};
-
+/**
+ * Help for `token`. Dispatch that already routed the typed token passes the built-in's canonical id
+ * with `typed`, its verdict on the token as typed, so help explains that token, not the id.
+ */
 export const dispatchHelpTarget = async (
   token: string,
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
   signal?: AbortSignal,
+  typed?: HelpTokenResolution,
 ): Promise<void> => {
   if (isHelpTopic(token)) return printTopicHelp(token, catalog);
   const helpCommand = resolveBuiltInCommand(token);
-  if (helpCommand?.spec.id === token) return printCommandHelp(helpCommand, catalog.context);
+  if (helpCommand?.spec.id === token)
+    return printBuiltInHelp(helpCommand, catalog, typed ?? canonicalResolution(token));
+  const reserved = builtInCommandNamespace().lookup(token);
+  if (reserved.kind === "reserved" && reserved.reason === "reserved-name")
+    return renderPreCommandFailure({
+      ...(catalog.context === undefined ? {} : { context: catalog.context }),
+      commandId: "cli:unknown-command",
+      error: unknownCommandError(token, await catalog.unknownCommandGuidance([token])),
+      rendererMode: activeRendererMode(),
+      resultFormat: activeResultFormat(),
+      usage: true,
+    });
   // Honor catalog context when present; otherwise the CliInvocation Reference default
   // (live getters) remains the direct-embedder fallback — never re-read ambient host env here.
   const resolve = interruptOnAbort(Effect.result(resolveToolingRoute(token, { catalog })), signal);
@@ -233,7 +111,7 @@ export const dispatchHelpTarget = async (
                   id: route.commandId,
                   ...(route._tag === "bun-script" ? { source: route._tag } : {}),
                 },
-                route.aliasPolicy,
+                route,
                 catalog.context,
               );
             }
@@ -242,9 +120,9 @@ export const dispatchHelpTarget = async (
           }
         }
         case "built-in":
-          return printCommandHelp(route.entry, catalog.context);
+          return printBuiltInHelp(route.entry, catalog, route.resolution);
         case "plugin":
-          await tryPluginCommandHelp(route.token, catalog);
+          await tryPluginCommandHelp(route.token, catalog, route.resolution);
           return;
         case "unknown-tooling":
           break;
@@ -264,9 +142,18 @@ export const dispatchHelpTarget = async (
             rendererMode: activeRendererMode(),
             resultFormat: activeResultFormat(),
           });
-        case "not-tooling":
-          if (helpCommand !== undefined) return printCommandHelp(helpCommand, catalog.context);
-          break;
+        case "not-tooling": {
+          if (helpCommand === undefined) break;
+          // Routing left a built-in alias to the built-ins, as outside an app.
+          const ownership = builtInCommandNamespace().lookup(token);
+          return printBuiltInHelp(
+            helpCommand,
+            catalog,
+            ownership.kind === "command"
+              ? tokenResolution(token, ownership)
+              : { typed: token, kind: "alias", fixed: false },
+          );
+        }
         case "alias-disabled":
           return renderPreCommandFailure({
             ...(catalog.context === undefined ? {} : { context: catalog.context }),

@@ -6,7 +6,7 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { commandAliasRegistrationError } from "../../src/cli/command-alias-policy.ts";
-import { resolveAppCommandHelpAliases, resolveToolingRoute } from "../../src/cli/tooling-router.ts";
+import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 
 const withAliasCache = async <T>(
   commandAliases: {
@@ -45,9 +45,9 @@ const withAliasCache = async <T>(
 };
 
 test("custom aliases override registered built-in aliases and target cached tooling", async () => {
-  await withAliasCache({ custom: { start: "app:greet" } }, async ({ root, cacheRoot }) => {
+  await withAliasCache({ custom: { version: "app:greet" } }, async ({ root, cacheRoot }) => {
     // Given
-    const argv = ["start", "friend"] as const;
+    const argv = ["version", "friend"] as const;
 
     // When
     const route = await Effect.runPromise(resolveToolingRoute(argv[0], { cwd: root, cacheRoot }));
@@ -81,13 +81,13 @@ test("colon-form custom aliases resolve through the app policy", async () => {
 });
 
 test("disabled built-in aliases do not block canonical command ids", async () => {
-  await withAliasCache({ disabled: ["start"] }, async ({ root, cacheRoot }) => {
+  await withAliasCache({ disabled: ["version"] }, async ({ root, cacheRoot }) => {
     // Given / When
-    const disabled = await Effect.runPromise(resolveToolingRoute("start", { cwd: root, cacheRoot }));
-    const canonical = await Effect.runPromise(resolveToolingRoute("app:start", { cwd: root, cacheRoot }));
+    const disabled = await Effect.runPromise(resolveToolingRoute("version", { cwd: root, cacheRoot }));
+    const canonical = await Effect.runPromise(resolveToolingRoute("meta:version", { cwd: root, cacheRoot }));
 
     // Then
-    expect(disabled).toMatchObject({ _tag: "alias-disabled", token: "start" });
+    expect(disabled).toMatchObject({ _tag: "alias-disabled", token: "version" });
     expect(canonical).toMatchObject({ _tag: "not-tooling" });
   });
 });
@@ -110,7 +110,7 @@ test("enabled false only suppresses aliases", async () => {
 
 const dormantInvalidPolicies = [
   ["unknown targets", { hi: "app:missing" }, "hi"],
-  ["canonical collisions", { "app:greet": "app:greet" }, "start"],
+  ["canonical collisions", { "app:greet": "app:greet" }, "version"],
 ] as const;
 
 test.each(dormantInvalidPolicies)(
@@ -125,16 +125,6 @@ test.each(dormantInvalidPolicies)(
     });
   },
 );
-
-test.each(dormantInvalidPolicies)("enabled false ignores dormant %s in root help", async (_case, custom) => {
-  await withAliasCache({ enabled: false, custom }, async ({ root, cacheRoot }) => {
-    // Given / When
-    const aliases = await Effect.runPromise(resolveAppCommandHelpAliases({ cwd: root, cacheRoot }));
-
-    // Then
-    expect(aliases).toEqual([]);
-  });
-});
 
 test.each(dormantInvalidPolicies)(
   "enabled false with dormant %s keeps canonical cached commands available",
@@ -190,12 +180,22 @@ test("unregistered aliases cannot claim a reserved namespace", async () => {
 });
 
 test("registered colon aliases remain available for explicit app remapping", async () => {
+  await withAliasCache({ custom: { "sources:gc": "app:greet" } }, async ({ root, cacheRoot }) => {
+    // Given / When
+    const route = await Effect.runPromise(resolveToolingRoute("sources:gc", { cwd: root, cacheRoot }));
+
+    // Then
+    expect(route).toMatchObject({ _tag: "bun-script", commandId: "app:greet" });
+  });
+});
+
+test("a reserved colon alias keeps its built-in under an app remap", async () => {
   await withAliasCache({ custom: { "scratch:gc": "app:greet" } }, async ({ root, cacheRoot }) => {
     // Given / When
     const route = await Effect.runPromise(resolveToolingRoute("scratch:gc", { cwd: root, cacheRoot }));
 
     // Then
-    expect(route).toMatchObject({ _tag: "bun-script", commandId: "app:greet" });
+    expect(route).toMatchObject({ _tag: "built-in", commandId: "apps:scratch:gc" });
   });
 });
 
@@ -249,7 +249,10 @@ test("CommandAliasTargetError remediation escapes close-match terminal controls"
   const target = "app:greet\u001b[2K";
 
   // When
-  const error = commandAliasRegistrationError({ custom: { hi: target } }, [poisonedId]);
+  const error = commandAliasRegistrationError({
+    app: { custom: { hi: target } },
+    entries: [{ id: poisonedId, sourceKind: "tooling" }],
+  });
 
   // Then
   expect(error).toBeInstanceOf(CommandAliasTargetError);

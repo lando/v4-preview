@@ -1,5 +1,5 @@
+import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
-import { commandDescriptorAliases } from "./command-catalog";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
 import { splitCommandTokens } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";

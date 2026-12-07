@@ -16,13 +16,12 @@ import type { LandofileShape } from "@lando/sdk/schema";
 import { Context, Effect, Result, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
+import { toolingName } from "../../src/cli/tooling-route.ts";
 import {
   type ToolingRoute,
-  resolveAppCommandHelpAliases,
   resolveToolingRoute,
-  toolingName,
   toolingRouteError,
   toolingVersionRequested,
 } from "../../src/cli/tooling-router.ts";
@@ -75,6 +74,8 @@ test.each([
       _tag: "tooling",
       commandId: "app:wipe",
       name: "wipe",
+      names: { primary: "wipe", extras: ["app:wipe"] },
+      resolution: { typed: "wipe", kind: "name", fixed: false },
       summary: "Record input",
       hidden: false,
       availability: { _tag: "Ready", input, ...(wrapper ? { wrapper: true } : {}) },
@@ -102,18 +103,6 @@ for (const [token, commandId] of [
     });
   });
 }
-
-test("omits app help aliases when Landofile forms conflict", async () => {
-  await withApp(async (root, cacheRoot) => {
-    // Given
-    await writeFile(join(root, ".lando.yml"), "name: conflict\n");
-    await writeFile(join(root, ".lando.ts"), 'export default { name: "conflict" };\n');
-    // When
-    const aliases = await Effect.runPromise(resolveAppCommandHelpAliases({ cwd: root, cacheRoot }));
-    // Then
-    expect(aliases).toBeUndefined();
-  });
-});
 
 const writeFreshCache = async (
   root: string,
@@ -204,6 +193,8 @@ const declaredInputRoute = (
     _tag: "tooling" as const,
     commandId: "app:greet",
     name: "greet",
+    names: { primary: "greet", extras: ["app:greet"] },
+    resolution: { typed: "greet", kind: "name", fixed: false },
     summary: "Greet a target",
     hidden: false,
     availability: { _tag: "Ready" as const, input: declaredInput },
@@ -271,6 +262,8 @@ test("Given a fresh cached Bun script, when resolving it, then it selects the sc
       _tag: "bun-script",
       commandId: "app:quality",
       name: "quality",
+      names: { primary: "quality", extras: ["app:quality"] },
+      resolution: { typed: "quality", kind: "name", fixed: false },
       hidden: false,
       summary: "Run quality checks",
       appRoot: root,
@@ -708,6 +701,8 @@ test("Given a disabled cached task, when resolving it, then the route retains re
       _tag: "tooling",
       commandId: "app:legacy",
       name: "legacy",
+      names: { primary: "legacy", extras: ["app:legacy"] },
+      resolution: { typed: "legacy", kind: "name", fixed: false },
       summary: "Retired task",
       hidden: false,
       availability: { _tag: "Disabled", source: { path: ".lando.yml", task: "legacy" } },
@@ -820,6 +815,8 @@ test("Given mixed route kinds, help is requested only for the raw script", () =>
       _tag: "bun-script",
       commandId: "app:quality",
       name: "quality",
+      names: { primary: "quality", extras: ["app:quality"] },
+      resolution: { typed: "quality", kind: "name", fixed: false },
       summary: "",
       hidden: false,
       appRoot: "/tmp",
@@ -853,18 +850,19 @@ const countingCatalog = () => {
       }),
     },
   ];
-  const catalog = createPluginCommandCatalog(undefined, () =>
-    Effect.sync(() => {
-      state.acquired += 1;
-      return {
-        plugins: [],
-        globalPlugins: [],
-        commands,
-        certificateAuthorities: [],
-        hostContext: Context.empty(),
-      };
-    }),
-  );
+  const catalog = createPluginCommandCatalog({
+    acquireGraph: () =>
+      Effect.sync(() => {
+        state.acquired += 1;
+        return {
+          plugins: [],
+          globalPlugins: [],
+          commands,
+          certificateAuthorities: [],
+          hostContext: Context.empty(),
+        };
+      }),
+  });
   return { state, catalog };
 };
 
@@ -893,11 +891,81 @@ test("plugin alias routing reuses the invocation catalog", async () => {
     ];
     // Then both resolve through the supplied catalog's single acquisition
     expect(routes).toEqual([
-      { _tag: "plugin", commandId: "fx:inspect", token: "inspect" },
-      { _tag: "plugin", commandId: "fx:inspect", token: "inspect" },
+      ...Array.from({ length: 2 }, () => ({
+        _tag: "plugin" as const,
+        commandId: "fx:inspect",
+        token: "inspect",
+        resolution: { typed: "inspect", kind: "alias" as const, fixed: false },
+      })),
     ]);
     expect(state.acquired).toBe(1);
   });
 });
+
+test("Given a fresh index whose script an active built-in alias now claims, when routing another built-in alias, then the built-in still runs", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given a version script indexed while the alias was free, which refuses every other route now
+    await writeFreshCache(root, cacheRoot, [
+      {
+        id: "app:version",
+        summary: "Print the app version",
+        _tag: "Ready",
+        sourceKind: "bun-script",
+        visibility: "public",
+        input: emptyToolingInput(),
+      },
+    ]);
+    // When
+    const [destroy, task] = await Promise.all(
+      ["destroy", "app:missing"].map((token) =>
+        Effect.runPromise(Effect.result(resolveToolingRoute(token, { cwd: root, cacheRoot }))),
+      ),
+    );
+    // Then the maintenance built-in routes, while a tooling route still reports the conflict
+    expect(destroy).toMatchObject({
+      _tag: "Success",
+      success: { _tag: "built-in", commandId: "app:destroy" },
+    });
+    expect(task).toMatchObject({ _tag: "Failure", failure: { _tag: "CommandAliasConflictError" } });
+  });
+});
+
+test.each(["scratch", "run", "scratch:list", "start", "destroy", "share:list", "agent:skills:install"])(
+  "Given an app that remaps %s, when routing it, then its built-in answers without evaluating the app",
+  async (token) => {
+    await withApp(async (root, cacheRoot) => {
+      // Given a TypeScript Landofile that records each evaluation and binds the reserved name or fixed alias
+      const marker = join(root, "evaluated");
+      await writeFile(
+        join(root, ".lando.ts"),
+        `await Bun.write(${JSON.stringify(marker)}, "yes");\nexport default { name: "router-test", commandAliases: { custom: { ${JSON.stringify(token)}: "app:x" } } };\n`,
+      );
+      // When
+      const route = await Effect.runPromise(resolveToolingRoute(token, { cwd: root, cacheRoot }));
+      // Then
+      expect(route).toMatchObject({ _tag: "built-in", commandId: resolveBuiltInCommand(token)?.spec.id });
+      expect(await Bun.file(marker).exists()).toBe(false);
+    });
+  },
+);
+
+test.each([{ disabled: ["destroy"] }, { enabled: false }])(
+  "Given an app whose alias policy %j would drop destroy, when routing it, then app:destroy answers without evaluating the app",
+  async (commandAliases) => {
+    await withApp(async (root, cacheRoot) => {
+      // Given
+      const marker = join(root, "evaluated");
+      await writeFile(
+        join(root, ".lando.ts"),
+        `await Bun.write(${JSON.stringify(marker)}, "yes");\nexport default { name: "router-test", commandAliases: ${JSON.stringify(commandAliases)} };\n`,
+      );
+      // When
+      const route = await Effect.runPromise(resolveToolingRoute("destroy", { cwd: root, cacheRoot }));
+      // Then
+      expect(route).toMatchObject({ _tag: "built-in", commandId: "app:destroy" });
+      expect(await Bun.file(marker).exists()).toBe(false);
+    });
+  },
+);
 
 import { emptyToolingInput } from "../_support/tooling-input.ts";
