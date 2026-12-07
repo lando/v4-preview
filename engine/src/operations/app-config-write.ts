@@ -80,11 +80,11 @@ const appConfigStore = (root: string, verb: AppConfigVerb) => {
   );
 };
 
-const appConfigDocument = <ERead, EWrite, RRead, EText>(
+const appConfigDocument = <ERead, EWrite, RRead>(
   appRoot: string,
   file: string,
   attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
-  readText: Effect.Effect<string, EText>,
+  verb: AppConfigVerb,
 ) => {
   const validateText = (content: string) =>
     validateLandofileReplacement({ appRoot, targetFile: file, content }).pipe(
@@ -93,7 +93,7 @@ const appConfigDocument = <ERead, EWrite, RRead, EText>(
     );
   return {
     file,
-    readText,
+    readText: verb === "edit" ? Effect.succeed(attempt.text) : mutableAppConfigText(file, attempt.text, verb),
     editCommand: "lando app:config edit",
     schema: "LandofileShape" as const,
     parse: (content: string) =>
@@ -130,7 +130,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "set", dryRun }, (attempt) =>
     runSetVerb({
-      ...appConfigDocument(root, store.file, attempt, mutableAppConfigText(store.file, attempt.text, "set")),
+      ...appConfigDocument(root, store.file, attempt, "set"),
       key,
       raw,
       type,
@@ -158,12 +158,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
   const dryRun = options.dryRun === true;
   const outcome = yield* mutateConfig(store, { verb: "unset", dryRun }, (attempt) =>
     runUnsetVerb({
-      ...appConfigDocument(
-        root,
-        store.file,
-        attempt,
-        mutableAppConfigText(store.file, attempt.text, "unset"),
-      ),
+      ...appConfigDocument(root, store.file, attempt, "unset"),
       key,
       dryRun,
     }),
@@ -202,7 +197,7 @@ export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: App
     (attempt) => {
       const { edited } = attempt;
       return runEditVerb({
-        ...appConfigDocument(root, store.file, attempt, Effect.succeed(attempt.text)),
+        ...appConfigDocument(root, store.file, attempt, "edit"),
         dryRun,
         openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
       });

@@ -10,13 +10,11 @@ import {
   readConfigSnapshotBytes,
 } from "./publish.ts";
 
-/** One config document's file and failure mapping, shared by its write verbs. */
 interface ConfigStoreFields<ERead, EWrite, RRead> {
   readonly file: string;
   /** The command family users run, for example `lando app:config`. */
   readonly command: string;
   readonly commandId: string;
-  /** What the file is in messages, for example `app Landofile`. */
   readonly label: string;
   /** Checks that must hold before every read and again before publishing. */
   readonly ready: Effect.Effect<void, ERead, RRead>;
@@ -51,7 +49,6 @@ export interface ConfigWriteAttempt<ERead, EWrite, RRead> {
   ) => Effect.Effect<void, ConfigWriteConflictError | ERead | EWrite, RRead>;
 }
 
-// A set or unset re-reads and re-applies when another program changed the file while it validated.
 const SET_ATTEMPTS = 3;
 
 const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
@@ -142,7 +139,6 @@ export const mutateConfig = <A, E, R, ERead, EWrite, ELock, RRead, RLock>(
   return store.withLock(attempt(SET_ATTEMPTS));
 };
 
-/** One `edit`: the text the editor opened and what it returned, with a writer bound to that text. */
 export interface ConfigEditAttempt<ERead, EWrite, RRead> extends ConfigWriteAttempt<ERead, EWrite, RRead> {
   readonly edited: EditorRunResult | undefined;
 }

@@ -37,7 +37,7 @@ export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
         cause,
         remediation: `Make ${file} writable, then retry the config write.`,
       }),
-  }).lockedBy<GlobalAppError, GlobalMutationServices>((body) => withGlobalMutation(body));
+  }).lockedBy<GlobalAppError, GlobalMutationServices>(withGlobalMutation);
 
 export const parseGlobalTree = Effect.fnUntraced(function* (filePath: string, content: string) {
   if (content.trim() === "") return {};
