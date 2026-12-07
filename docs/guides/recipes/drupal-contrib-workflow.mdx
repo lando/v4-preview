@@ -249,7 +249,7 @@ service, site sync, and tooling. They do not download Drupal:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SIMPLETEST_BASE_URL\":\\s*\"http://edge:\{\{ services\.edge\.port \}\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql\\W+:\\W+mysql\\W+\\}\\}://" } }} />
     </Step>
   </Scenario>
 
