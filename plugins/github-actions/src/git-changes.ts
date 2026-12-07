@@ -7,6 +7,7 @@ import {
   type GithubActionsGitChangesError,
   gitChangesError,
 } from "./git-changes-error.ts";
+import { CommitId, type GitComparison } from "./git-comparison.ts";
 
 /** GitHub matches path filters against at most this many changed files. */
 const maxChangedFiles = 3000;
@@ -16,24 +17,7 @@ const timeoutMs = 10_000;
 const env = { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_PAGER: "cat" };
 const globalArgs = ["--no-pager", "--no-optional-locks", "-c", "protocol.allow=never"];
 
-const CommitId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u));
 const isCommitId = Schema.is(CommitId);
-
-/** Committed changes of a pull request from HEAD into `base`, read from local history only. */
-export const GitComparison = Schema.Struct({
-  base: Schema.Struct({
-    /** The base exactly as the caller named it. */
-    ref: Schema.String,
-    commit: CommitId,
-    /** Present only when `ref` names exactly one local or remote-tracking branch. */
-    branch: Schema.optionalKey(Schema.String),
-  }),
-  mergeBase: CommitId,
-  head: CommitId,
-  /** Repository-relative, `/`-separated paths; a rename lists both its old and new path. */
-  changedFiles: Schema.Array(Schema.String),
-});
-export type GitComparison = typeof GitComparison.Type;
 
 export interface ReadGitChangesOptions {
   /** A directory inside the work tree to compare. */

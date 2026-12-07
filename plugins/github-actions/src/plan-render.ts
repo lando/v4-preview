@@ -205,6 +205,24 @@ const describeWorkflow = (workflow: PlannedWorkflow): string[] => [
     : [`  requires secrets: ${list(workflow.requiredSecrets)}`]),
 ];
 
+const describeChanges = (changedFiles: WorkflowPlanReport["event"]["changedFiles"]): string => {
+  switch (changedFiles) {
+    case "empty":
+      return "no files";
+    case "unknown":
+      return "unknown files";
+    default:
+      return count(changedFiles, "file");
+  }
+};
+const describeComparison = (event: WorkflowPlanReport["event"]): string[] =>
+  event.gitComparison === undefined
+    ? []
+    : wrap(
+        `Changes from git: ${safeText(event.gitComparison.base.ref)}...HEAD (${describeChanges(event.changedFiles)}).`,
+        "",
+      );
+
 export const renderPlan = (report: WorkflowPlanReport): string => {
   const { summary, event } = report;
   const parts = [
@@ -216,6 +234,7 @@ export const renderPlan = (report: WorkflowPlanReport): string => {
   if (summary.uninspected > 0) parts.push(`${summary.uninspected} not inspected`);
   return [
     `GitHub Actions plan (offline): ${event.mode} ${event.name}${describeTarget(event)}`,
+    ...describeComparison(event),
     `${count(summary.workflows, "workflow")}: ${parts.join(", ")}`,
     ...(event.assumptions.length === 0 ? [] : wrap(`Assuming ${list(event.assumptions)}.`, "")),
     ...report.workflows
@@ -227,6 +246,12 @@ export const renderPlan = (report: WorkflowPlanReport): string => {
       "Matched against local YAML only; nothing was executed or fetched. GitHub delivery, default-branch rules, approvals, and repository settings were not checked.",
       "",
     ),
+    ...(event.gitComparison === undefined
+      ? []
+      : wrap(
+          "Changed files are the committed changes since the merge base; workflow files come from the working tree.",
+          "",
+        )),
     ...(event.assumptions.length === 0
       ? []
       : wrap("Rows marked (assumed) hold only under the --assume facts, not the event alone.", "")),

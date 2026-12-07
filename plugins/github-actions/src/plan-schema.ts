@@ -1,5 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { Schema, type SchemaIssue } from "effect";
+import { GitComparison, ReportedGitComparison } from "./git-comparison.ts";
 import {
   InspectionStep,
   PathText,
@@ -32,6 +33,11 @@ export const PlanWorkflowsOptions = Schema.Struct({
   /** Paths changed by the event; at least one. A known-empty diff is `noChangedFiles`. */
   changedFiles: Schema.optionalKey(Texts(3000)),
   noChangedFiles: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A pull request's committed changes read from local git (`readGitChanges`). It supplies the
+   * changed files and, without `baseRef`, the base branch; the plan echoes it unverified.
+   */
+  gitComparison: Schema.optionalKey(GitComparison),
   /** `name=value` pairs, coerced per the workflow's declared inputs. */
   inputs: Schema.optionalKey(Texts(100)),
   /** `name=value` pairs for the `vars` context. Unsupplied names stay unknown. */
@@ -208,6 +214,7 @@ export const WorkflowPlanReport = Schema.Struct({
     activity: Schema.optionalKey(Schema.String),
     schedule: Schema.optionalKey(Schema.String),
     changedFiles: Schema.Union([Schema.Literals(["unknown", "empty"]), Count]),
+    gitComparison: Schema.optionalKey(ReportedGitComparison),
     vars: Schema.Array(Schema.String),
     /** The `--assume` paths, never their values. Non-empty makes the report a what-if. */
     assumptions: Schema.Array(Schema.String),

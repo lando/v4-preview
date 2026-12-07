@@ -18,7 +18,8 @@ matrix leg with its values and display name.
 
 Planning is offline. It reads `.github/workflows/` and the flags you pass,
 nothing else: it does not run a job, fetch an action or a reusable workflow,
-read git history, or contact GitHub or a container provider. A match means
+or contact GitHub or a container provider. It reads local git history only
+when you ask it to with `--diff`. A match means
 your local YAML accepts the event. It is not a claim that GitHub delivers the
 event, that the workflow is on the default branch, or that approvals and
 repository settings allow it.
@@ -151,8 +152,78 @@ JSON report keeps a row for each of them.
 
 ## Plan a pull request
 
-A pull request needs its target branch. Branch filters on `pull_request` match
-that base branch, not your feature branch:
+On the feature branch you are about to open a pull request from, name the
+branch it targets:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --diff main
+```
+
+`--diff main` reads the files the pull request changes from your local git
+history, the way GitHub compares a pull request: every committed change from
+the point where your branch left `main` to `HEAD`. Commits that landed on
+`main` after that point do not count. Here the branch changed `docs/intro.md`
+and `src/app.ts`:
+
+```text
+GitHub Actions plan (offline): simulated pull_request against main (opened)
+Changes from git: main...HEAD (2 files).
+3 workflows: 2 matched, 1 not matched, 0 undetermined
+
+.github/workflows/ci.yml  Checks  matched
+  build   ubuntu-latest  3 legs: build (20), build (22), build (24)
+  lint    ubuntu-latest  when build succeeds
+  deploy  skipped: condition is false
+  finding: environment (.github/workflows/ci.yml:29:18)
+    Local planning does not model deployment environments, their protection
+    rules, or approvals.
+
+.github/workflows/docs.yml  Docs  matched
+  build  ubuntu-latest
+
+1 workflow does not declare pull_request: release.yml
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
+Changed files are the committed changes since the merge base; workflow files
+come from the working tree.
+```
+
+`docs.yml` matched because `docs/intro.md` is under its `paths` filter.
+`deploy` is skipped because its `if` accepts only pushes, which the plan can
+decide from the event alone.
+
+What `--diff` reads, and what it does not:
+
+- Only committed changes count. Staged, unstaged, and untracked files are left
+  out, while the workflow files themselves are read from your working tree.
+- The base can be a branch, a remote-tracking branch such as `origin/main`, a
+  tag, or a commit, and it must exist locally. Lando never fetches. When the
+  base names a branch (`main`, `refs/heads/main`, `origin/main`), that branch
+  is the pull request's target for branch filters. Otherwise pass
+  `--base-ref` too.
+- `--base-ref` may name a different target than `--diff`, to ask what the same
+  changes would start against another branch. The header then shows both.
+- A renamed file counts as both its old and its new path.
+- A shallow clone, such as the default checkout in CI, cannot say where your
+  branch left the base, so the command stops instead of guessing. Run
+  `git fetch --unshallow`, or pass the files with `--changed-file`.
+- `--diff` does not apply to `push`, and it replaces `--changed-file` and
+  `--no-changed-files`. With `--event-path`, the payload's
+  `pull_request.base.ref` and `pull_request.head.sha` must agree with git.
+
+The JSON report keeps the comparison under `event.gitComparison`: the base as
+you wrote it, the commit it resolved to, the branch name when there is one,
+the merge base, and `HEAD`. `source` is `caller-supplied-local-git`: these are
+facts from your clone, which may be behind GitHub, not evidence of what GitHub
+will compare.
+
+### Name the changed files yourself
+
+Without git, a pull request still needs its target branch. Branch filters on
+`pull_request` match that base branch, not your feature branch:
 
 {/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
 ```sh
@@ -196,12 +267,10 @@ delivery, default-branch rules, approvals, and repository settings were not
 checked.
 ```
 
-`deploy` is skipped because its `if` accepts only pushes, which the plan can
-decide from the event alone.
-
-The plan never reads the diff from git or from an event payload's commits.
-GitHub itself evaluates path filters against at most the first 300 changed
-files of a diff; the plan uses every path you pass.
+The plan never reads the changed files from an event payload's commits.
+GitHub matches path filters against at most the first 3,000 changed files of
+a diff; the plan uses every path you pass, and `--diff` stops when a diff has
+more than 3,000.
 
 The activity type defaults to `opened`. Pass `--activity synchronize` or
 `--activity closed` to plan another one. Without a `types` filter, GitHub
@@ -547,7 +616,7 @@ carrying `reason` and `remediation`. Repository problems such as an unreadable
 | `flag-not-applicable` | The flag named in `flag` does not apply to this event, such as `--base-ref` on a push. |
 | `invalid-input-flag`, `duplicate-input`, `input-invalid` | An `--input` is not `name=value`, repeats a name, or does not fit the declared input named in `input`. |
 | `invalid-var-flag` | A `--var` is not `name=value` or repeats a name. |
-| `conflicting-changed-files` | Both `--changed-file` and `--no-changed-files`. |
+| `conflicting-changed-files` | More than one of `--diff`, `--changed-file`, and `--no-changed-files`. |
 | `empty-changed-files` | A program passed `changedFiles: []`; a known-empty diff is `noChangedFiles: true`. |
 | `event-payload-unreadable`, `event-payload-invalid`, `event-payload-conflict` | The `--event-path` file is not a readable file of at most 256 KiB, is not a JSON object with GitHub's field types, or disagrees with a flag. |
 | `job-not-found` | No inspected workflow declares the `--job` ID. |
@@ -556,6 +625,19 @@ carrying `reason` and `remediation`. Repository problems such as an unreadable
 | `assume-requires-workflow`, `assume-not-applicable` | A `needs` assumption needs `--workflow`, and a pull request field needs `--event pull_request`. |
 | `assume-undeclared`, `assume-conflict` | The workflow does not declare the assumed job or output, or the assumption contradicts the event, the workflow, or another assumption. |
 | `invalid-options` | A program passed options outside the documented set. |
+
+`--diff` fails with a tagged `GithubActionsGitChangesError` when it cannot
+read the comparison. It never shows git's own output. Each `reason` comes with
+a `remediation`, and every one can be worked around with `--changed-file`:
+
+| `reason` | Cause |
+| --- | --- |
+| `git-unavailable`, `timeout` | `git` is not on your `PATH`, or did not answer within 10 seconds. |
+| `not-a-work-tree`, `head-unborn` | The repository directory is not inside a git work tree you own, or its branch has no commit yet. |
+| `unknown-base` | The `--diff` base does not resolve to a commit in your clone. Run `git fetch` first if it exists only on a remote. |
+| `shallow-history`, `no-merge-base`, `incomplete-history` | The clone is shallow, the base and `HEAD` share no history, or commits the comparison needs are missing. Run `git fetch --unshallow`. |
+| `too-many-changes` | More than 3,000 changed files, past what GitHub's path filters consider. |
+| `undecodable-path` | A changed path is not valid UTF-8. |
 
 A workflow that fails to parse, a matrix over budget, or an unmodeled feature
 is report data with exit `0`, not a failed command.
@@ -571,7 +653,8 @@ axes, a longer name or label shows as `[omitted]`, and `truncated` turns
 
 The plan does not:
 
-- run jobs, fetch actions or reusable workflows, or read git, a Landofile, or the network;
+- run jobs, fetch actions or reusable workflows, or read a Landofile or the network;
+- read git, except the local history `--diff` compares;
 - accept secrets, runner images, or concurrency settings;
 - model concurrency groups, deployment environments, OIDC tokens, runner image snapshots, reusable workflow bodies, or composite actions. These appear as `findings`.
 
@@ -594,7 +677,7 @@ shows how to start the server and read results.
 Both tools read local files with your user's permissions: `root` and `appPath`
 choose which workflow files are read, and `event-path` reads any JSON file you
 name. Values from that file, such as a ref or an input, can appear in the
-report. Lando's secret redaction masks values it recognizes as secrets, but it
+report. A `diff` flag runs `git` on your machine in the planned directory. Lando's secret redaction masks values it recognizes as secrets, but it
 is not a confidentiality guarantee for arbitrary file contents, so connect only
 clients you would let read those files.
 
@@ -606,7 +689,9 @@ The same operation is exported as `planWorkflows` from
 `noChangedFiles`, `inputs`, `vars`, `schedule`, `eventPath`, `job`, `matrix`,
 `assume`;
 the list-valued ones take `name=value` strings) and returns the report as an
-Effect. The package is not published to npm, so import it from a program that
+Effect. To plan a pull request from local git, call `readGitChanges({ root,
+base })` from the same module and pass its result as `gitComparison`;
+`planWorkflows` itself never runs git. The package is not published to npm, so import it from a program that
 runs inside a Lando source checkout, where Bun resolves it from the workspace.
 Relative `root` and `eventPath` values resolve against the program's working
 directory.
@@ -636,6 +721,90 @@ directory.
         <Verify command="lando github-actions:plan --event push --ref refs/tags/v1.0.0 --jq '.result.workflows[0].trigger | {status, reason}'" expect={{ stdout: '{"status":"not-matched","reason":"ref-kind"}\n' }} />
       </Step>
     </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-pull-request-from-git" render>
+    <Step name="commit-a-feature-branch">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        code={`const repo = join(context.testDir, "demo-repo");
+const config = join(context.testDir, "empty.gitconfig");
+yield* Effect.promise(() => Bun.write(config, ""));
+const git = (cwd: string, ...args: string[]) => Effect.promise(async () => {
+  const child = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Lando", GIT_AUTHOR_EMAIL: "lando@example.test", GIT_COMMITTER_NAME: "Lando", GIT_COMMITTER_EMAIL: "lando@example.test" } });
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  if (code !== 0) throw new Error("git " + args.join(" ") + ": " + stderr);
+});
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(join(repo, path), text));
+yield* git(repo, "init", "-q", "-b", "main");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Add workflows");
+yield* git(repo, "switch", "-q", "-c", "docs-intro");
+yield* write("docs/intro.md", "# Intro\n");
+yield* write("src/app.ts", "export {};\n");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Write the intro");
+yield* git(repo, "switch", "-q", "main");
+yield* write("later.md", "on main only\n");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Land something else on main");
+yield* git(repo, "switch", "-q", "docs-intro");
+yield* write("docs/draft.md", "not committed\n");`}
+        displayCode={`git switch -c docs-intro
+git add docs/intro.md src/app.ts
+git commit -m "Write the intro"`}
+      />
+    </Step>
+    <Step name="plan-pull-request-from-git">
+      <Run
+        runtime="library"
+        code={`const plan = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", "--event", "pull_request", ...flags]);
+lastRun = yield* plan("--diff", "main");
+expect({ exitCode: lastRun.exitCode, stdout: lastRun.stdout, stderr: lastRun.stderr }).toEqual({ exitCode: 0, stderr: "", stdout: "GitHub Actions plan (offline): simulated pull_request against main (opened)\nChanges from git: main...HEAD (2 files).\n3 workflows: 2 matched, 1 not matched, 0 undetermined\n\n.github/workflows/ci.yml  Checks  matched\n  build   ubuntu-latest  3 legs: build (20), build (22), build (24)\n  lint    ubuntu-latest  when build succeeds\n  deploy  skipped: condition is false\n  finding: environment (.github/workflows/ci.yml:29:18)\n    Local planning does not model deployment environments, their protection\n    rules, or approvals.\n\n.github/workflows/docs.yml  Docs  matched\n  build  ubuntu-latest\n\n1 workflow does not declare pull_request: release.yml\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\nChanged files are the committed changes since the merge base; workflow files\ncome from the working tree.\n" });
+const event = JSON.parse((yield* plan("--diff", "main", "--format=json")).stdout).result.event;
+expect(event).toMatchObject({ baseRef: "main", changedFiles: 2, gitComparison: { source: "caller-supplied-local-git", base: { ref: "main", branch: "main" } } });
+const { base, mergeBase, head } = event.gitComparison;
+expect([base.commit, mergeBase, head].every((id: string) => /^[0-9a-f]{40}$/.test(id))).toBe(true);
+expect(base.commit).not.toBe(mergeBase);
+const whatIf = JSON.parse((yield* plan("--diff", "main", "--base-ref", "release", "--format=json")).stdout).result;
+expect([whatIf.event.baseRef, whatIf.event.gitComparison.base.branch, whatIf.workflows[0].trigger.reason]).toEqual(["release", "main", "branch-filter"]);`}
+        displayCode="lando github-actions:plan --event pull_request --diff main"
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="diff-errors" render={false} reason="Flag combinations --diff refuses, and git histories it cannot compare">
+    <Step name="refuse-diff">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        displayCode="lando github-actions:plan --event pull_request --diff main"
+        code={`const repo = join(context.testDir, "demo-repo");
+const config = join(context.testDir, "empty.gitconfig");
+yield* Effect.promise(() => Bun.write(config, ""));
+const git = (cwd: string, ...args: string[]) => Effect.promise(async () => {
+  const child = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Lando", GIT_AUTHOR_EMAIL: "lando@example.test", GIT_COMMITTER_NAME: "Lando", GIT_COMMITTER_EMAIL: "lando@example.test" } });
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  if (code !== 0) throw new Error("git " + args.join(" ") + ": " + stderr);
+});
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(join(repo, path), text));
+yield* git(repo, "init", "-q", "-b", "main");
+yield* git(repo, "add", "-A");
+yield* git(repo, "commit", "-q", "-m", "Add workflows");
+yield* git(context.testDir, "clone", "-q", "--depth", "1", "file://" + repo.replaceAll("\\", "/"), "shallow");
+const error = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", ...flags, "--format=json"]).pipe(
+  Effect.map((run) => ({ exitCode: run.exitCode, error: JSON.parse(run.stdout).error })),
+);
+expect(yield* error("--event", "push", "--ref", "main", "--diff", "main")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "flag-not-applicable", flag: "--diff" } });
+expect(yield* error("--event", "pull_request", "--diff", "main", "--changed-file", "a")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "conflicting-changed-files" } });
+expect(yield* error("--event", "pull_request", "--diff", "missing")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "unknown-base" } });
+expect(yield* error("--event", "pull_request", "--diff", "origin/main", "--root", "../shallow")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "shallow-history" } });
+expect(yield* error("--event", "pull_request", "--diff", "main", "--root", "..")).toMatchObject({ exitCode: 1, error: { reason: "not-a-work-tree" } });
+const empty = JSON.parse((yield* context.runCli(["lando", "github-actions:plan", "--event", "pull_request", "--diff", "HEAD", "--format=json"])).stdout).result.event;
+expect([empty.changedFiles, empty.baseRef]).toEqual(["empty", "main"]);`}
+      />
+    </Step>
   </Scenario>
 
   <Scenario id="plan-pull-request" render>

@@ -97,4 +97,5 @@ export const inputIssueError = (
     }
   }
 };
+export * from "./git-changes-error.ts";
 export * from "./plan-errors.ts";
