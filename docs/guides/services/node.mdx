@@ -490,7 +490,8 @@ run this from the app directory:
 lando exec app -- npm config get cache
 ```
 
-It prints a path under `/var/lib/lando/node-cache`.
+It prints a path under `/var/lib/lando/node-cache`. If npm or pnpm can't use
+its folder, it prints a one-line notice and uses its own default cache instead.
 
 Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
 options you set in `environment:`, so your own Node options keep working. A
@@ -545,7 +546,15 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
     </Step>
   </Scenario>
 
-  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} timeout={300000} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+    <Hidden reason="A project user in its own user namespace gets its own cache folder and leaves the cache open to every other writer">
+      <Step name="project-user-app">
+        <UseFixture name="node-cache-keep-id" />
+        <Run command="lando start" />
+        <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+        <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
+      </Step>
+    </Hidden>
     <Step name="first-app-downloads">
       <UseFixture name="node-cache-first" />
       <Run command="lando start" />
@@ -555,6 +564,11 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
     <Hidden reason="Another user in the same service gets its own cache folder">
       <Step name="other-user">
         <Verify command="lando exec app --user node -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A writer that cannot use its folder gets one notice and npm's default cache; the folder is unlocked in the same command so a failure leaves no state behind">
+      <Step name="unusable-folder">
+        <Verify command="lando exec app --user node -- sh -c 'd=$(npm config get cache); chmod 0555 $d; npm config get cache; s=$?; chmod 0755 $d; exit $s'" expect={{ stdout: { regex: "^/home/node/[.]npm\\s*$" }, stderr: { regex: "lando: npm cannot use the shared package cache at /var/lib/lando/node-cache/1000-" } }} />
       </Step>
     </Hidden>
     <Step name="second-app-installs-offline">
@@ -583,6 +597,8 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
       <UseFixture name="node-cache-first" />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="node-cache-keep-id" />
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>

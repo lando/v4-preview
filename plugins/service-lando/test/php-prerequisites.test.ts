@@ -170,7 +170,7 @@ describe("stock PHP prerequisite plan", () => {
     expect(steps[2]?.user).toBe("root");
     expect("privileged" in (rawPrereq ?? {})).toBe(false);
     expect(steps[3]?.buildKeyInputs).toEqual({ composer: PHP_COMPOSER });
-    expect(steps[3]?.command).toBe(PHP_COMPOSER_COMMAND);
+    expect(steps[3]?.command).toEqual(PHP_COMPOSER_COMMAND);
     expect(steps[3]?.user).toBe("root");
     expect("privileged" in (rawComposer ?? {})).toBe(false);
   });

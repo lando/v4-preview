@@ -25,7 +25,7 @@ LABEL org.lando.php.extensions="${PHP_COMMON_EXTENSIONS.join(",")}" \\
       org.lando.composer.sha256="${PHP_COMPOSER.sha256}"
 
 RUN ${PHP_PREREQUISITES_COMMAND}
-RUN ${PHP_COMPOSER_COMMAND}
+RUN ${JSON.stringify(PHP_COMPOSER_COMMAND)}
 `;
 
 const main = async (): Promise<void> => {

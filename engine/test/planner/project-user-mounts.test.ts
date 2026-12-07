@@ -38,6 +38,32 @@ const tmpfs = (options?: string): TmpfsMountPlan => ({
 });
 
 describe("projectUserVolumeTrees", () => {
+  test("leaves a store every writer shares to the writers instead of one project user", () => {
+    const cache = {
+      ...volume("/var/lib/lando/shared-cache", "lando-cache-shared"),
+      origin: "service",
+    } as const satisfies VolumeMountPlan;
+    const trees = projectUserVolumeTrees({
+      mounts: [cache],
+      cacheStores: new Set(["lando-cache-shared"]),
+      declaredOwnership: [{ target: "/var/lib/lando/shared-cache", owner: "each-writer" }],
+      projectUser: { name: "app", uid: 1001, gid: 1002 },
+    });
+
+    expect(trees).toEqual([]);
+    expect(
+      dataTreeOwnershipStep(trees, [{ target: "/var/lib/lando/shared-cache", owner: "each-writer" }]),
+    ).toMatchObject({
+      phase: "build",
+      user: "root",
+      command: [
+        "sh",
+        "-c",
+        "set -eu; mkdir -p '/var/lib/lando/shared-cache'; chown 0:0 '/var/lib/lando/shared-cache'; chmod 1777 '/var/lib/lando/shared-cache'",
+      ],
+    });
+  });
+
   test("seeds writable service caches with the realized project user ids", () => {
     const cache = {
       ...volume("/var/cache/packages", "lando-cache-packages"),

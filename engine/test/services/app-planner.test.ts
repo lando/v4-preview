@@ -1130,6 +1130,7 @@ describe("AppPlannerLayer.layer", () => {
         buildSteps: [
           { id: "lando.boot:scaffold", phase: "build" },
           { id: "service-lando.node-package-cache:preload", phase: "build", user: "root" },
+          { id: "lando.storage:own-data-trees", phase: "build", user: "root" },
           { id: "authored-app:1", phase: "app", command: { command: ["sh", "-c", "npm ci"] } },
           { id: "authored-app:2", phase: "app", command: { command: ["sh", "-c", "npm run build"] } },
         ],

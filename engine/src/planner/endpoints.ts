@@ -355,7 +355,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         serviceType: homeIntent.serviceType,
         identity: homeIntent.identity,
         hasCustomImage: false,
-        trees: [{ target: home.target, seededOwners: [] }],
+        trees: [{ target: home.target, owner: "planned-user", seededOwners: [] }],
         plannedUser: home.user,
       });
       if (preparedHome instanceof DataTreeOwnershipCapabilityError) return yield* Effect.fail(preparedHome);
@@ -371,6 +371,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
           mounts: homePlan.mounts,
           cacheStores,
           dependencyEnvironmentStores: environments.stores,
+          declaredOwnership: storageOwnership,
           ...(projectUserResolution.projectUser === undefined
             ? {}
             : { projectUser: projectUserResolution.projectUser }),
@@ -378,7 +379,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         }),
       );
     }
-    const ownershipStep = dataTreeOwnershipStep(ownershipTrees);
+    const ownershipStep = dataTreeOwnershipStep(ownershipTrees, storageOwnership);
     // Features seed the image trees before ownership is prepared for authored build steps.
     const firstAuthoredStep = draft.buildSteps.findIndex(isAuthoredBuildStep);
     const ownershipIndex = firstAuthoredStep === -1 ? draft.buildSteps.length : firstAuthoredStep;
@@ -433,7 +434,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       );
     for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
       name,
-      artifactBuild: withArtifact.artifact?.kind === "build" || ownershipStep !== undefined,
+      artifactBuild: withArtifact.artifact?.kind === "build" || ownershipTrees.length > 0,
       ...(withArtifact.pullPolicy === undefined ? {} : { pullPolicy: withArtifact.pullPolicy }),
     }))
       yield* Effect.fail(error);

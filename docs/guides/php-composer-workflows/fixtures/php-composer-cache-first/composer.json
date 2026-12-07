@@ -1,0 +1,6 @@
+{
+  "name": "lando/composer-cache-demo",
+  "require": {
+    "psr/log": "3.0.2"
+  }
+}

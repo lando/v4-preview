@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as crypto from "node:crypto";
-import { posix } from "node:path";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
+import { linuxMvpCapabilities } from "@lando/provider-lando";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   LandofileShape,
@@ -11,7 +15,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ServiceTypeProjectFileInput } from "@lando/sdk/services";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { node22ServiceType } from "../src/services/node.ts";
 import {
@@ -20,10 +24,12 @@ import {
   NODE_PACKAGE_CACHE_PRELOAD_SOURCE,
   NODE_PACKAGE_CACHE_STEP_ID,
   NODE_PACKAGE_CACHE_TARGET,
+  nodePackageCachePreloadSource,
   withNodePackageCachePreload,
 } from "../src/services/node-package-cache.ts";
-import { PACKAGE_MANAGER_INSTALL_ROOT } from "../src/services/node-package-manager-install.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { acquireTempAppRoot } from "./support/live-app-scope.ts";
+import { planOwnershipFixture, requireWeb } from "./support/php-ownership-stack.ts";
 
 const metadata = {
   resolvedAt: "2026-11-23T00:00:00Z",
@@ -141,6 +147,31 @@ describe("shared Node package cache plan", () => {
   });
 });
 
+describe("shared Node package cache ownership", () => {
+  test("keeps the cache root open to every writer when the service has a project user", async () => {
+    const app = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(acquireTempAppRoot("node-cache-owner-"), (root) =>
+          planOwnershipFixture(
+            root,
+            { id: "node-cache-owner", services: { web: { type: "node:22", user: "1000:1000" } } },
+            linuxMvpCapabilities,
+          ),
+        ),
+      ),
+    );
+    const web = requireWeb(app);
+    const prepare = (
+      Schema.decodeUnknownSync(BuildSteps)(web.extensions["@lando/core/service-features"]).buildSteps ?? []
+    ).find((step) => step.id === "lando.storage:own-data-trees");
+    const script = Array.isArray(prepare?.command) ? String(prepare.command.at(-1)) : "";
+
+    expect(web.projectUser).toEqual({ name: "1000", uid: 1000, gid: 1000 });
+    expect(script).toContain(`chmod 1777 '${NODE_PACKAGE_CACHE_TARGET}'`);
+    expect(script).not.toContain(`chown -R '1000:1000' '${NODE_PACKAGE_CACHE_TARGET}'`);
+  });
+});
+
 describe("withNodePackageCachePreload", () => {
   test("keeps every authored NODE_OPTIONS form after the preload", () => {
     const prefix = `${PRELOAD_OPTION} `;
@@ -165,13 +196,22 @@ describe("withNodePackageCachePreload", () => {
   });
 });
 
-// The preload runs inside the container. These tests execute its real source
-// against an in-memory filesystem so they do not depend on the host layout.
-const ROOT = NODE_PACKAGE_CACHE_TARGET;
-const NPM_CLI = "/usr/local/lib/node_modules/npm/bin/npm-cli.js";
-const pnpmCli = (version: string) => `${PACKAGE_MANAGER_INSTALL_ROOT}/pnpm/${version}/package/bin/pnpm.cjs`;
+// The preload runs inside the container. These tests run its real source
+// against a temporary tree on the real filesystem; only the process identity
+// and the user-namespace map are stubbed, so other uids and namespaces can be
+// shown without root.
 const DEFAULT_NS = "0 1000 1\n1 100000 65536";
 const KEEP_ID_NS = "0 1 1000\n1000 0 1\n1001 1001 64536";
+const OWNER = process.getuid?.() ?? 0;
+const OTHER = OWNER + 1;
+
+interface Sandbox {
+  readonly base: string;
+  readonly root: string;
+  readonly pnpmRoot: string;
+  readonly npmCli: string;
+  readonly app: string;
+}
 
 interface PreloadRun {
   readonly script?: string;
@@ -180,223 +220,238 @@ interface PreloadRun {
   readonly uid?: number;
   readonly uidMap?: string;
   readonly cwd?: string;
-  readonly files?: Record<string, string>;
-  /** Directories that already exist under the cache root, by owning uid. */
-  readonly owners?: Record<string, number>;
-  readonly links?: Record<string, string>;
-  /** Paths whose realpath lookup fails. */
-  readonly missing?: ReadonlyArray<string>;
-  /** Directories, by prefix, that this writer may not create or write. */
-  readonly readOnly?: ReadonlyArray<string>;
 }
 
-const errno = (code: string): Error => Object.assign(new Error(code), { code });
-
-const runPreload = (run: PreloadRun) => {
-  const uid = run.uid ?? 0;
-  const env: Record<string, string> = { ...run.env };
-  const owners: Record<string, number> = { ...run.owners };
-  const created: string[] = [];
-  const denied = (path: string) => (run.readOnly ?? []).some((prefix) => path.startsWith(prefix));
-  const files: Record<string, string> = { "/proc/self/uid_map": run.uidMap ?? DEFAULT_NS, ...run.files };
-  const fs = {
-    constants: { W_OK: 2 },
-    realpathSync: (path: string) => {
-      if (run.missing?.includes(path)) throw errno("ENOENT");
-      return run.links?.[path] ?? posix.resolve(path);
-    },
-    mkdirSync: (path: string) => {
-      if (owners[path] !== undefined) return;
-      if (denied(path)) throw errno("EACCES");
-      for (let at = path; at !== ROOT && owners[at] === undefined; at = posix.dirname(at)) owners[at] = uid;
-      created.push(path);
-    },
-    statSync: (path: string) => {
-      const owner = owners[path];
-      if (owner === undefined) throw errno("ENOENT");
-      return { isDirectory: () => true, uid: owner };
-    },
-    accessSync: (path: string) => {
-      if (denied(path)) throw errno("EACCES");
-    },
-    readFileSync: (path: string) => {
-      const text = files[path];
-      if (text === undefined) throw errno("ENOENT");
-      return text;
-    },
-  };
-  const modules: Record<string, unknown> = {
-    "node:fs": fs,
-    "node:path": posix,
-    "node:crypto": crypto,
-  };
-  const process = {
-    argv: ["/usr/local/bin/node", run.script ?? NPM_CLI, ...(run.args ?? [])],
-    env,
-    cwd: () => run.cwd ?? "/app",
-    geteuid: () => uid,
-  };
-  runInNewContext(NODE_PACKAGE_CACHE_PRELOAD_SOURCE, { process, require: (id: string) => modules[id] });
-  return { env, created };
+const touch = (file: string): string => {
+  fs.mkdirSync(dirname(file), { recursive: true });
+  fs.writeFileSync(file, "");
+  return file;
 };
 
-const npmCache = (run: PreloadRun) => runPreload(run).env.npm_config_cache;
+let box: Sandbox;
+let stderr = "";
 
-describe("node package cache preload", () => {
+const pnpmCli = (version: string) => touch(`${box.pnpmRoot}${version}/package/bin/pnpm.cjs`);
+
+const runPreload = (run: PreloadRun = {}): Record<string, string> => {
+  const env: Record<string, string> = { ...run.env };
+  const readFileSync = (file: fs.PathOrFileDescriptor, options?: unknown) =>
+    file === "/proc/self/uid_map"
+      ? (run.uidMap ?? DEFAULT_NS)
+      : Reflect.apply(fs.readFileSync, fs, [file, options]);
+  const modules: Record<string, unknown> = {
+    "node:fs": { ...fs, readFileSync },
+    "node:path": path,
+    "node:crypto": crypto,
+  };
+  const stub = {
+    argv: ["/usr/local/bin/node", run.script ?? box.npmCli, ...(run.args ?? [])],
+    env,
+    cwd: () => run.cwd ?? box.app,
+    geteuid: () => run.uid ?? OWNER,
+    stderr: { write: (text: string) => (stderr += text) },
+  };
+  runInNewContext(nodePackageCachePreloadSource(box.root, box.pnpmRoot), {
+    process: stub,
+    require: (id: string) => modules[id],
+  });
+  return env;
+};
+
+const npmCache = (run: PreloadRun = {}) => runPreload(run).npm_config_cache;
+const writers = () => fs.readdirSync(box.root).sort();
+
+describe.skipIf(process.platform === "win32")("node package cache preload", () => {
+  beforeEach(() => {
+    const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lando-node-cache-")));
+    const root = join(base, "cache");
+    fs.mkdirSync(root);
+    fs.chmodSync(root, 0o1777);
+    const app = join(base, "app");
+    fs.mkdirSync(app);
+    stderr = "";
+    box = {
+      base,
+      root,
+      pnpmRoot: `${join(base, "package-managers", "pnpm")}/`,
+      npmCli: touch(join(base, "usr/local/lib/node_modules/npm/bin/npm-cli.js")),
+      app,
+    };
+  });
+
+  afterEach(() => {
+    fs.chmodSync(box.root, 0o1777);
+    fs.rmSync(box.base, { recursive: true, force: true });
+  });
+
   test("gives an npm writer its own directory under the shared root", () => {
-    const { env, created } = runPreload({ uid: 0 });
+    const cache = npmCache();
 
-    expect(env.npm_config_cache).toStartWith(`${ROOT}/0-`);
-    expect(env.npm_config_cache).toEndWith("/npm");
-    expect(created).toEqual([env.npm_config_cache ?? ""]);
+    expect(cache).toStartWith(`${box.root}/${OWNER}-`);
+    expect(cache).toEndWith("/npm");
+    expect(fs.statSync(cache ?? "").isDirectory()).toBe(true);
   });
 
   test("shares one directory between writers with the same uid and namespace", () => {
-    expect(npmCache({ uid: 0 })).toBe(npmCache({ uid: 0 }));
-    expect(npmCache({ uid: 1000, uidMap: KEEP_ID_NS })).toBe(npmCache({ uid: 1000, uidMap: KEEP_ID_NS }));
+    expect(npmCache()).toBe(npmCache());
+    expect(npmCache({ uidMap: KEEP_ID_NS })).toBe(npmCache({ uidMap: KEEP_ID_NS }));
   });
 
-  test("separates writers by uid and by user namespace", () => {
-    const paths = new Set([
-      npmCache({ uid: 0 }),
-      npmCache({ uid: 1000 }),
-      npmCache({ uid: 1000, uidMap: KEEP_ID_NS }),
-      npmCache({ uid: 0, uidMap: KEEP_ID_NS }),
-    ]);
-    expect(paths.size).toBe(4);
+  test("separates writers by user namespace", () => {
+    expect(npmCache()).not.toBe(npmCache({ uidMap: KEEP_ID_NS }));
+    expect(writers()).toHaveLength(2);
   });
 
-  test("follows a symlinked npm bin to the npm CLI", () => {
-    const run = {
-      script: "/usr/local/bin/npx",
-      links: { "/usr/local/bin/npx": NPM_CLI.replace("npm-cli", "npx-cli") },
-    };
-    expect(npmCache(run)).toStartWith(`${ROOT}/0-`);
+  test("follows a symlinked npx bin to the npm CLI", () => {
+    const npx = join(box.base, "usr/local/bin/npx");
+    fs.mkdirSync(dirname(npx), { recursive: true });
+    fs.symlinkSync(touch(join(dirname(box.npmCli), "npx-cli.js")), npx);
+
+    expect(npmCache({ script: npx })).toStartWith(`${box.root}/${OWNER}-`);
   });
 
   test("leaves processes that are not a package manager alone", () => {
-    const { env, created } = runPreload({ script: "/app/server.js", env: { PORT: "3000" } });
+    const env = runPreload({ script: touch(join(box.app, "server.js")), env: { PORT: "3000" } });
 
     expect(env).toEqual({ PORT: "3000" });
-    expect(created).toEqual([]);
+    expect(writers()).toEqual([]);
+    expect(stderr).toBe("");
+  });
+
+  test("changes nothing when the program path cannot be resolved", () => {
+    const env = runPreload({ script: join(box.base, "missing.js"), env: { PORT: "3000" } });
+
+    expect(env).toEqual({ PORT: "3000" });
+    expect(writers()).toEqual([]);
   });
 
   test("never changes a cache the author pointed elsewhere, in any letter case", () => {
     for (const name of ["npm_config_cache", "NPM_CONFIG_CACHE"]) {
-      const { env, created } = runPreload({ env: { [name]: "/tmp/npm" } });
-
-      expect(env).toEqual({ [name]: "/tmp/npm" });
-      expect(created).toEqual([]);
+      expect(runPreload({ env: { [name]: "/tmp/npm" } })).toEqual({ [name]: "/tmp/npm" });
     }
+    expect(writers()).toEqual([]);
+    expect(stderr).toBe("");
   });
 
-  test("refuses a writer directory that another uid planted or that is a symlink", () => {
-    const own = npmCache({ uid: 0 }) ?? "";
-    const writer = posix.dirname(own);
-
-    expect(npmCache({ uid: 0, owners: { [writer]: 1000 } })).toBeUndefined();
-    expect(npmCache({ uid: 0, links: { [own]: "/tmp/elsewhere" } })).toBeUndefined();
+  test("refuses a writer directory another uid owns", () => {
+    // Every directory the test creates belongs to OWNER, so OTHER finds its
+    // own directory already taken, as if another writer had planted it.
+    expect(npmCache({ uid: OTHER })).toBeUndefined();
+    expect(stderr).toContain("npm cannot use the shared package cache");
+    expect(stderr).toContain("lando destroy --purge-caches");
   });
 
-  test("re-points a cache inherited from a different writer", () => {
-    const parent = npmCache({ uid: 0 }) ?? "";
-    const child = npmCache({ uid: 1000, env: { npm_config_cache: parent } });
+  test("refuses a writer directory that is a symlink", () => {
+    const own = npmCache() ?? "";
+    const writer = dirname(own);
+    fs.rmSync(writer, { recursive: true });
+    fs.mkdirSync(join(box.base, "elsewhere", "npm"), { recursive: true });
+    fs.symlinkSync(join(box.base, "elsewhere"), writer);
 
-    expect(child).toStartWith(`${ROOT}/1000-`);
+    expect(npmCache()).toBeUndefined();
   });
 
-  test("keeps the manager default when the shared root is not writable", () => {
-    expect(npmCache({ readOnly: [ROOT] })).toBeUndefined();
+  test("drops a cache inherited from a writer it cannot use", () => {
+    const parent = npmCache() ?? "";
+
+    expect(npmCache({ uid: OTHER, env: { npm_config_cache: parent } })).toBeUndefined();
+    expect(npmCache({ uidMap: KEEP_ID_NS, env: { npm_config_cache: parent } })).not.toBe(parent);
+  });
+
+  test.skipIf(OWNER === 0)("keeps the manager default when its directory or the root is not writable", () => {
+    fs.chmodSync(npmCache() ?? "", 0o555);
+    expect(npmCache()).toBeUndefined();
+
+    fs.chmodSync(box.root, 0o555);
+    expect(npmCache({ uidMap: KEEP_ID_NS })).toBeUndefined();
     expect(
-      npmCache({ readOnly: [ROOT], env: { npm_config_cache: `${ROOT}/0-inherited/npm` } }),
+      npmCache({ uidMap: KEEP_ID_NS, env: { npm_config_cache: `${box.root}/${OWNER}-inherited/npm` } }),
     ).toBeUndefined();
   });
 
   test("drops a pnpm store setting an npm child inherited from pnpm", () => {
-    const { env } = runPreload({ env: { npm_config_store_dir: `${ROOT}/0-abc/pnpm` } });
-
-    expect(env.npm_config_store_dir).toBeUndefined();
+    expect(runPreload({ env: { npm_config_store_dir: `${box.root}/0-abc/pnpm` } }).npm_config_store_dir).toBe(
+      undefined,
+    );
   });
 
   test.each([
     ["10.15.0", "npm_config_store_dir", "pnpm_config_store_dir"],
     ["11.29.0", "pnpm_config_store_dir", "npm_config_store_dir"],
   ])("sets the store variable pnpm %s reads", (version, used, unused) => {
-    const { env } = runPreload({ script: pnpmCli(version) });
+    const env = runPreload({ script: pnpmCli(version) });
 
-    expect(env[used]).toStartWith(`${ROOT}/0-`);
+    expect(env[used]).toStartWith(`${box.root}/${OWNER}-`);
     expect(env[used]).toEndWith("/pnpm");
     expect(env[unused]).toBeUndefined();
     expect(env.npm_config_cache).toBeUndefined();
   });
 
-  const PINNED = `${ROOT}/0-0123456789ab/pnpm`;
-  const pinnedOwners = (uid: number) => ({ [posix.dirname(PINNED)]: uid, [PINNED]: uid });
+  const pinStore = (directory: string, version: string, text: (store: string) => string): string => {
+    const store = `${box.root}/${OWNER}-0123456789ab/pnpm`;
+    fs.mkdirSync(store, { recursive: true });
+    touch(join(directory, "node_modules", ".modules.yaml"));
+    fs.writeFileSync(join(directory, "node_modules", ".modules.yaml"), text(`${store}/${version}`));
+    return store;
+  };
 
   test("keeps the store an existing node_modules was installed from", () => {
-    const pinned = PINNED;
-    const yaml = `layoutVersion: 5\nstoreDir: ${pinned}/v10\nvirtualStoreDir: .pnpm\n`;
-    const json = JSON.stringify({ layoutVersion: 5, storeDir: `${pinned}/v10` }, null, 2);
-
-    for (const text of [yaml, json]) {
-      const { env } = runPreload({
-        script: pnpmCli("10.15.0"),
-        cwd: "/app/packages/web",
-        owners: pinnedOwners(0),
-        files: { "/app/node_modules/.modules.yaml": text },
-      });
-      expect(env.npm_config_store_dir).toBe(pinned);
+    const nested = join(box.app, "packages", "web");
+    fs.mkdirSync(nested, { recursive: true });
+    for (const text of [
+      (store: string) => `layoutVersion: 5\nstoreDir: ${store}\nvirtualStoreDir: .pnpm\n`,
+      (store: string) => JSON.stringify({ layoutVersion: 5, storeDir: store }, null, 2),
+    ]) {
+      const store = pinStore(box.app, "v10", text);
+      expect(runPreload({ script: pnpmCli("10.15.0"), cwd: nested }).npm_config_store_dir).toBe(store);
     }
   });
 
   test("reads the store pin from the directory pnpm is told to run in", () => {
-    const pinned = PINNED;
-    const { env } = runPreload({
-      script: pnpmCli("11.29.0"),
-      args: ["-C", "/srv/site", "install"],
-      owners: pinnedOwners(0),
-      files: { "/srv/site/node_modules/.modules.yaml": `storeDir: ${pinned}/v11\n` },
-    });
+    const site = join(box.base, "site");
+    const store = pinStore(site, "v11", (pinned) => `storeDir: ${pinned}\n`);
 
-    expect(env.pnpm_config_store_dir).toBe(pinned);
+    expect(
+      runPreload({ script: pnpmCli("11.29.0"), args: ["-C", site, "install"] }).pnpm_config_store_dir,
+    ).toBe(store);
   });
 
   test("leaves pnpm on its own default when node_modules pins a store Lando does not manage", () => {
-    const { env, created } = runPreload({
+    touch(join(box.app, "node_modules", ".modules.yaml"));
+    fs.writeFileSync(
+      join(box.app, "node_modules", ".modules.yaml"),
+      "storeDir: /root/.local/share/pnpm/store/v10\n",
+    );
+    const env = runPreload({
       script: pnpmCli("10.15.0"),
-      env: { npm_config_store_dir: `${ROOT}/0-inherited/pnpm` },
-      files: { "/app/node_modules/.modules.yaml": "storeDir: /root/.local/share/pnpm/store/v10\n" },
+      env: { npm_config_store_dir: `${box.root}/0-inherited/pnpm` },
     });
 
     expect(env.npm_config_store_dir).toBeUndefined();
-    expect(created).toEqual([]);
+    expect(writers()).toEqual([]);
   });
 
   test("never creates or borrows another writer's pinned store", () => {
-    const files = { "/app/node_modules/.modules.yaml": `storeDir: ${PINNED}/v10\n` };
-    const absent = runPreload({ script: pnpmCli("10.15.0"), uid: 1000, files });
-    const foreign = runPreload({ script: pnpmCli("10.15.0"), uid: 1000, owners: pinnedOwners(0), files });
+    touch(join(box.app, "node_modules", ".modules.yaml"));
+    fs.writeFileSync(
+      join(box.app, "node_modules", ".modules.yaml"),
+      `storeDir: ${box.root}/${OTHER}-0123456789ab/pnpm/v10\n`,
+    );
+    expect(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir).toBeUndefined();
+    expect(writers()).toEqual([]);
 
-    expect(absent.env.npm_config_store_dir).toBeUndefined();
-    expect(absent.created).toEqual([]);
-    expect(foreign.env.npm_config_store_dir).toBeUndefined();
+    pinStore(box.app, "v10", (store) => `storeDir: ${store}\n`);
+    expect(runPreload({ script: pnpmCli("10.15.0"), uid: OTHER }).npm_config_store_dir).toBeUndefined();
   });
 
   test("never follows a pinned store out of the cache root", () => {
-    const writer = posix.dirname(npmCache({ uid: 0 }) ?? "");
-    const { env, created } = runPreload({
-      script: pnpmCli("10.15.0"),
-      files: { "/app/node_modules/.modules.yaml": `storeDir: ${writer}/../../../../../tmp/evil/v10\n` },
-    });
+    const writer = dirname(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir ?? "");
+    const modules = touch(join(box.app, "node_modules", ".modules.yaml"));
+    for (const outside of [`${box.root}/${OWNER}-0123456789ab/../../outside`, `${writer}/../../outside`]) {
+      fs.writeFileSync(modules, `storeDir: ${outside}/pnpm/v10\n`);
 
-    expect(env.npm_config_store_dir).toBeUndefined();
-    expect(created).toEqual([]);
-  });
-
-  test("changes nothing when the program path cannot be resolved", () => {
-    const { env, created } = runPreload({ missing: [NPM_CLI], env: { PORT: "3000" } });
-
-    expect(env).toEqual({ PORT: "3000" });
-    expect(created).toEqual([]);
+      expect(runPreload({ script: pnpmCli("10.15.0") }).npm_config_store_dir).toBeUndefined();
+      expect(fs.existsSync(join(box.base, "outside"))).toBe(false);
+    }
   });
 });

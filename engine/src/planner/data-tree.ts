@@ -25,18 +25,16 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent, ServiceImageIdentity } from "@lando/sdk/services";
+import type { StorageOwnership } from "../services/draft.ts";
 import { quoteShellPath } from "../services/shell-quote.ts";
 
-/** One mounted tree a service writes to, and the owners its image already seeds. */
-interface DataTreeIntent {
-  /** Container path the data store is mounted at. */
-  readonly target: string;
-  /**
-   * Principals the image already gives ownership of this target. A fresh
-   * volume inherits that ownership, so these need no preparation.
-   */
-  readonly seededOwners: ReadonlyArray<string>;
-}
+/**
+ * How a feature declared ownership of one mounted tree. A `planned-user` tree
+ * lists the principals the image already seeds it for, which a fresh volume
+ * inherits and which therefore need no preparation. An `each-writer` tree is a
+ * shared root in which every writer keeps a directory of its own.
+ */
+type DataTreeIntent = StorageOwnership;
 
 /** A tree that has to be prepared in the image, and the principal to give it to. */
 interface DataTreeOwnership {
@@ -98,6 +96,7 @@ export const resolveDataTreeOwnership = (input: {
 
   const prepared: Array<DataTreeOwnership> = [];
   for (const tree of input.trees) {
+    if (tree.owner === "each-writer") continue;
     // Catalog ownership doesn't describe a custom image.
     if (!input.hasCustomImage && tree.seededOwners.includes(principal)) continue;
     if (NUMERIC_PRINCIPAL.test(principal)) {
@@ -141,6 +140,9 @@ export const resolveDataTreeOwnership = (input: {
   return prepared;
 };
 
+const eachWriterTargets = (declared: ReadonlyArray<DataTreeIntent> = []): ReadonlyArray<string> =>
+  declared.flatMap((tree) => (tree.owner === "each-writer" ? [tree.target] : []));
+
 const nestedTarget = (tree: string, target: string): string | undefined => {
   const parent = parseContainerDestination(tree);
   const child = parseContainerDestination(target);
@@ -159,6 +161,8 @@ export const projectUserVolumeTrees = (input: {
   readonly homeStore?: string | undefined;
   readonly cacheStores?: ReadonlySet<string>;
   readonly dependencyEnvironmentStores?: ReadonlyMap<string, unknown>;
+  /** Feature ownership declarations; an each-writer root never goes to one user. */
+  readonly declaredOwnership?: ReadonlyArray<DataTreeIntent>;
 }): ReadonlyArray<DataTreeOwnership> => {
   const { mounts, projectUser, homeStore } = input;
   if (projectUser === undefined) return [];
@@ -166,6 +170,7 @@ export const projectUserVolumeTrees = (input: {
   const appMount = serviceAppMount(input);
   return mounts.flatMap((mount) => {
     if (mount.type !== "volume" || mount.readOnly || mount.store === homeStore) return [];
+    if (eachWriterTargets(input.declaredOwnership).includes(mount.target)) return [];
     const enclosesApp =
       mount.origin === "authored" &&
       appMount !== undefined &&
@@ -198,7 +203,10 @@ export const projectUserVolumeTrees = (input: {
 export const DATA_TREE_OWNERSHIP_STEP_ID = "lando.storage:own-data-trees" as const;
 
 /**
- * The single root build step that prepares every resolved tree.
+ * The single root build step that prepares every resolved tree, plus the root
+ * of each store whose writers each keep a directory of their own: root-owned,
+ * mode `1777`, so any writer can create its directory and none can remove
+ * another's.
  *
  * It runs during the image build, not as PID 1, so the planned user never
  * needs write permission anywhere to get it. Both the path and the principal
@@ -210,8 +218,10 @@ export const DATA_TREE_OWNERSHIP_STEP_ID = "lando.storage:own-data-trees" as con
  */
 export const dataTreeOwnershipStep = (
   trees: ReadonlyArray<DataTreeOwnership>,
+  declaredOwnership: ReadonlyArray<DataTreeIntent> = [],
 ): ServiceBuildStepIntent | undefined => {
-  if (trees.length === 0) return undefined;
+  const sharedRoots = eachWriterTargets(declaredOwnership);
+  if (trees.length === 0 && sharedRoots.length === 0) return undefined;
   // A feature and project-user intent can claim the same target. The first
   // owner wins, but its mkdir still needs the project-user mount parents.
   const parentsByTarget = new Map(
@@ -219,7 +229,11 @@ export const dataTreeOwnershipStep = (
       tree.mountParents === undefined ? [] : [[tree.target, tree.mountParents] as const],
     ),
   );
-  const seen = new Set<string>();
+  const seen = new Set<string>(sharedRoots);
+  const shared = [...seen].flatMap((target) => {
+    const quoted = quoteShellPath(target);
+    return [`mkdir -p ${quoted}`, `chown 0:0 ${quoted}`, `chmod 1777 ${quoted}`];
+  });
   const commands = trees.flatMap((tree) => {
     if (seen.has(tree.target)) return [];
     seen.add(tree.target);
@@ -236,6 +250,6 @@ export const dataTreeOwnershipStep = (
     id: DATA_TREE_OWNERSHIP_STEP_ID,
     phase: "build",
     user: "root",
-    command: ["sh", "-c", ["set -eu", ...commands].join("; ")],
+    command: ["sh", "-c", ["set -eu", ...shared, ...commands].join("; ")],
   };
 };

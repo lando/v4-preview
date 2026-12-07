@@ -71,13 +71,20 @@ export type ServiceCaFileDescriptor = typeof ServiceCaFileDescriptor.Type;
  * consumer. Provider-neutral: a feature never names a provider here.
  */
 /**
- * A declaration that the planned service user must own a mounted data tree.
- * Filesystem-free: it names principals, never paths on the host.
+ * Who owns a mounted data tree. Filesystem-free: it names principals, never
+ * paths on the host.
+ *
+ * - `planned-user`: the planned service user owns the tree. `seededOwners`
+ *   names the principals the type's own image already gives the target to,
+ *   which a fresh volume inherits and which therefore need no preparation.
+ * - `each-writer`: every process that writes the store keeps its own directory
+ *   inside it, as in a cache several apps and users share. No single user is
+ *   given the tree; its root stays root-owned with mode `1777` so any writer
+ *   can create a directory there and none can remove another's.
  */
-export interface DataStoreOwnershipIntent {
-  /** Principals the service type's own image already gives the target to. */
-  readonly seededOwners: ReadonlyArray<string>;
-}
+export type DataStoreOwnershipIntent =
+  | { readonly owner: "planned-user"; readonly seededOwners: ReadonlyArray<string> }
+  | { readonly owner: "each-writer" };
 
 /** Image directories created without executing image binaries or changing its user. */
 export const ServiceBuildDirectoryCommand = Schema.Struct({
@@ -203,14 +210,11 @@ export interface ServiceFeatureContext {
   /** Add or overwrite a provider-neutral service plan extension. */
   addExtension(key: string, value: unknown): void;
   /**
-   * Add a data-store mount, optionally declaring that the planned service user
-   * has to own the mounted tree.
+   * Add a data-store mount, optionally declaring who owns the mounted tree.
    *
-   * A feature states the requirement; planning decides whether the planned user
-   * can be given that ownership and refuses before any provider action when it
-   * cannot. `seededOwners` names the principals the type's own image already
-   * gives the target to, which a fresh volume inherits and which therefore need
-   * no preparation.
+   * A feature states the requirement; planning prepares the tree in the image.
+   * For `planned-user`, planning decides whether the planned user can be given
+   * that ownership and refuses before any provider action when it cannot.
    */
   addStorage(storage: Omit<VolumeMountPlan, "type" | "origin">, ownership?: DataStoreOwnershipIntent): void;
   /** Add a service dependency. */

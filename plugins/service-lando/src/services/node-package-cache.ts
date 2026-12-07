@@ -28,11 +28,7 @@ export const NODE_PACKAGE_CACHE = {
  * directory is not writable keeps the manager's default cache. The source is a
  * build-step argument, so it is part of the image build key.
  */
-export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = [
-  '"use strict";',
-  `const ROOT = ${JSON.stringify(NODE_PACKAGE_CACHE_TARGET)};`,
-  `const PNPM = ${JSON.stringify(`${PACKAGE_MANAGER_INSTALL_ROOT}/pnpm/`)};`,
-  String.raw`(() => {
+const PRELOAD_BODY = String.raw`(() => {
   try {
     const script = process.argv[1];
     if (typeof script !== "string" || script === "") return;
@@ -71,15 +67,23 @@ export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = [
     const writer = ROOT + "/" + uid + "-" + digest;
     // Managers read these variables case-insensitively. Never touch an author's
     // value; re-point or drop one Lando set for another writer.
-    const point = (name, dir) => {
+    const point = (manager, name, dir) => {
       const keys = Object.keys(env).filter((key) => key.toLowerCase() === name);
       if (keys.some((key) => !managed(env[key]))) return;
       for (const key of keys) delete env[key];
+      if (dir === undefined) return;
       // Create only this writer's own directory, never another writer's.
-      if (dir !== undefined && usable(dir, dir.startsWith(writer + "/"))) env[name] = dir;
+      if (usable(dir, dir.startsWith(writer + "/"))) {
+        env[name] = dir;
+        return;
+      }
+      process.stderr.write(
+        "lando: " + manager + " cannot use the shared package cache at " + dir + ", so it is using its own default cache. " +
+          'To reset the shared cache, run "lando destroy --purge-caches".\n',
+      );
     };
     if (npm) {
-      point("npm_config_cache", writer + "/npm");
+      point("npm", "npm_config_cache", writer + "/npm");
       // npm 11 warns about an unknown env config inherited from a pnpm 10 process.
       if (managed(env.npm_config_store_dir)) delete env.npm_config_store_dir;
       return;
@@ -120,19 +124,29 @@ export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = [
     let target;
     if (store === undefined) target = writer + "/pnpm";
     else if (managed(store)) target = store;
-    point(Number(pnpm[1]) >= 11 ? "pnpm_config_store_dir" : "npm_config_store_dir", target);
+    point("pnpm", Number(pnpm[1]) >= 11 ? "pnpm_config_store_dir" : "npm_config_store_dir", target);
   } catch {
     // The cache must never stop a Node process from starting.
   }
 })();
-`,
-].join("\n");
+`;
+
+/** The preload for a cache root and the directory Lando installs pnpm releases under. */
+export const nodePackageCachePreloadSource = (root: string, pnpmRoot: string): string =>
+  [
+    '"use strict";',
+    `const ROOT = ${JSON.stringify(root)};`,
+    `const PNPM = ${JSON.stringify(pnpmRoot)};`,
+    PRELOAD_BODY,
+  ].join("\n");
+
+export const NODE_PACKAGE_CACHE_PRELOAD_SOURCE = nodePackageCachePreloadSource(
+  NODE_PACKAGE_CACHE_TARGET,
+  `${PACKAGE_MANAGER_INSTALL_ROOT}/pnpm/`,
+);
 
 const INSTALL_PRELOAD = [
   'const fs = require("node:fs");',
-  `fs.mkdirSync(${JSON.stringify(NODE_PACKAGE_CACHE_TARGET)}, { recursive: true });`,
-  // Every writer creates its own directory under the shared root; the sticky bit keeps them apart.
-  `fs.chmodSync(${JSON.stringify(NODE_PACKAGE_CACHE_TARGET)}, 0o1777);`,
   `fs.mkdirSync(${JSON.stringify(PRELOAD_DIR)}, { recursive: true });`,
   `fs.writeFileSync(${JSON.stringify(NODE_PACKAGE_CACHE_PRELOAD)}, process.argv[1], { mode: 0o644 });`,
 ].join(" ");
@@ -171,7 +185,7 @@ export const nodePackageCacheFeature: ServiceFeatureDefinition = {
     "service-lando.node-package-cache failed to apply",
     (ctx) => {
       const { store, target, readOnly } = NODE_PACKAGE_CACHE;
-      ctx.addStorage({ store, target, readOnly });
+      ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
       ctx.addEnv("NODE_OPTIONS", withNodePackageCachePreload(ctx.normalizedConfig.environment?.NODE_OPTIONS));
       ctx.addBuildStep(nodePackageCacheBuildStep);
     },

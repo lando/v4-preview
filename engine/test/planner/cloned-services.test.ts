@@ -289,7 +289,7 @@ describe("cloned services", () => {
           port: PortNumber.make(3306),
           creds: { user: "app", password: "secret", database: "app" },
         }),
-        storageOwnership: [{ target: "/data", seededOwners: [] }],
+        storageOwnership: [{ target: "/data", owner: "planned-user", seededOwners: [] }],
       }),
     });
     const draft = cloned.drafts[0]?.draft;

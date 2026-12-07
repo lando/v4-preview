@@ -46,8 +46,19 @@ You do not need `home: false` for non-root Composer use.
 Stock PHP services with Composer enabled share downloaded packages across apps
 on the same provider. Lando mounts `lando-cache-composer` at
 `/var/lib/lando/composer-cache` and sets `COMPOSER_CACHE_DIR` to that path unless
-you set it in the service's `environment:`. A custom image or replacement build
-doesn't get this default. The shared cache survives rebuilds and ordinary
+you set it in the service's `environment:`. The `composer` command Lando
+installs gives whichever user runs it a folder of its own there, so `www-data`,
+root, and `lando exec --user` never trip over files another user wrote. To see
+the folder Composer uses, run this from the app directory:
+
+```sh
+lando exec appserver -- composer config cache-dir
+```
+
+It prints a path under `/var/lib/lando/composer-cache`. If Composer can't use
+that folder, it prints a one-line notice and uses its default cache in the
+user's home instead. A custom image or replacement build doesn't get the shared
+cache. The shared cache survives rebuilds and ordinary
 `lando destroy` runs. Apps sharing the cache can run their start hooks and
 image builds at the same time. They may wait for each other while Lando creates
 or starts their containers, not for the rest of the start. See
@@ -134,6 +145,37 @@ Unknown versions fail at plan time with remediation. Changing `composer:` change
     <Step name="lint-config">
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="shared-composer-cache" layer="e2e" tags={["@smoke"]} timeout={600000} render={false} reason="Two real apps share Composer downloads and each user gets its own cache folder">
+    <Step name="first-app-downloads">
+      <UseFixture name="php-composer-cache-first" />
+      <Run command="lando start" />
+      <Verify command="lando exec appserver -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/[0-9]+-[0-9a-f]{12}\\s*$" } }} />
+      <Run command="lando exec appserver -- composer install --no-interaction --no-progress" />
+    </Step>
+    <Hidden reason="Each user in the same service gets its own cache folder">
+      <Step name="other-users">
+        <Verify command="lando exec appserver --user root -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/0-[0-9a-f]{12}\\s*$" } }} />
+        <Verify command="lando exec appserver --user www-data -- composer config cache-dir" expect={{ stdout: { regex: "^/var/lib/lando/composer-cache/33-[0-9a-f]{12}\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A writer that cannot use its folder gets one notice and Composer's default cache; the folder is unlocked in the same command so a failure leaves no state behind">
+      <Step name="unusable-folder">
+        <Verify command="lando exec appserver --user www-data -- sh -c 'd=$(composer config cache-dir 2>/dev/null); chmod 0555 $d; composer config cache-dir; s=$?; chmod 0755 $d; exit $s'" expect={{ stdout: { regex: "^/var/www/\\S*cache\\S*\\s*$" }, stderr: { regex: "lando: Composer cannot use the shared package cache at /var/lib/lando/composer-cache/33-" } }} />
+      </Step>
+    </Hidden>
+    <Step name="second-app-reuses-downloads">
+      <UseFixture name="php-composer-cache-second" />
+      <Run command="lando start" />
+      <Verify command="lando exec appserver -- composer install --no-interaction --no-progress" expect={{ stderr: { regex: "^(?![\\s\\S]*Downloading psr/log)[\\s\\S]*Installing psr/log [(]3[.]0[.]2[)]" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="php-composer-cache-first" />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

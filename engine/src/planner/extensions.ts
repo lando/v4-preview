@@ -4,7 +4,7 @@ import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution 
 import { Predicate } from "effect";
 
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
-import type { DraftServicePlan } from "../services/draft.ts";
+import type { DraftServicePlan, StorageOwnership } from "../services/draft.ts";
 import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
 
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
@@ -97,15 +97,15 @@ export const serviceFeatureBuildSteps = (extensions: ServicePlan["extensions"]):
   return Array.isArray(buildSteps) ? buildSteps.map((step) => ({ ...(step as ServiceBuildStepIntent) })) : [];
 };
 
-/** Data trees a service declared the planned user must own, across passes. */
-const serviceFeatureDataTrees = (
-  extensions: ServicePlan["extensions"],
-): Array<{ target: string; seededOwners: ReadonlyArray<string> }> => {
+/** Ownership a service declared for its mounted data trees, across passes. */
+const serviceFeatureDataTrees = (extensions: ServicePlan["extensions"]): Array<StorageOwnership> => {
   const trees = serviceFeatureExtension(extensions)?.dataTrees;
   return Array.isArray(trees)
     ? trees.map((tree) => {
-        const entry = tree as { target: string; seededOwners: ReadonlyArray<string> };
-        return { target: entry.target, seededOwners: [...entry.seededOwners] };
+        const entry = tree as StorageOwnership;
+        return entry.owner === "each-writer"
+          ? { target: entry.target, owner: "each-writer" }
+          : { target: entry.target, owner: "planned-user", seededOwners: [...entry.seededOwners] };
       })
     : [];
 };

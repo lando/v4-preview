@@ -16,7 +16,7 @@ const intent = (overrides: Record<string, unknown> = {}) => ({
   serviceType: "solr",
   identity: solrIdentity,
   hasCustomImage: false,
-  trees: [{ target: "/var/solr", seededOwners: ["solr", "8983"] }],
+  trees: [{ target: "/var/solr", owner: "planned-user" as const, seededOwners: ["solr", "8983"] }],
   ...overrides,
 });
 
@@ -49,7 +49,9 @@ describe("resolveDataTreeOwnership", () => {
 
   test("Given a user the service type declares, When resolved, Then the tree is prepared for it", () => {
     const resolved = resolveDataTreeOwnership({
-      ...intent({ trees: [{ target: "/data", seededOwners: ["root", "0"] }] }),
+      ...intent({
+        trees: [{ target: "/data", owner: "planned-user" as const, seededOwners: ["root", "0"] }],
+      }),
       plannedUser: "solr",
     });
     expect(resolved).toEqual([{ target: "/data", owner: "solr" }]);

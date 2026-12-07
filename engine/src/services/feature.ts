@@ -91,11 +91,18 @@ const makeContext = (
   },
   addStorage: (storage, ownership) => {
     draft.storage.push({ ...storage });
-    if (ownership !== undefined) {
-      const owned = draft.storageOwnership ?? [];
-      owned.push({ target: String(storage.target), seededOwners: [...ownership.seededOwners] });
-      draft.storageOwnership = owned;
+    if (ownership === undefined) return;
+    const target = String(storage.target);
+    const owned = draft.storageOwnership ?? [];
+    switch (ownership.owner) {
+      case "planned-user":
+        owned.push({ target, owner: "planned-user", seededOwners: [...ownership.seededOwners] });
+        break;
+      case "each-writer":
+        owned.push({ target, owner: "each-writer" });
+        break;
     }
+    draft.storageOwnership = owned;
   },
   addDependency: (dependency) => {
     draft.dependsOn.push({ ...dependency });

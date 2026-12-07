@@ -8,6 +8,7 @@ import {
   LandofileShape,
   PortablePath,
   ServiceName,
+  type ServicePlan,
   landoServiceHomeStoreName as homeStoreName,
 } from "@lando/sdk/schema";
 import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
@@ -77,6 +78,14 @@ const planFailure = async (appRoot: string, landofile: LandofileShape) => {
 
 const landofile = (services: Record<string, unknown>): LandofileShape =>
   Schema.decodeUnknownSync(LandofileShape)({ name: "home-app", runtime: 4, services });
+
+/** The data-tree ownership step's shell script, or "" when the plan has none. */
+const ownershipScript = (service: ServicePlan | undefined): string => {
+  const command = serviceFeatureBuildSteps(service?.extensions ?? {}).find(
+    (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
+  )?.command;
+  return Array.isArray(command) ? String(command.at(-1)) : "";
+};
 
 describe("AppPlanner home persistence and host reachability", () => {
   test.each(["elasticsearch", "elasticsearch:8"])("prepares the %s catalog home", async (type) => {
@@ -221,7 +230,8 @@ describe("AppPlanner home persistence and host reachability", () => {
       ).toEqual([
         "sh",
         "-c",
-        "set -eu; mkdir -p '/home/node'; chown -R 'node' '/home/node'; chmod 0770 '/home/node'",
+        // The shared package cache root is prepared for every writer before the home.
+        "set -eu; mkdir -p '/var/lib/lando/node-cache'; chown 0:0 '/var/lib/lando/node-cache'; chmod 1777 '/var/lib/lando/node-cache'; mkdir -p '/home/node'; chown -R 'node' '/home/node'; chmod 0770 '/home/node'",
       ]);
     });
   });
@@ -239,17 +249,12 @@ describe("AppPlanner home persistence and host reachability", () => {
         const store = homeStoreName(result.slug, "web", user);
         expect(web?.home).toEqual({ state: "persisted", target, store, user });
         expect(result.stores).toContainEqual({ name: store, scope: "service", kind: "data" });
-        const step = serviceFeatureBuildSteps(web?.extensions ?? {}).find(
-          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
-        );
+        const script = ownershipScript(web);
         if (prepared) {
-          expect(step).toMatchObject({ user: "root", phase: "build" });
-          expect(step?.command).toEqual([
-            "sh",
-            "-c",
-            "set -eu; mkdir -p '/var/www'; chown -R 'www-data' '/var/www'; chmod 0770 '/var/www'",
-          ]);
-        } else expect(step).toBeUndefined();
+          expect(script).toContain(
+            "mkdir -p '/var/www'; chown -R 'www-data' '/var/www'; chmod 0770 '/var/www'",
+          );
+        } else expect(script).not.toContain(`'${target}'`);
       });
     },
   );
@@ -268,11 +273,7 @@ describe("AppPlanner home persistence and host reachability", () => {
       );
       const web = result.services[ServiceName.make("web")];
       expect(web?.home?.state).toBe(overrides.home === false ? "disabled" : "authored");
-      expect(
-        serviceFeatureBuildSteps(web?.extensions ?? {}).some(
-          (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
-        ),
-      ).toBe(false);
+      expect(ownershipScript(web)).not.toContain("'/var/www'");
     });
   });
 

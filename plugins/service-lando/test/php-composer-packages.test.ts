@@ -109,12 +109,11 @@ describe("shared Composer cache", () => {
     ]);
     expect(plan.environment.COMPOSER_CACHE_DIR).toBe(cacheDir);
     expect(plan.projectUser).toEqual({ name: "www-data", uid: 33, gid: 33 });
+    // Every writer keeps its own directory, so the project user gets no claim on the root.
     const prepare = buildStepsFor(plan).find((step) => step.id === "lando.storage:own-data-trees");
-    expect(prepare?.command).toEqual([
-      "sh",
-      "-c",
-      expect.stringContaining("chown -R '33:33' '/var/lib/lando/composer-cache'"),
-    ]);
+    const script = Array.isArray(prepare?.command) ? String(prepare.command.at(-1)) : "";
+    expect(script).toContain("chmod 1777 '/var/lib/lando/composer-cache'");
+    expect(script).not.toContain("chown -R '33:33' '/var/lib/lando/composer-cache'");
   });
 
   test.each([
@@ -191,7 +190,7 @@ describe("composer object form", () => {
     const plan = await composePhpPlan({ composer: { version: "2", packages: {} } });
 
     expect(buildStepsFor(plan).some((step) => step.id === PHP_COMPOSER_PACKAGES_STEP_ID)).toBe(false);
-    expect(buildStepsFor(plan).find((step) => step.id === PHP_COMPOSER_STEP_ID)?.command).toBe(
+    expect(buildStepsFor(plan).find((step) => step.id === PHP_COMPOSER_STEP_ID)?.command).toEqual(
       PHP_COMPOSER_COMMAND,
     );
   });

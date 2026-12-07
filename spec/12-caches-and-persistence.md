@@ -145,7 +145,7 @@ Execution artifacts (§22.8) use `PathsService` paths and `StateStore` manifests
 
 `lando-session` values and metadata MUST NOT persist. Private config payloads, stages, backups, and snapshots (§10.12.7) are distinct from credential stores and from caches/logs; approved payload persistence MUST NOT authorize storing control-plane grants or access tokens in them.
 
-Python dependency environments are app-scoped provider data stores, not artifact-cache entries. The prepare job's `lando-cache-uv` volume is a distinct global `kind: cache` store at `/var/lib/lando/uv-cache`, selected by `UV_CACHE_DIR`; it follows cache purge rules, not app-data retention (§6.5.1, §6.5.2, §6.12.1). The Node package cache `lando-cache-node-packages` at `/var/lib/lando/node-cache` is likewise a global `kind: cache` store under the same purge rules (§6.5.2, §6.12.1).
+Python dependency environments are app-scoped provider data stores, not artifact-cache entries. The prepare job's `lando-cache-uv` volume is a distinct global `kind: cache` store at `/var/lib/lando/uv-cache`, selected by `UV_CACHE_DIR`; it follows cache purge rules, not app-data retention (§6.5.1, §6.5.2, §6.12.1). The Node package cache `lando-cache-node-packages` at `/var/lib/lando/node-cache` and the Composer cache `lando-cache-composer` at `/var/lib/lando/composer-cache` are likewise global `kind: cache` stores under the same purge rules, declared `each-writer` so every writer keeps its own directory (§6.5.2, §6.12.1).
 
 The accelerated-start journal's optional ordered `services` field is additive within version 2: a record without it retains whole-app meaning (§10.6.3). The version 1 migration is unchanged; this addition does not narrow the persisted schema.
 
