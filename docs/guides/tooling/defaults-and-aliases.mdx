@@ -184,7 +184,6 @@ commandAliases:
     </Hidden>
     <Step name="clear-the-list-in-one-app">
       <Run command={`lando app:config set commandAliases.disabled "[]" --type yaml`} />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
     </Step>
     <Step name="cleanup">
