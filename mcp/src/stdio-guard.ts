@@ -144,7 +144,6 @@ export const guardStdio = Effect.fnUntraced(function* (
                       offset += part.length;
                     }
                     frame[size] = 10;
-                    elicitations.read(frame);
                     frames.push(frame);
                   }
                   parts = [];

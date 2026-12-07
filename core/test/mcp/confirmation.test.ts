@@ -209,6 +209,32 @@ test("an elicitation pending when stdin ends resolves as non-interactive at once
   expect(host.executions()).toBe(0);
 });
 
+test("an invalid frame reusing a pending elicitation's id does not keep it waiting past stdin's end", async () => {
+  const host = fixture();
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Given a confirmation waiting on the client's elicitation answer.
+        const service = yield* McpService;
+        const client = yield* startStdioClient(service.serve({ transport: "stdio" }), { elicitation: {} });
+        const call = yield* client.sendRequest("tools/call", { name: "app:rebuild" });
+        let reverse = yield* client.next;
+        while (reverse.method !== "elicitation/create") reverse = yield* client.next;
+        // When an object carrying that id, but no result or error, arrives and stdin closes, with no
+        // virtual time passing.
+        yield* client.raw(new TextEncoder().encode(`${JSON.stringify({ id: reverse.id })}\n`));
+        yield* client.close;
+        // Then the call is still answered as non-interactive at once.
+        const response = yield* call.response;
+        return { response, exit: yield* Fiber.await(client.fiber) };
+      }),
+    ).pipe(Effect.provide(host.layer), Effect.provide(TestClock.layer())),
+  );
+  expect(observed.response).toMatchObject(nonInteractive);
+  expect(observed.exit._tag).toBe("Success");
+  expect(host.executions()).toBe(0);
+});
+
 // One operation per scheduler slice makes every fiber yield as often as Effect allows, so the
 // answer cannot win on scheduling luck.
 test.each([{ budget: "default" }, { budget: "one operation per slice" }])(
