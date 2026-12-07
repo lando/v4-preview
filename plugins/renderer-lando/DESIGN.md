@@ -109,6 +109,15 @@ keep their original bytes.
 
 ## 5. Components
 
+### Described choice preview
+
+The preview pane remains next to the list on wide terminals, below it when stacked,
+and hidden when there is no room. Long plain-text descriptions use Page Up and
+Page Down to move one visible page at a time. The muted `PgUp/Dn 1-2/6` hint
+reports the visible line range only when a description overflows. Keep the
+highlighted choice and its original answer index unchanged; changing choices
+resets the page, and resizing rewraps and clamps the current page.
+
 ### Task tree
 
 - **Structure**: title, zero or more body rows, footer.

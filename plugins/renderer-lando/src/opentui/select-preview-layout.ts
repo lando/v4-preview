@@ -1,3 +1,5 @@
+import { truncateToWidth, wrapWordsToWidth } from "../terminal-width.ts";
+
 export const SELECT_PREVIEW_LAYOUT = {
   PANEL_MIN: 24,
   PANEL_MAX: 110,
@@ -71,7 +73,7 @@ export const resolveSelectPreviewLayout = (input: SelectPreviewLayoutInput): Sel
       return {
         mode,
         listRows,
-        previewRows: listRows,
+        previewRows: Math.min(innerRows, Math.max(listRows, PREVIEW_STACK_ROWS)),
         listCols: LIST_MIN_COLS,
         previewCols: innerCols - COL_GAP - LIST_MIN_COLS,
       };
@@ -98,4 +100,59 @@ export const resolveSelectPreviewLayout = (input: SelectPreviewLayoutInput): Sel
     default:
       return assertNever(mode);
   }
+};
+
+export type SelectDescriptionWindow = {
+  readonly title: readonly string[];
+  readonly body: readonly string[];
+  readonly height: number;
+  readonly offset: number;
+  readonly pageSize: number;
+  readonly maxOffset: number;
+};
+
+const wrapPreviewLines = (text: string, width: number): readonly string[] =>
+  text === "" ? [] : text.split(/\r?\n/).flatMap((line) => wrapWordsToWidth(line, width));
+
+/** Fit existing plain-text choice descriptions into the available preview, not the list. */
+export const resolveSelectDescriptionWindow = (
+  layout: SelectPreviewLayout,
+  title: string,
+  description: string,
+  requestedOffset: number,
+): SelectDescriptionWindow => {
+  if (layout.mode === "hide" || layout.previewRows === 0) {
+    return { title: [], body: [], height: 0, offset: requestedOffset, pageSize: 0, maxOffset: 0 };
+  }
+
+  const width = Math.max(1, layout.previewCols);
+  const titleLines = layout.mode === "side" ? wrapPreviewLines(title, width) : [];
+  const descriptionLines = wrapPreviewLines(description, width);
+  const height =
+    layout.mode === "side"
+      ? Math.min(layout.previewRows, Math.max(layout.listRows, titleLines.length + descriptionLines.length))
+      : layout.previewRows;
+  // A repeated title must not consume the description's last row. When the
+  // description overflows, leave room for at least one text row and the hint.
+  let titleRows = Math.min(titleLines.length, Math.max(0, height - (descriptionLines.length > 0 ? 1 : 0)));
+  if (descriptionLines.length > height - titleRows && height >= 2)
+    titleRows = Math.min(titleRows, height - 2);
+  const bodyRows = height - titleRows;
+  const overflow = bodyRows > 0 && descriptionLines.length > bodyRows;
+  const showHint = overflow && bodyRows > 1;
+  const pageSize = showHint ? bodyRows - 1 : bodyRows;
+  const maxOffset = overflow ? descriptionLines.length - pageSize : 0;
+  const offset = clamp(0, requestedOffset, maxOffset);
+  const visible = descriptionLines.slice(offset, offset + pageSize);
+  const hint = showHint
+    ? truncateToWidth(`PgUp/Dn ${offset + 1}-${offset + visible.length}/${descriptionLines.length}`, width)
+    : undefined;
+  return {
+    title: titleLines.slice(0, titleRows),
+    body: hint === undefined ? visible : [...visible, hint],
+    height,
+    offset,
+    pageSize,
+    maxOffset,
+  };
 };
