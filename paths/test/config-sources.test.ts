@@ -405,3 +405,28 @@ test("a root alias and generic root alone conflict, without selecting a fallback
     variables: ["LANDO_CONFIG__USER_DATA_ROOT", "LANDO_USER_DATA_ROOT"],
   });
 });
+
+test.each([
+  { value: "{}", custom: {} },
+  { value: '{"b":"meta:version"}', custom: { b: "meta:version" } },
+])(
+  "an environment commandAliases.custom of $value replaces the config file's bindings",
+  ({ value, custom }) => {
+    // Given a config.yml binding and a whole-value environment map
+    const input = fixture();
+    const root = input.rootOverrides?.userConfRoot ?? "";
+    writeFileSync(
+      join(root, "config.yml"),
+      "commandAliases:\n  custom:\n    a: meta:version\n  disabled:\n    - list\n",
+    );
+    const stack = readGlobalConfigSources({
+      ...input,
+      env: { LANDO_CONFIG__COMMAND_ALIASES__CUSTOM: value, LANDO_CONFIG__COMMAND_ALIASES__DISABLED: "[]" },
+    });
+    // When the sources merge
+    const { tree } = mergeGlobalConfigSources(stack);
+    // Then the environment value is the whole map and list, as for serviceDefaults.environment
+    expect(tree.commandAliases).toEqual({ custom, disabled: [] });
+    expect(coldSettings(stack)(["commandAliases", "custom"])).toMatchObject({ _tag: "known", value: custom });
+  },
+);
