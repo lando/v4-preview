@@ -4,6 +4,7 @@ import { resolveNotifyConfig as projectNotifyConfig } from "@lando/engine/lifecy
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { makeCachedSubscriberHandler } from "@lando/engine/lifecycle/subscriber-loader";
 import { makeLandoPluginContext } from "@lando/engine/plugins/context";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import {
   ConfigError,
   PluginLoadError,
@@ -11,6 +12,7 @@ import {
   SubscriberLevelMismatchError,
 } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
+import { describeFailure } from "@lando/sdk/renderer";
 import { AbsolutePath, GlobalConfig, PluginManifest } from "@lando/sdk/schema";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Schema } from "effect";
@@ -395,8 +397,11 @@ describe("subscriber runtime", () => {
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(ConfigError);
         expect(failure.value.issues?.[0]?.path).toEqual(["notify", "commands", 1]);
-        expect(failure.value.message).toContain("Unknown canonical command id");
+        expect(failure.value.issues?.[0]?.message).toContain("Unknown canonical command id");
         expect(failure.value.remediation).toContain("registered command");
+        expect(describeFailure(taggedErrorJson(failure.value)).issueLines.join("\n")).toContain(
+          "Unknown canonical command id",
+        );
       }
     }
   });

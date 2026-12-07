@@ -619,7 +619,7 @@ expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCo
 expect(lastRun.exitCode).toBe(1);
 const path = ["services", "web", "command"];
 expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "LandofileValidationError", issues: [{ path, reason: "launcher-undeclared-marker", source: { file: join(context.testDir, ".lando.yml"), layer: "canonical", path } }] });`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.web\\.command: Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
     </Step>
     <Step name="accept-declared-marker">
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n");`} />

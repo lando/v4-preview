@@ -425,6 +425,13 @@
       "digest": "9f55f2c26570df31df819cf50c45f871e3a8ce37ef5742544afdb73458a01621"
     },
     {
+      "fixture": "docs/guides/config-views/fixtures/secret-named-issue",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-views/fixtures/selector-paths",
       "digest": "2a62bd31d6ac56ae2bca8d37062f3cfefa5cc6e3aab985c4053cb49e9de3de78"
     },

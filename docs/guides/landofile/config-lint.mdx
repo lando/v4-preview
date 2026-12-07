@@ -606,8 +606,7 @@ expect(violations).toEqual([
     </Step>
     <Step name="refresh-rejects-pgport">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.db\\.environment\\.PGPORT: PGPORT is 5433, but the service listens on 5432" }} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "path[^a-zA-Z]{1,6}services[^a-zA-Z]{1,6}db[^a-zA-Z]{1,6}environment[^a-zA-Z]{1,6}PGPORT" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"issues\":\\s*\\[\\s*\\{[^}]*\"path\":\\s*\\[\\s*\"services\",\\s*\"db\",\\s*\"environment\",\\s*\"PGPORT\"\\s*\\][^}]*\"message\":\\s*\"PGPORT is 5433, but the service listens on 5432" }} />
     </Step>
     <Step name="cleanup-pgport">
       <Cleanup />
@@ -626,8 +625,8 @@ expect(violations).toEqual([
     </Step>
     <Step name="refresh-event-tooling">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "events\\.pre-buidl" }} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "tooling\\.run" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"events\",\\s*\"pre-buidl\"\\s*\\]" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"tooling\",\\s*\"run\"\\s*\\]" }} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "not_a_hostname" }} />
     </Step>
     <Step name="cleanup-event-tooling">

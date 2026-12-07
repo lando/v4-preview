@@ -56,6 +56,13 @@ Resolved is the default. It shows the canonical configuration after expression m
       <Verify command={`lando app:config describe 'services.web.environment["x.dotted"]' --format=json`} expect={{ stdout: { regex: "x\\.dotted" } }} />
     </Step>
   </Scenario>
+  <Scenario id="secret-named-issue-warning" render={false} reason="Keep pre-existing validation issues readable in text and machine warnings">
+    <Step name="repair-another-key">
+      <UseFixture name="secret-named-issue" />
+      <Verify command="lando app:config set services.web.image busybox --renderer=plain" expect={{ stderr: { regex: "services\\.web\\.environment\\.API_TOKEN: For environment key" } }} />
+      <Verify command="lando app:config set services.web.image alpine --format=json" expect={{ stdout: { regex: "\"issues\":\\s*\\[\\{[^}]*\"path\":\\s*\\[\"services\",\"web\",\"environment\",\"API_TOKEN\"\\][^}]*\"message\":\\s*\"For environment key" } }} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document
@@ -95,10 +102,13 @@ lando app:config validate --format=json
 
 `set` and `unset` reject a write with `LandofileWriteValidationError` only if
 it introduces a problem or leaves the written key or a descendant invalid.
+The error headline gives the issue count, with details under `issues:` in
+text output or `error.issues` in JSON.
 Problems already present elsewhere, identified by the same path and message,
 don't block the write. The command reports the remaining issues and their fixes
 once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in the
-JSON envelope. Comments stay in the file. Inferred values use the first
+JSON envelope, with the individual paths, messages and suggestions in its
+`issues` array. Comments stay in the file. Inferred values use the first
 interpretation that meets this rule. `edit` still validates the whole edited
 configuration before saving. Add `--dry-run` to any of the three to run that
 validation without writing; a change the file already holds reports

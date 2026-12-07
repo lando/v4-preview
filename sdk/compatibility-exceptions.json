@@ -27,6 +27,17 @@
     "justification": "Unreleased. services.<name>.dotenv adds an optional project-file object to the authored service config, and the app-config command inputs embed that authored union, so each gains one arm. Every previously accepted document still decodes; an omitted dotenv changes nothing and the field carries no default."
   },
   {
+    "fingerprint": "sha256:0425a5329b0522583098e030bd9f66688084ae9bab08df780fac05ce96842df9",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:cli:help",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Help diagnostics embed ValidationIssue, which gains an optional authored line, and the rebuild-failed tooling metadata error gains optional nested `failures` summaries (_tag, message, issues) so help shows every Landofile load failure. Existing help data remains valid."
+  },
+  {
     "fingerprint": "sha256:074966444031440b1630acd070c464039555115659acaa7f11053f51884d157f",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -51,6 +62,17 @@
       }
     ],
     "justification": "Doctor gains a lando-roots section that reports root-owned files under Lando's own roots. Existing section ids are unchanged; consumers that filter on known sections keep working and can ignore the new id."
+  },
+  {
+    "fingerprint": "sha256:08e526743cd59a2018149ca765ddd51ce147f6765029042c7544f5b0fe724050",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:BringDownOutcome",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Embedded validation issues gain an optional authored line. No existing outcome member or discriminator changes."
   },
   {
     "fingerprint": "sha256:0a0001b9ac128749ffb4f7ff01a19b02058c681751bd81fb7eabbb12849621f3",
@@ -392,6 +414,21 @@
     "justification": "The full Landofile wire schema can carry optional createHostPath on expanded binds without changing existing encoded service or mount forms."
   },
   {
+    "fingerprint": "sha256:2842d61b84e38120fe7389de3d919e4e218565d64d971ca6d3428dc8c362372c",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The message.warn arm gains an optional issues array using ValidationIssue, which now carries an optional authored line. No previously valid event is rejected."
+  },
+  {
     "fingerprint": "sha256:29a9f8e8f61be274ba3e87bba45621940e1b11c997ab655ccec86c61b1a180d1",
     "changeKind": "property-added",
     "locations": [
@@ -602,6 +639,17 @@
         "version": 4
       }
     ]
+  },
+  {
+    "fingerprint": "sha256:3a612a41c7dbed7bafa30aff25197ed8c0d85e4bb2c957da61aad0e611f62067",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:StreamFrame",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Terminal result frames carry the expanded CommandWarning with an optional issues array and ValidationIssue with an optional authored line; existing frames remain valid."
   },
   {
     "fingerprint": "sha256:3c32c1df9c8a796d1341474d3e9917f94381971af8f9abf006a12b89a158f2c4",
@@ -1155,6 +1203,37 @@
       }
     ],
     "justification": "Adds `service.framework-env` to ConfigLintRuleId for container environment variables that shadow framework or test-runner defaults. Existing rule IDs remain unchanged."
+  },
+  {
+    "fingerprint": "sha256:851f6d71d56af10dc070a87e77dde12e54c09ffd51271b2df3ad59449acd1a49",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:destroy",
+        "path": "$.landofileEvents.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.landofileEvents.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.landofileEvents.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.landofileEvents.anyOf"
+      },
+      {
+        "surface": "schema:LandofileEventsOutcome",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.landofileEvents.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Embedded validation issues gain an optional authored line. Existing outcome members and discriminators are unchanged."
   },
   {
     "fingerprint": "sha256:859cf442c983c4bc23fb67d4c0ce109f0352814543a40c0e4c31663c3967c8a7",
@@ -2719,6 +2798,53 @@
     "justification": "The effective configuration result adds the optional global color setting (auto, always, or never). Existing command branches and fields are unchanged."
   },
   {
+    "fingerprint": "sha256:e305b31019d24f07c1c747d00106e1cf28eed9e5b6701088dc4563d8811d1638",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:app:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:apps:poweroff",
+        "path": "$.apps.items.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:destroy",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:stop",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:DestroyAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:FileSyncQuiesceResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ObservedBringDown",
+        "path": "$.shutdownObservations.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceShutdownObservation",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:StopAppResult",
+        "path": "$.shutdownObservations.items.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Embedded validation issues gain an optional authored line. No existing shutdown observation member or discriminator changes."
+  },
+  {
     "fingerprint": "sha256:e310a460b8b647cd716466b8a80eac615c4fd91fb8e6d46ecf589898121a501b",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -3450,6 +3576,17 @@
       }
     ],
     "justification": "The terminal result's tagged diagnostic adds optional duplicate YAML key positions. Stream frame variants and existing result records remain valid."
+  },
+  {
+    "fingerprint": "sha256:edf95cb91732e23e7a79e4e37e11c4573530f2de47f794d773cc6dfed1398f7e",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:RegisteredCommand",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Registered command diagnostics embed ValidationIssue, which gains an optional authored line. Existing command descriptors remain valid."
   },
   {
     "fingerprint": "sha256:eeaed783e4f0b54f954f2182add12188113e28adcdb62c949e51e6a427f7b112",
@@ -6375,6 +6512,17 @@
       }
     ],
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:f9619d81de63af79387f3cbeea0cba4583cc2ec8ea432a46faf2d976f6e68e15",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Doctor check details embed validation issues with an optional authored line. Existing detail members are unchanged."
   },
   {
     "fingerprint": "sha256:f985f67f2dfc17cf7a61908cea5d815d3eb9644d0a3b4b4c491de9069064313d",

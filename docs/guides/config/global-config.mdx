@@ -530,16 +530,16 @@ lando config get router --source raw --format=json
 
 Every command that needs global config fails the same way when any layer doesn't decode: one `ConfigError` at exit `1`, raised before the command runs. That covers `lando info`, `lando start`, `lando app:config:lint`, and the resolved `lando config` views. Nothing deletes or rewrites a file for you.
 
-Each issue names where the bad value came from and the exact fix. With `httpPort: 99999` in `config.yml`, `lando config` prints:
+The headline gives the issue count. Each line under `issues:` names where the bad value came from and the exact fix. With `httpPort: 99999` in `config.yml`, `lando config` prints:
 
 ```
-Invalid config file /home/user/.config/lando/config.yml: router.httpPort: Expected a value between 1 and 65535. Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`.
+Invalid config file /home/user/.config/lando/config.yml: 1 validation issue.
   ↳ Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`. Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.
 code: ConfigError
 commandId: meta:config
+path: /home/user/.config/lando/config.yml
 issues:
 /home/user/.config/lando/config.yml: router.httpPort: Expected a value between 1 and 65535. Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`.
-path: /home/user/.config/lando/config.yml
 logsDir: /home/user/.cache/lando/logs
 cacheDir: /home/user/.cache/lando
 ```
@@ -574,11 +574,11 @@ lando config unset router.httpPort
 lando config edit
 ```
 
-`set` and `unset` let you repair one key at a time. A write fails with `LandofileWriteValidationError` only when it introduces a problem or leaves the written key (or anything beneath it) invalid. The file stays unchanged on rejection. Problems already present elsewhere in `config.yml` don't block the write: the command succeeds and reports each remaining issue and its fix once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in `--format=json`. Issue identity is its path plus its message. `telemetry off` follows the same rule for `telemetry.enabled`; `edit` still requires the whole edited file to be valid.
+`set` and `unset` let you repair one key at a time. A write fails with `LandofileWriteValidationError` only when it introduces a problem or leaves the written key (or anything beneath it) invalid. The file stays unchanged on rejection. Problems already present elsewhere in `config.yml` don't block the write: the command succeeds and reports each remaining issue and its fix once, as a text warning or in the `issues` array of a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in `--format=json`. Issue identity is its path plus its message. `telemetry off` follows the same rule for `telemetry.enabled`; `edit` still requires the whole edited file to be valid.
 
 For example, if `router.httpPort`, `defaultProvidreId`, and `tracing.otlp.headers` are all invalid, unset or fix one of them, then use the warnings to repair the others. Comments in the file stay put. `lando app:config set` / `unset` and `lando global:config set` / `unset` use the same write rule for their Landofiles.
 
-Problems in another config layer never block the write: fixing `config.yml` while `LANDO_ROUTER_HTTP_PORT=99999` is still exported succeeds. Once the candidate file is valid, the command reports the other source and its fix with `LANDO_CONFIG_OTHER_SOURCE_INVALID`. Unset the variable or edit the drop-in it names, then rerun `lando config validate`.
+Problems in another config layer never block the write: fixing `config.yml` while `LANDO_ROUTER_HTTP_PORT=99999` is still exported succeeds. Once the candidate file is valid, the command reports the other source and its fix with `LANDO_CONFIG_OTHER_SOURCE_INVALID`. In JSON, validation details are in that warning's `issues` array. Unset the variable or edit the drop-in it names, then rerun `lando config validate`.
 
   <Scenario id="renamed-service-default" render={false} reason="Check the structured repair for a removed config.yml key">
     <Step name="validate-old-key">
@@ -627,9 +627,8 @@ try {
   const recorded = yield* warnings.list;
   expect(recorded).toHaveLength(1);
   expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-  expect(recorded[0]?.message).toContain("defaultProvidreId");
-  expect(recorded[0]?.message).toContain("tracing.otlp.headers");
-  expect(recorded[0]?.message).not.toContain("router.httpPort");
+  expect(recorded[0]?.issues).toHaveLength(2);
+  expect(recorded[0]?.issues?.map(issue => issue.path)).toEqual(expect.arrayContaining([["defaultProvidreId"], ["tracing", "otlp", "headers"]]));
   const text = yield* Effect.promise(() => fs.readFile(file, "utf8"));
   expect(text.startsWith("# my comment\n")).toBe(true);
 } finally {
@@ -812,10 +811,11 @@ const failure = yield* Effect.flip(
 );
 expect(failure._tag).toBe("ConfigError");
 expect(failure.message).toMatch(/environment override LANDO_CONFIG__ROUTER__HTTP_PORT/);
-expect(failure.message).toMatch(/router\.httpPort/);
+expect(failure.message).toContain("1 validation issue");
 expect(failure.issues).toHaveLength(1);
 const issue = failure.issues?.[0];
 expect(issue?.path).toEqual(["router", "httpPort"]);
+expect(issue?.message).toContain("between 1 and 65535");
 expect(issue?.source).toEqual({
   layer: "env",
   variable: "LANDO_CONFIG__ROUTER__HTTP_PORT",

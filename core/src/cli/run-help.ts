@@ -1,4 +1,5 @@
 import { ToolingDisabledError } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect, Exit, Layer } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
@@ -24,7 +25,6 @@ import {
   emitResultLine,
   runCompiledCommand,
 } from "./compiled-runtime";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import { specOwnerPolicy } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
@@ -93,7 +93,6 @@ export const printAllHelp = async (
       renderColdAllHelp({
         ...coldHelpStyle(catalog),
         thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
-        toolingMetadata,
         pluginRows: pluginHelpRows(pluginRowsForCache(plugins.rows, cache)),
         ...(plugins.metadata.status === "unavailable"
           ? {
@@ -105,6 +104,7 @@ export const printAllHelp = async (
         ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
       }),
       catalog.context,
+      toolingMetadata,
     ),
     catalog.context,
   );
@@ -157,11 +157,11 @@ export const printRootHelpPage = async (
       renderColdRootHelp(undefined, {
         ...coldHelpStyle(catalog),
         thisAppRows: cache === null ? [] : thisAppHelpRowsFromCache(cache),
-        toolingMetadata,
         ...(plugins.topics === undefined ? {} : { pluginTopics: plugins.topics }),
         ...(cache?.aliasPolicy === undefined ? {} : { aliasPolicy: cache.aliasPolicy }),
       }),
       catalog.context,
+      toolingMetadata,
     ),
     catalog.context,
   );

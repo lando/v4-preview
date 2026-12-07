@@ -8,6 +8,7 @@ import { writeAtomicCacheFile } from "@lando/engine/cache/atomic";
 import { appPlanCachePath } from "@lando/engine/cache/paths";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, CacheService, PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
@@ -174,11 +175,13 @@ test("planning a service whose plugin failed to import reports that import error
           ).pipe(Effect.flip);
           expect(planned._tag).toBe("LandofileValidationError");
           // The service issue carries the plugin's own import error and its repair step.
-          expect(planned.message).toContain(
-            "services.web: Failed to import plugin @example/app-a entry index.ts: BuildMessage: Unexpected ;",
+          if (!(planned instanceof LandofileValidationError)) throw planned;
+          expect(planned.issues[0]?.path).toEqual(["services", "web"]);
+          expect(planned.issues[0]?.message).toContain(
+            "Failed to import plugin @example/app-a entry index.ts: BuildMessage: Unexpected ;",
           );
-          expect(planned.message).toContain(`Repair ${app.entry} for plugin @example/app-a.`);
-          expect(planned.message).not.toContain("Unsupported service type");
+          expect(planned.issues[0]?.suggestion).toContain(`Repair ${app.entry} for plugin @example/app-a.`);
+          expect(planned.issues[0]?.message).not.toContain("Unsupported service type");
           const cache = appPlanCachePath(
             Context.get(host, PathsService).roots.userCacheRoot,
             "implementation-cache",
