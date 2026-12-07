@@ -21,9 +21,10 @@ export type LiveRouteObservation = {
 };
 
 // Shared acquisition below the Windows acknowledgement gate. Each attempt owns
-// its HTTP resources; only decoded graph evidence escapes the request scope.
-// `ownedSchemes` widens the attempt's single ownership query for checks that follow it.
-export const observeLiveRoutes = Effect.fn("TraefikRouter.readLiveRouteSnapshot")(
+// its HTTP resources; the decoded graph, acquisition, and ownership answer escape
+// the request scope together, so later checks read one consistent observation.
+// `ownedSchemes` widens the attempt's single ownership query for those checks.
+export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
   function* (
     dependencies: TraefikProxyDependencies,
     ingressSchemes: ReadonlyArray<IngressScheme>,
@@ -70,11 +71,13 @@ export const observeLiveRoutes = Effect.fn("TraefikRouter.readLiveRouteSnapshot"
       );
     };
     const schemes = [...new Set(ingressSchemes)];
+    const ownershipPorts = new Set([
+      physical.http,
+      ...[...schemes, ...ownedSchemes].map((scheme) => physical[scheme]),
+    ]);
     const owned = yield* dependencies.globalApp.ownedPublishPorts(
       ServiceName.make("traefik"),
-      [...new Set([physical.http, ...[...schemes, ...ownedSchemes].map((scheme) => physical[scheme])])].map(
-        (port) => PortNumber.make(port),
-      ),
+      [...ownershipPorts].map((port) => PortNumber.make(port)),
     );
     if (!owned.includes(physical.http)) return undefined;
     const ingress = yield* Effect.forEach(schemes, (scheme) =>

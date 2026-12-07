@@ -216,7 +216,7 @@ test("one acceptance attempt asks global ownership once for its HTTP ingress and
     },
   });
   await f.run(service.applyRoutes([route], app));
-  expect(queries).toEqual([[38080, 38443]]);
+  expect(queries.map((ports) => [...ports].sort((left, right) => left - right))).toEqual([[38080, 38443]]);
 });
 
 test("refuses served TLS when the batched ownership answer omits the HTTPS ingress port", async () => {
