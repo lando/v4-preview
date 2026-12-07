@@ -4,6 +4,7 @@ import {
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,
+  nameSegments,
 } from "@lando/sdk/secrets";
 
 const oldParts = [
@@ -94,6 +95,15 @@ test.each([
   "DBPassword",
   "AUTHToken",
 ])("recognizes structural name %s", (name) => expect(isSecretStructuralName(name)).toBe(true));
+test.each([
+  ["NEXT_PUBLIC_API_TOKEN", ["next", "public", "api", "token"]],
+  ["stripePublishableKey", ["stripe", "publishable", "key"]],
+  ["KCBootstrapAdmin", ["kc", "bootstrap", "admin"]],
+  ["mongo.initdb-root", ["mongo", "initdb", "root"]],
+] as const)("splits %s into name segments", (name, expected) => {
+  expect(nameSegments(name)).toEqual([...expected]);
+});
+
 test.each([
   "defaultSecretStore",
   "tokenFile",

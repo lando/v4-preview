@@ -69,3 +69,23 @@ test.each(["idle", "unknown"] as const)(
     expect(preparations).toBe(1);
   },
 );
+
+test.each([
+  { command: undefined, retry: "retry destroy" },
+  { command: "storage:prune", retry: "retry storage:prune" },
+])("an unavailable owner is refused without preparation and names $retry", async ({ command, retry }) => {
+  let preparations = 0;
+  const provider = {
+    ...TestRuntimeProvider,
+    isAvailable: Effect.succeed(false),
+    ensureReady: Effect.sync(() => {
+      preparations++;
+    }),
+  };
+  const result = await Effect.runPromise(prepareTeardownOwners([provider], command).pipe(Effect.result));
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ProviderUnavailableError", remediation: expect.stringContaining(retry) },
+  });
+  expect(preparations).toBe(0);
+});

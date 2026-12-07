@@ -339,6 +339,33 @@ export const CONFIG_LINT_RULES = {
       "Double-quoted escapes change a value, or an unquoted or double-quoted value contains `${`, which env files never interpolate.",
     examplePaths: ["serviceDefaults.env_file[0]", "services.web.env_file[0]"],
   },
+  "env.committed-secret-literal": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, or a URL with a password for a host outside the app.",
+    examplePaths: [
+      "services.web.environment.STRIPE_SECRET_KEY",
+      "services.web.environment.DATABASE_URL",
+      "tooling.deploy.env.GITHUB_TOKEN",
+      "events.post-start[0].env.DB_PASSWORD",
+    ],
+    reasons: [
+      {
+        id: "committed-file",
+        summary:
+          "The value is in .lando.yml, .lando.base.yml, .lando.dist.yml, .lando.upstream.yml, or a file they include, and git does not ignore that file.",
+      },
+      {
+        id: "local-file-not-ignored",
+        summary: "The value is in .lando.local.yml or .lando.user.yml, and git does not ignore that file.",
+      },
+      {
+        id: "local-file-tracked",
+        summary: "The value is in .lando.local.yml or .lando.user.yml, and git tracks that file.",
+      },
+    ],
+  },
   "unsupported-expression": {
     stages: ["load", "global-config"],
     severities: ["error"],

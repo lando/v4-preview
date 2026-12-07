@@ -37,6 +37,12 @@ that volume, so plugin sites render right away while your repository holds only
 the plugin or theme. Bundled plugins are skipped, and a theme checkout that
 shares a bundled theme's slug is never overwritten.
 
+The host IDE can index your checkout (including any of its own Composer
+dependencies), but not WordPress core in the volume. For extension
+breakpoints, map the local checkout to its nested container path rather than
+`/app` in the IDE's server settings.
+Lando does not create a separate host copy of WordPress core for indexing.
+
 The first sync configures `WP_DEBUG` and `WP_DEBUG_LOG` (writing PHP notices to
 `/app/wp-content/debug.log` with `WP_DEBUG_DISPLAY` off so HTML and `/wp-json/`
 responses stay clean), binds `WP_HOME` and `WP_SITEURL` to `LANDO_SITE_URL`,

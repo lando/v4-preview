@@ -134,20 +134,28 @@ export const makeStorage = (
     });
   });
   /** `verify` recomputes the tree digest so repair-mode callers refetch only entries that changed on disk. */
+  const readSnapshot = Effect.fnUntraced(function* <P extends SourcePin>(
+    key: SourceKey,
+    pin: P,
+    options: {
+      readonly verify?: boolean;
+      readonly onRead?: Effect.Effect<void, SourceAcquisitionError>;
+    } = {},
+  ): Effect.fn.Return<SourceSnapshot<P> | undefined, SourceAcquisitionError> {
+    const record = yield* readEntry(key);
+    if (record === undefined) return undefined;
+    yield* options.onRead ?? Effect.void;
+    const tree = yield* io(keyId(key), () => realpath(containedPath(entryPath(key), "tree")));
+    if (options.verify === true && (yield* io(keyId(key), () => treeDigest(tree))) !== record.treeDigest)
+      return undefined;
+    return { key, pin, root: tree, treeDigest: record.treeDigest };
+  });
   const open = <P extends SourcePin>(
     key: SourceKey,
     pin: P,
     options: { readonly verify?: boolean } = {},
   ): Effect.Effect<SourceSnapshot<P> | undefined, SourceAcquisitionError> => {
-    const body = Effect.gen(function* () {
-      const record = yield* readEntry(key);
-      if (record === undefined) return undefined;
-      yield* register(key);
-      const tree = yield* io(keyId(key), () => realpath(containedPath(entryPath(key), "tree")));
-      if (options.verify === true && (yield* io(keyId(key), () => treeDigest(tree))) !== record.treeDigest)
-        return undefined;
-      return { key, pin, root: tree, treeDigest: record.treeDigest };
-    });
+    const body = readSnapshot(key, pin, { ...options, onRead: register(key) });
     return withLease(
       "use",
       Effect.suspend(() => (keys.has(`${key.kind}/${keyId(key)}`) ? body : locked(body))),
@@ -230,6 +238,7 @@ export const makeStorage = (
     locked,
     sessionLocked: <A, E>(body: Effect.Effect<A, E>) => withLease("use", locked(body)),
     open,
+    readSnapshot,
     publish,
     stage,
     // Empty creation and unlink expose no entries. The session mutex also

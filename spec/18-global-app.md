@@ -118,7 +118,7 @@ The actual global provider-apply body takes a temporary reservation for its sele
 | `requires.providerCapabilities` | Optional required capabilities. Known missing requirements block materialization; unavailable capability evidence yields unverified eligibility. Both verdicts retain enabled policy and report the affected capabilities. Cross-app DNS services require `sharedCrossAppNetwork`. |
 | `conflicts` | Optional incompatible global service ids; enabled conflicts block both contributions and raise `GlobalAppError` with operation `resolution` when admission is required, identifying the contributions and how to disable one. |
 | `summary` | Optional catalog description. |
-| `commands` | Optional canonical command ids for discovery. Each id MUST also exist in that plugin's `provides.commands`; ids remain in their declared namespace and MUST NOT move under `meta:global:*`. |
+| `commands` | Optional canonical command ids for discovery. Each id MUST also exist in that plugin's `contributes.commands`; ids remain in their declared namespace and MUST NOT move under `meta:global:*`. |
 | `deprecated` | Optional `DeprecationNotice` recorded under §18. |
 
 Contribution evaluation follows the purity and module-containment rules of §7.3.1 and §9.7. It MUST NOT contact providers, bind sockets, or spawn processes. Returned services are schema-validated. Each contribution MUST reference a registered `ServiceType`; unknown types fail plugin registration. Contributions MUST NOT create an identity that could shadow global-app addressing. A plugin MAY pair a contribution with `appFeatures:` that inject user-app environment through `AppFeature.apply()`.

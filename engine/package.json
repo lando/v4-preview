@@ -153,6 +153,8 @@
     "./operations/start-incomplete-notice": "./src/operations/start-incomplete-notice.ts",
     "./operations/start-warnings": "./src/operations/start-warnings.ts",
     "./operations/stop": "./src/operations/stop.ts",
+    "./operations/storage-list": "./src/operations/storage-list.ts",
+    "./operations/storage-prune": "./src/operations/storage-prune.ts",
     "./operations/storage-reset-app": "./src/operations/storage-reset-app.ts",
     "./operations/tooling": "./src/operations/tooling.ts",
     "./operations/tooling-bun-script": "./src/operations/tooling-bun-script.ts",

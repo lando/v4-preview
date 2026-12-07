@@ -752,7 +752,11 @@ export class RuntimeProvider extends Context.Service<
     readonly importVolume: <E, R>(
       spec: VolumeArchiveImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
-    readonly listVolumes: (filter: VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
+    /** With `requireComplete`, fail if the engine reports an incomplete inventory. */
+    readonly listVolumes: (
+      filter: VolumeFilter,
+      options?: { readonly requireComplete?: true },
+    ) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
     /** Metadata-only lookup never runs a witness. Omitted presence means the engine could not establish it. */
     readonly locateVolume: (
       ref: VolumeRef,

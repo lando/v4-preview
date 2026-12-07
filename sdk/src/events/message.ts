@@ -6,6 +6,8 @@ import { Timestamp } from "./_shared.ts";
 export const MessageInfoEvent = Schema.TaggedStruct("message.info", {
   body: Schema.String,
   timestamp: Timestamp,
+}).annotate({
+  description: "Informational message for presentation to the user, containing a body and timestamp.",
 });
 export type MessageInfoEvent = typeof MessageInfoEvent.Type;
 
@@ -21,6 +23,9 @@ export const MessageWarnEvent = Schema.TaggedStruct("message.warn", {
     description: "String metadata that identifies the warning's source and affected input.",
   }),
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Warning message for presentation and machine-readable reporting, with optional stable code, remediation text and string context.",
 });
 export type MessageWarnEvent = typeof MessageWarnEvent.Type;
 
@@ -43,5 +48,8 @@ export const MessageErrorEvent = Schema.TaggedStruct("message.error", {
   body: Schema.String,
   remediation: Schema.optional(Schema.String),
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Error message for presentation to the user, with an optional remediation suggestion and timestamp.",
 });
 export type MessageErrorEvent = typeof MessageErrorEvent.Type;

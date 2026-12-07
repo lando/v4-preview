@@ -78,6 +78,7 @@
     "MINIO_DEFAULT_PASSWORD",
     "MSSQL_DEFAULT_PASSWORD",
     "PUBLIC_DEFAULT_CREDENTIALS",
+    "collectPublicCredentialValues",
     "isPublicDefaultCredential"
   ],
   "rendererNarrationIOMembers": [
@@ -135,7 +136,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,providerCapabilities:ProviderCapabilities,options?:{ readonly kind?:AppRef[\"kind\"];readonly dataName?:string }) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError>"
+      "plan:(landofile:LoadScopedLandofile,providerCapabilities:ProviderCapabilities,options?:{ readonly kind?:AppRef[\"kind\"];readonly dataName?:string;readonly readOnly?:boolean }) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlan) => AppPlan"],
     "BuildOrchestrator": [
@@ -446,7 +447,7 @@
       "list:(filter:ListFilter) => Effect.Effect<ReadonlyArray<ServiceRuntimeInfo>,ProviderError>",
       "listArtifacts:(selector:ArtifactSelector) => Effect.Effect<ReadonlyArray<ArtifactListing>,ProviderUnavailableError|ProviderInternalError>",
       "listVolumeSnapshots?:() => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>,ProviderError>",
-      "listVolumes:(filter:VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
+      "listVolumes:(filter:VolumeFilter,options?:{ readonly requireComplete?:true }) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
       "locateVolume:(ref:VolumeRef,options?:{ readonly metadataOnly?:boolean }) => Effect.Effect<VolumeLocator,ProviderError>",
       "volumeHolders:(ref:VolumeRef,options?:{ readonly reclaimStaleHelpers?:true }) => Effect.Effect<ReadonlyArray<{ readonly id:string; readonly name:string; readonly helper?:true }>,ProviderError>",
       "adoptDataRoot?:(plan:AppPlan,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
@@ -593,6 +594,7 @@
       "FailureRoleAnnotation",
       "MAX_COMMAND_WARNINGS",
       "MAX_COMMAND_WARNING_BYTES",
+      "STORAGE_PRUNE_CONTEXT_KEYS",
       "STORAGE_RESET_CONTEXT_KEYS",
       "annotateFailureContext",
       "annotateFailureRole",
@@ -609,7 +611,6 @@
       "encodeStreamResultFrame",
       "encodeStreamStderrFrame",
       "encodeStreamStdoutFrame",
-      "failureContextHasStorageWork",
       "failureDefectCause",
       "failureOutcomeFromCause",
       "fitCommandWarnings",
@@ -632,7 +633,9 @@
       "redactStableString",
       "redactValueWithPolicy",
       "resolveCommandCompletion",
+      "storagePruneRetryRemediation",
       "storageResetStartRemediation",
+      "storageWorkRecovery",
       "structuralRedaction",
       "taggedErrorJson",
       "unscopedFailureReason",
@@ -1735,6 +1738,7 @@
       "LANDOFILE_EDITOR_SCHEMA_URL",
       "LANDOFILE_MERGE_DIRECTIVE",
       "LANDO_DATA_ROOT_LABEL",
+      "LANDO_DOCS_URL",
       "LANDO_HOST_EVENT_ENV",
       "LANDO_NETWORK_ROLE_LABEL",
       "LANDO_SHARED_CROSS_APP_NETWORK",
@@ -2049,6 +2053,8 @@
       "StopAppOutcome",
       "StopAppResult",
       "StorageInput",
+      "StorageListResult",
+      "StoragePruneResult",
       "StorageResetAppResult",
       "StorageResetApproval",
       "StorageResetRequest",
@@ -2353,6 +2359,7 @@
       "PUBLIC_DEFAULT_CREDENTIALS",
       "REDACTED",
       "REDACTION_PROFILES",
+      "collectPublicCredentialValues",
       "continueSecretValue",
       "createPayloadRedactor",
       "createRedactor",
@@ -2367,6 +2374,7 @@
       "isSignedQueryName",
       "isUsableExactRedactionValue",
       "maskOpenSecretConstruct",
+      "nameSegments",
       "parseSecretReference",
       "redactSecretField",
       "redactValueWith",

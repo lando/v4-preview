@@ -73,6 +73,9 @@ const listenerText = (authority: ListenerAuthority): string => {
 
 const planMetadataFields = (service: InfoAppService): NonNullable<SummaryRow["fields"]> =>
   [
+    ...(service.removedFromLandofile
+      ? [{ label: "Landofile", value: "Removed; next whole-app lando start removes any remaining container" }]
+      : []),
     ...(service.artifact === undefined
       ? []
       : [

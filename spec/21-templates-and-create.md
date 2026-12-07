@@ -302,10 +302,10 @@ Telemetry records the source kind (bundled, local, git, npm, archive, plugin, or
 
 | Manifest key | Contract |
 |---|---|
-| `provides.templates` | Template directories shipped as data: `{ id, path, summary }`. No plugin code runs to produce them. |
-| `provides.recipes` | Recipe directories shipped as data under the same rule. This is a source of inert `RecipeSource` trees, not the removed `RecipeDefinition` runtime contribution (§8.8). |
-| `provides.templateSteps` | Step kinds: `{ id, module, summary }` implementing `TemplateStepKind` with an input schema, a pure `plan` that returns the consent description, and `run`. |
-| `provides.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
+| `contributes.templates` | Template directories shipped as data: `{ id, path, summary }`. No plugin code runs to produce them. |
+| `contributes.recipes` | Recipe directories shipped as data under the same rule. This is a source of inert `RecipeSource` trees, not the removed `RecipeDefinition` runtime contribution (§8.8). |
+| `contributes.templateSteps` | Step kinds: `{ id, module, summary }` implementing `TemplateStepKind` with an input schema, a pure `plan` that returns the consent description, and `run`. |
+| `contributes.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
 | command `templateStepAllowed` | A plugin command descriptor MAY opt in to being called from a `command` step. |
 
 Plugin step kinds and commands run as trusted host code, which is the only way a template causes host work. Every implementation MUST pass the template-step contract suite (§13.1). A step kind MUST report what it will do through `plan`, and MUST NOT run anything in `plan`.

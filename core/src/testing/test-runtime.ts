@@ -260,7 +260,7 @@ const serviceNotRegistered = (id: string): PluginLoadError =>
   });
 
 const makeServicePlan = (providerId: ProviderId): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlan)({
+  ServicePlan.make({
     name: ServiceName.make("appserver"),
     type: "test-runtime",
     provider: providerId,
@@ -280,7 +280,7 @@ const makeAppPlan = (input: {
   readonly providerId: ProviderId;
 }): CurrentExecutableAppPlan => {
   const service = makeServicePlan(input.providerId);
-  return Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
+  return CurrentExecutableAppPlan.make({
     valueModel: 1,
     id: AppId.make(slugFromName(input.name)),
     name: input.name,

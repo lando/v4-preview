@@ -42,6 +42,9 @@ export const requiredSourceSession = async (
   return ctx.sourceSession;
 };
 
+export const requiredSourceCache = (ctx: ResolveContext, signal: AbortSignal) =>
+  ctx.readOnlyCache === undefined ? requiredSourceSession(ctx, signal) : runSource(ctx.readOnlyCache, signal);
+
 /** Reuse one lease across layers; the caller's scope keeps it alive through lock publication. */
 export const withIncludeSourceSession = Effect.fn("Landofile.withSourceSession")(function* <A, E>(
   input: {

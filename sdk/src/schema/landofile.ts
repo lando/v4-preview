@@ -111,6 +111,8 @@ export type RouteObjectInput = typeof RouteObjectInput.Type;
 
 export const RouteInput = Schema.Union([Schema.NonEmptyString, RouteObjectInput]).annotate({
   identifier: "RouteInput",
+  description:
+    "Landofile route declaration, written as a nonempty shorthand string or an object specifying a hostname and optionally a scheme, target endpoint, path prefix and filters.",
   expected: "a non-empty route shorthand string or route object",
   message: "Expected a non-empty route shorthand string or route object",
 });
@@ -954,9 +956,15 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
   [ExtensionRecord],
 );
 
-export const ServiceConfig = Object.assign(ServiceConfigWithExtensions, {
-  fields: ServiceConfigWithExtensions.schema.fields,
-});
+export const ServiceConfig = Object.assign(
+  ServiceConfigWithExtensions.annotate({
+    description:
+      "Configuration of one named Landofile service, including its type, image and build inputs, mounts, endpoints, dependencies and supported extension fields.",
+  }),
+  {
+    fields: ServiceConfigWithExtensions.schema.fields,
+  },
+);
 export type ServiceConfig = typeof ServiceConfig.Type;
 
 export const ServiceConfigInput = ServiceConfig.pipe(Schema.toEncoded).annotate({
@@ -1393,7 +1401,12 @@ const LandofileShapeBase = Schema.Struct({
 
 export const LandofileShape = LandofileShapeBase.pipe((self) =>
   Schema.StructWithRest(self, [Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown)]),
-).pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }));
+)
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }))
+  .annotate({
+    description:
+      "Resolved Landofile configuration for an application, including its identity, services, networks, storage, tooling and events. This is the canonical runtime configuration shape, not a single authored overlay or an observed application.",
+  });
 export type LandofileShape = typeof LandofileShape.Type;
 
 export const defineLandofile = <T extends import("./landofile-overlay.ts").LandofileOverlayInput>(

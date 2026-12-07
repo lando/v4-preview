@@ -77,7 +77,6 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
         LANDO_APP_LABELS: '{"com.example.old":"yes"}',
         LANDO_CONFIG__app_env: '{"FROM_GENERIC":"yes"}',
         LANDO_CONFIG__app_labels: '{"com.example.generic":"yes"}',
-        LANDO_CONFIG__service_defaults__environment__ENTRY: "per-entry",
       },
       async (dir) => {
         await writeConfig(dir, ["serviceDefaults:", "  environment:", "    FROM_FILE: yes"]);

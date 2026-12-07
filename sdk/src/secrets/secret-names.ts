@@ -58,7 +58,8 @@ export const SECRET_ASSIGNMENT_NAME_SOURCE = `(?=[${NAME_CHAR_SOURCE}]*(?:${SECR
 const STRONG_SEGMENTS = new Set(
   [...STRONG_WORDS, "authkey", "authtoken"].flatMap((word) => [word, `${word}s`]),
 );
-const segments = (name: string): readonly string[] =>
+/** Lowercase name segments split at `._-`, camelCase, and acronym boundaries (`NEXT_PUBLIC_API_TOKEN`, `kcBootstrapAdmin`). */
+export const nameSegments = (name: string): readonly string[] =>
   name
     .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
     .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
@@ -79,18 +80,19 @@ export const isSecretFieldName = (name: string): boolean => SECRET_FIELD_PATTERN
  * stays readable.
  */
 export const isSignedQueryName = (name: string): boolean =>
-  isSecretFieldName(name) || segments(name).some((segment) => segment === "sig" || segment === "signature");
+  isSecretFieldName(name) ||
+  nameSegments(name).some((segment) => segment === "sig" || segment === "signature");
 
 /** Precise env/label discovery: a strong or weak whole segment, or a whole-name alias. */
 export const isSecretEnvName = (name: string): boolean =>
   ENV_ALIASES.has(name.toLowerCase()) ||
-  [...name.toLowerCase().split(/[._-]+/u), ...segments(name)].some(
+  [...name.toLowerCase().split(/[._-]+/u), ...nameSegments(name)].some(
     (segment) => STRONG_SEGMENTS.has(segment) || WEAK_WORDS.has(segment),
   );
 
 /** Structural discovery requires a sensitive last segment; a bare `key` counts only when qualified. */
 export const isSecretStructuralName = (name: string): boolean => {
-  const parts = segments(name);
+  const parts = nameSegments(name);
   const last = parts.at(-1);
   if (last === undefined) return false;
   if (STRONG_SEGMENTS.has(last)) return true;

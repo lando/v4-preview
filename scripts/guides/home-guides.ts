@@ -170,6 +170,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "doctor-unused-volumes",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
     feature: "expressions",
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [
@@ -356,6 +361,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-run",
     guide: "docs/guides/scratch/disposable-tool-runner.mdx",
     sources: ["core/src/cli/command-specs/apps/scratch/run.ts"],
+  },
+  {
+    feature: "secret-literal-lint",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["landofile/src/lint-secret-literals.ts"],
   },
   {
     feature: "service-adminer",
@@ -564,6 +574,30 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/varnish.ts"],
   },
   {
+    feature: "storage-list",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-list.ts",
+      "core/src/cli/commands/storage.ts",
+      "core/src/cli/command-specs/app/storage/list.ts",
+      "container-runtime/src/planned-volume-proof.ts",
+    ],
+  },
+  {
+    feature: "storage-prune",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-prune.ts",
+      "engine/src/operations/storage-prune-observe.ts",
+      "engine/src/operations/storage-prune-recheck.ts",
+      "engine/src/operations/storage-prune-target.ts",
+      "engine/src/operations/storage-holders.ts",
+      "engine/src/lifecycle/volume-delete-refusal.ts",
+      "core/src/cli/commands/storage-prune.ts",
+      "core/src/cli/command-specs/app/storage/prune.ts",
+    ],
+  },
+  {
     feature: "storage-reset",
     guide: "docs/guides/cli/storage.mdx",
     sources: [
@@ -577,5 +611,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/storage-reset-selection.ts",
       "core/src/cli/command-specs/app/storage/reset.ts",
     ],
+  },
+  {
+    feature: "user-app-info",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["engine/src/operations/info.ts", "core/src/cli/commands/info-render.ts"],
   },
 ];
