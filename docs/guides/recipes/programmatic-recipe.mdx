@@ -75,15 +75,15 @@ Init creates `demo-app/` in the current directory with `.lando.yml` and `README.
 <Guide>
   <Scenario id="init-from-recipe-ts" render>
     <Step name="validate-before-init">
-      <UseFixture name="ts-recipe" />
+      <UseFixture name="tool-runner-recipes" />
       <Run command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" />
       <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
       <Verify command="lando meta:recipes:validate ./tool-runner-ts --trust --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*false" } }} />
     </Step>
     <Step name="init-from-directory">
       <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes --trust" />
-      <Verify file="ts-recipe/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
-      <Verify file="ts-recipe/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
     </Step>
     <Step name="read-generated-config">
       <Run command="lando app:config --format=json" />
@@ -104,7 +104,7 @@ Init creates `demo-app/` in the current directory with `.lando.yml` and `README.
   </Scenario>
   <Scenario id="requires-local-recipe-trust" render={false} reason="Noninteractive inspection and init never assume local TypeScript trust">
     <Step name="validation-without-trust">
-      <UseFixture name="ts-recipe" />
+      <UseFixture name="tool-runner-recipes" />
       <Run command="lando meta:recipes:validate ./tool-runner-ts --format=json" expectExit={1} />
       <Verify errorTag="InteractionRequiredError" />
     </Step>

@@ -129,7 +129,7 @@ lando run -- sh -c 'exit 7'
   </Scenario>
   <Scenario id="disposable-run-local-recipe-ts" render={false} reason="Check that lando run needs --trust for a local recipe.ts">
     <Step name="refuse-untrusted-recipe-ts">
-      <UseFixture name="local-recipe" />
+      <UseFixture name="tool-runner-recipes" />
       <Run command="lando run --from ./tool-runner-ts --format=json -- true" expectExit={1} />
       <Verify errorTag="ScratchAppError" expect={{ regex: "pass --trust" }} />
     </Step>

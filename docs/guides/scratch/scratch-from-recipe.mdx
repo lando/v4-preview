@@ -93,7 +93,7 @@ lando start
 <Guide>
   <Scenario id="scratch-from-local-recipe" layer="scenario" tags={["scenario"]}>
     <Step name="start-from-local-yaml-recipe">
-      <UseFixture name="local-recipes" />
+      <UseFixture name="tool-runner-recipes" />
       <Run command="lando scratch:start --from ./tool-runner --yes --detach --format=json" />
       <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner\"" } }} />
     </Step>
