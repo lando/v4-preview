@@ -22,6 +22,9 @@ export const RendererCapabilities = Schema.Struct({
   notifications: Schema.Boolean.annotate({
     description: "Desktop-notification path supported.",
   }),
+}).annotate({
+  description:
+    "Immutable snapshot of the resolved renderer's supported presentation features. Capabilities may be promoted during a run but never demoted.",
 });
 export type RendererCapabilities = typeof RendererCapabilities.Type;
 
