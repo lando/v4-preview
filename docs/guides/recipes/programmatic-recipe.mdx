@@ -82,7 +82,7 @@ When Lando doesn't evaluate the file, the command fails with `RecipeTrustRequire
 | --- | --- | --- |
 | `declined` | You answered no at the prompt. | Run it again and confirm, or pass `--trust` after reviewing the source. |
 | `non-interactive` | Lando couldn't ask: there's no terminal, you passed `--yes` or `--no-interactive`, or `lando init` runs with a machine-readable `--format`. | Pass `--trust` after reviewing the source, or run the command in a terminal without those flags. |
-| `caller-not-authorized` | An MCP tool call or a Landofile event step asked for the recipe. Neither can grant trust, even with `--trust`. | Run the command with `--trust` in a host terminal, or publish the recipe as `recipe.yml`. |
+| `caller-not-authorized` | An MCP tool call or a Landofile event step asked for the recipe, including through `scratch:start` or `lando run`. Neither can grant trust, even with `--trust`, and Lando doesn't ask anyone on their behalf. | Run the command with `--trust` in a host terminal, or publish the recipe as `recipe.yml`. |
 
 `--yes` accepts recipe defaults but never grants trust. `validate` and `describe` still ask on stderr when you redirect stdout or pass `--format=json` in a terminal; add `--no-interactive` for a run that must never prompt.
 

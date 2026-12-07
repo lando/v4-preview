@@ -159,7 +159,7 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         isolate: options.mount ? "cwd" : "baked",
         detached: false,
         ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
-        ...(options.trustRecipeTs === undefined ? {} : { trustRecipeTs: options.trustRecipeTs }),
+        ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
         ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
       });
       const service = yield* resolveRunService(options.service, plan);

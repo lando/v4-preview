@@ -4,7 +4,9 @@ import { MalformedCliFlagValueError, ScratchAppError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { appsScratchStartSpec } from "../../src/cli/command-specs/apps/scratch/start.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
+import { scratchRunOptionsFromInput } from "../../src/cli/commands/scratch-run-input.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
+import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 const parseScratchStartArgv = (argv: ReadonlyArray<string>) =>
@@ -168,10 +170,10 @@ describe("apps:scratch:start --trust", () => {
       "--detach",
       "--trust",
     ]);
-    expect((await acquireInputFor(input))?.trustRecipeTs).toBe(true);
+    expect((await acquireInputFor(input))?.recipeTsConsent).toBe("granted");
   });
 
-  test("--yes suppresses the recipe.ts question without granting trust", async () => {
+  test("other native input may ask, and --yes keeps it from asking without granting trust", async () => {
     const input = compiledCommandInputFromArgv("apps:scratch:start", [
       "--from",
       "./tool-runner-ts",
@@ -180,14 +182,39 @@ describe("apps:scratch:start --trust", () => {
     ]);
     const acquired = await acquireInputFor(input);
     expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
-    expect(acquired).toMatchObject({ yes: true, trustRecipeTs: false });
+    expect(acquired).toMatchObject({ yes: true, recipeTsConsent: "ask" });
   });
 
-  test("ignores a trust flag from an MCP or event-step caller without host-terminal authority", async () => {
+  test("gives an MCP caller no recipe.ts authority, even with --trust", async () => {
     const acquired = await acquireInputFor({
       flags: { from: "./tool-runner-ts", detach: true, trust: true },
     });
     expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
-    expect(acquired?.trustRecipeTs).toBe(false);
+    expect(acquired).not.toHaveProperty("recipeTsConsent");
+  });
+
+  test("gives a Landofile event step no recipe.ts authority, even with --trust and --interactive", async () => {
+    const input = await Effect.runPromise(
+      validateEventCommandInput(appsScratchStartSpec, {
+        flags: { from: "./tool-runner-ts", detach: true, trust: true, interactive: true },
+        args: {},
+        raw: [],
+      }),
+    );
+    const acquired = await acquireInputFor(input);
+    expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
+    expect(acquired).not.toHaveProperty("recipeTsConsent");
+  });
+
+  test.each([
+    [
+      "native --trust",
+      compiledCommandInputFromArgv("apps:scratch:run", ["--trust", "--", "true"]),
+      "granted",
+    ],
+    ["native", compiledCommandInputFromArgv("apps:scratch:run", ["--", "true"]), "ask"],
+    ["MCP or event step with --trust", { flags: { trust: true }, args: { command: ["true"] } }, undefined],
+  ] as const)("apps:scratch:run gives %s input the same authority", (_case, input, authority) => {
+    expect(scratchRunOptionsFromInput(input).recipeTsConsent).toBe(authority);
   });
 });

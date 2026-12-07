@@ -38,12 +38,14 @@ export interface ScratchAcquireInput {
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
   /**
-   * The caller's explicit grant to run a local `recipe.ts` source on the host. Without it, Lando
-   * asks through the calling fiber's interaction service when prompting is allowed, and refuses
-   * otherwise. Only a caller with host-terminal authority (the native CLI's `--trust`, or an
-   * in-process host) may set it.
+   * What the caller authorizes for a local `recipe.ts` source: `granted` evaluates it; `ask` lets
+   * Lando ask a person through the calling fiber's interaction service (refused as
+   * `non-interactive` when `yes`, `nonInteractive`, or a non-interactive service prevents asking).
+   * Omitted means the caller has no host-terminal authority, as for MCP tools and Landofile event
+   * steps, and a local recipe.ts is refused as `caller-not-authorized` without asking. The native
+   * CLI sets `granted` for `--trust` and `ask` otherwise; in-process hosts may set either.
    */
-  readonly trustRecipeTs?: boolean;
+  readonly recipeTsConsent?: "granted" | "ask";
   /** Isolation mode. Defaults to full for forks and baked for recipes. */
   readonly isolate?: IsolateMode;
   /** Add one writable cwd bind at an absolute container path in the primary service. */

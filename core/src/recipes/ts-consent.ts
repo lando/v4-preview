@@ -16,6 +16,12 @@ export type RecipeTsConsent =
   | { readonly _tag: "ask"; readonly interaction: Context.Service.Shape<typeof InteractionService> }
   | { readonly _tag: "refused"; readonly reason: Exclude<RefusalReason, "declined"> };
 
+/**
+ * What a caller authorizes: `granted` evaluates without asking; `ask` lets Lando ask a person.
+ * Absent authority (MCP, Landofile event steps) is refused as `caller-not-authorized`.
+ */
+export type RecipeTsAuthority = "granted" | "ask";
+
 export interface PromptSuppression {
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
@@ -28,12 +34,16 @@ export const recipeTsConsent = {
   granted,
   refuse,
   /**
-   * The one place that decides whether to ask: a grant wins; otherwise ask only when the calling
-   * fiber's interaction service is interactive and the caller did not suppress prompting.
+   * The one place that decides whether to ask: no authority refuses, a grant wins; otherwise ask
+   * only when the calling fiber's interaction service is interactive and prompting is not suppressed.
    */
-  fromCaller: Effect.fnUntraced(function* (options: PromptSuppression & { readonly trust: boolean }) {
-    if (options.trust) return granted;
-    if (options.yes === true || options.nonInteractive === true) return refuse("non-interactive");
+  forAuthority: Effect.fnUntraced(function* (
+    authority: RecipeTsAuthority | undefined,
+    suppression: PromptSuppression,
+  ) {
+    if (authority === undefined) return refuse("caller-not-authorized");
+    if (authority === "granted") return granted;
+    if (suppression.yes === true || suppression.nonInteractive === true) return refuse("non-interactive");
     const interaction = yield* Effect.serviceOption(InteractionService);
     if (Option.isNone(interaction) || !(yield* interaction.value.isInteractive))
       return refuse("non-interactive");

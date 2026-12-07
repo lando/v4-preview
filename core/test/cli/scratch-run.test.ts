@@ -834,7 +834,7 @@ describe("scratchRun", () => {
             mount: true,
             keep: false,
             answers: { name: "toolbox" },
-            trustRecipeTs: true,
+            recipeTsConsent: "granted",
             nonInteractive: true,
           },
           {
@@ -852,7 +852,7 @@ describe("scratchRun", () => {
       expect(captured[0]?.detached).toBe(false);
       expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
-      expect(captured[0]).toMatchObject({ trustRecipeTs: true, nonInteractive: true });
+      expect(captured[0]).toMatchObject({ recipeTsConsent: "granted", nonInteractive: true });
     });
   });
 

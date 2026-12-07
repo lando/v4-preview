@@ -26,12 +26,11 @@ export const layer = Layer.effect(
     const context = yield* Effect.context<ProcessRunner | StateStore>();
     const run = Effect.runPromiseWith(context);
     return ScratchInitAppPort.of({
-      initApp: ({ trustRecipeTs, interaction, ...options }) =>
+      initApp: ({ recipeTsConsent: authority, interaction, ...options }) =>
         run(
           Effect.gen(function* () {
             const { store: recipeSourceStore } = yield* retainedRecipeSourceStore();
-            const decide = recipeTsConsent.fromCaller({
-              trust: trustRecipeTs === true,
+            const decide = recipeTsConsent.forAuthority(authority, {
               ...(options.yes === undefined ? {} : { yes: options.yes }),
               ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
             });

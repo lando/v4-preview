@@ -49,8 +49,7 @@ export const runNativeOnlyBuiltIn = async (
               const interaction = yield* makeInteractionPrompter(signal);
               // Init's nonInteractive also covers machine output, so init never prompts for a recipe.ts
               // under a machine-readable --format the way inspection commands may.
-              const consent = yield* recipeTsConsent.fromCaller({
-                trust,
+              const consent = yield* recipeTsConsent.forAuthority(trust ? "granted" : "ask", {
                 yes: options.yes === true,
                 nonInteractive,
               });

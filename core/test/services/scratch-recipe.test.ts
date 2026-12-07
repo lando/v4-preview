@@ -407,7 +407,7 @@ const terminal = (options: {
 
 const acquireLocal = (input: {
   readonly ref: string;
-  readonly trustRecipeTs?: boolean;
+  readonly recipeTsConsent?: "granted" | "ask";
   readonly nonInteractive?: boolean;
   /** The acquiring fiber's interaction service. */
   readonly interaction?: TestInteraction;
@@ -421,7 +421,7 @@ const acquireLocal = (input: {
         source: { kind: "recipe", ref: input.ref },
         detached: true,
         nonInteractive: input.nonInteractive ?? true,
-        ...(input.trustRecipeTs === undefined ? {} : { trustRecipeTs: input.trustRecipeTs }),
+        ...(input.recipeTsConsent === undefined ? {} : { recipeTsConsent: input.recipeTsConsent }),
       }),
     ),
   );
@@ -448,11 +448,40 @@ describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
     });
   });
 
+  test("refuses a caller without authority as caller-not-authorized without asking anyone", async () => {
+    await withTempEnv(async ({ cwd, dataRoot }) => {
+      // Given an MCP tool or Landofile event step: no authority, yet an interactive service in reach
+      await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+      const asked: string[] = [];
+      // When
+      const { outcome } = await Effect.runPromise(
+        acquireLocal({
+          ref: "./tool-runner-ts",
+          nonInteractive: false,
+          interaction: terminal({ interactive: true, answer: true, asked }),
+        }),
+      );
+      // Then
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ScratchAppError",
+          cause: { _tag: "RecipeTrustRequiredError", reason: "caller-not-authorized" },
+        },
+      });
+      expect(asked).toEqual([]);
+      expect((await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin")).toEqual(
+        [],
+      );
+    });
+  });
+
   test.each([
-    ["--no-interactive", { nonInteractive: true }, "non-interactive"],
+    ["--no-interactive", { recipeTsConsent: "ask", nonInteractive: true }, "non-interactive"],
     [
       "a calling fiber that cannot prompt, even when the layer was built beside a terminal",
       {
+        recipeTsConsent: "ask",
         nonInteractive: false,
         interaction: terminal({ interactive: false, answer: true }),
         layerInteraction: terminal({ interactive: true, answer: true }),
@@ -461,7 +490,11 @@ describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
     ],
     [
       "a declined confirmation",
-      { nonInteractive: false, interaction: terminal({ interactive: true, answer: false }) },
+      {
+        recipeTsConsent: "ask",
+        nonInteractive: false,
+        interaction: terminal({ interactive: true, answer: false }),
+      },
       "declined",
     ],
   ] as const)(
@@ -488,10 +521,14 @@ describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
   );
 
   test.each([
-    ["an explicit grant", { trustRecipeTs: true }],
+    ["an explicit grant", { recipeTsConsent: "granted" }],
     [
       "an accepted confirmation in the calling fiber",
-      { nonInteractive: false, interaction: terminal({ interactive: true, answer: true }) },
+      {
+        recipeTsConsent: "ask",
+        nonInteractive: false,
+        interaction: terminal({ interactive: true, answer: true }),
+      },
     ],
   ] as const)("materializes a local recipe.ts after %s", async (_case, options) => {
     await withTempEnv(async ({ cwd }) => {

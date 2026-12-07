@@ -116,7 +116,7 @@ export interface ScratchInitAppInput {
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  readonly trustRecipeTs?: boolean;
+  readonly recipeTsConsent?: ScratchAcquireInput["recipeTsConsent"];
   /**
    * The acquiring fiber's interaction service. Consent for a local recipe.ts is asked through it,
    * never through a service the port captured earlier, so a non-interactive caller stays silent.
@@ -816,7 +816,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),
-              ...(input.trustRecipeTs === undefined ? {} : { trustRecipeTs: input.trustRecipeTs }),
+              ...(input.recipeTsConsent === undefined ? {} : { recipeTsConsent: input.recipeTsConsent }),
               ...(Option.isSome(interaction) ? { interaction: interaction.value } : {}),
             }),
           catch: (cause) => mapInitError(input, cause),
