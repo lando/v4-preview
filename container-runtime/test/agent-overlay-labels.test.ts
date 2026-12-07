@@ -233,7 +233,7 @@ test("stamps host-proxy contract label only from a trusted transport extension d
   // When
   const body = containerCreateBodyFragment(applied, selected);
   const labels = commonContainerLabels(plan, selected);
-  // Then the create request carries the trusted digest and rejects the authored spoof.
+  // Then
   expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBe(digest);
   expect(body).toMatchObject({ Labels: { [HOST_PROXY_CONTRACT_LABEL]: digest } });
 });

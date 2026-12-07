@@ -14,7 +14,6 @@ export const requireCurrentCreationPlan = (plan: AppPlan): void => {
   }
 };
 
-/** Env reaches the runtime as NAME=value, so a name containing = would create a different variable. */
 export const requireAssignableEnvironmentNames = (
   plan: AppPlan,
   service: ServicePlan,

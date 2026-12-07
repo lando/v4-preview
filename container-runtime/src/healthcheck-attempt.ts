@@ -71,7 +71,6 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
             }),
         });
     }
-    // The native create request carries healthcheck durations as integer nanoseconds.
     yield* Effect.try({
       try: () => {
         nativeStartIntervalNs(service);

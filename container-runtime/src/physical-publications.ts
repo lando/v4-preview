@@ -5,7 +5,6 @@ import {
   canonicalBindAddress,
 } from "@lando/sdk/schema";
 
-/** The address a publication binds, spelled one way so equivalent IPv6 spellings are one binding. */
 const publicationBindAddress = (endpoint: PublishedEndpoint): string =>
   canonicalBindAddress(endpoint.publication.bindAddress ?? "127.0.0.1");
 
