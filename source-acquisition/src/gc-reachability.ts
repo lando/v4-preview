@@ -18,7 +18,7 @@ const Lease = Schema.Struct({
         commit: Schema.String.check(Schema.isPattern(/^[a-f\d]{40}$/u)),
       }),
       Schema.Struct({
-        kind: Schema.Literal("archive"),
+        kind: Schema.Literals(["archive", "file"]),
         sha256: Schema.String.check(Schema.isPattern(/^[a-f\d]{64}$/u)),
       }),
     ]),

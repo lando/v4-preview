@@ -2889,6 +2889,17 @@
     "justification": "Unreleased. The warning-code catalog gains `LANDO_PHPUNIT_ENV_SHADOWED`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app whose PHP service environment shadows a PHPUnit `<env>` name emits the new one."
   },
   {
+    "fingerprint": "sha256:e56d31e3f0d7af1f9d6be47278c17fce1d25d8dc0ca7a1aba53e4e2d7b213a47",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "command:meta:sources:gc",
+        "path": "$.entries.items.kind"
+      }
+    ],
+    "justification": "The source store adds file/<sha256>/ entries for pinned single-file build downloads, so GC reports them with kind \"file\". Existing git and archive rows and their meaning are unchanged; a consumer that switches on kind sees one new value."
+  },
+  {
     "fingerprint": "sha256:e6fc8e5eea3ef67e2e0ccaa76dcd1e51aa3149709f9e21430f0f3a4bedaca28f",
     "changeKind": "surface-removed",
     "locations": [

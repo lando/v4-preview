@@ -1,6 +1,7 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
 export const PHP_COMPOSER_RELEASES = {
   "2.7.7": {
@@ -92,15 +93,7 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-export const composerCommandFor = (release: PhpComposerRelease): string =>
-  [
-    "set -eux",
-    `php -r '$url = "${release.url}"; $target = "/tmp/composer.phar"; if (copy($url, $target) !== true) { exit(1); } $actual = hash_file("sha256", $target); if ($actual === false || !hash_equals("${release.sha256}", $actual)) { fwrite(STDERR, "Composer checksum mismatch\\n"); exit(1); }'`,
-    "install -m 0755 /tmp/composer.phar /usr/local/bin/composer",
-    "rm -f /tmp/composer.phar",
-  ].join(" && ");
-
-export const PHP_COMPOSER_COMMAND = composerCommandFor(PHP_COMPOSER);
+export const PHP_COMPOSER_PATH = "/usr/local/bin/composer";
 
 export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as const;
 
@@ -178,9 +171,12 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: composerCommandFor(release),
+      command: "COMPOSER_ALLOW_SUPERUSER=1 composer --version",
       user: "root",
-      buildKeyInputs: { composer: release },
+      buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
+      acquisitions: [
+        phpPinnedFileAcquisition({ tool: "composer", ...release, path: PHP_COMPOSER_PATH, executable: true }),
+      ],
     },
   ];
 };

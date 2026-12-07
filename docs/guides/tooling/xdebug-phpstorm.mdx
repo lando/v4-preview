@@ -25,6 +25,8 @@ lando xdebug status
 
 `xdebug: true` works on every PHP version Lando ships. Each PHP version builds one pinned Xdebug release: the newest stable release that supports it, or the newest compatible pre-release if no stable release supports it yet.
 
+Lando downloads that release's source on your host, through the proxy and certificate authorities configured for Lando, and checks it against a pinned SHA-256 before the image build compiles it. The verified source is cached, so only the first build with a given release needs the network. [Where Composer comes from](./php-composer-workflows.mdx#where-composer-comes-from) covers the cache and what a failed download looks like.
+
 The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug off` shows the loaded Xdebug version and whether it is enabled, such as `Xdebug <version> enabled (debug)`. A pre-release version ends in `alpha`, `beta`, or `RC` and a number. `lando xdebug status` shows `Service: <name>` on line two.
 
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
