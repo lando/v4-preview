@@ -163,7 +163,7 @@ const prepareSample = async (
     if (started.exitCode !== 0)
       return { appRoot, env, failure: await withPodmanServiceEvidence(started), fileSyncStatus };
   }
-  if (lane.id === "warm-stop-start" || lane.id === "unchanged-rebuild" || lane.fixtureFamily !== undefined) {
+  if (lane.preparation.includes("prepare-running-app") || lane.fixtureFamily !== undefined) {
     const started = await runCommand(performanceCommand("prepare:start", [binary, "start"], appRoot, env));
     if (started.exitCode !== 0)
       return {
