@@ -1,6 +1,6 @@
 import { RecipeTrustRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, type ScratchAcquireInput } from "@lando/sdk/services";
 import { type Context, Effect, Option } from "effect";
 import { confirmThroughInteraction } from "../cli/require-confirmation";
 
@@ -20,7 +20,7 @@ export type RecipeTsConsent =
  * What a caller authorizes: `granted` evaluates without asking; `ask` lets Lando ask a person.
  * Absent authority (MCP, Landofile event steps) is refused as `caller-not-authorized`.
  */
-export type RecipeTsAuthority = "granted" | "ask";
+export type RecipeTsAuthority = NonNullable<ScratchAcquireInput["recipeTsConsent"]>;
 
 export interface PromptSuppression {
   readonly yes?: boolean;
