@@ -91,7 +91,7 @@ it.each(["always()", "!cancelled()", "success()"])(
     expect(done.legs[0]?.active).toBe(false);
   },
 );
-it("default running condition cancels and always keeps waiting legs cancellation unchanged", async () => {
+it("default running condition cancels and always keeps its waiting legs scheduled", async () => {
   const initial = await plan();
   const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
   expect((await run(advanceSchedule(running, { cancelled: true }))).legs[0]).toMatchObject({
@@ -109,8 +109,24 @@ it("default running condition cancels and always keeps waiting legs cancellation
   );
   const active = await run(advanceSchedule(queued, { started: [firstId(queued)] }));
   const cancelled = await run(advanceSchedule(active, { cancelled: true }));
-  expect(cancelled.legs.map((leg) => leg.state)).toEqual(["running", "cancel-requested"]);
+  expect(cancelled.legs.map((leg) => leg.state)).toEqual(["running", "queued"]);
 });
+it.each([
+  ["always()", "ready"],
+  ["success()", "cancel-requested"],
+] as const)(
+  "a cancelled run decides every unstarted leg of a %s matrix job by the job's condition",
+  async (condition, after) => {
+    const matrix = `    if: \${{ ${condition} }}\n    strategy:\n      max-parallel: 1\n      matrix:\n        x: [1, 2]\n`;
+    const initial = await plan(matrix);
+    const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+    const cancelled = await run(advanceSchedule(running, { cancelled: true }));
+    const done = await run(
+      advanceSchedule(cancelled, { completions: [{ legId: firstId(initial), outcome: "cancelled" }] }),
+    );
+    expect(done.legs[1]?.state).toBe(after);
+  },
+);
 it("independent timeout and fail-fast take precedence over true or deferred cancellation conditions", async () => {
   const initial = await plan("    if: always()\n    timeout-minutes: 1\n");
   const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
