@@ -173,6 +173,34 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
       result: { landofile: { services: { web: { environment: { EXTRA: "host-modules" } } } } },
     });
 
+    const codegenAppRoot = resolve(relocatedRoot, "codegen-app");
+    await mkdir(codegenAppRoot);
+    await Bun.write(
+      resolve(codegenAppRoot, ".lando.yml"),
+      "name: compiled-codegen\nservices:\n  web:\n    type: nginx\n",
+    );
+    await Bun.write(
+      resolve(codegenAppRoot, ".lando.local.ts"),
+      `
+      import { defineLandofile } from "@lando/sdk";
+      import { Effect } from "effect";
+      const generated = new Function("return 'generated'")();
+      export default () => Effect.succeed(defineLandofile({ services: { web: { environment: { EXTRA: generated } } } }));
+    `,
+    );
+    const codegenConfig = await runCommand([relocatedBinary, "app:config", "--format=json"], {
+      cwd: codegenAppRoot,
+      env,
+    });
+    expect(codegenConfig.exitCode).toBe(1);
+    expect(decodeEnvelope(codegenConfig.stdout)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "LandofileParseError",
+        message: expect.stringContaining("Code generation from strings disallowed"),
+      },
+    });
+
     const jqOk = await runCommand([relocatedBinary, "version", "--jq", ".ok"], {
       cwd: appRoot,
       env,
