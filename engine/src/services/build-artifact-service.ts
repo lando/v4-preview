@@ -35,7 +35,7 @@ import { artifactBuildStepsFor } from "./build-key.ts";
 import { BuildOwner } from "./build-owner.ts";
 import type { BuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
-import { type BuildSourceStore, acquireBuildTrees } from "./build-source-store.ts";
+import { type BuildSourceStore, acquireBuildInputs } from "./build-source-store.ts";
 import { openBuildStepOutput } from "./build-step-output.ts";
 import type { BuildTaskProgress } from "./build-task-progress.ts";
 import { buildTranscriptExists, makeBuildTranscriptPath } from "./build-transcript.ts";
@@ -165,12 +165,12 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         timestamp: yield* timestamp,
       });
 
-      const contextTrees = builds
-        ? yield* acquireBuildTrees(resolvedService, input.sourceStore, {
+      const inputs = builds
+        ? yield* acquireBuildInputs(resolvedService, input.sourceStore, {
             providerId: provider.id,
             redact: (text) => redaction.redactor.redactString(text),
           })
-        : [];
+        : { trees: [], files: [] };
       if (builds) yield* recording.dispatch;
       const artifact = yield* runProviderBuild({
         labels: { [BUILT_ARTIFACT_STORE_LABEL]: input.storeKey },
@@ -179,7 +179,8 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         service: resolvedService,
         buildKey: step.buildKey,
         ref,
-        ...(contextTrees.length === 0 ? {} : { contextTrees }),
+        ...(inputs.trees.length === 0 ? {} : { contextTrees: inputs.trees }),
+        ...(inputs.files.length === 0 ? {} : { contextFiles: inputs.files }),
         ...(sourceArtifact === undefined ? {} : { resolvedSource: sourceArtifact }),
         onOutput: (text) =>
           output.write("stdout", encoder.encode(text)).pipe(

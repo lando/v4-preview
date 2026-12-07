@@ -312,6 +312,93 @@ describe("BuildOrchestratorLayer.layer", () => {
       }
     });
   });
+  test("acquires a pinned file only on an image miss and hands its verified bytes to the provider", async () => {
+    await withTempUserRoots(async () => {
+      // Given a build step that declares a pinned file acquisition,
+      const bytes = new TextEncoder().encode("pinned tool\n");
+      const sha256 = sha256Hex(bytes);
+      const fetched: string[] = [];
+      const source = await makeTestSourceStore({
+        archive: {
+          fetch: async (url) => {
+            fetched.push(url);
+            return bytes;
+          },
+        },
+      });
+      const context = await mkdtemp(join(tmpdir(), "lando-build-file-context-"));
+      try {
+        let opens = 0;
+        const requests: ArtifactBuildRequest[] = [];
+        const store = Layer.succeed(BuildSourceStore, {
+          session: Effect.suspend(() => {
+            opens++;
+            return source.store.session;
+          }),
+        });
+        const provider = {
+          ...TestRuntimeProvider,
+          buildArtifact: (request: ArtifactBuildRequest) =>
+            Effect.sync(() => {
+              requests.push(request);
+              return { providerId, ref: request.ref };
+            }),
+        };
+        const service: ServicePlan = {
+          ...web,
+          artifact: { kind: "build", context: AbsolutePath.make(context) },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                {
+                  phase: "build",
+                  command: "tool --version",
+                  acquisitions: [
+                    {
+                      kind: "file",
+                      url: "https://downloads.test/tool",
+                      sha256,
+                      contextName: "tool-1.0.0",
+                      path: "/usr/local/bin/tool",
+                      executable: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const desired = { ...plan, services: { [web.name]: service } };
+
+        // When the app builds twice,
+        const staged = await Effect.runPromise(
+          Effect.gen(function* () {
+            const orchestrator = yield* BuildOrchestrator;
+            yield* orchestrator.build(desired);
+            yield* orchestrator.build(desired);
+            const file = requests[0]?.contextFiles?.[0];
+            return file === undefined
+              ? undefined
+              : yield* Effect.promise(() => readFile(file.source, "utf8"));
+          }).pipe(Effect.provide(layer(provider, undefined, store))),
+        );
+
+        // Then only the miss opened the source store, and the provider received the pinned bytes.
+        expect({ opens, dispatches: requests.length, fetched }).toEqual({
+          opens: 1,
+          dispatches: 1,
+          fetched: ["https://downloads.test/tool"],
+        });
+        expect(requests[0]?.contextFiles).toMatchObject([
+          { contextName: "tool-1.0.0", path: "/usr/local/bin/tool", sha256 },
+        ]);
+        expect(staged).toBe("pinned tool\n");
+      } finally {
+        await rm(context, { recursive: true, force: true });
+        await disposeTestSourceStore(source);
+      }
+    });
+  });
   test("drops only the temporary CA bundle mount after successful and cached trust-store builds", async () => {
     await withTempUserRoots(async () => {
       // Given

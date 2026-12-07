@@ -1,7 +1,7 @@
 import { makeSourceStore } from "@lando/source-acquisition";
 import { withTestSources } from "@lando/source-acquisition/testing";
 import { type Effect, Option, Schema } from "effect";
-import type { acquireBuildTrees } from "../services/build-source-store.ts";
+import type { acquireBuildInputs } from "../services/build-source-store.ts";
 import { httpJsonFetch } from "../services/json-fetch.ts";
 
 const registry = "https://registry.npmjs.org";
@@ -19,7 +19,7 @@ const Packument = Schema.Struct({
 });
 
 export const withRegistryBuildSources = <A, E>(
-  body: (store: Parameters<typeof acquireBuildTrees>[1]) => Effect.Effect<A, E>,
+  body: (store: Parameters<typeof acquireBuildInputs>[1]) => Effect.Effect<A, E>,
 ) =>
   withTestSources({}, ({ stateStore }) =>
     body(
@@ -27,6 +27,17 @@ export const withRegistryBuildSources = <A, E>(
         makeSourceStore({
           stateStore,
           transports: {
+            archive: {
+              fetch: async (url, options) => {
+                const response = await httpJsonFetch(url, {
+                  ...(options?.signal === undefined ? {} : { signal: options.signal }),
+                  timeoutMs: 120_000,
+                });
+                if (response.status !== 200)
+                  throw new Error(`Download responded with HTTP ${response.status}.`);
+                return response.bytes;
+              },
+            },
             npmRegistry: {
               registryFor: () => registry,
               packument: async (name, options) => {
