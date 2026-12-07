@@ -96,9 +96,7 @@ test("creates scaffold directories with COPY when the image has no executables",
   const directories = ["/etc/lando", "/etc/lando/env.d", "/etc/lando/certs"];
   // When
   const archive = await directoryBuildArchive(directories);
-  // Then: each COPY is a layer, and copying into a nested directory creates its
-  // missing parents the way copying into the parent itself would, so only the
-  // deepest directories get their own COPY.
+  // Then: each COPY is a layer, so only the deepest directories get their own COPY.
   expect(copyLines(archive)).toEqual([
     'COPY [".lando-empty/","/etc/lando/env.d/"]',
     'COPY [".lando-empty/","/etc/lando/certs/"]',

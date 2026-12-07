@@ -211,9 +211,7 @@ const descriptorsForCopy = (steps: readonly PreparedBuildStep[]) =>
  */
 export const directoryCopyInstructions = (command: ServiceBuildDirectoryCommand): ReadonlyArray<string> =>
   [...new Set(command.directories)]
-    .filter(
-      (directory, _, all) => !all.some((other) => other !== directory && other.startsWith(`${directory}/`)),
-    )
+    .filter((directory, _, all) => !all.some((other) => other.startsWith(`${directory}/`)))
     .map((directory) => `COPY ${JSON.stringify([".lando-empty/", `${directory}/`])}`);
 
 export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string> =>
