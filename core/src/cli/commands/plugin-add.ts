@@ -24,7 +24,7 @@ import {
   packageDeclaresPostinstall,
 } from "./plugin-package-acquisition";
 import { failPluginNetworkPolicy, redactPluginPackageError } from "./plugin-package-error";
-import { resolvePluginsRoot } from "./plugin-roots";
+import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 import { withPluginSourceSession } from "./plugin-source-session";
 
 export type { PluginAddOptions, PluginAddPrompter, PluginTrustStore } from "./plugin-add-options";
@@ -220,7 +220,7 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         path: targetDir ?? packageDir,
         requestedSelector,
       },
-      ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
+      cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot),
       ...(options.expectedActivation === undefined ? {} : { expectedActivation: options.expectedActivation }),
       ...(options.expectedRegistry === undefined ? {} : { expectedRegistry: options.expectedRegistry }),
       expectedManifest: manifest,
