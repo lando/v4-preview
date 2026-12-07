@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { canonicalJson as recipeCanonicalJson } from "@lando/sdk/recipes";
+import { Arbitrary, Effect, Schema } from "effect";
 
 describe("sha256Hex", () => {
   test("hashes a string to the FIPS 180-2 abc vector", () => {
@@ -22,6 +23,42 @@ describe("canonicalJson", () => {
     expect(canonicalJson({ a: 2, B: 1, 日本: 3, é: 4, z: null, "2": "two", "10": "ten" })).toBe(
       '{"10":"ten","2":"two","B":1,"a":2,"z":null,"é":4,"日本":3}',
     );
+  });
+
+  test("generated ordinary JSON records have canonical ordering and round-trip", async () => {
+    const leaf = Arbitrary.schema(
+      Schema.Literals(["alpha", "two words", "é", "日本", "🌿", 0, 1, -1, 42, true, false, null]),
+    );
+    const items = Arbitrary.array(leaf, { minLength: 1, maxLength: 5 });
+    const result = await Effect.runPromise(
+      Arbitrary.checkEffect(
+        Arbitrary.all([leaf, leaf, leaf, leaf, items]),
+        ([ten, two, a, z, generatedItems]) => {
+          // Distinguishable endpoints make reordered arrays observable even when generated items repeat.
+          const sequence = ["first", ...generatedItems, "last"];
+          const forward = { meta: { z, a }, items: sequence, "2": two, "10": ten };
+          const reverse = { "10": ten, "2": two, items: sequence, meta: { a, z } };
+          // Spell out the expected key order instead of reproducing the production sorting algorithm.
+          const expected = `{"10":${JSON.stringify(ten)},"2":${JSON.stringify(two)},"items":${JSON.stringify(sequence)},"meta":{"a":${JSON.stringify(a)},"z":${JSON.stringify(z)}}}`;
+          try {
+            const actual = canonicalJson(forward);
+            return (
+              actual === expected &&
+              canonicalJson(reverse) === expected &&
+              canonicalJson(JSON.parse(actual)) === expected
+            );
+          } catch {
+            return false;
+          }
+        },
+        { seed: 2602, runs: 3000, concurrency: 1 },
+      ),
+    );
+    expect(result._tag, Arbitrary.formatCheckFailure(result)).toBe("Passed");
+    if (result._tag === "Passed") {
+      expect(result.runs).toBe(3000);
+      expect(result.discards).toBe(0);
+    }
   });
 
   test("omits undefined properties and nulls undefined array slots", () => {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus } from "@lando/sdk/test";
 import { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
+import { Arbitrary, Effect, Schema } from "effect";
 
 test("quoteYamlScalar always double-quotes with JSON escapes", () => {
   // Given: strings with quotes, whitespace, backslashes, and a control character.
@@ -121,4 +122,37 @@ test("yamlMappingKeyText quotes ambiguous and non-allowlisted keys", () => {
   // When / Then: keys use their stricter ambiguity policy.
   for (const key of quoted) expect(yamlMappingKeyText(key)).toBe(JSON.stringify(key));
   for (const key of plain) expect(yamlMappingKeyText(key)).toBe(key);
+});
+
+test("generated ordinary YAML keys and scalar values round-trip", async () => {
+  // Construct bounded, well-formed strings without discarding generated cases.
+  const fragment = Arbitrary.schema(
+    Schema.Literals(["a", "blue", " ", "7", "true", "null", "é", "日本", "🌿", "-", "_", ".", '"', "\\"]),
+  );
+  const string = Arbitrary.map(Arbitrary.array(fragment, { maxLength: 6 }), (parts) => parts.join(""));
+  const result = await Effect.runPromise(
+    Arbitrary.checkEffect(
+      Arbitrary.all([string, string]),
+      ([key, value]) => {
+        try {
+          const text = yamlScalarText(value);
+          return (
+            JSON.stringify(Bun.YAML.parse(`k: ${text}`)) === JSON.stringify({ k: value }) &&
+            JSON.stringify(Bun.YAML.parse(`- ${text}`)) === JSON.stringify([value]) &&
+            JSON.stringify(Bun.YAML.parse(`${yamlMappingKeyText(key)}: ${text}`)) ===
+              JSON.stringify(Object.fromEntries([[key, value]]))
+          );
+        } catch {
+          // Return a falsification so the property runner can shrink a serializer failure.
+          return false;
+        }
+      },
+      { seed: 2601, runs: 3000, concurrency: 1 },
+    ),
+  );
+  expect(result._tag, Arbitrary.formatCheckFailure(result)).toBe("Passed");
+  if (result._tag === "Passed") {
+    expect(result.runs).toBe(3000);
+    expect(result.discards).toBe(0);
+  }
 });
