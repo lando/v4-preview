@@ -1107,7 +1107,7 @@ bun run dev:guides docs/guides/plugins/authoring-new-plugin.mdx --once
 
 Bootstrap regenerates the compiled decoders. The preset does not run guide scenarios or replace PR checks. The lockfile change selects the `runtime` CI profile.
 
-Check for stale pins with `git grep -n -F '<previous-version>'`, substituting the previous Effect version. Review the release notes for RPC, MCP, Stream, Layer, TestClock, and Schema changes. Check whether the release removes the need for workarounds tracked in [#2804](https://github.com/lando/v4-preview/issues/2804) ([Effect-TS/effect#11015](https://github.com/Effect-TS/effect/issues/11015)) and [#1835](https://github.com/lando/v4-preview/issues/1835) ([Effect-TS/effect#11016](https://github.com/Effect-TS/effect/issues/11016)).
+Check for stale pins with `git grep -n -F '<previous-version>'`, substituting the previous Effect version. Review the release notes for RPC, MCP, Stream, Layer, TestClock, and Schema changes. The real-pipe tests and the MCP guide check the `-32600` reply for JSON that isn't a JSON-RPC message ([#2804](https://github.com/lando/v4-preview/issues/2804)). Check whether the release removes the need for the close guard tracked in [#1835](https://github.com/lando/v4-preview/issues/1835) ([Effect-TS/effect#11016](https://github.com/Effect-TS/effect/issues/11016)), and whether it fixes request-id decoding tracked in [#3018](https://github.com/lando/v4-preview/issues/3018) ([Effect-TS/effect#11724](https://github.com/Effect-TS/effect/issues/11724)): integer ids beyond 2^53 - 1 lose precision, and `null` or boolean ids are not rejected with `-32600`.
 
 ## Bun upgrade smoke checks
 
