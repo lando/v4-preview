@@ -196,8 +196,9 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
     }));
 };
 
-// Only what reaches the provider build: environment, command, entrypoint, working directory, and mounts
-// are applied when the container is created, so two apps that differ only there share one image.
+// Only what reaches the provider build is hashed here. Environment, command, entrypoint, working
+// directory, and mounts are applied when the container is created, so two apps that differ only there
+// share one image.
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,

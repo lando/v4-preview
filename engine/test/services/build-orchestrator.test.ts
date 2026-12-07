@@ -2883,10 +2883,10 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Given the same user app with a changed environment, command, and working directory.
       const firstPlan: AppPlan = {
         ...plan,
-        services: { [web.name]: derivedService({ environment: { BUILD_INPUT: "one" } }) },
+        services: { [web.name]: derivedService({ environment: { RUNTIME_SETTING: "one" } }) },
       };
       const changed: ServicePlan = {
-        ...derivedService({ environment: { BUILD_INPUT: "two" } }),
+        ...derivedService({ environment: { RUNTIME_SETTING: "two" } }),
         command: ["apache2-foreground", "-X"],
         workingDirectory: PortablePath.make("/srv"),
       };
@@ -2906,7 +2906,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       // Then the image is reused and the service keeps its new container settings.
       expect(calls.builds).toBe(1);
       expect(second.services[web.name]).toMatchObject({
-        environment: { BUILD_INPUT: "two" },
+        environment: { RUNTIME_SETTING: "two" },
         command: ["apache2-foreground", "-X"],
         workingDirectory: "/srv",
         artifact: { kind: "ref", ref: "php-derived:1", digest: "sha256:derived-1", origin: "build" },
