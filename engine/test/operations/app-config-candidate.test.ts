@@ -216,6 +216,9 @@ test("edit keeps the buffer when a clean line merge produces an invalid Landofil
       _tag: "ConfigWriteConflictError",
       recoveryFile: join(recoveryDir(), kept[0]?.name ?? ""),
       message: expect.stringContaining("combine into an invalid file"),
+      issues: [
+        expect.objectContaining({ message: expect.stringContaining('Duplicate mapping key "x-dup"') }),
+      ],
     },
   });
   expect(await Bun.file(file).text()).toBe(external);

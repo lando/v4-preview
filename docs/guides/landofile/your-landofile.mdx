@@ -600,7 +600,7 @@ Programs other than Lando don't take that lock. If one saves `.lando.yml` while 
 
 When your edits and the other change touch the same lines, or lines right next to each other, Lando can't tell which version you want, so it writes nothing. The edit fails with `ConfigWriteConflictError` and the message `Your edits overlap changes made to the app Landofile while the editor was open, so nothing was saved.` `.lando.yml` keeps the other change, and Lando saves your buffer to a file under `config-recovery` in your user data root, readable only by you. The error's `recoveryFile` field and its remediation give the path. Run `lando app:config edit` again, copy your edits from that file into the current one, and delete the recovery file once they're in.
 
-A merge that combines cleanly line by line can still produce a file that doesn't validate, for example when you and the other writer add the same key in different places. Lando saves nothing then either: the edit fails with `ConfigWriteConflictError` naming the validation problem, and your buffer goes to a recovery file the same way.
+A merge that combines cleanly line by line can still produce a file that doesn't validate, for example when you and the other writer add the same key in different places. Lando saves nothing then either: the edit fails with `ConfigWriteConflictError`, its `issues` list what was wrong with the merged file, and your buffer goes to a recovery file the same way.
 
 If `.lando.yml` changes again while Lando validates a merge, Lando merges again against the new bytes. After three tries it stops and fails the same way, with your buffer in a recovery file.
 

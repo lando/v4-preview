@@ -8,6 +8,7 @@ import {
   NotImplementedError,
   isErrnoCode,
 } from "@lando/sdk/errors";
+import type { ValidationIssue } from "@lando/sdk/schema";
 import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect } from "effect";
@@ -154,7 +155,11 @@ const EDIT_ATTEMPTS = 3;
 type EditRefusal =
   | { readonly kind: "overlap" }
   | { readonly kind: "changing" }
-  | { readonly kind: "invalid"; readonly reason: string };
+  | {
+      readonly kind: "invalid";
+      readonly reason: string;
+      readonly issues: readonly ValidationIssue[] | undefined;
+    };
 
 // The merged file, not the buffer the user saved, failed to parse or validate.
 const isInvalidMerge = (error: unknown): error is LandofileWriteValidationError | ConfigError =>
@@ -190,6 +195,9 @@ const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRea
   );
 });
 
+const issuesOf = (refusal: EditRefusal) =>
+  refusal.kind === "invalid" && refusal.issues !== undefined ? { issues: refusal.issues } : {};
+
 const refuseEdit = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   content: string,
@@ -208,6 +216,7 @@ const refuseEdit = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLo
       new ConfigWriteConflictError({
         file: store.file,
         message,
+        ...issuesOf(refusal),
         remediation: `Your edits could not be kept in a recovery file (${reason}). Run \`${store.command} edit\` again and apply your changes to the current file.`,
       }),
     );
@@ -217,6 +226,7 @@ const refuseEdit = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLo
       file: store.file,
       message,
       recoveryFile: kept,
+      ...issuesOf(refusal),
       remediation: `Your edits are saved at ${kept}. Run \`${store.command} edit\` again and apply them to the current file.`,
     }),
   );
@@ -285,7 +295,7 @@ export const editConfig = Effect.fnUntraced(function* <
           ? saved.pipe(
               Effect.catch((error) =>
                 !publishing && isInvalidMerge(error)
-                  ? refused({ kind: "invalid", reason: error.message })
+                  ? refused({ kind: "invalid", reason: error.message, issues: error.issues })
                   : Effect.fail(error),
               ),
             )

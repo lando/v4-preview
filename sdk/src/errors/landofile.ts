@@ -277,7 +277,8 @@ export class LandofileWriteValidationError extends Schema.TaggedError<LandofileW
  * A config write (`app config`, `meta config`, or `meta global config` `set`/`unset`/`edit`)
  * found its file changed after it was read and published nothing. Another writer's change
  * stays in place; `remediation` says how to apply this change to the current file. An `edit`
- * whose changes overlap the other writer's keeps the edited buffer at `recoveryFile`.
+ * whose changes overlap the other writer's keeps the edited buffer at `recoveryFile`; when the
+ * merged text failed validation instead, `issues` names what was wrong with it.
  */
 export class ConfigWriteConflictError extends Schema.TaggedError<ConfigWriteConflictError>()(
   "ConfigWriteConflictError",
@@ -285,6 +286,7 @@ export class ConfigWriteConflictError extends Schema.TaggedError<ConfigWriteConf
     message: Schema.String,
     file: Schema.String,
     recoveryFile: Schema.optional(Schema.String),
+    issues: Schema.optional(Schema.Array(ValidationIssue)),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}
