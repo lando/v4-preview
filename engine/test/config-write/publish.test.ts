@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -56,6 +56,27 @@ test.each([
   expect(await publish(file, "a: 3\n", snapshot)).toBe("stale");
   expect(await readConfigSnapshotBytes(file)).toEqual(after === undefined ? undefined : Buffer.from(after));
   expect((await readdir(dir)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+});
+
+test("replaces a dangling symlink it read as absent", async () => {
+  const file = join(dir, "config.yml");
+  await symlink(join(dir, "missing.yml"), file);
+  const snapshot = await readConfigSnapshotBytes(file);
+  expect(snapshot).toBeUndefined();
+  expect(await publish(file, "a: 1\n", snapshot)).toBe("published");
+  expect((await lstat(file)).isFile()).toBe(true);
+  expect(await Bun.file(file).text()).toBe("a: 1\n");
+});
+
+test("refuses when a dangling symlink's target appears after the read", async () => {
+  const file = join(dir, "config.yml");
+  const target = join(dir, "target.yml");
+  await symlink(target, file);
+  const snapshot = await readConfigSnapshotBytes(file);
+  await writeFile(target, "b: 2\n");
+  expect(await publish(file, "a: 1\n", snapshot)).toBe("stale");
+  expect(await Bun.file(target).text()).toBe("b: 2\n");
+  expect((await lstat(file)).isSymbolicLink()).toBe(true);
 });
 
 test("concurrent publications from one snapshot let exactly one land", async () => {
