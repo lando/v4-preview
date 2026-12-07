@@ -31,6 +31,18 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
   const { ctx } = options;
   const request = options.api?.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
+  const evict = (keep: ReadonlySet<string>) => {
+    for (const [id, entry] of environments) {
+      if (entry.app === target.app && entry.provider === ctx.providerId && !keep.has(id))
+        environments.delete(id);
+    }
+  };
+  // A read that requests nothing needs no engine read; dropping every cached entry for the app
+  // keeps the skip from retaining a removed container's environment.
+  if (Object.values(names).every((keys) => keys.length === 0)) {
+    evict(new Set());
+    return [];
+  }
   const malformed = () =>
     new ProviderInternalError({
       providerId: ctx.providerId,
@@ -74,10 +86,7 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
       .filter((container) => container.Labels?.[APP_LABEL] === target.app)
       .map((container) => container.Id),
   );
-  for (const [id, entry] of environments) {
-    if (entry.app === target.app && entry.provider === ctx.providerId && !current.has(id))
-      environments.delete(id);
-  }
+  evict(current);
   const values = new Set<string>();
   for (const container of containers) {
     const labels = container.Labels;
