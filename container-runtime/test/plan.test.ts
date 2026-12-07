@@ -629,6 +629,7 @@ describe("container plan helpers", () => {
   test.each([
     { case: "a 500us interval", healthcheck: { intervalSeconds: 0.0005 } },
     { case: "a 1ns start period", healthcheck: { startPeriodSeconds: 1e-9 } },
+    { case: "a timeout that rounds to 0ns", healthcheck: { timeoutSeconds: 1e-10 } },
     { case: "an interval past the safe nanosecond range", healthcheck: { intervalSeconds: 1e8 } },
     { case: "a numeric 100ns start interval", startInterval: 1e-7 },
     { case: "an unparseable start interval", startInterval: "soon" },

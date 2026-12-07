@@ -42,7 +42,7 @@ const healthcheckDurationNs = (field: HealthcheckDurationField, seconds: number)
       `Healthcheck ${field} of ${seconds} seconds is outside the range a container engine accepts.`,
       { field, seconds },
     );
-  if (nanoseconds > 0 && nanoseconds < MINIMUM_HEALTHCHECK_DURATION_NS)
+  if (seconds > 0 && nanoseconds < MINIMUM_HEALTHCHECK_DURATION_NS)
     throw new ContainerPlanError(
       `Healthcheck ${field} of ${seconds} seconds is below the 1 ms container engines accept; use 0 or at least 1ms.`,
       { field, seconds },
