@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { FileSyncSelectionError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { AppPlanner } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { infoApp } from "../../src/operations/info.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -66,6 +66,39 @@ test.each([
       const webInfo = info.services.find((service) => service.service === "web");
       expect(webInfo?.status).toBe("stopped");
       expect(webInfo).not.toHaveProperty("removedFromLandofile");
+    } finally {
+      rmSync(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([{ services: [removed] }, { services: [web.name, removed] }])(
+  "info rejects explicit selection of an absent removed service: $services",
+  async ({ services }) => {
+    const harness = makeHarness({
+      appliedPlans: [applied],
+      resolveAppliedPlan: () => Effect.succeed(applied),
+      inspect: ({ service }) =>
+        Effect.succeed({
+          app: plan.id,
+          service,
+          providerId: plan.provider,
+          status: service === removed ? "absent" : "running",
+          publications: { status: "missing" },
+        }),
+    });
+    try {
+      const result = await Effect.runPromise(
+        withResolvedCwd(plan.root, infoApp({ services })).pipe(Effect.provide(harness.layer), Effect.result),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result))
+        expect(result.failure).toMatchObject({
+          _tag: "ServiceNotFoundError",
+          service: removed,
+          details: { requested: services, available: ["web"] },
+          remediation: "Choose one of: web.",
+        });
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });
     }

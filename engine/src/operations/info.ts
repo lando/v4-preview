@@ -39,7 +39,7 @@ import { projectServiceMounts } from "./info-storage.ts";
 import { resolveInfoTarget } from "./info-target.ts";
 import { plannedServiceArtifact } from "./planned-service-artifact.ts";
 import { primaryRouteUrl } from "./service-routes.ts";
-import { selectInfoPlan } from "./service-selection.ts";
+import { selectInfoPlan, validateRequested } from "./service-selection.ts";
 
 export type InfoAppError = SdkInfoAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
 export type { InfoAppOptions, InfoAppResult, InfoAppService } from "@lando/sdk/app";
@@ -127,6 +127,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     readonly appName?: string;
     readonly desiredOnly?: ReadonlySet<string>;
     readonly removedFromLandofile?: ReadonlySet<string>;
+    readonly requested?: InfoAppOptions["services"];
     readonly kind?: "user" | "global";
   } = {},
 ): Effect.fn.Return<InfoAppResult, InfoAppError, RuntimeProviderRegistry> {
@@ -160,12 +161,28 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
             ),
         },
   );
+  const absentRemoved = new Set(
+    observations
+      .filter(
+        (observed) =>
+          options.removedFromLandofile?.has(observed.name) && observed.runtime.status === "absent",
+      )
+      .map(({ name }) => name),
+  );
+  if (absentRemoved.size > 0 && options.requested !== undefined) {
+    yield* validateRequested(
+      {
+        ...completionPlan,
+        services: Object.fromEntries(
+          Object.entries(completionPlan.services).filter(([name]) => !absentRemoved.has(name)),
+        ),
+      },
+      options.requested,
+    );
+  }
   const rows = yield* collectObservedConnections(
     plan,
-    observations.filter(
-      (observed) =>
-        !(options.removedFromLandofile?.has(observed.name) && observed.runtime.status === "absent"),
-    ),
+    observations.filter(({ name }) => !absentRemoved.has(name)),
   );
   // The service URL follows the routes Lando last applied, as `{{ services.<name>.url }}` does; an
   // unreadable applied state leaves that unknown, and a disabled router publishes no URL.
@@ -275,6 +292,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     appName: landofile?.document.name ?? plan.name,
     desiredOnly,
     removedFromLandofile,
+    requested: options?.services,
   });
   if (options?.deep !== true) return result;
   const agentEnv = yield* resolveAgentEnvAudit(landofile?.document.agentEnv, process.env);
