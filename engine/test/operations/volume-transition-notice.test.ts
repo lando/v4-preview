@@ -159,6 +159,8 @@ for (const path of paths) {
       'storage: [{ store: "lando-test-web-home-node-old", target: "/home/node" }]',
     );
     expect(warnings[0]?.remediation).toContain("services.web");
+    expect(warnings[0]?.body).toContain("lando storage:list");
+    expect(warnings[0]?.body).toContain("lando storage:prune");
     if (home.state === "persisted") {
       expect(warnings[0]?.body).toContain(home.store);
       expect(warnings[0]?.body).toContain(home.target);
@@ -218,7 +220,7 @@ test("home type changes omit the reattachment declaration", async () => {
   expect(warnings).toHaveLength(1);
   expect(warnings[0]?.body).toContain(previousHome.store);
   expect(warnings[0]?.body).toContain(previousHome.target);
-  expect(warnings[0]?.body).not.toContain("storage:");
+  expect(warnings[0]?.body).not.toContain("storage: [");
 });
 
 test.each(["start", "rebuild", "restart"] as const)(
