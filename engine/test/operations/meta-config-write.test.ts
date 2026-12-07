@@ -380,6 +380,33 @@ describe("meta config edit via injected editor seam", () => {
     expect(await readConfig()).toBe(broken);
   });
 
+  test("keeps the buffer when a clean line merge produces a duplicate key", async () => {
+    await seed("renderer: json\nlogLevel: warn\n");
+    const external = "renderer: json\nlogLevel: warn\ncolor: never\n";
+    const buffer = "color: always\nrenderer: json\nlogLevel: warn\n";
+    const result = await run(
+      config({
+        subcommand: "edit",
+        configPath: configPath(),
+        editorRunner: async () => {
+          await writeFile(configPath(), external);
+          return { kind: "edited", content: buffer };
+        },
+      }).pipe(Effect.result),
+    );
+    const kept = await recoveredBuffers();
+    expect(kept).toEqual([{ name: expect.stringMatching(/-config\.yml$/u), mode: 0o600, content: buffer }]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ConfigWriteConflictError",
+        recoveryFile: join(recoveryDir(), kept[0]?.name ?? ""),
+        message: expect.stringContaining("combine into an invalid file"),
+      },
+    });
+    expect(await readConfig()).toBe(external);
+  });
+
   test("a dry run reports the merge and writes nothing", async () => {
     await seed("renderer: json\nlogLevel: debug\n");
     const result = await run(

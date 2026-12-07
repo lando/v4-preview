@@ -195,6 +195,32 @@ test.each([
   expect(await recoveredBuffers()).toEqual([]);
 });
 
+test("edit keeps the buffer when a clean line merge produces an invalid Landofile", async () => {
+  const file = join(app, ".lando.yml");
+  const external = `${original}x-dup: theirs\n`;
+  const buffer = `x-dup: mine\n${original}`;
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      editorRunner: async () => {
+        await writeFile(file, external);
+        return { kind: "edited", content: buffer };
+      },
+    }).pipe(Effect.result),
+  );
+  const kept = await recoveredBuffers();
+  expect(kept).toEqual([{ name: expect.stringMatching(/-lando\.yml$/u), mode: 0o600, content: buffer }]);
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ConfigWriteConflictError",
+      recoveryFile: join(recoveryDir(), kept[0]?.name ?? ""),
+      message: expect.stringContaining("combine into an invalid file"),
+    },
+  });
+  expect(await Bun.file(file).text()).toBe(external);
+});
+
 test("edit keeps an overlapping buffer in a recovery file and leaves the other change", async () => {
   const file = join(app, ".lando.yml");
   const before = `${original}x-ordinary: before\n`;

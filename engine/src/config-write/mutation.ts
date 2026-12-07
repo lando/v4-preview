@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { ConfigWriteConflictError, NotImplementedError, isErrnoCode } from "@lando/sdk/errors";
+import {
+  ConfigError,
+  ConfigWriteConflictError,
+  LandofileWriteValidationError,
+  NotImplementedError,
+  isErrnoCode,
+} from "@lando/sdk/errors";
 import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect } from "effect";
@@ -145,7 +151,14 @@ export interface ConfigEditAttempt<ERead, EWrite, RRead> extends ConfigWriteAtte
 
 const EDIT_ATTEMPTS = 3;
 
-type EditRefusal = "overlap" | "changing";
+type EditRefusal =
+  | { readonly kind: "overlap" }
+  | { readonly kind: "changing" }
+  | { readonly kind: "invalid"; readonly reason: string };
+
+// The merged file, not the buffer the user saved, failed to parse or validate.
+const isInvalidMerge = (error: unknown): error is LandofileWriteValidationError | ConfigError =>
+  error instanceof LandofileWriteValidationError || error instanceof ConfigError;
 
 const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
@@ -184,9 +197,11 @@ const refuseEdit = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLo
 ) {
   const kept = yield* keepEditedBuffer(store, content);
   const message =
-    refusal === "overlap"
+    refusal.kind === "overlap"
       ? `Your edits overlap changes made to the ${store.label} while the editor was open, so nothing was saved.`
-      : `The ${store.label} kept changing while your edits were saved, so nothing was saved.`;
+      : refusal.kind === "changing"
+        ? `The ${store.label} kept changing while your edits were saved, so nothing was saved.`
+        : `Your edits and changes made to the ${store.label} while the editor was open combine into an invalid file, so nothing was saved: ${refusal.reason}`;
   if (typeof kept !== "string") {
     const reason = kept.unsaved instanceof Error ? kept.unsaved.message : String(kept.unsaved);
     return yield* Effect.fail(
@@ -239,7 +254,10 @@ export const editConfig = Effect.fnUntraced(function* <
     return { ...outcome, merged: false };
   }
   const buffer = edited.content;
-  type Saved = EditRefusal | (A & { readonly merged: boolean });
+  type Saved =
+    | { readonly _tag: "saved"; readonly outcome: A & { readonly merged: boolean } }
+    | { readonly _tag: "refused"; readonly refusal: EditRefusal };
+  const refused = (refusal: EditRefusal) => Effect.succeed<Saved>({ _tag: "refused", refusal });
   const once = readStore(store, "edit").pipe(
     Effect.flatMap((current) =>
       Effect.gen(function* () {
@@ -248,13 +266,23 @@ export const editConfig = Effect.fnUntraced(function* <
         let merged = false;
         if (!configSnapshotsMatch(snapshot, current)) {
           const merge = yield* mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text });
-          if (merge.kind === "conflict") return yield* Effect.succeed<Saved>("overlap");
+          if (merge.kind === "conflict") return yield* refused({ kind: "overlap" });
           nextEdited = { kind: "edited", content: merge.text };
           // A buffer that adds nothing to the current file was not merged into it.
           merged = merge.text !== attempt.text;
         }
-        const outcome = yield* run({ ...attempt, edited: nextEdited });
-        return { ...outcome, merged };
+        const saved = run({ ...attempt, edited: nextEdited }).pipe(
+          Effect.map((outcome): Saved => ({ _tag: "saved", outcome: { ...outcome, merged } })),
+        );
+        return yield* merged
+          ? saved.pipe(
+              Effect.catch((error) =>
+                isInvalidMerge(error)
+                  ? refused({ kind: "invalid", reason: error.message })
+                  : Effect.fail(error),
+              ),
+            )
+          : saved;
       }),
     ),
   );
@@ -262,10 +290,10 @@ export const editConfig = Effect.fnUntraced(function* <
     once.pipe(
       Effect.catchIf(
         (error) => error instanceof ConfigWriteConflictError,
-        () => (remaining <= 1 ? Effect.succeed<Saved>("changing") : attempt(remaining - 1)),
+        () => (remaining <= 1 ? refused({ kind: "changing" }) : attempt(remaining - 1)),
       ),
     );
   const saved = yield* options.dryRun ? once : store.withLock(attempt(EDIT_ATTEMPTS));
-  if (saved === "overlap" || saved === "changing") return yield* refuseEdit(store, buffer, saved);
-  return saved;
+  if (saved._tag === "refused") return yield* refuseEdit(store, buffer, saved.refusal);
+  return saved.outcome;
 });
