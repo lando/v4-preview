@@ -191,6 +191,96 @@ describe("prompt chrome", () => {
     await expect(answer).resolves.toBe("2");
   });
 
+  test("pages a long plain description without changing the selected answer", async () => {
+    const testSetup = await makeSetup(80, 24);
+    const driver = await makeDriver(testSetup);
+    const answer = driver.readRaw({
+      prompt: { ...basePrompt, type: "select" },
+      mode: "normal",
+      choices: [
+        { label: "Vanilla", description: "first\nsecond\nthird\nfourth\nfifth\nlast" },
+        { label: "Chocolate", description: "rich" },
+      ],
+    });
+    await waitForBuild(testSetup);
+    const frame = () => testSetup.captureCharFrame();
+    expect(frame()).toContain("first");
+    expect(frame()).toContain("PgUp/Dn 1-2/6");
+    expect(frame()).not.toContain("last");
+
+    testSetup.mockInput.pressKey("\u001b[6~"); // Page Down
+    await flushInput(testSetup);
+    expect(frame()).toContain("third");
+    expect(frame()).not.toContain("first");
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("last");
+    expect(frame()).toContain("PgUp/Dn 5-6/6");
+
+    testSetup.mockInput.pressKey("\u001b[5~"); // Page Up
+    await flushInput(testSetup);
+    expect(frame()).toContain("third");
+    expect(frame()).not.toContain("last");
+    testSetup.mockInput.pressArrow("down");
+    await flushInput(testSetup);
+    expect(frame()).toContain("rich");
+    expect(frame()).not.toContain("PgUp/Dn");
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("rich");
+    testSetup.mockInput.pressArrow("up");
+    await flushInput(testSetup);
+    expect(frame()).toContain("first");
+    expect(frame()).toContain("PgUp/Dn 1-2/6");
+    testSetup.mockInput.pressEnter();
+    await flushInput(testSetup);
+    await expect(answer).resolves.toBe("1");
+  });
+
+  test("resets and resizes preview pages without changing filtered selection identity", async () => {
+    const testSetup = await makeSetup(80, 24);
+    const driver = await makeDriver(testSetup);
+    const answer = driver.readRaw({
+      prompt: { ...basePrompt, type: "select" },
+      mode: "normal",
+      choices: [
+        {
+          label: "Vanilla",
+          description: "vanilla-one\nvanilla-two\nvanilla-three\nvanilla-four\nvanilla-five",
+        },
+        { label: "Chocolate", description: "choc-one\nchoc-two\nchoc-three\nchoc-four\nchoc-five" },
+      ],
+    });
+    await waitForBuild(testSetup);
+    const frame = () => testSetup.captureCharFrame();
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("vanilla-three");
+    await testSetup.mockInput.typeText("cho");
+    await flushInput(testSetup);
+    expect(frame()).toContain("choc-one");
+    expect(frame()).not.toContain("vanilla-three");
+
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    testSetup.resize(50, 24);
+    await testSetup.renderOnce();
+    expect(frame()).toContain("choc-five");
+    expect(frame()).toContain("PgUp/Dn 3-5/5");
+    testSetup.resize(50, 12);
+    await testSetup.renderOnce();
+    expect(frame()).not.toContain("PgUp/Dn");
+    testSetup.mockInput.pressKey("\u001b[5~");
+    await flushInput(testSetup);
+    testSetup.resize(80, 24);
+    await testSetup.renderOnce();
+    expect(frame()).toContain("choc-three");
+
+    testSetup.mockInput.pressEnter();
+    await flushInput(testSetup);
+    await expect(answer).resolves.toBe("2");
+  });
+
   test("side preview repeats a list-clipped title above the description", async () => {
     const longTitle = "Node + programmatic Landofile";
     const testSetup = await makeSetup(80, 24);

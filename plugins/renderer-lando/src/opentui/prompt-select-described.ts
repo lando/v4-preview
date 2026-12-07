@@ -1,6 +1,5 @@
 import { rankFuzzy } from "@lando/sdk/fuzzy";
 
-import { wrapWordsToWidth } from "../terminal-width.ts";
 import { choiceDescription, choiceLabel, selectedChoiceIndex } from "./prompt-choice.ts";
 import type {
   KeyEventLike,
@@ -18,7 +17,12 @@ import {
   printableChar,
 } from "./prompt-select-described-chrome.ts";
 import { type PromptModuleLike, promptSelectColors } from "./prompt-theme.ts";
-import { SELECT_PREVIEW_LAYOUT, resolveSelectPreviewLayout } from "./select-preview-layout.ts";
+import {
+  SELECT_PREVIEW_LAYOUT,
+  type SelectDescriptionWindow,
+  resolveSelectDescriptionWindow,
+  resolveSelectPreviewLayout,
+} from "./select-preview-layout.ts";
 
 export const addDescribedSelect = <R extends RendererLike>(
   mod: PromptModuleLike<R>,
@@ -39,6 +43,8 @@ export const addDescribedSelect = <R extends RendererLike>(
   let query = "";
   let catalogHighlight = selectedChoiceIndex(choices, defaultRaw);
   let searchAttached = false;
+  let previewChoice: string | undefined;
+  let previewWindow: SelectDescriptionWindow | undefined;
   let layout = resolveSelectPreviewLayout({
     cols: renderer.width,
     rows: renderer.height,
@@ -99,33 +105,22 @@ export const addDescribedSelect = <R extends RendererLike>(
     return choice === undefined ? "" : (choiceDescription(choice) ?? "");
   };
 
-  const paintPreview = (index: number): void => {
+  const paintPreview = (index: number, requestedOffset = previewWindow?.offset ?? 0): void => {
     const option = select.options[index];
-    const title = option?.name ?? "";
-    const description = descriptionFor(option);
+    const choiceId = option?.value === undefined ? undefined : String(option.value);
+    const offset = choiceId === previewChoice ? requestedOffset : 0;
+    previewChoice = choiceId;
+    const window = resolveSelectDescriptionWindow(layout, option?.name ?? "", descriptionFor(option), offset);
+    previewWindow = window;
     const width = Math.max(1, layout.previewCols);
-    if (layout.mode === "hide") {
-      previewTitle.content = "";
-      previewBody.content = "";
-      return;
-    }
-    if (layout.mode === "side") {
-      const titleLines = wrapWordsToWidth(title, width);
-      previewTitle.visible = true;
-      previewTitle.content = titleLines.join("\n");
-      previewTitle.width = width;
-      previewTitle.height = Math.min(titleLines.length, layout.previewRows);
-      previewBody.content = description === "" ? "" : wrapWordsToWidth(description, width).join("\n");
-      previewBody.width = width;
-      previewBody.height = Math.max(0, layout.previewRows - titleLines.length);
-      return;
-    }
-    previewTitle.visible = false;
-    previewTitle.content = "";
-    previewTitle.height = 0;
-    previewBody.content = wrapWordsToWidth(description, width).join("\n");
+    preview.height = window.height;
+    previewTitle.visible = window.title.length > 0;
+    previewTitle.content = window.title.join("\n");
+    previewTitle.width = width;
+    previewTitle.height = window.title.length;
+    previewBody.content = window.body.join("\n");
     previewBody.width = width;
-    previewBody.height = layout.previewRows;
+    previewBody.height = Math.max(0, window.height - window.title.length);
   };
 
   const applyLayout = (): void => {
@@ -167,8 +162,8 @@ export const addDescribedSelect = <R extends RendererLike>(
     applyLayout();
   };
 
-  paintPreview(catalogHighlight);
   applyMode(layout, { body, select, preview });
+  paintPreview(catalogHighlight);
   body.add?.(select);
   body.add?.(preview);
   panel.add?.(body);
@@ -186,6 +181,15 @@ export const addDescribedSelect = <R extends RendererLike>(
   });
 
   const onKey = (key: KeyEventLike): void => {
+    if (key.name === "pageup" || key.name === "pagedown") {
+      if (previewWindow !== undefined && previewWindow.maxOffset > 0) {
+        key.preventDefault?.();
+        const offset = previewWindow.offset + (key.name === "pageup" ? -1 : 1) * previewWindow.pageSize;
+        paintPreview(select.getSelectedIndex(), offset);
+        renderer.requestRender?.();
+      }
+      return;
+    }
     if (query !== "" && key.name === "escape") {
       key.preventDefault?.();
       applyQuery("");
