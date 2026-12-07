@@ -1,4 +1,10 @@
-import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import {
+  type ConfigLayer,
+  configRecord,
+  mergeGlobalConfigSources,
+  usableRoot,
+} from "@lando/paths/config-sources";
+import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 import { AgentEnvPatternError, type ConfigError } from "@lando/sdk/errors";
 import {
   COLOR_MODES,
@@ -137,6 +143,24 @@ export const decodeGlobalConfigSources = (
       ? Schema.decodeUnknownResult(GlobalConfig)(schemaTree, { errors: "all", reportInput: false })
       : strict;
   const issues: ValidationIssue[] = [...hostIssues];
+  const invalidEnvRoots: ValidationIssue[] = [];
+  const env = stack.find((layer) => layer.layer === "env");
+  for (const key of Object.keys(ROOT_ENV_VARIABLES)) {
+    if (env !== undefined && Object.hasOwn(env.tree, key) && !usableRoot(env.tree[key]))
+      invalidEnvRoots.push(
+        attributeConfigIssue(
+          { path: [key], message: "Expected a usable path string.", kind: "value" },
+          { layer: env, path: [key] },
+        ),
+      );
+    if (
+      typeof tree[key] === "string" &&
+      tree[key] !== "" &&
+      !usableRoot(tree[key]) &&
+      merged.originAt([key]).layer !== env
+    )
+      issues.push({ path: [key], message: "Expected a usable path string.", kind: "value" });
+  }
   if (typeof tree.renderer === "string" && !RENDERER_MODES.some((mode) => mode === tree.renderer))
     issues.push({
       path: ["renderer"],
@@ -148,7 +172,14 @@ export const decodeGlobalConfigSources = (
   if (typeof tree.color === "string" && !COLOR_MODES.some((mode) => mode === tree.color))
     issues.push({ path: ["color"], kind: "value", message: `Expected one of ${COLOR_MODES.join(", ")}.` });
   if (Result.isFailure(decoded))
-    issues.push(...validationIssuesFromCause(decoded.failure, { input: schemaTree }));
+    issues.push(
+      ...validationIssuesFromCause(decoded.failure, { input: schemaTree }).filter(
+        (issue) =>
+          !invalidEnvRoots.some(
+            (root) => root.path[0] === issue.path[0] && merged.originAt(issue.path).layer.layer === "env",
+          ),
+      ),
+    );
   else if (decoded.success.hostEvents !== undefined && hostIssues.length === 0)
     issues.push(
       ...hostEventsSemanticIssues(decoded.success.hostEvents),
@@ -190,10 +221,14 @@ export const decodeGlobalConfigSources = (
     }
   }
   const rejected = rejectedEnvIssues(stack);
-  if (issues.length > 0 || rejected.length > 0)
+  if (issues.length > 0 || rejected.length > 0 || invalidEnvRoots.length > 0)
     return Result.fail(
       globalConfigIssuesError(
-        [...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))), ...rejected],
+        [
+          ...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+          ...invalidEnvRoots,
+          ...rejected,
+        ],
         path,
         cause,
       ),

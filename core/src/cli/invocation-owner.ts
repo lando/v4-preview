@@ -4,6 +4,7 @@ import type {
   CacheError,
   CommandAliasConflictError,
   CommandAliasTargetError,
+  ConfigError,
   LandofileFormConflictError,
   NotImplementedError,
 } from "@lando/sdk/errors";
@@ -39,6 +40,7 @@ type ToolingRefusal =
 
 export type AliasResolutionFailure =
   | CacheError
+  | ConfigError
   | LandofileFormConflictError
   | CommandAliasConflictError
   | CommandAliasTargetError
@@ -208,7 +210,13 @@ export const resolveInvocationOwner = async (
   let route: ToolingRoute | undefined;
   if (!token.startsWith("-") && (registered !== undefined || !isReservedNamespaceHead(token))) {
     const resolution = await resolveToolingRouteExit(token, input, registered);
-    if (resolution._tag === "Failure")
+    if (resolution._tag === "Failure") {
+      // Version and config repair remain available even when app alias metadata cannot be read.
+      if (
+        resolution.failure._tag === "ConfigError" &&
+        (registered?.spec.id === "meta:config" || registered?.spec.id === "meta:version")
+      )
+        return { kind: "built-in", entry: registered };
       return {
         kind: "route-failure",
         failure: resolution.failure,
@@ -217,6 +225,7 @@ export const resolveInvocationOwner = async (
             ? specOwnerPolicy(registered.spec, flagDefinitionsForCommand(registered.spec))
             : nonePolicy(false),
       };
+    }
     route = resolution.success;
   }
 
