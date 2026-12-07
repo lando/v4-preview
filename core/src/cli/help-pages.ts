@@ -41,7 +41,7 @@ export const printAllHelp = async (
       renderColdAllHelp({
         ...coldHelpStyle(catalog),
         thisAppRows: app ? thisAppHelpRows(view, plugins.rows) : [],
-        pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view)),
+        pluginRows: pluginHelpRows(pluginRowsForView(plugins.rows, view, toolingMetadata)),
         ...(plugins.metadata.status === "unavailable"
           ? {
               pluginNotice: `Plugin commands unavailable: ${plugins.metadata.message} ${plugins.metadata.remediation ?? ""}`,

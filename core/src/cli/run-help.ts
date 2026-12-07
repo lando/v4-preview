@@ -13,13 +13,13 @@ import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import { specOwnerPolicy } from "./flag-claims";
 import { validateCommandCliFlags } from "./flag-value-validation";
 import { isEnvelopeResultFormat } from "./format-flags";
-import type { HelpTokenResolution } from "./help-command-descriptor";
 import { printHelpCatalogPage, printTopicHelp } from "./help-pages";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { printPluginTopicHelp, tryPluginCommandHelp } from "./plugin-command-help";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
+import type { BuiltInReach } from "./tooling-route";
 import { resolveToolingRoute, toolingRouteFailure } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
@@ -46,18 +46,19 @@ export const rejectUnknownHelpFlags = async (
 
 /**
  * Help for `token`. Dispatch that already routed the typed token passes the built-in's canonical id
- * with `typed`, its verdict on the token as typed, so help explains that token, not the id.
+ * with `routed`, its verdict on the token as typed and the app policy it read, so help explains that
+ * token, not the id, without reading the policy again.
  */
 export const dispatchHelpTarget = async (
   token: string,
   catalog: PluginCommandCatalog = createPluginCommandCatalog(),
   signal?: AbortSignal,
-  typed?: HelpTokenResolution,
+  routed?: BuiltInReach,
 ): Promise<void> => {
   if (isHelpTopic(token)) return printTopicHelp(token, catalog);
   const helpCommand = resolveBuiltInCommand(token);
   if (helpCommand?.spec.id === token)
-    return printBuiltInHelp(helpCommand, catalog, typed ?? canonicalResolution(token));
+    return printBuiltInHelp(helpCommand, catalog, routed ?? { resolution: canonicalResolution(token) });
   const reserved = builtInCommandNamespace().lookup(token);
   if (reserved.kind === "reserved" && reserved.reason === "reserved-name")
     return renderPreCommandFailure({
@@ -120,21 +121,15 @@ export const dispatchHelpTarget = async (
           }
         }
         case "built-in":
-          return printBuiltInHelp(route.entry, catalog, route.resolution);
+          return printBuiltInHelp(route.entry, catalog, route);
         case "plugin":
           await tryPluginCommandHelp(route.token, catalog, route.resolution);
           return;
         case "unknown-tooling":
           break;
         case "cache-miss":
-          if (!token.startsWith("app:")) {
-            if (await tryPluginCommandHelp(token, catalog)) return;
-            if (await catalog.topic(token)) {
-              if (isEnvelopeResultFormat(activeResultFormat())) return printHelpCatalogPage(catalog);
-              await printPluginTopicHelp(token, catalog);
-              return;
-            }
-          }
+          // Without the index no one can say a task doesn't own the token, so help, like dispatch,
+          // reports why the index is missing rather than describing a plugin command or topic.
           return renderPreCommandFailure({
             ...(catalog.context === undefined ? {} : { context: catalog.context }),
             commandId: route.commandId,
@@ -146,13 +141,12 @@ export const dispatchHelpTarget = async (
           if (helpCommand === undefined) break;
           // Routing left a built-in alias to the built-ins, as outside an app with no global policy.
           const ownership = builtInCommandNamespace(catalog.globalAliasPolicy).lookup(token);
-          return printBuiltInHelp(
-            helpCommand,
-            catalog,
-            ownership.kind === "command"
-              ? tokenResolution(token, ownership, catalog.globalAliasPolicy)
-              : { typed: token, kind: "alias", fixed: false },
-          );
+          return printBuiltInHelp(helpCommand, catalog, {
+            resolution:
+              ownership.kind === "command"
+                ? tokenResolution(token, ownership, catalog.globalAliasPolicy)
+                : { typed: token, kind: "alias", fixed: false },
+          });
         }
         case "alias-disabled":
           return renderPreCommandFailure({

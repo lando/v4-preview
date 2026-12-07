@@ -79,6 +79,29 @@ export class CommandAliasTargetError extends Schema.TaggedError<CommandAliasTarg
 ) {}
 
 /**
+ * A built-in alias the app's last command index remapped or disabled can't be routed, because the
+ * app's Landofile, which may have changed that alias, failed to load. Lando refuses rather than run a
+ * built-in the user moved; the canonical id still runs it.
+ */
+export class CommandAliasUnresolvedError extends Schema.TaggedError<CommandAliasUnresolvedError>()(
+  "CommandAliasUnresolvedError",
+  {
+    message: Schema.String,
+    /** The alias token that was typed. */
+    alias: Schema.String,
+    /** Canonical id of the built-in the alias runs by default. */
+    commandId: Schema.String,
+    /** The Landofile load failure that left the alias undecided. */
+    loadError: Schema.Struct({
+      _tag: Schema.String,
+      message: Schema.String,
+      remediation: Schema.optional(Schema.String),
+    }),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
+/**
  * A `command:` step's `flags`, `args`, or `raw` failed validation against the
  * target command's `LandoCommandSpec` at compile time (literals) or invocation
  * time (expression-resolved values).

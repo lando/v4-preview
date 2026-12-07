@@ -50,6 +50,7 @@ export const routeByOwnership = Effect.fnUntraced(function* (
           commandId: entry.spec.id,
           entry,
           resolution: tokenResolution(token, localOwner, view.policy),
+          routedPolicy: { policy: view.policy },
         } as const);
   }
   const plugins = yield* listPluginRows(options);
@@ -72,7 +73,13 @@ export const routeByOwnership = Effect.fnUntraced(function* (
         case "built-in": {
           const entry = canonicalBuiltIn(owner.id);
           if (entry === undefined) return { _tag: "not-tooling" } as const;
-          return { _tag: "built-in", commandId: owner.id, entry, resolution } as const;
+          return {
+            _tag: "built-in",
+            commandId: owner.id,
+            entry,
+            resolution,
+            routedPolicy: { policy: view.policy },
+          } as const;
         }
         case "plugin":
           return { _tag: "plugin", commandId: owner.id, token, resolution } as const;

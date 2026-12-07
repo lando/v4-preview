@@ -281,15 +281,12 @@ test("on a stale index whose Landofile no longer loads, every consumer follows t
       row: advertisedOwner(rows, token),
     };
 
-  // Then root help hides the alias exactly where dispatch refuses it
+  // Then root help hides the alias exactly where dispatch refuses it: the app moved it when Lando last
+  // read the Landofile, which now won't load, so Lando can't tell what it runs
   const poweroff = builtIn("apps:poweroff", via.alias("poweroff"));
+  const unresolved = refused("CommandAliasUnresolvedError");
   expect(observed).toEqual({
-    version: {
-      dispatch: aliasDisabled,
-      help: helpVerdict(aliasDisabled),
-      helpFlag: helpVerdict(aliasDisabled),
-      row: undefined,
-    },
+    version: { dispatch: unresolved, help: unresolved, helpFlag: unresolved, row: undefined },
     poweroff: { dispatch: poweroff, help: poweroff, helpFlag: poweroff, row: rowVerdict(poweroff) },
   });
 });
@@ -298,8 +295,9 @@ test.each([
   {
     name: "aliases switched off, so the task named version may own it",
     recorded: { enabled: false } satisfies AliasLayer,
-    // The rebuild that would decide between the task and nothing fails, and Lando refuses with its error.
-    version: { cacheMiss: "rebuild-failed", error: "LandofileParseError" } satisfies Verdict,
+    // The app moved version when Lando last read the Landofile, which now won't load, so Lando can't
+    // tell what it runs and refuses rather than run the built-in.
+    version: refused("CommandAliasUnresolvedError"),
   },
   {
     name: "no alias policy, so the built-in still owns it",

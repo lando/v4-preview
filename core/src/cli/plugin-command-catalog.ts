@@ -16,7 +16,7 @@ import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help-rows";
-import { buildCommandCatalog, indexCommandView } from "./command-catalog";
+import { type CommandView, buildCommandCatalog, indexCommandView } from "./command-catalog";
 import type { AliasPolicyFailure } from "./config-cli-globals";
 import { loadPluginSpec } from "./event-command-target";
 import type { HelpTokenResolution } from "./help-command-descriptor";
@@ -130,7 +130,14 @@ export const createPluginCommandCatalog = ({
     if (receipt.status === "fresh") freshRead = receipt;
     return receipt;
   };
-  const appView = async () => indexCommandView(await appIndexRead(), globalAliasPolicy);
+  const appView = async (): Promise<CommandView> => {
+    const receipt = await appIndexRead();
+    // Unresolvable roots leave no index and no Landofile to read: the global policy alone names commands.
+    if (receipt === undefined || receipt.status === "fresh")
+      return indexCommandView(receipt, globalAliasPolicy);
+    const { routedIndexView } = await import("./routed-alias-policy");
+    return run(routedIndexView(receipt, globalAliasPolicy));
+  };
   const index = async (result: Extract<Awaited<ReturnType<typeof graph>>, { status: "available" }>) =>
     buildCommandCatalog(
       result.graph.commands.map((candidate) => ({
