@@ -20,6 +20,7 @@ const EXPECTED_PLUGIN_NAMES = [
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",
+  "@lando/github-actions",
   "@lando/lando4",
   "@lando/lando3",
 ];

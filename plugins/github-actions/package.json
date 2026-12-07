@@ -1,7 +1,7 @@
 {
   "name": "@lando/github-actions",
   "version": "0.0.0",
-  "description": "Optional offline GitHub Actions workflow inspection and planning for Lando.",
+  "description": "Offline GitHub Actions workflow inspection and planning for Lando.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,7 @@
     "version": "0.0.0",
     "api": 4,
     "requires": { "@lando/core": "^4.0.0" },
-    "description": "Optional offline GitHub Actions workflow inspection and planning for Lando.",
+    "description": "Offline GitHub Actions workflow inspection and planning for Lando.",
     "enabled": true,
     "entry": "./src/index.ts",
     "contributes": {
@@ -50,7 +50,6 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "build:artifact": "bun ../../core/bin/lando.ts meta:plugin:build",
     "typecheck": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo"
   }

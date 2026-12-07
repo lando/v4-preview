@@ -3,7 +3,7 @@ version: "0.0.0"
 api: 4
 requires:
   "@lando/core": "^4.0.0"
-description: "Optional offline GitHub Actions workflow inspection and planning for Lando."
+description: "Offline GitHub Actions workflow inspection and planning for Lando."
 enabled: true
 entry: ./src/index.ts
 contributes:

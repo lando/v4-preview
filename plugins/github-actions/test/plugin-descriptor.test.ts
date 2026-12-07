@@ -6,7 +6,7 @@ import { Effect, Schema } from "effect";
 import packageJson from "../package.json";
 import * as entry from "../src/index.ts";
 
-it("registers a valid optional descriptor and a lazy command per contributed id", async () => {
+it("registers a valid descriptor and a lazy command per contributed id", async () => {
   await Effect.runPromise(runPluginContract({ manifest: entry.manifest }));
   const ids = entry.manifest.contributes?.commands?.map((command) => command.id);
   expect(ids).toEqual(["github-actions:list", "github-actions:plan"]);

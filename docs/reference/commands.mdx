@@ -1041,6 +1041,44 @@ Flags:
 | `--service` | Database service to prune. |
 | `--yes, -y` | Confirm snapshot deletion. |
 
+## `lando github-actions:list`
+
+Inspect local GitHub Actions workflows without executing or fetching anything.
+
+Provided by `@lando/github-actions`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--root` | Repository directory (defaults to invocation working directory). |
+| `--workflow` | Exact .github/workflows/<filename>.yml or .yaml path; no glob patterns. |
+
+## `lando github-actions:plan`
+
+Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything.
+
+Provided by `@lando/github-actions`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--activity` | Pull request activity type (default opened). |
+| `--base-ref` | Target branch of the pull request. |
+| `--changed-file` | A path the event changed; repeat for each file. |
+| `--event` | Event to plan for (required). (one of `push`, `pull_request`, `workflow_dispatch`, `workflow_call`, `schedule`) |
+| `--event-path` | Event payload JSON file, as GitHub would deliver it. |
+| `--input` | Workflow input as name=value; repeatable. |
+| `--job` | Show only this job ID. |
+| `--matrix` | Show only legs whose axis equals value (axis=value); needs --job. |
+| `--no-changed-files` | The event changed no files. |
+| `--ref` | Pushed or dispatched ref: a branch name, refs/heads/<branch>, or refs/tags/<tag>. |
+| `--root` | Repository directory (defaults to invocation working directory). |
+| `--schedule` | The declared cron expression that fired. |
+| `--var` | vars context value as name=value; repeatable. |
+| `--workflow` | Exact .github/workflows/<filename>.yml or .yaml path; required for workflow_dispatch and workflow_call. |
+
 ## `lando meta:bun`
 
 Proxy to the embedded Bun CLI using the current executable.

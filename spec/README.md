@@ -327,7 +327,7 @@ If you are looking for a public surface or policy:
 
 ## Plugin implementation plans
 
-- [GitHub Actions plugin](./github-actions-plugin-plan.md): a planned optional integration, evaluated against the completed execution-foundation contracts (§22). Its offline `github-actions:list` and `github-actions:plan` slices ship in the optional plugin; execution and the remote runner are not shipped, a new spec part, or a release commitment.
+- [GitHub Actions plugin](./github-actions-plugin-plan.md): a planned integration, evaluated against the completed execution-foundation contracts (§22). Its offline `github-actions:list` and `github-actions:plan` slices ship in the bundled, lazy-loaded plugin and are MCP tools by default; execution and the remote runner are not shipped, a new spec part, or a release commitment.
 
 ---
 
