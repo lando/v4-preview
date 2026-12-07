@@ -10,5 +10,7 @@ contributes:
   commands:
     - id: github-actions:list
       summary: Inspect local GitHub Actions workflows without executing or fetching anything.
+      mcpAllowed: true
     - id: github-actions:plan
       summary: Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything.
+      mcpAllowed: true

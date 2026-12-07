@@ -71,10 +71,12 @@
         "commands": [
           {
             "id": "github-actions:list",
+            "mcpAllowed": true,
             "summary": "Inspect local GitHub Actions workflows without executing or fetching anything."
           },
           {
             "id": "github-actions:plan",
+            "mcpAllowed": true,
             "summary": "Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything."
           }
         ]

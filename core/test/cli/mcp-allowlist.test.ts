@@ -32,6 +32,8 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "apps:list",
   "apps:scratch:list",
   "db:snapshots",
+  "github-actions:list",
+  "github-actions:plan",
   "meta:doctor",
   "meta:recipes:describe",
   "meta:recipes:list",
