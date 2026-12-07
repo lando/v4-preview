@@ -199,3 +199,44 @@ test("reports TLS currency when dashboard HTTPS rejects the handshake but the HT
   expect(f.operations).toEqual([]);
   expect(f.calls).toEqual([]);
 });
+
+test("one acceptance attempt asks global ownership once for its HTTP ingress and served-TLS ports", async () => {
+  const f = makeCertificateFixture();
+  f.seed(pem.current);
+  const queries: number[][] = [];
+  const service = makeTraefikRouterService({
+    ...f.dependencies,
+    globalApp: {
+      ...f.dependencies.globalApp,
+      ownedPublishPorts: (_service, ports) =>
+        Effect.sync(() => {
+          queries.push([...ports]);
+          return ports;
+        }),
+    },
+  });
+  await f.run(service.applyRoutes([route], app));
+  expect(queries).toEqual([[38080, 38443]]);
+});
+
+test("refuses served TLS when the batched ownership answer omits the HTTPS ingress port", async () => {
+  const f = makeCertificateFixture();
+  f.seed(pem.current);
+  const service = makeTraefikRouterService({
+    ...f.dependencies,
+    globalApp: {
+      ...f.dependencies.globalApp,
+      ownedPublishPorts: (_service, ports) => Effect.succeed(ports.filter((port) => port !== 38443)),
+    },
+  });
+  await f.run(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(service.applyRoutes([route], app).pipe(Effect.result));
+      yield* TestClock.adjust(30_000);
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProxyApplyError", cause: { classification: "tls-not-current" } },
+      });
+    }),
+  );
+});
