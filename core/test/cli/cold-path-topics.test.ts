@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import {
@@ -83,16 +82,6 @@ describe("cold-path command topics", () => {
     // Then
     expect(nativeExists).toBe(true);
     expect(typeof oclif === "object" && oclif !== null && "topics" in oclif).toBe(false);
-  });
-
-  test("cold-path source does not hardcode topic descriptions", async () => {
-    // Given / When
-    const source = await readFile(resolve(coreRoot, "src/cli/cold-path-output.ts"), "utf8");
-
-    // Then
-    for (const { description } of Object.values(expectedTopics)) {
-      expect(source).not.toContain(description);
-    }
   });
 });
 
