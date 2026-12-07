@@ -72,15 +72,57 @@ export const jsonEquals = (left: JsonValue | undefined, right: JsonValue | undef
   return false;
 };
 
-export const jsonValueKey = (value: JsonValue): string => {
-  if (Array.isArray(value)) return `[${value.map(jsonValueKey).join(",")}]`;
-  if (isJsonObject(value)) {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${jsonValueKey(value[key] ?? null)}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
+const encodeJsonValueKey = (value: JsonObject | readonly JsonValue[], keys?: WeakMap<object, string>) => {
+  const cached = keys?.get(value);
+  if (cached !== undefined) return cached;
+  // Join once so a nested schema isn't serialized into a new string at every ancestor.
+  const parts: string[] = [];
+  const quoted = new Map<string, string>();
+  const quote = (text: string): string => {
+    const cached = quoted.get(text);
+    if (cached !== undefined) return cached;
+    const encoded = JSON.stringify(text);
+    quoted.set(text, encoded);
+    return encoded;
+  };
+  const append = (node: JsonValue, nested = true): void => {
+    const key = nested && typeof node === "object" && node !== null ? keys?.get(node) : undefined;
+    if (key !== undefined) {
+      parts.push(key);
+    } else if (Array.isArray(node)) {
+      parts.push("[");
+      for (let index = 0; index < node.length; index++) {
+        if (index > 0) parts.push(",");
+        if (index in node) append(node[index]);
+      }
+      parts.push("]");
+    } else if (isJsonObject(node)) {
+      parts.push("{");
+      let separator = "";
+      for (const key of Object.keys(node).sort()) {
+        parts.push(separator, quote(key), ":");
+        append(node[key] ?? null);
+        separator = ",";
+      }
+      parts.push("}");
+    } else {
+      parts.push(typeof node === "string" ? quote(node) : JSON.stringify(node));
+    }
+  };
+  append(value, false);
+  const encoded = parts.join("");
+  keys?.set(value, encoded);
+  return encoded;
+};
+
+export const jsonValueKey = (value: JsonValue): string =>
+  Array.isArray(value) || isJsonObject(value) ? encodeJsonValueKey(value) : JSON.stringify(value);
+
+/** Reuse keys for immutable branches within one schema operation. */
+export const memoizedJsonValueKey = (): typeof jsonValueKey => {
+  const keys = new WeakMap<object, string>();
+  return (value) =>
+    Array.isArray(value) || isJsonObject(value) ? encodeJsonValueKey(value, keys) : JSON.stringify(value);
 };
 
 export const stringArray = (value: JsonValue | undefined): ReadonlyArray<string> | undefined =>

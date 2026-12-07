@@ -23,9 +23,11 @@ test/scenarios/generated/guides/**
 /mcp/src/generated/
 /container-runtime/src/generated/provider-images.ts
 /engine/src/deprecation/generated/
+/landofile/src/generated/author-dependency-worker.ts
 /core/src/plugins/generated/
 /core/src/recipes/bundled.ts
 /core/src/recipes/generated/
+/scaffold/src/generated/
 /scripts/generated/opentui-native/
 
 # Dependencies (Bun-only)

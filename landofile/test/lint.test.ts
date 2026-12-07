@@ -41,15 +41,15 @@ describe("lintLandofile", () => {
 
   test("preserves the closest-key suggestion when an unknown key contains a planner expression", async () => {
     // Given
-    await write('name: typo\nservices:\n  web:\n    primry: "{{ app.name }}"\n');
+    await write('name: typo\nservices:\n  web:\n    imgae: "{{ app.name }}"\n');
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
     // Then
     expect(result.valid).toBe(false);
     expect(result.violations).toContainEqual(
       expect.objectContaining({
-        path: ["services", "web", "primry"],
-        suggestion: 'Did you mean "primary"?',
+        path: ["services", "web", "imgae"],
+        suggestion: 'Did you mean "image"?',
       }),
     );
   });
@@ -186,7 +186,7 @@ describe("lintLandofile", () => {
   test("accepts whole-value typed expressions before schema validation", async () => {
     // Given
     await write(
-      "name: typed\nservices:\n  web:\n    primary: \"{{ eq(default(env.LANDO_TYPED_FLAG, 'off'), 'on') }}\"\n",
+      "name: typed\nservices:\n  web:\n    init: \"{{ eq(default(env.LANDO_TYPED_FLAG, 'off'), 'on') }}\"\n",
     );
     // When
     const exit = await lint(dir);
@@ -199,7 +199,7 @@ describe("lintLandofile", () => {
     await write("name: typed\n");
     await writeFile(
       join(dir, ".lando.base.yml"),
-      'services:\n  web:\n    primary: "{{ env.LANDO_TYPED_UNSET_FOR_LINT }}"\n',
+      'services:\n  web:\n    init: "{{ env.LANDO_TYPED_UNSET_FOR_LINT }}"\n',
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -207,7 +207,7 @@ describe("lintLandofile", () => {
     expect(result).toMatchObject({
       valid: false,
       file: join(dir, ".lando.base.yml"),
-      violations: [{ path: ["services", "web", "primary"] }],
+      violations: [{ path: ["services", "web", "init"] }],
     });
   });
 

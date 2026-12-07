@@ -50,7 +50,7 @@ ${renderSetupStep(cell, binary)}
         run: |
           BINARY="$GITHUB_WORKSPACE/${binary}"
           (cd "\${{ runner.temp }}/rails-app/rails-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" ${cell.id.startsWith("darwin-") ? "uninstall --purge --yes" : "poweroff"} || true
 
       - name: Upload evidence
         if: always()

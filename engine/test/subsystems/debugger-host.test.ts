@@ -43,7 +43,6 @@ const fixture = (consumer = true): AppPlan => {
         name: ServiceName.make("php"),
         type: "lando",
         provider: ProviderId.make("lando"),
-        primary: true,
         environment: {},
         mounts: [],
         endpoints: [],

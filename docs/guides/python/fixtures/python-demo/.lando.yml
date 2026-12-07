@@ -1,5 +1,5 @@
 name: python-demo
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true

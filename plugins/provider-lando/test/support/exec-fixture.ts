@@ -4,7 +4,6 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import {
   AbsolutePath,
   AppId,
@@ -32,7 +31,6 @@ export const node: ServicePlan = {
   name: ServiceName.make("node"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
   environment: {},
@@ -119,7 +117,6 @@ export const makeFakeApi = (
       }),
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

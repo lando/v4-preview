@@ -39,18 +39,17 @@ services:
 
 Both services mount your project at `/app`, `vendor` included. `lando composer` runs inside `appserver`, not on your host, and the worker sees the packages it installs. The worker gets the same `DATABASE_URL` the recipe gives `appserver`, built from the database's resolved credentials. `--time-limit=3600` asks the consumer to exit after an hour, once its current work finishes, and `unless-stopped` starts a fresh one. When you run `lando stop`, the consumer has until the end of the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) to finish its current message.
 
-Check the config and start the app:
+Check the config:
 
 ```sh
 lando app:config:lint
-lando start
 ```
 
-There's no `bin/console` yet, so the worker exits. Lando reports this supervised exit as a warning and a `restarting` worker row rather than failing start. An exhausted healthcheck still fails start regardless of restart policy. The restart policy keeps retrying; the consumer can run once Symfony, its dependencies, and the transport configuration are installed. Check `lando logs -s worker` while it retries.
+Don't run `lando start` yet. The consumer needs `bin/console`, the Messenger packages, and the queue tables, so set those up first.
 
 ## Install Symfony and Messenger
 
-Install the skeleton with `lando create-project symfony/skeleton`, as [Run the Symfony recipe](./symfony-workflow.mdx#run-console-composer-and-the-clients) shows. That command puts Symfony in the app root and keeps your `.lando.yml`. The current stable skeleton selects Symfony 8.1 and requires PHP 8.4 or newer, matching this recipe's default. The command class below uses invokable commands and `#[Argument]`, available since Symfony 7.3.
+Install the skeleton with `lando create-project symfony/skeleton`, as [Run the Symfony recipe](./symfony-workflow.mdx#run-console-composer-and-the-clients) shows. That command puts Symfony in the app root and keeps your `.lando.yml`. The app is stopped, so Lando starts `appserver` and the services it depends on, then runs the command. The worker stays down. The current stable skeleton selects Symfony 8.1 and requires PHP 8.4 or newer, matching this recipe's default. The command class below uses invokable commands and `#[Argument]`, available since Symfony 7.3.
 
 From the app root, add Messenger with its Doctrine transport. The ORM pack supplies DoctrineBundle and the default database connection that the minimal skeleton lacks:
 
@@ -84,7 +83,17 @@ Create the queue tables:
 lando console messenger:setup-transports
 ```
 
-Check that it reports both `async` and `failed` as set up. They use different queues in the same `messenger_messages` table. With `auto_setup=0`, a worker polling before setup can report `relation "messenger_messages" does not exist` and restart. After setup, check the latest `lando logs -s worker` entries for `Consuming messages from transport "async"` without recurring database errors; an older banner alone doesn't prove the worker is healthy.
+Check that it reports both `async` and `failed` as set up. They use different queues in the same `messenger_messages` table. With `auto_setup=0` the consumer won't create that table itself, which is why setup comes before the worker's first start.
+
+## Start the worker
+
+Now the consumer has everything its command needs. Start the app:
+
+```sh
+lando start
+```
+
+This first full start brings up the worker. Check the output of `lando logs -s worker` for `Consuming messages from transport "async"` with no database errors after it.
 
 ## Dispatch a message and watch it run
 

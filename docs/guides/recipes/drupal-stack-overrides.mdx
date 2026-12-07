@@ -118,7 +118,7 @@ services:
 
 ## Set a Drush URI for an existing layout
 
-The generated `drush` task gets the current app URL from `lando open --print`, including a nondefault proxy port. Set `DRUSH_OPTIONS_URI` under `services.appserver.environment` only to pin a different URL, such as a custom domain; Drush then uses that value instead of the live one. Moving the webroot to `docroot` does not require changing the generated Drush task: `vendor/bin/drush` remains at the Composer project root.
+The generated `drush` and `dr` tasks get the current app URL from `lando open --print`, including a nondefault proxy port. To pin a different URL for both tools, set either `DRUSH_OPTIONS_URI` or `DRUPAL_URI` under `services.appserver.environment`. If you set both, each tool retains its own value. Moving the webroot to `docroot` does not require changing the generated tasks: `vendor/bin/drush` and `vendor/bin/dr` remain at the Composer project root.
 
 ```yaml
 services:

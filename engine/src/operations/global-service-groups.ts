@@ -1,6 +1,6 @@
 import { causeRemediation } from "@lando/sdk/command-result";
 import { GlobalAppError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceContainerChange, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, ServiceContainerChange, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import { type ApplyOptions, EnvironmentValueResolver } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
@@ -84,6 +84,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
   const preparedOverlays = apply.preparedOverlays ?? (yield* prepareDebuggerOverlay(selectedPlan));
   let recordedPlan = apply.recordedPlan ?? plan;
   const changes = new Map<string, ServiceContainerChange>();
+  const credentialUnready = new Set<ServiceName>();
   const credentials: NonNullable<
     Effect.Success<ReturnType<typeof applyActivation>>["credentialChanges"]
   >[number][] = [];
@@ -145,6 +146,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
             );
             for (const [name, change] of Object.entries(applied.services ?? {})) changes.set(name, change);
             credentials.push(...(applied.credentialChanges ?? []));
+            for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);
             recordedPlan = candidateRecordedPlan;
           }),
         );
@@ -164,6 +166,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
     services,
     failures,
     changes: Object.fromEntries(changes),
+    credentialUnready,
     ...(credentials.length === 0 ? {} : { credentialChanges: credentials }),
   };
 }, Effect.scoped);

@@ -1,6 +1,6 @@
 name: php-composer-invalid
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
     composer: "nope"

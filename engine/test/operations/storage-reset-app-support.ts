@@ -36,7 +36,6 @@ export const database: ServicePlan = {
 export const prerequisite: ServicePlan = {
   ...web,
   name: queue,
-  primary: false,
   endpoints: [],
   mounts: [volumeMount(queueStore, "/data")],
 };

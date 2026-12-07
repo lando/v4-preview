@@ -15,7 +15,7 @@ import { CliInvocation } from "../../runtime/invocation-context";
 import { bunSelfRun } from "./bun-self-runner";
 import { redactPluginPackageError } from "./plugin-package-error";
 import { updateManagedRootManifest } from "./plugin-remove-manifest";
-import { resolvePluginsRoot } from "./plugin-roots";
+import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
 const REGISTRY_NAME_RE = /^(@[^/]+\/)?[a-z0-9][a-z0-9._-]*$/i;
 const RESERVED_PLUGIN_ROOT_NAMES = new Set([
@@ -227,6 +227,7 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
 
   if (!existsSync(pluginsRoot)) return { pluginName: options.name, removed: false };
 
+  const cacheRoot = yield* resolvePluginToolingCacheRoot(options.cacheRoot);
   return yield* mutateInstalledPluginRegistry(
     { pluginsRoot, mutation: { operation: "remove", name: options.name } },
     (commit) =>
@@ -235,9 +236,7 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
         const hasVersionedDir = existsSync(versionedDir);
         if (!hasModuleDir && !hasVersionedDir) {
           yield* Effect.promise(commit);
-          yield* invalidateAppToolingCaches({
-            ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-          });
+          yield* invalidateAppToolingCaches({ cacheRoot });
           return { pluginName: options.name, removed: false };
         }
 
@@ -264,9 +263,7 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
 
         const trustStore = options.trustStore;
         if (trustStore !== undefined) trustStore.delete(options.name);
-        yield* invalidateAppToolingCaches({
-          ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-        });
+        yield* invalidateAppToolingCaches({ cacheRoot });
         return { pluginName: options.name, removed: true };
       }),
   ).pipe(

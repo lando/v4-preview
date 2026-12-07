@@ -39,6 +39,7 @@ import {
   VOLUME_SNAPSHOT_LABEL,
 } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
+import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
 import { listNativeSnapshots } from "./snapshot-images.ts";
@@ -120,7 +121,20 @@ import type {
   RuntimeProviderShape,
   VolumeArchiveImportSpec,
 } from "@lando/sdk/services";
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Scope, Stream } from "effect";
+import {
+  Cause,
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Queue,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 
 export interface DataPlaneHttpRequest {
   readonly method: "GET" | "POST" | "PUT" | "DELETE";
@@ -381,6 +395,22 @@ interface EngineVolume {
   readonly Labels?: Readonly<Record<string, string>>;
   readonly CreatedAt?: string;
 }
+
+const NativeVolumeList = Schema.Array(
+  Schema.Struct({ ...NativeVolumeSchema.fields, CreatedAt: Schema.optionalKey(Schema.Unknown) }),
+);
+const EngineVolumeList = Schema.fromJsonString(
+  Schema.Union([
+    NativeVolumeList,
+    Schema.Struct({
+      Volumes: Schema.NullOr(NativeVolumeList),
+      Warnings: Schema.optionalKey(Schema.Unknown),
+    }),
+  ]),
+);
+/** Docker reports a driver that failed to list its volumes as a warning beside a partial list. */
+const reportsIncompleteVolumeList = (warnings: unknown): boolean =>
+  warnings !== undefined && warnings !== null && !(Array.isArray(warnings) && warnings.length === 0);
 
 const landoVolumeLabels = {
   app: APP_LABEL,
@@ -1012,7 +1042,6 @@ const runByteStream = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
 ): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => {
-  const decode = makeAttachDecoder();
   const diagnostic = makeCompletionDiagnosticContext();
   // The stream fiber records the command outcome; the finalizer reads it after that fiber finishes.
   const observed: { exitCode?: number; readonly stderr: string } = {
@@ -1041,6 +1070,7 @@ const runByteStream = (
     Stream.flatMap((name) =>
       Stream.unwrap(
         Effect.gen(function* () {
+          const decoder = makeAttachDecoder();
           const attached = yield* Deferred.make<void, ProviderError>();
           const chunks = yield* Queue.bounded<ExecChunk, ProviderError | Cause.Done>(16);
           yield* Effect.addFinalizer(() => Queue.shutdown(chunks));
@@ -1053,7 +1083,7 @@ const runByteStream = (
             .pipe((self) =>
               Stream.flattenIterable(
                 Stream.map(self, (chunk) =>
-                  decode(chunk).map((frame): ExecChunk => {
+                  decoder.feed(chunk).map((frame): ExecChunk => {
                     if (frame.stream === "stderr") diagnostic.write(frame.payload);
                     return { kind: frame.stream, chunk: new Uint8Array(frame.payload) };
                   }),
@@ -1062,6 +1092,21 @@ const runByteStream = (
             )
             .pipe(
               Stream.runForEach((chunk) => Queue.offer(chunks, chunk)),
+              Effect.andThen(
+                decoder.finish.pipe(
+                  mapFailures(
+                    (cause) =>
+                      new ProviderUnavailableError({
+                        providerId: options.providerId,
+                        operation: "run.attach",
+                        message: cause.message,
+                        details: redactDetails(cause.details, options.redactor),
+                        remediation: cause.remediation,
+                        cause,
+                      }),
+                  ),
+                ),
+              ),
               Effect.andThen(Queue.end(chunks)),
               Effect.catchCause((cause) =>
                 Deferred.failCause(attached, cause).pipe(Effect.andThen(Queue.failCause(chunks, cause))),
@@ -1588,6 +1633,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       const read = readVolumeHolders(
         (input) => request(options, "volumeHolders", input),
         volumeName(ref.store),
+        options.providerId,
       ).pipe(
         Effect.flatMap((inventory) =>
           inventory.kind === "complete"
@@ -1911,47 +1957,59 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         ),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
-    listVolumes: ((filter) =>
+    listVolumes: ((filter, callOptions?) =>
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(
         Effect.tap((response) => ensure2xx(options, "listVolumes", response, filter.store)),
         Effect.flatMap((response) =>
-          response.body.length === 0
-            ? Effect.succeed({ Volumes: [] })
-            : tryParseJson(response.body, (cause) =>
-                volumeError(
-                  options,
-                  "listVolumes",
-                  "Lando couldn't read the container engine's storage volume list.",
-                  undefined,
-                  cause,
-                  filter.store,
-                ),
-              ).pipe(
-                Effect.map(
-                  (value) => value as EngineVolume[] | { readonly Volumes?: ReadonlyArray<EngineVolume> },
-                ),
+          Schema.decodeUnknownEffect(EngineVolumeList)(response.body).pipe(
+            mapFailures((cause) =>
+              volumeError(
+                options,
+                "listVolumes",
+                "Lando couldn't read the container engine's storage volume list.",
+                undefined,
+                cause,
+                filter.store,
               ),
+            ),
+          ),
         ),
         Effect.flatMap((parsed) => {
-          const volumes = Array.isArray(parsed) ? parsed : (parsed.Volumes ?? []);
+          if (
+            callOptions?.requireComplete &&
+            "Volumes" in parsed &&
+            reportsIncompleteVolumeList(parsed.Warnings)
+          )
+            return Effect.fail(
+              volumeError(
+                options,
+                "listVolumes",
+                "The container engine reported an incomplete storage volume list.",
+                { warnings: parsed.Warnings },
+                undefined,
+                filter.store,
+              ),
+            );
+          const volumes = "Volumes" in parsed ? (parsed.Volumes ?? []) : parsed;
           return Effect.forEach(volumes, (volume) => {
+            const { Labels, CreatedAt, ...fields } = volume;
+            const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
             const info =
-              volumeInfoFromEngineVolume(volume, filter) ?? legacyVolumeInfoFromEngineVolume(volume, filter);
-            if (info === undefined || volume.Name === undefined) return Effect.succeed(info);
+              volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
+            if (info === undefined) return Effect.succeed(info);
+            const createdAt =
+              typeof CreatedAt === "string" ? Option.getOrUndefined(DateTime.make(CreatedAt)) : undefined;
             const exact = filter.app !== undefined && filter.store !== undefined;
             return resolveNativeVolumeIdentity(
               observation,
-              {
-                Name: volume.Name,
-                ...(volume.Driver === undefined ? {} : { Driver: volume.Driver }),
-                ...(volume.Options === undefined ? {} : { Options: volume.Options }),
-                ...(volume.Labels === undefined ? {} : { Labels: volume.Labels }),
-              },
+              volume,
               exact ? { _tag: "named" } : undefined,
             ).pipe(
-              Effect.map((resolution) =>
-                resolution.identity === undefined ? info : { ...info, identity: resolution.identity },
-              ),
+              Effect.map((resolution) => ({
+                ...info,
+                ...(createdAt === undefined ? {} : { createdAt }),
+                ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
+              })),
             );
           }).pipe(
             Effect.map((resolved) =>
@@ -2003,7 +2061,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           Effect.fnUntraced(function* (cause) {
             if (!hasInUseFailure(cause)) return yield* Effect.failCause(cause);
             const holders =
-              options.api.request === undefined ? [] : yield* listVolumeHolders(options.api.request, volume);
+              options.api.request === undefined
+                ? []
+                : yield* listVolumeHolders(options.api.request, volume, options.providerId);
             const recovered = yield* removeAllStaleVolumeHolders(options.api.request, {
               providerId: options.providerId,
               holders,
@@ -2019,7 +2079,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                     const remaining =
                       options.api.request === undefined
                         ? holders
-                        : yield* listVolumeHolders(options.api.request, volume);
+                        : yield* listVolumeHolders(options.api.request, volume, options.providerId);
                     return yield* volumeInUseFailure(retryCause, remaining);
                   });
                 }),

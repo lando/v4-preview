@@ -17,7 +17,8 @@
  * cli→core layering inversion.
  */
 
-import { hostDisablesColor } from "@lando/renderer";
+import { activeColorMode } from "@lando/engine/runtime/cli-options";
+import { envColorMode } from "@lando/renderer/color";
 import type { InteractivePromptDriver, RendererContribution } from "@lando/sdk/renderer";
 import { PromptCancelledError, type PromptDriver } from "../recipes/prompts/driver";
 
@@ -106,7 +107,8 @@ export const resolveInteractivePromptDriver = async (
       );
       return undefined;
     }
-    return adaptDriver(await loader({ noColor: hostDisablesColor(env) }), gate);
+    const colorMode = activeColorMode() ?? envColorMode(env);
+    return adaptDriver(await loader({ noColor: colorMode === "never" }), gate);
   } catch (cause) {
     await degradeOpenTuiPrompts(
       gate,

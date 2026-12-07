@@ -3,7 +3,7 @@
  *
  * Read by:
  *   - `scripts/build-bundled-plugins.ts` (regenerates `src/plugins/generated/*`)
- *   - `scripts/build-bundled-recipes.ts` (regenerates `src/recipes/bundled.ts`)
+ *   - `scripts/build-bundled-recipes.ts` (regenerates the two tables in `scaffold/src/generated/`)
  *   - `scripts/build-bundled-plugin-templates.ts`
  *   - `scripts/codegen.ts` (the orchestrator)
  *   - `scripts/release.ts` (the release pipeline)
@@ -154,6 +154,7 @@ export const buildConfig: BuildConfig = {
     { id: "drupal" },
     { id: "drupal-cms" },
     { id: "drupal-contrib" },
+    { id: "wordpress-plugin" },
     { id: "fastapi" },
     { id: "rails" },
     { id: "jekyll" },

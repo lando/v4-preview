@@ -13,8 +13,8 @@ import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { refreshAppCache } from "./commands/app-cache-refresh";
 import { activeRendererMode, activeResultFormat, emitDiagnosticLine } from "./compiled-session";
+import { readConfigCliGlobals } from "./config-cli-globals";
 import { isMachineResultFormat } from "./format-flags";
-import { readConfigCliGlobals } from "./renderer-mode-resolution";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 import type { ReadCliAppCommandCacheOptions } from "./tooling-command-cache";
 
@@ -66,8 +66,8 @@ const withSlowRebuildNotice = <A, E, R>(
     // Progress belongs to an interactive terminal: piped stderr and machine output never gain a line.
     enabled &&
     invocation.io.isTTY === true &&
-    activeRendererMode !== "json" &&
-    !isMachineResultFormat(activeResultFormat)
+    activeRendererMode() !== "json" &&
+    !isMachineResultFormat(activeResultFormat())
       ? Effect.gen(function* () {
           const notice = yield* Effect.forkChild(
             Effect.sleep(SLOW_REBUILD_NOTICE_DELAY).pipe(
@@ -135,6 +135,9 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
         status: "rebuild-failed",
         sourcePath: receipt.sourcePath,
         error,
+        ...(receipt.status === "stale" && receipt.aliasPolicy !== undefined
+          ? { aliasPolicy: receipt.aliasPolicy }
+          : {}),
       }),
     ),
   );

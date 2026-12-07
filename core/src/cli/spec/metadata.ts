@@ -1,3 +1,7 @@
+export type AttachedFlagValue = {
+  readonly remediation: string;
+};
+
 export type FlagConfig<T> = {
   /** Defer an explicitly empty value to the command's input validator. */
   readonly allowEmpty?: boolean;
@@ -15,7 +19,12 @@ export type FlagConfig<T> = {
   readonly valueType?: "string" | "integer";
 };
 
-export type OptionFlag<T = string | number | undefined> = FlagConfig<T> & {
+type OptionFlagConfig<T> = FlagConfig<T> & {
+  /** Require a nonempty value in the same token, separated by `=`. */
+  readonly attachedValue?: AttachedFlagValue;
+};
+
+export type OptionFlag<T = string | number | undefined> = OptionFlagConfig<T> & {
   readonly multiple: boolean;
   readonly type: "option";
 };
@@ -43,12 +52,12 @@ export type ArgDefinition = ArgConfig & {
 export type ArgDefinitions = Readonly<Record<string, ArgDefinition>>;
 
 export const Flags = {
-  string: <T extends string = string>(config: FlagConfig<T> = {}): OptionFlag<T | undefined> => ({
+  string: <T extends string = string>(config: OptionFlagConfig<T> = {}): OptionFlag<T | undefined> => ({
     ...config,
     multiple: config.multiple ?? false,
     type: "option",
   }),
-  integer: (config: FlagConfig<number> = {}): OptionFlag<number | undefined> => ({
+  integer: (config: OptionFlagConfig<number> = {}): OptionFlag<number | undefined> => ({
     ...config,
     multiple: config.multiple ?? false,
     type: "option",

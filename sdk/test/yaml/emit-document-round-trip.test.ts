@@ -1,6 +1,38 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus, yamlRoundTripRecord } from "@lando/sdk/test";
 import { YamlEmitError, emitYamlDocument } from "@lando/sdk/yaml";
+import { parse } from "yaml";
+
+test("emitYamlDocument preserves YAML 1.1 strings, numbers, and oversized mapping keys", () => {
+  const plain = "A".repeat(1025);
+  const escaped = "\u0085".repeat(175);
+  const value = {
+    values: [
+      "off",
+      "On",
+      "yes",
+      "no",
+      "y",
+      "n",
+      "2026-12-01",
+      "2026-12-01T10:00:00.000Z",
+      "0b1",
+      "0b_",
+      "0X1F",
+      "0x_",
+      "1:30",
+      "e0",
+      "a\u007fb",
+      1e21,
+      1e-7,
+    ],
+    nested: [{ [plain]: { [escaped]: "value" }, sibling: true }],
+  };
+  const document = emitYamlDocument(value);
+  expect(parse(document, { version: "1.1" })).toEqual(value);
+  expect(parse(document)).toEqual(value);
+  expect(Bun.YAML.parse(document)).toEqual(value);
+});
 
 test("emitYamlDocument round-trips scalar, array, and record roots through Bun.YAML.parse", () => {
   // Given: every root shape and mixed nested values.
@@ -71,6 +103,13 @@ test("emitYamlDocument rejects non-JSON values", () => {
   for (const value of values) expect(() => emitYamlDocument(value)).toThrow(YamlEmitError);
 });
 
+test.each(["\ud800", { "\udfff": "value" }, { nested: "\udfff" }])(
+  "rejects malformed UTF-16 in %j",
+  (value) => {
+    expect(() => emitYamlDocument(value)).toThrow(YamlEmitError);
+  },
+);
+
 test("emitYamlDocument permits shared acyclic objects and null-prototype records", () => {
   // Given: the same object in two branches, not an ancestor cycle.
   const shared = { value: "foo:" };
@@ -92,3 +131,12 @@ test("yamlRoundTripRecord maps stable corpus indices into fresh records", () => 
   expect(Object.values(record)).toEqual([...yamlRoundTripCorpus]);
   expect(yamlRoundTripRecord()).not.toBe(record);
 });
+
+test.each([1e-7, 1e-6, 1e20, 1e21, Number.MAX_VALUE, Number.MIN_VALUE, -0, 0.1 + 0.2])(
+  "emits %s without exponent notation",
+  (value) => {
+    const text = emitYamlDocument(value).trim();
+    expect(text).toMatch(/^-?\d+(?:\.\d+)?$/);
+    expect(Object.is(Number(text), value)).toBe(true);
+  },
+);

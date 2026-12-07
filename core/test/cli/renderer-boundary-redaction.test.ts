@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
@@ -30,13 +31,11 @@ const planService = (
         readonly rootPassword?: string;
       };
     };
-    readonly primary?: boolean;
   } = {},
 ) => ({
   name,
   type: "test",
   provider: "test",
-  primary: extra.primary ?? true,
   environment: extra.environment ?? {},
   mounts: [],
   endpoints: [],
@@ -87,7 +86,6 @@ test("collected plan credentials preserve package names while masking distinct p
       environment: { MARIADB_USER: "magento", MARIADB_PASSWORD: "magento", MARIADB_DATABASE: "magento" },
     }),
     appserver: planService("appserver", {
-      primary: false,
       environment: { DB_PASSWORD: "distinct-private-password", stripeSecretKey: "sk_test_canary" },
     }),
   });
@@ -389,8 +387,27 @@ describe("runWithRendererHandling redaction", () => {
     expect(io.stdout()).not.toContain(secret);
   });
 
+  test("masks a multi-line value in undecorated text rendered for a styled stdout", async () => {
+    // Given a command that joins output lines itself, rendered where stdout is styled
+    const io = createBufferedRendererIO({ stdoutIsTTY: false, colorMode: "always" });
+    const lines = ['web stdout: password="first', "multi-line-canary", 'last"', "web stdout: after-line"];
+
+    // When
+    await runWithRendererHandling(Effect.succeed({ lines }), {
+      runtime: Layer.empty,
+      rendererMode: "lando",
+      io,
+      render: (result) => result.lines.join("\n"),
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+
+    // Then
+    expect(io.stdout()).toBe("web stdout: password=[redacted]\nweb stdout: after-line\n");
+  });
+
   test("does not splice redaction into painted SGR on a decorated TTY", async () => {
-    const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80 });
+    const io = createBufferedRendererIO({ isTTY: true, stdoutIsTTY: true, terminalColumns: 80 });
     // Probe the old post-paint path: a redactor that would turn ESC[32m into
     // ESC[[redacted]m if decorated TTY still called redactString after paint.
     const csiParamProbeLayer = Layer.succeed(
@@ -406,26 +423,28 @@ describe("runWithRendererHandling redaction", () => {
           }),
       }),
     );
-    await runWithRendererHandling(
-      Effect.succeed({
-        title: "SETUP",
-        subtitle: "complete",
-        tone: "ok" as const,
-        sections: [
-          {
-            title: "runtime",
-            rows: [{ label: "provider", tone: "ok" as const, value: "lando" }],
-          },
-        ],
-      }),
-      {
-        runtime: csiParamProbeLayer,
-        rendererMode: "lando",
-        io,
-        render: (doc, ctx) => formatSummary(doc, summaryPaintOptions(ctx)),
-        formatError: ({ error }) => String(error),
-        setExitCode: () => undefined,
-      },
+    await withCliOutputSelections(() =>
+      runWithRendererHandling(
+        Effect.succeed({
+          title: "SETUP",
+          subtitle: "complete",
+          tone: "ok" as const,
+          sections: [
+            {
+              title: "runtime",
+              rows: [{ label: "provider", tone: "ok" as const, value: "lando" }],
+            },
+          ],
+        }),
+        {
+          runtime: csiParamProbeLayer,
+          rendererMode: "lando",
+          io,
+          render: (doc, ctx) => formatSummary(doc, summaryPaintOptions(ctx)),
+          formatError: ({ error }) => String(error),
+          setExitCode: () => undefined,
+        },
+      ),
     );
 
     const out = io.stdout();

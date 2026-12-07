@@ -109,7 +109,6 @@ describe("runServiceCompositionContract", () => {
             name: ServiceName.make(input.name),
             type: "test",
             provider: input.provider ?? ProviderId.make("test"),
-            primary: false,
             artifact: { kind: "ref", ref: "alpine:3.20" },
             environment: {},
             mounts: [],

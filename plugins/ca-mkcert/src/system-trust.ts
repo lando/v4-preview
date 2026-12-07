@@ -12,6 +12,7 @@ import { type Context, Effect, Result } from "effect";
 
 import { PEM_BLOCK, pemsContainRoot, sha1Hex } from "./host-trust.ts";
 import { failureDetail } from "./mkcert-command.ts";
+import { parseWindowsStoreHit, thumbprintProbeArgs } from "./windows-store-probe.ts";
 
 export const INSTALL_TRUST_REMEDIATION =
   "Run `lando setup` without `--skip-install-ca` and approve trusting the local CA (`--yes` approves it).";
@@ -153,13 +154,18 @@ export const makeSystemTrust = ({ processRunner, platform, linuxBundles }: Syste
   const inspectWindows = Effect.fnUntraced(function* (root: string) {
     const sha1 = sha1Hex(root);
     if (sha1 === undefined) return unknown("The local CA is not a readable certificate.");
-    for (const scope of [["-user"], []]) {
-      const ran = yield* probe("certutil", [...scope, "-store", "Root", sha1]);
-      if (Result.isFailure(ran)) return unknown(`Lando could not run \`certutil\`: ${ran.failure.message}`);
-      if (ran.success.exitCode === 0)
-        return { id: "system", name, state: "trusted" } satisfies TrustStoreStatus;
+    const ran = yield* probe("powershell.exe", thumbprintProbeArgs(sha1));
+    if (Result.isFailure(ran))
+      return unknown(`Lando could not run \`powershell.exe\`: ${ran.failure.message}`);
+    const hit = parseWindowsStoreHit(ran.success.exitCode, ran.success.stdout);
+    if (hit === "CurrentUser" || hit === "LocalMachine") {
+      return { id: "system", name, state: "trusted" } satisfies TrustStoreStatus;
     }
-    return untrusted("Neither the user nor the machine Root store holds the local CA.");
+    if (hit === "missing")
+      return untrusted("Neither the user nor the machine Root store holds the local CA.");
+    return unknown(
+      `powershell.exe could not inspect the Windows Root stores (exit ${ran.success.exitCode}).`,
+    );
   });
 
   return {

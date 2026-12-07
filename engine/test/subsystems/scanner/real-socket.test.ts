@@ -56,7 +56,6 @@ const planWith = (scanner: ScanPlan): AppPlan => ({
       scanner,
       type: "nginx",
       provider: ProviderId.make(TestRuntimeProvider.id),
-      primary: true,
       environment: {},
       mounts: [],
       routes: [],

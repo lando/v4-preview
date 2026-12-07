@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { runCli } from "../../src/cli/index.ts";
 
 test("runCli confines IO, status, cwd, environment, and provider state to its invocation context (#2113)", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-cli-context-"));
@@ -19,6 +21,7 @@ test("runCli confines IO, status, cwd, environment, and provider state to its in
     expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
     const report = JSON.parse(stdout);
     expect(report.untouched).toBe(true);
+    expect(report.sessionRestored).toBe(true);
     expect(report.observedDirectories.length).toBeGreaterThan(0);
     expect(new Set(report.observedDirectories)).toEqual(new Set([report.cwd]));
     expect(report.apps).toContain("invocation-app");
@@ -42,3 +45,28 @@ test("runCli confines IO, status, cwd, environment, and provider state to its in
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("concurrent programmatic CLI calls emit their own JSON and YAML envelopes", async () => {
+  const runVersion = async (format: "json" | "yaml") => {
+    const io = createBufferedRendererIO();
+    const statuses: number[] = [];
+    await runCli({
+      argv: ["meta:version", `--format=${format}`],
+      rootUrl: "",
+      context: {
+        cwd: process.cwd(),
+        env: { ...process.env },
+        io,
+        setExitCode: (code) => statuses.push(code),
+      },
+    });
+    expect(statuses).toEqual([0]);
+    return io.stdout();
+  };
+
+  const [json, yaml] = await Promise.all([runVersion("json"), runVersion("yaml")]);
+  expect(json.trimStart()).toStartWith("{");
+  expect(yaml.trimStart()).not.toStartWith("{");
+  expect(JSON.parse(json)).toMatchObject({ command: "meta:version", ok: true });
+  expect(Bun.YAML.parse(yaml)).toEqual(JSON.parse(json));
+});

@@ -7,6 +7,8 @@ import {
   type SummaryTone,
   formatRailSummary,
 } from "@lando/renderer/summary";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { describeFailure } from "@lando/sdk/renderer";
 import type { RenderContext } from "../renderer-boundary";
 import { isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
 import type { DoctorCheck, DoctorReport, DoctorSolution } from "./doctor-contract";
@@ -98,6 +100,12 @@ const groupFields = (
     )
       continue;
     fields.push({ label, value: doctorContextValue(value, all) });
+  }
+  for (const check of group) {
+    const details = check.details;
+    if (details === undefined || !("_tag" in details) || details._tag !== "ConfigError") continue;
+    for (const line of describeFailure(taggedErrorJson(details)).issueLines)
+      fields.push({ label: "issue", value: line });
   }
   return fields;
 };

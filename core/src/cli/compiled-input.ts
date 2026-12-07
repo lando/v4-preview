@@ -1,11 +1,12 @@
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import type { RendererMode } from "./bug-report";
-import { normalizeScratchStartArgv } from "./commands/scratch";
+import { type CommandTokens, splitCommandTokens } from "./command-tokens";
 import {
   argDefinitionsForCommand,
+  bindCommandPositionals,
   commandSpecForId,
   flagDefinitionsForCommand,
-  parseFlagsAndPositionals,
+  parseCommandTokens,
 } from "./compiled-argv";
 import {
   type CompiledCommandInput,
@@ -14,10 +15,8 @@ import {
   setActiveCommandInvocation,
 } from "./compiled-runtime";
 import { nonePolicy, specOwnerPolicy } from "./flag-claims";
-import { normalizeCliFlagTokens } from "./flag-tokens";
-import { validateCommandFlagValues } from "./flag-value-validation";
+import { validateCliFlagValues } from "./flag-value-validation";
 import { type ResultFormat, resolveResultFormat } from "./format-flags";
-import { type CommandTokens, splitCommandTokens } from "./invocation";
 
 export const compiledCommandInputFromArgv = (
   commandId: string,
@@ -48,7 +47,7 @@ export const compiledCommandInputFromArgv = (
   if (policy.tail === "all") {
     // A passthrough command owns every token after its name: no result-format
     // extraction, no short-option normalization, no flag parsing of the tail.
-    const effectiveResultFormat = inputOptions.resultFormat ?? activeResultFormat;
+    const effectiveResultFormat = inputOptions.resultFormat ?? activeResultFormat();
     const flags: Record<string, unknown> = { format: effectiveResultFormat };
     if (effectiveResultFormat === "json") flags.json = true;
     const input = {
@@ -57,7 +56,7 @@ export const compiledCommandInputFromArgv = (
       flags,
       args: {},
       ...inputOptions,
-      rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+      rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
       resultFormat: effectiveResultFormat,
       hostIo: "cli" as const,
     };
@@ -71,10 +70,10 @@ export const compiledCommandInputFromArgv = (
     standaloneGlobals !== undefined && standaloneGlobals.length > 0
       ? resolveResultFormat({
           argv: standaloneGlobals,
-          rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+          rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
         })
       : undefined;
-  const effectiveResultFormat = inputOptions.resultFormat ?? formatResolution?.format ?? activeResultFormat;
+  const effectiveResultFormat = inputOptions.resultFormat ?? formatResolution?.format ?? activeResultFormat();
 
   if (command === undefined) {
     const flags: Record<string, unknown> = {};
@@ -85,7 +84,7 @@ export const compiledCommandInputFromArgv = (
       flags,
       args: {},
       ...inputOptions,
-      rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+      rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
       resultFormat: effectiveResultFormat,
       hostIo: "cli" as const,
     };
@@ -93,41 +92,28 @@ export const compiledCommandInputFromArgv = (
     return input;
   }
 
-  const lead = tokens.argv.slice(0, tokens.tailStart);
-  const tail = tokens.argv.slice(tokens.tailStart);
-  const commandLead = commandId === "apps:scratch:start" ? normalizeScratchStartArgv(lead) : lead;
-  const normalizedLead = normalizeCliFlagTokens(commandLead, flagDefinitions);
-  const flagValueError = validateCommandFlagValues(commandId, normalizedLead, flagDefinitions);
-  if (flagValueError !== undefined) throw flagValueError;
-  const argDefinitions = argDefinitionsForCommand(command);
-  const argNames = Object.keys(argDefinitions);
-  const { flags, positionals: leadPositionals } = parseFlagsAndPositionals(normalizedLead, flagDefinitions, {
+  if (suppliedTokens === undefined) {
+    const flagValueError = validateCliFlagValues(tokens.argv.slice(0, tokens.tailStart), flagDefinitions);
+    if (flagValueError !== undefined) throw flagValueError;
+  }
+  const { flags, positionals, separatorAt } = parseCommandTokens(tokens, flagDefinitions, {
     strict: command.strict !== false,
   });
-  const tailPositionals = tail[0] === "--" ? tail.slice(1) : tail;
-  const positionals = [...leadPositionals, ...tailPositionals];
-
-  const args: Record<string, unknown> = {};
-  for (const [index, name] of argNames.entries()) {
-    if (argDefinitions[name]?.multiple === true) {
-      args[name] = positionals.slice(index);
-      break;
-    }
-    const value = positionals[index];
-    if (value !== undefined) args[name] = value;
-  }
+  const { args } = bindCommandPositionals(positionals, argDefinitionsForCommand(command), {
+    includeEmptyMultiple: true,
+  });
 
   flags.format = effectiveResultFormat;
   if (effectiveResultFormat === "json") flags.json = true;
 
   const input = {
-    argv: [...normalizedLead, ...tail],
+    argv: tokens.argv,
     ...(command.strict === false ? { parsedArgv: positionals } : {}),
-    ...(policy.tail === "command" && tail[0] === "--" ? { separatorAt: leadPositionals.length } : {}),
+    ...(policy.tail === "command" && separatorAt !== undefined ? { separatorAt } : {}),
     flags,
     args,
     ...inputOptions,
-    rendererMode: inputOptions.rendererMode ?? activeRendererMode,
+    rendererMode: inputOptions.rendererMode ?? activeRendererMode(),
     resultFormat: effectiveResultFormat,
     hostIo: "cli" as const,
   };

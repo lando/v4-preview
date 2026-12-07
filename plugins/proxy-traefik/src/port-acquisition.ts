@@ -1,8 +1,27 @@
 import { RouterPortsExhausted } from "@lando/sdk/errors";
-import { DEFAULT_ROUTER_HTTPS_PORTS, DEFAULT_ROUTER_HTTP_PORTS, type PortNumber } from "@lando/sdk/schema";
-import { occupiedHopNotices } from "./occupied-port-warning.ts";
-import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
+import {
+  DEFAULT_ROUTER_HTTPS_PORTS,
+  DEFAULT_ROUTER_HTTP_PORTS,
+  type RouterFallbackReason,
+} from "@lando/sdk/schema";
+import { fallbackPortNotices } from "./occupied-port-warning.ts";
+import type {
+  AcquisitionFingerprint,
+  BindOutcome,
+  DirectOrFallback,
+  PortPair,
+  SelectionProbes,
+} from "./port-acquisition-types.ts";
 import type { ProxyPaths } from "./proxy-types.ts";
+
+export type {
+  AcquisitionDecision,
+  AcquisitionFingerprint,
+  BindOutcome,
+  EngineVerdict,
+  ForwardOutcome,
+  SchemeProbe,
+} from "./port-acquisition-types.ts";
 
 export const DESIRED_HTTP_PORT = 80;
 export const DESIRED_HTTPS_PORT = 443;
@@ -13,38 +32,8 @@ export const DEFAULT_HTTPS_TRY_LIST = DEFAULT_ROUTER_HTTPS_PORTS;
 export const DEFAULT_BACKEND_HTTP_TRY_LIST = [38080, 48080, 58080] as const;
 export const DEFAULT_BACKEND_HTTPS_TRY_LIST = [38443, 48443, 58443] as const;
 
-export const ACQUISITION_MODES = ["direct", "occupied-hop", "needs-helper", "socket-helper"] as const;
-export type AcquisitionMode = (typeof ACQUISITION_MODES)[number];
-
-export type BindOutcome =
-  | { readonly kind: "success" }
-  | { readonly kind: "EADDRINUSE"; readonly code: "EADDRINUSE" }
-  | { readonly kind: "EACCES"; readonly code: "EACCES" | "EPERM" }
-  | { readonly kind: "other-error"; readonly code?: string };
-
-export type ForwardOutcome = { readonly kind: "success" } | { readonly kind: "failure" };
-
-export type SchemeProbe = {
-  readonly bind: BindOutcome;
-  readonly forward: ForwardOutcome;
-  readonly holder?: string;
-  readonly holderPid?: number;
-  readonly holderCmdline?: string;
-  readonly holderSystemdUnit?: string;
-  /** The host's socket-helper units carry Lando's marker, so a `lando-proxy-*` holder is Lando's. */
-  readonly socketProxyMarked?: boolean;
-};
-
-export type AcquisitionFingerprint = {
-  readonly http: readonly number[];
-  readonly https: readonly number[];
-  readonly bindAddress: string;
-};
-
 export type ClassifyAcquisitionInput = {
   readonly platform: ProxyPaths["platform"];
-  readonly http: SchemeProbe;
-  readonly https: SchemeProbe;
   readonly helperInstalled: boolean;
   readonly socketsActive: boolean;
   readonly httpBinds?: Readonly<Record<number, BindOutcome>>;
@@ -52,15 +41,7 @@ export type ClassifyAcquisitionInput = {
   readonly httpTryList?: readonly number[];
   readonly httpsTryList?: readonly number[];
   readonly bindAddress?: string;
-};
-
-export type AcquisitionDecision = {
-  readonly mode: AcquisitionMode;
-  readonly httpPort: PortNumber;
-  readonly httpsPort: PortNumber;
-  readonly notices: readonly AcquisitionNotice[];
-  readonly fingerprint: AcquisitionFingerprint;
-};
+} & SelectionProbes;
 
 const assertNever = (value: never): never => {
   throw new Error(`Unexpected value: ${JSON.stringify(value)}`);
@@ -93,44 +74,88 @@ export const defaultAcquisitionFingerprint = (
   bindAddress,
 });
 
-type ProtocolWalk =
-  | {
-      readonly kind: "chosen";
-      readonly port: number;
-      readonly preferredOccupied: boolean;
-    }
-  | { readonly kind: "exhausted" };
-
-const walkProtocol = (
+const firstAvailablePort = (
   tryList: readonly number[],
-  preferred: number,
   binds: Readonly<Record<number, BindOutcome>> | undefined,
-  scheme: SchemeProbe,
-): ProtocolWalk => {
-  let preferredOccupied = false;
-  for (const port of tryList) {
-    const outcome = binds?.[port] ?? (port === preferred ? scheme.bind : undefined);
-    if (outcome === undefined) continue;
-    switch (outcome.kind) {
-      case "success":
-        return {
-          kind: "chosen",
-          port,
-          preferredOccupied,
-        };
-      case "EADDRINUSE":
-        if (port === preferred) {
-          preferredOccupied = true;
-        }
-        continue;
-      case "EACCES":
-      case "other-error":
-        continue;
-      default:
-        return assertNever(outcome);
-    }
+  preferredBind: BindOutcome,
+): number | undefined =>
+  tryList.find(
+    (port, index) => (binds?.[port] ?? (index === 0 ? preferredBind : undefined))?.kind === "success",
+  );
+
+const preferredFallbackReason = (bind: BindOutcome): RouterFallbackReason => {
+  switch (bind.kind) {
+    case "success":
+      return "retained";
+    case "EADDRINUSE":
+      return "occupied";
+    case "EACCES":
+      return "permission-denied";
+    case "other-error":
+      return "unknown";
+    default:
+      return assertNever(bind);
   }
-  return { kind: "exhausted" };
+};
+
+export const describePortSelection = (
+  pair: PortPair,
+  fingerprint: AcquisitionFingerprint,
+  probes: SelectionProbes,
+): DirectOrFallback => {
+  const preferredHttp = fingerprint.http[0] ?? DESIRED_HTTP_PORT;
+  const preferredHttps = fingerprint.https[0] ?? DESIRED_HTTPS_PORT;
+  const httpReason =
+    pair.httpPort === preferredHttp
+      ? undefined
+      : (probes.http.engineRefusal ?? preferredFallbackReason(probes.http.bind));
+  const httpsReason =
+    pair.httpsPort === preferredHttps
+      ? undefined
+      : (probes.https.engineRefusal ?? preferredFallbackReason(probes.https.bind));
+  const fallbackReasons =
+    httpReason !== undefined
+      ? { http: httpReason, ...(httpsReason === undefined ? {} : { https: httpsReason }) }
+      : httpsReason === undefined
+        ? undefined
+        : { https: httpsReason };
+  if (fallbackReasons === undefined) return { ...pair, fingerprint, mode: "direct", notices: [] };
+  const httpRefusedByEngine = httpReason !== undefined && probes.http.engineRefusal !== undefined;
+  const httpsRefusedByEngine = httpsReason !== undefined && probes.https.engineRefusal !== undefined;
+  return {
+    ...pair,
+    fingerprint,
+    mode: "fallback",
+    fallbackReasons,
+    ...(httpRefusedByEngine || httpsRefusedByEngine
+      ? {
+          refusedBy: {
+            ...(httpRefusedByEngine ? { http: "engine" as const } : {}),
+            ...(httpsRefusedByEngine ? { https: "engine" as const } : {}),
+          },
+        }
+      : {}),
+    notices: fallbackPortNotices({
+      bindAddress: fingerprint.bindAddress,
+      ...(probes.platform === undefined ? {} : { platform: probes.platform }),
+      http: {
+        preferred: preferredHttp,
+        chosen: pair.httpPort,
+        holder: httpRefusedByEngine ? {} : probes.http,
+        engineRefusal: httpRefusedByEngine,
+        reason: httpReason,
+        skipPermissionDetail: probes.http.skipPermissionDetail === true,
+      },
+      https: {
+        preferred: preferredHttps,
+        chosen: pair.httpsPort,
+        holder: httpsRefusedByEngine ? {} : probes.https,
+        engineRefusal: httpsRefusedByEngine,
+        reason: httpsReason,
+        skipPermissionDetail: probes.https.skipPermissionDetail === true,
+      },
+    }),
+  };
 };
 
 const portsExhausted = (input: {
@@ -150,52 +175,33 @@ const portsExhausted = (input: {
       "Set router.httpPort, router.httpsPort, or router.httpFallbacks / router.httpsFallbacks to unused host ports.",
   });
 
-export const classifyAcquisition = (
-  input: ClassifyAcquisitionInput,
-): AcquisitionDecision & { readonly mode: "direct" | "occupied-hop" } => {
+export const classifyAcquisition = (input: ClassifyAcquisitionInput): DirectOrFallback => {
   const httpTryList = input.httpTryList ?? DEFAULT_HTTP_TRY_LIST;
   const httpsTryList = input.httpsTryList ?? DEFAULT_HTTPS_TRY_LIST;
   const bindAddress = input.bindAddress ?? LOOPBACK_HOST;
   const preferredHttp = httpTryList[0] ?? DESIRED_HTTP_PORT;
   const preferredHttps = httpsTryList[0] ?? DESIRED_HTTPS_PORT;
-  const http = walkProtocol(httpTryList, preferredHttp, input.httpBinds, input.http);
-  const https = walkProtocol(httpsTryList, preferredHttps, input.httpsBinds, input.https);
-  if (http.kind === "exhausted" || https.kind === "exhausted") {
-    let exhausted: "http" | "https" | "both";
-    if (http.kind === "exhausted" && https.kind === "exhausted") {
-      exhausted = "both";
-    } else if (http.kind === "exhausted") {
-      exhausted = "http";
-    } else {
-      exhausted = "https";
-    }
+  const httpBind = input.httpBinds?.[preferredHttp] ?? input.http.bind;
+  const httpsBind = input.httpsBinds?.[preferredHttps] ?? input.https.bind;
+  const httpPort = firstAvailablePort(httpTryList, input.httpBinds, httpBind);
+  const httpsPort = firstAvailablePort(httpsTryList, input.httpsBinds, httpsBind);
+  if (httpPort === undefined || httpsPort === undefined) {
     throw portsExhausted({
       bindAddress,
       httpTried: httpTryList,
       httpsTried: httpsTryList,
-      exhausted,
+      exhausted: httpPort === undefined ? (httpsPort === undefined ? "both" : "http") : "https",
     });
   }
-  const notices = occupiedHopNotices({
-    preferredHttp,
-    preferredHttps,
-    httpPort: http.port,
-    httpsPort: https.port,
-    http: { ...input.http, occupied: http.preferredOccupied },
-    https: { ...input.https, occupied: https.preferredOccupied },
-  });
-  const fallbackChosen = http.port !== preferredHttp || https.port !== preferredHttps;
-  return {
-    mode: fallbackChosen ? "occupied-hop" : "direct",
-    httpPort: http.port,
-    httpsPort: https.port,
-    notices,
-    fingerprint: {
-      http: [...httpTryList],
-      https: [...httpsTryList],
-      bindAddress,
+  return describePortSelection(
+    { httpPort, httpsPort },
+    { http: httpTryList, https: httpsTryList, bindAddress },
+    {
+      http: { ...input.http, bind: httpBind },
+      https: { ...input.https, bind: httpsBind },
+      platform: input.platform,
     },
-  };
+  );
 };
 
 const firstBackendPort = (

@@ -8,6 +8,7 @@ import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import { formatBugReport } from "./bug-report.ts";
 import { renderUpdateResult } from "./command-specs/meta/update.ts";
+import { staticCommandTailSplit } from "./failure-payload-stdout";
 import { extractFormatFlags, resolveResultFormat, supportsResultFormat } from "./format-flags.ts";
 import { runWithRendererHandling } from "./renderer-boundary.ts";
 import { resolveCliRendererMode } from "./renderer-mode-resolution.ts";
@@ -16,12 +17,16 @@ export const surfaceDeferredUpdateReceipts = async (
   argv: ReadonlyArray<string>,
   roots: LandoRoots,
 ): Promise<boolean> => {
-  const flags = argv.slice(0, argv.indexOf("--") === -1 ? undefined : argv.indexOf("--"));
+  const split = staticCommandTailSplit(argv);
+  const flags =
+    split?.command.argv.slice(0, split.command.tailStart) ??
+    argv.slice(0, argv.indexOf("--") === -1 ? undefined : argv.indexOf("--"));
+  const globals = split?.globals ?? argv;
   if (flags.some((arg) => arg === "--dry-run" || arg.startsWith("--dry-run="))) return false;
-  const formatFlags = extractFormatFlags(argv);
+  const formatFlags = extractFormatFlags(globals);
   if (formatFlags.jsonList) return false;
-  const renderer = await resolveCliRendererMode({ argv, env: process.env });
-  const { format } = resolveResultFormat({ argv, rendererMode: renderer.mode });
+  const renderer = await resolveCliRendererMode({ argv: globals, env: process.env });
+  const { format } = resolveResultFormat({ argv: globals, rendererMode: renderer.mode });
   // meta:update declares no opt-in format. Leave the receipt for a later run
   // rather than remapping it into a format the user did not ask for; the
   // requested command then refuses the format on its own terms.

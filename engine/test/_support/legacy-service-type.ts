@@ -13,7 +13,6 @@ interface ServicePlanInput {
   readonly appRoot: string;
   readonly appName?: string;
   readonly provider?: ServicePlan["provider"];
-  readonly primary?: boolean;
   readonly metadata: { readonly resolvedAt: string; readonly source: string; readonly runtime: 4 };
 }
 
@@ -42,7 +41,6 @@ export const makeLegacyServiceTypeFake = (options: MakeLegacyServiceTypeFakeOpti
             name: ctx.serviceName,
             service: ctx.normalizedConfig,
             appRoot: ctx.appRoot,
-            primary: ctx.primary,
             ...(ctx.appName === undefined ? {} : { appName: ctx.appName }),
             metadata: {
               resolvedAt: "2026-05-18T08:00:00Z",
@@ -57,7 +55,6 @@ export const makeLegacyServiceTypeFake = (options: MakeLegacyServiceTypeFakeOpti
           name: ctx.serviceName,
           service: ctx.normalizedConfig,
           appRoot: ctx.appRoot,
-          primary: ctx.primary,
           ...(ctx.appName === undefined ? {} : { appName: ctx.appName }),
           metadata: {
             resolvedAt: "2026-05-18T08:00:00Z",

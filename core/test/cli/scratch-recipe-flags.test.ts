@@ -1,15 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { ScratchAppService } from "@lando/core/services";
-import { resolveScratchAcquireIsolation } from "@lando/engine/scratch-app/service";
 import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import {
-  normalizeScratchStartArgv,
-  scratchStart,
-  scratchStartOptionsFromInput,
-} from "../../src/cli/commands/scratch.ts";
-import { parseScratchStartArgv } from "../../src/cli/run.ts";
+import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
+import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
+
+const parseScratchStartArgv = (argv: ReadonlyArray<string>) =>
+  scratchStartOptionsFromInput(compiledCommandInputFromArgv("apps:scratch:start", argv));
 
 const failureTag = async <A, E>(effect: Effect.Effect<A, E, ScratchAppService>): Promise<string> => {
   const result = await Effect.runPromise(
@@ -96,7 +94,7 @@ describe("apps:scratch:start --isolate flag mapping", () => {
   test("scratchStartOptionsFromInput reads a valid isolate mode and defaults to undefined", () => {
     expect(scratchStartOptionsFromInput({ flags: { fork: true, isolate: "full" } }).isolate).toBe("full");
     expect(scratchStartOptionsFromInput({ flags: { fork: true, isolate: "baked" } }).isolate).toBe("baked");
-    expect(scratchStartOptionsFromInput({ flags: { fork: true, isolate: "none" } }).isolate).toBe("cwd");
+    expect(scratchStartOptionsFromInput({ flags: { fork: true, isolate: "cwd" } }).isolate).toBe("cwd");
     expect(scratchStartOptionsFromInput({ flags: { fork: true } }).isolate).toBeUndefined();
     expect(scratchStartOptionsFromInput({ flags: { fork: true, isolate: "bogus" } }).isolate).toBeUndefined();
   });
@@ -105,20 +103,20 @@ describe("apps:scratch:start --isolate flag mapping", () => {
     expect(parseScratchStartArgv(["--fork", "--isolate", "full"]).isolate).toBe("full");
     expect(parseScratchStartArgv(["--fork", "--isolate=full"]).isolate).toBe("full");
     expect(parseScratchStartArgv(["--fork", "--isolate=baked"]).isolate).toBe("baked");
-    expect(parseScratchStartArgv(["--fork", "--isolate=none"]).isolate).toBe("cwd");
+    expect(parseScratchStartArgv(["--fork", "--isolate=cwd"]).isolate).toBe("cwd");
     expect(parseScratchStartArgv(["--fork"]).isolate).toBeUndefined();
     expect(() => parseScratchStartArgv(["--fork", "--isolate=bogus"])).toThrow(MalformedCliFlagValueError);
   });
 });
 
 describe("apps:scratch:start --mount-cwd / --share-global-storage flag mapping", () => {
-  test("scratchStartOptionsFromInput reads mount-cwd (bare/value) and share-global-storage", () => {
-    expect(scratchStartOptionsFromInput({ flags: { fork: true } }).mountCwd).toBeUndefined();
+  test("scratchStartOptionsFromInput reads a named mount and share-global-storage", () => {
+    expect(scratchStartOptionsFromInput({ flags: { fork: true } }).cwdMountTarget).toBeUndefined();
     expect(scratchStartOptionsFromInput({ flags: { fork: true } }).shareGlobalStorage).toBeUndefined();
-    expect(scratchStartOptionsFromInput({ flags: { fork: true, "mount-cwd": "" } }).mountCwd).toEqual({});
+    expect(scratchStartOptionsFromInput({ flags: { fork: true, "mount-cwd": "" } }).cwdMountTarget).toBe("");
     expect(
-      scratchStartOptionsFromInput({ flags: { fork: true, "mount-cwd": "/srv/site" } }).mountCwd,
-    ).toEqual({ target: "/srv/site" });
+      scratchStartOptionsFromInput({ flags: { fork: true, "mount-cwd": "/srv/site" } }).cwdMountTarget,
+    ).toBe("/srv/site");
     expect(
       scratchStartOptionsFromInput({ flags: { fork: true, "share-global-storage": true } })
         .shareGlobalStorage,
@@ -126,37 +124,9 @@ describe("apps:scratch:start --mount-cwd / --share-global-storage flag mapping",
   });
 
   test("parseScratchStartArgv maps mount-cwd and share-global-storage", () => {
-    expect(parseScratchStartArgv(["--fork", "--mount-cwd"]).mountCwd).toEqual({});
-    expect(parseScratchStartArgv(["--fork", "--mount-cwd="]).mountCwd).toEqual({});
-    expect(parseScratchStartArgv(["--fork", "--mount-cwd=/srv/site"]).mountCwd).toEqual({
-      target: "/srv/site",
-    });
-    expect(parseScratchStartArgv(["--fork"]).mountCwd).toBeUndefined();
+    expect(parseScratchStartArgv(["--fork", "--mount-cwd=/srv/site"]).cwdMountTarget).toBe("/srv/site");
+    expect(parseScratchStartArgv(["--fork"]).cwdMountTarget).toBeUndefined();
     expect(parseScratchStartArgv(["--fork", "--share-global-storage"]).shareGlobalStorage).toBe(true);
     expect(parseScratchStartArgv(["--fork"]).shareGlobalStorage).toBeUndefined();
-  });
-
-  test("normalizeScratchStartArgv rewrites bare --mount-cwd for oclif's string flag", () => {
-    expect(normalizeScratchStartArgv(["--fork", "--mount-cwd"])).toEqual(["--fork", "--mount-cwd="]);
-    expect(normalizeScratchStartArgv(["--fork", "--mount-cwd=/x"])).toEqual(["--fork", "--mount-cwd=/x"]);
-    expect(normalizeScratchStartArgv(["--fork", "--share-global-storage"])).toEqual([
-      "--fork",
-      "--share-global-storage",
-    ]);
-  });
-
-  test("mount-cwd defaults fork acquisition to cwd isolation", () => {
-    expect(resolveScratchAcquireIsolation({ source: { kind: "fork" }, detached: false })).toBe("full");
-    expect(resolveScratchAcquireIsolation({ source: { kind: "fork" }, detached: false, mountCwd: {} })).toBe(
-      "cwd",
-    );
-    expect(
-      resolveScratchAcquireIsolation({
-        source: { kind: "fork" },
-        detached: false,
-        isolate: "baked",
-        mountCwd: {},
-      }),
-    ).toBe("baked");
   });
 });

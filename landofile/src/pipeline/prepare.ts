@@ -1,4 +1,5 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import {
   type ValueOrigins,
   type ValueWithOrigins,
@@ -10,7 +11,6 @@ import {
   override,
 } from "@lando/sdk/landofile";
 import { Effect } from "effect";
-import { literalSource } from "../expression-source.ts";
 import type { AuthoredOrigin } from "../provenance.ts";
 
 export type PreparedOverlay = ValueWithOrigins<AuthoredOrigin> & { readonly value: Record<string, unknown> };
@@ -45,7 +45,7 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         if (isPlainRecord(plain)) {
           if (wholeFileLando && typeof key === "string") {
             // A longer literal key can equal another key’s escaped spelling.
-            const spelling = literalSource(key);
+            const spelling = encodeExpressionLiteral(key);
             if (spelling !== key && Object.hasOwn(plain, spelling))
               return { value: plain[spelling], path: [...cursor.path, key] };
           }

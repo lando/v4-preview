@@ -83,6 +83,11 @@ export class ManagedFileTransactionError extends Schema.TaggedError<ManagedFileT
       Schema.Literals(["filesystem", "invariant", "interrupted-checkpoint"]),
       StateStoreError,
     ]),
+    detail: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Payload-free diagnostic for the underlying operation failure.",
+      }),
+    ),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
       Schema.check(Schema.isMaxLength(256)),
     ),

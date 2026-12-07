@@ -135,6 +135,8 @@ A third family covers service homes. Lando 3 kept a home directory for every ser
 
 `lando pull`, `lando push`, and `lando share` are `unsupported`. Lando 4 does not emulate hoster sync. Remove the command, move the workflow to `lando remote:add` and dataset `pull`/`push`, or keep that app on Lando 3.
 
+A Lando 3 tooling task could take over a core command name, such as `pull`, `push`, `share`, or `destroy`. In Lando 4 the short name of every `app:` built-in always runs that built-in: `lando pull` runs `app:pull`, `lando destroy` runs `app:destroy`, and no `commandAliases` setting disables or remaps it. No spelling reaches a converted task with one of those names, and `lando app:config:lint` reports it. Rename the task, such as `pull` to `pull-db`, and run it by that name; to add steps around a lifecycle command such as `lando destroy`, use [events](./events.mdx).
+
 ## What converts and what doesn't
 
 Review converted startup probes separately from native container monitoring. For API-4 `type: lando` and raw Lando 3 services, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. A catalog-service dialect that ignored healthcheck still ignores it and reports that in conversion diagnostics. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
@@ -210,7 +212,7 @@ A variable that disagrees with the service's `port:`, or a value that isn't a po
 
 ## Mounts on `api: 4` services
 
-Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express:
+Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express. For native Lando 4 declarations, see [Choose mount and storage keys](./your-landofile.mdx#choose-mount-and-storage-keys).
 
 - `appMount`, `appmount`, and `app-mount` all set the app mount. When more than one is present, Lando 3 used the first of those three, and conversion drops the others. `mount` entries follow `mounts`, and `persistent-storage` entries follow `storage`.
 - `src` stands for `source`, and `destination` or `dest` stands for `target`.

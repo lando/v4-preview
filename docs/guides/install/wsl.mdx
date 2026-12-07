@@ -22,7 +22,7 @@ The installer verifies the signed checksum, installs `lando` under `~/.local/sha
 
 ## Download the Linux binary by hand
 
-1. Open the [Releases page](https://github.com/AaronFeledy/core4/releases) and pick the latest release.
+1. Open the [Releases page](https://github.com/lando/v4-preview/releases) and pick the latest release.
 2. Download `lando-linux-x64` (or `lando-linux-arm64`) and `SHA256SUMS`.
 3. Verify the checksum:
 
@@ -89,15 +89,15 @@ Lando starts Traefik when you start an app. You do not start Traefik by hand.
 
 ## Trust the CA in a Windows browser
 
-`lando setup` trusts the local CA inside the WSL distro, not in Windows. A proxied HTTPS site opened in Edge or Chrome on Windows still shows a warning until the Windows certificate store holds the same CA.
+`lando setup` trusts the local CA inside the WSL distro. When it can verify the CA is missing from the Windows certificate store and a Windows desktop is open, it also offers to add the CA to your Windows user store. Approve the Security Warning to trust the CA in Edge and Chrome. `--yes` approves the setup change but can't answer the Windows dialog. If no desktop is open, setup does not wait on that dialog.
 
-Setup and `lando doctor` check the Windows store for you. When it doesn't hold the CA, both print a warning for **Windows certificate store (Edge, Chrome)** with the exact command for your machine, including the Windows path of the CA. Run doctor to see it:
+If you decline the Windows dialog or it times out, setup continues with a warning. To check whether Windows trusts your CA, run this in your WSL shell:
 
 ```sh
 lando doctor --section certificate-authority
 ```
 
-Copy the `certutil -user -addstore Root ...` command it prints into Windows PowerShell. It adds the CA for your Windows user only, so it doesn't need an administrator prompt, but Windows asks you to confirm the certificate. Approve it, then run `lando doctor` again; the certs check passes once Windows trusts the CA. Trust only the CA your own Lando setup created.
+If doctor reports the CA is missing, rerun setup and approve the dialog, or copy the `certutil -user -addstore Root ...` command doctor prints into Windows PowerShell. The command adds the CA for your Windows user only, without an administrator prompt. Approve the Security Warning, then run doctor again to check the Windows store. Trust only the CA your own Lando setup created.
 
 Edge and Chrome use the Windows store right away. Firefox on Windows may use its own store; if it still warns, import the same `rootCA.pem` in `about:preferences#privacy`.
 

@@ -1,8 +1,8 @@
 name: expressions-url-tooling-live
+primary: web
 services:
   web:
     type: nginx
-    primary: true
     routes:
       - hostname: expressions-url-tooling.lndo.site
         scheme: both

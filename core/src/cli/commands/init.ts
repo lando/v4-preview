@@ -1,13 +1,13 @@
 import { join } from "node:path";
-import { resolveUserDataRoot } from "@lando/engine/config/roots";
+import { resolveUserDataRoot, withConfigRootResolution } from "@lando/engine/config/roots";
 
 import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
 import { mapFailures } from "@lando/sdk/command-result";
 import { InitTargetExistsError } from "@lando/sdk/errors";
-import type { ProcessRunner } from "@lando/sdk/services";
+import { PathsService, type ProcessRunner } from "@lando/sdk/services";
 import { makeTaskTree } from "@lando/sdk/task-progress";
 import type { SourceSession } from "@lando/source-acquisition";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import {
   RecipeInitCommitError,
   type RecipeInitReceipt,
@@ -38,7 +38,7 @@ export interface InitAppResult {
 }
 
 const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
-  options: InitAppOptions & { readonly sources: SourceSession },
+  options: InitAppOptions & { readonly sources: SourceSession; readonly userDataRoot: string },
 ): Effect.fn.Return<InitAppResult, unknown, ProcessRunner> {
   const context = yield* Effect.context<ProcessRunner>();
   return yield* tryPromiseSettled({
@@ -49,7 +49,13 @@ const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
           ...runOptions,
           signal: runOptions?.signal === undefined ? signal : AbortSignal.any([signal, runOptions.signal]),
         });
-      return initAppInContext({ ...options, signal: options.signal ?? signal }, run);
+      return initAppInContext(
+        {
+          ...options,
+          signal: options.signal ?? signal,
+        },
+        run,
+      );
     },
     catch: (cause) => cause,
   });
@@ -61,20 +67,25 @@ const runInitWithSources = Effect.fn("InitApp.runWithSources")(function* (
  * Prefer an outer scoped session for hosts that already hold a store.
  */
 export const initApp = Effect.fn("InitApp.run")(function* (options: InitAppOptions) {
+  const paths = yield* Effect.serviceOption(PathsService);
+  const userDataRoot =
+    options.userDataRoot ??
+    Option.getOrUndefined(paths)?.roots.userDataRoot ??
+    (yield* withConfigRootResolution(resolveUserDataRoot));
   if (options.sources !== undefined) {
-    return yield* runInitWithSources({ ...options, sources: options.sources });
+    return yield* runInitWithSources({ ...options, userDataRoot, sources: options.sources });
   }
   const store = options.recipeSourceStore ?? (yield* retainedRecipeSourceStore(options.registryUrl)).store;
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const sources = yield* store.session.pipe(mapFailures((error) => mapSourceAcquisitionError(error)));
-      return yield* runInitWithSources({ ...options, sources });
+      return yield* runInitWithSources({ ...options, userDataRoot, sources });
     }),
   );
 });
 
 const initAppInContext = async (
-  options: InitAppOptions,
+  options: InitAppOptions & { readonly userDataRoot: string },
   run: ReturnType<typeof Effect.runPromiseWith<ProcessRunner>>,
 ): Promise<InitAppResult> => {
   options.signal?.throwIfAborted();
@@ -128,7 +139,7 @@ const initAppInContext = async (
         {
           prepared,
           postInitEnabled: options.runPostInit !== false,
-          journalRoot: () => options.userDataRoot ?? resolveUserDataRoot(),
+          journalRoot: () => options.userDataRoot,
           privateFileAccess: options.privateFileAccess,
           runPostInit: async (bound) => {
             if (!shouldRunPostInit) {

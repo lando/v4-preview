@@ -3,15 +3,15 @@ import { argStdioDescription } from "./arg-stdio";
 import type { OclifArgDefinition, OclifFlagDefinition } from "./compiled-argv";
 import { commandOwnedLandoFlags, specOwnerPolicy } from "./flag-claims";
 import {
-  type OptInResultFormat,
+  type AdvertisedFlagDefinition,
   UNIVERSAL_FORMAT_FLAG_NAMES,
-  commandResultFormats,
+  attachedValueSuffix,
   formatFlagDefsForCommand,
-} from "./format-flags";
-import { type HelpAliasPolicy, typeableName } from "./help-names";
+} from "./format-flag-metadata";
+import { type OptInResultFormat, commandResultFormats } from "./format-flags";
+import type { TypeableName } from "./help-names";
 import { bold, cyan, dim } from "./help-style";
 import { LANDO_FLAGS, type LandoFlag, type LandoFlagMatch, landoFlagFooterLabels } from "./lando-flags";
-import { resolveTopLevelAliases } from "./spec/command-base";
 import type { ToolingAvailability } from "./tooling-route";
 import { toolingRunHelp } from "./tooling-run-help";
 
@@ -46,8 +46,6 @@ export type CommandHelpStatus =
 export type CommandHelpSpec = {
   readonly id: string;
   readonly summary: string;
-  readonly topLevelAlias?: Parameters<typeof resolveTopLevelAliases>[0]["topLevelAlias"];
-  readonly aliases?: Parameters<typeof resolveTopLevelAliases>[0]["aliases"];
   readonly args?: Readonly<
     Record<
       string,
@@ -55,7 +53,7 @@ export type CommandHelpSpec = {
         Pick<OclifFlagDefinition, "description" | "options"> & { readonly stdio?: "stdin" | "stdout" }
     >
   >;
-  readonly flags?: Readonly<Record<string, OclifFlagDefinition>>;
+  readonly flags?: Readonly<Record<string, AdvertisedFlagDefinition>>;
   readonly examples?: ReadonlyArray<string>;
   readonly usage?: string;
   readonly strict?: boolean;
@@ -69,8 +67,12 @@ export type CommandHelpEntry = {
 
 export type CommandHelpOptions = {
   readonly styled?: boolean;
-  readonly aliasPolicy?: HelpAliasPolicy;
+  /** One line saying what the typed token runs and why, printed under the summary. */
+  readonly resolution?: string | undefined;
 };
+
+const resolutionLines = (options: CommandHelpOptions | undefined): ReadonlyArray<string> =>
+  options?.resolution === undefined ? [] : [options.resolution, ""];
 
 export type ToolingHelpInput = ToolingInputDeclaration;
 
@@ -96,19 +98,6 @@ const plainHelp: HelpStyle = {
 };
 
 const helpStyle = (styled: boolean): HelpStyle => (styled ? styledHelp : plainHelp);
-
-const typeableFor = (
-  canonicalId: string,
-  builtInAliases: ReadonlyArray<string>,
-  aliasPolicy?: HelpAliasPolicy,
-  implicitNamespaceStrip = false,
-) =>
-  typeableName({
-    canonicalId,
-    builtInAliases,
-    implicitNamespaceStrip,
-    ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-  });
 
 const landoFlag = (spelling: string) => LANDO_FLAGS.find((flag) => flag.spelling === spelling);
 
@@ -163,11 +152,17 @@ export const selectionOwnershipHint = (match: LandoFlagMatch, taskName: string):
   return `\`${spelling}\` after \`${taskName}\` is read by Lando. To pass it to the command, run \`lando ${taskName} -- ${typed}\`, declare a \`${spelling.replace(/^-+/u, "")}\` flag on the task, or set \`wrapper: true\` if the task wraps one CLI tool.${landoPlacement}`;
 };
 
-export const helpFlagToken = (name: string, definition: OclifFlagDefinition): string => {
-  const short = definition.char === undefined ? "" : `, -${definition.char}`;
+export const helpFlagToken = (name: string, definition: AdvertisedFlagDefinition): string => {
+  const attached = attachedValueSuffix(definition);
+  const long = `--${definition.name ?? name}${attached}`;
+  const short = definition.char === undefined ? "" : `, -${definition.char}${attached}`;
   const value =
-    definition.type === "boolean" ? "" : definition.valueType === "integer" ? " <integer>" : " <value>";
-  return `--${definition.name ?? name}${short}${value}`;
+    definition.type === "boolean" || attached !== ""
+      ? ""
+      : definition.valueType === "integer"
+        ? " <integer>"
+        : " <value>";
+  return `${long}${short}${value}`;
 };
 
 export const helpArgToken = (name: string, definition: OclifArgDefinition, repeatable: boolean): string => {
@@ -228,19 +223,15 @@ const exampleLines = (
     ? []
     : ["", style.heading("EXAMPLES"), ...examples.map((example) => `  ${example}`)];
 
-export const renderCommandHelp = (entry: CommandHelpEntry, options?: CommandHelpOptions): string => {
+/** Render a command's help; `names` are the spellings that reach it, from the command namespace. */
+export const renderCommandHelp = (
+  entry: CommandHelpEntry,
+  names: TypeableName,
+  options?: CommandHelpOptions,
+): string => {
   const style = helpStyle(options?.styled === true);
   const policy = specOwnerPolicy(entry.spec, formatFlagDefsForCommand(entry.spec));
   const owned = commandOwnedLandoFlags(policy);
-  const names = typeableFor(
-    entry.spec.id,
-    resolveTopLevelAliases({
-      id: entry.spec.id,
-      ...(entry.spec.topLevelAlias === undefined ? {} : { topLevelAlias: entry.spec.topLevelAlias }),
-      ...(entry.spec.aliases === undefined ? {} : { aliases: entry.spec.aliases }),
-    }),
-    options?.aliasPolicy,
-  );
   const usage = renderCommandUsage(names.primary, entry.spec);
   const flagLines = renderCommandHelpFlags(entry.spec).map((line) =>
     line === "FLAGS" ? style.heading(line) : line,
@@ -258,6 +249,7 @@ export const renderCommandHelp = (entry: CommandHelpEntry, options?: CommandHelp
   return [
     entry.spec.summary,
     "",
+    ...resolutionLines(options),
     style.heading("USAGE"),
     `  ${style.command(`lando ${usage}`)}`,
     ...aliasLines(names.extras, style),
@@ -291,7 +283,10 @@ const helpItemMeta = (item: HelpItemMeta): string => {
 const helpSection = (title: string, rows: readonly string[], style: HelpStyle): readonly string[] =>
   rows.length === 0 ? [] : ["", style.heading(title), ...rows];
 
-export const renderToolingHelp = (entry: ToolingHelpEntry, options?: CommandHelpOptions): string => {
+export const renderToolingHelp = (
+  entry: ToolingHelpEntry,
+  options: CommandHelpOptions & { readonly names: TypeableName },
+): string => {
   const availability = entry.availability;
   switch (availability._tag) {
     case "Disabled":
@@ -303,8 +298,8 @@ export const renderToolingHelp = (entry: ToolingHelpEntry, options?: CommandHelp
     default:
       return availability satisfies never;
   }
-  const style = helpStyle(options?.styled === true);
-  const names = typeableFor(entry.id, [], options?.aliasPolicy, true);
+  const style = helpStyle(options.styled === true);
+  const names = options.names;
   const input = availability.input;
   const acceptsRawArguments = input.acceptsArguments && input.flags.length + input.args.length === 0;
   const usage = acceptsRawArguments
@@ -324,6 +319,7 @@ export const renderToolingHelp = (entry: ToolingHelpEntry, options?: CommandHelp
   const lines = [
     entry.summary,
     "",
+    ...resolutionLines(options),
     style.heading("USAGE"),
     `  ${style.command(usage)}`,
     ...aliasLines(names.extras, style),

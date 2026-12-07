@@ -43,7 +43,6 @@ const service = (
   name,
   type: "compose",
   provider: providerId,
-  primary: name === roundTrip,
   artifact: { kind: "ref", ref: "alpine:3.20" },
   command: ["sleep", "3600"],
   environment: {},

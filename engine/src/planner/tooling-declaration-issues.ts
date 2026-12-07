@@ -1,7 +1,6 @@
 import { inspectToolingTask } from "@lando/landofile/tooling-normalize";
 import { Result } from "effect";
 import { staticToolingLauncher } from "../tooling/launchers.ts";
-import { planServicePrimary } from "./effective-events.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
@@ -10,9 +9,7 @@ import { toolingIssueLocations, toolingIssueSource } from "./tooling-provenance.
 
 export const toolingDeclarationIssues = (resolution: ResolvedLandofile): readonly PlannerIssue[] => {
   const { tasks, provenance, launcherServices } = resolution.toolingResolution;
-  const primary = resolution.services.find(({ name, resolution: service }) =>
-    planServicePrimary(name, service.normalizedConfig.primary),
-  )?.name;
+  const { primary, status } = resolution.primaryElection;
   const blocked = resolution.blocked;
   return enabledToolingEntries(tasks).flatMap(([name, task]) => {
     if (pathIsBlocked(blocked, ["tooling", name])) return [];
@@ -20,10 +17,13 @@ export const toolingDeclarationIssues = (resolution: ResolvedLandofile): readonl
     const launcher = Result.isSuccess(inspection)
       ? staticToolingLauncher(task, { services: launcherServices, primary })
       : undefined;
+    const targetUnresolved = task.service === undefined && status !== "settled";
     const issues = Result.isFailure(inspection)
       ? inspection.failure
       : launcher !== undefined && Result.isFailure(launcher)
-        ? launcher.failure
+        ? launcher.failure.filter(
+            ({ reason }) => !targetUnresolved || reason !== "launcher-unavailable-target",
+          )
         : [];
     return issues.map((issue): PlannerIssue => {
       const source = toolingIssueSource(provenance, name, issue.path);

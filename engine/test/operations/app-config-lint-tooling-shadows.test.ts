@@ -3,8 +3,14 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { PluginManifest, PluginName } from "@lando/sdk/schema";
-import { PathsService, PluginRegistry, type ServiceType, StateStore } from "@lando/sdk/services";
+import { GlobalConfig, PluginManifest, PluginName } from "@lando/sdk/schema";
+import {
+  ConfigService,
+  PathsService,
+  PluginRegistry,
+  type ServiceType,
+  StateStore,
+} from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
@@ -37,7 +43,10 @@ const registryLayer = Layer.effect(
           name: PluginName.make("@lando/shadowed-tooling-test"),
           version: "1.0.0",
           api: 4,
-          contributes: { serviceTypes: [serviceType.id] },
+          contributes: {
+            serviceTypes: [serviceType.id],
+            commands: [{ id: "fixture:export", summary: "Export fixture data." }],
+          },
         }),
       ]),
       loadServiceType: (id) =>
@@ -46,11 +55,25 @@ const registryLayer = Layer.effect(
   ),
 ).pipe(Layer.provide(PluginRegistryLayer.layer));
 
-const lint = async (landofile: string) => {
+/** Global config holding only `commandAliases`, the layer every app's policy merges over. */
+const globalConfig = (commandAliases: GlobalConfig["commandAliases"]) => {
+  const load = Effect.succeed(Schema.decodeUnknownSync(GlobalConfig)({ commandAliases }));
+  return Layer.succeed(
+    ConfigService,
+    ConfigService.of({
+      load,
+      get: <K extends keyof GlobalConfig>(key: K) =>
+        Effect.map(load, (config): GlobalConfig[K] => config[key]),
+    }),
+  );
+};
+
+const lint = async (landofile: string, global?: GlobalConfig["commandAliases"]) => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-tooling-shadow-"));
   try {
     await writeFile(join(root, ".lando.yml"), landofile);
-    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    const layers = global === undefined ? registryLayer : Layer.merge(registryLayer, globalConfig(global));
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));
     return { root, result };
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -69,9 +92,25 @@ test.each([
     aliasFixes: false,
   },
   {
-    label: "a disabled alias that still leaves the built-in id",
+    label: "a task containing a colon whose name a built-in owns",
+    name: "apps:list",
+    policy: "",
+    reason: "built-in-command-name",
+    command: "apps:list",
+    aliasFixes: false,
+  },
+  {
+    label: "a namespaced task whose app: id a built-in owns",
+    name: "config:lint",
+    policy: "",
+    reason: "built-in-command-id",
+    command: "app:config:lint",
+    aliasFixes: false,
+  },
+  {
+    label: "aliases switched off, which still leave the built-in id",
     name: "info",
-    policy: "commandAliases:\n  disabled: [info]\n",
+    policy: "commandAliases:\n  enabled: false\n",
     reason: "built-in-command-id",
     command: "app:info",
     aliasFixes: false,
@@ -117,6 +156,43 @@ test.each([
   expect(result).toMatchObject({ valid: true, violations: [] });
 });
 
+test.each([
+  { label: "a global disabled entry", global: { disabled: ["poweroff"] } },
+  { label: "global aliases switched off", global: { enabled: false } },
+])("does not warn for a task a built-in alias would take when $label frees the name", async ({ global }) => {
+  // When
+  const { result } = await lint(`name: shadow\n${task("poweroff")}`, global);
+  // Then
+  expect(result).toMatchObject({ valid: true, violations: [] });
+});
+
+test("warns again when the app's own disabled list replaces the global one", async () => {
+  // When
+  const { result } = await lint(`name: shadow\n${task("poweroff")}commandAliases:\n  disabled: []\n`, {
+    disabled: ["poweroff"],
+  });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({ reason: "built-in-alias", path: ["tooling", "poweroff"] }),
+  ]);
+});
+
+test("warns for a task whose bare name a global custom binding takes", async () => {
+  // When
+  const { result } = await lint(`name: shadow\n${task("ship")}`, { custom: { ship: "meta:version" } });
+  // Then the task loses its bare name to the binding and keeps its app: id
+  expect(result.valid).toBe(true);
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.tooling",
+      reason: "custom-alias",
+      severity: "warning",
+      path: ["tooling", "ship"],
+    }),
+  ]);
+  expect(result.violations[0]?.message).toContain("meta:version");
+});
+
 test("does not warn for a task no built-in claims", async () => {
   // When
   const { result } = await lint(`name: shadow\n${task("lint")}`);
@@ -153,11 +229,49 @@ test.each([
   },
 );
 
-test("does not warn for a task named after a Lando flag", async () => {
+test.each([
+  { name: "apps:list", reason: "built-in-command-name", policy: "", command: "apps:list" },
+  { name: "help", reason: "reserved-token", policy: "", command: "help" },
+  { name: "-v", reason: "reserved-token", policy: "", command: "meta:version" },
+  { name: "--version", reason: "reserved-token", policy: "", command: "meta:version" },
+  { name: "global", reason: "namespace-head", policy: "", command: "global" },
+  { name: "sources", reason: "namespace-head", policy: "", command: "sources" },
+  { name: "fixture:export", reason: "plugin-command-id", policy: "", command: "fixture:export" },
+  {
+    name: "hello",
+    reason: "custom-alias",
+    policy: "commandAliases:\n  custom:\n    hello: app:other\n",
+    command: "app:other",
+  },
+])("warns that $name loses its bare name ($reason) and still runs as app:$name", async (row) => {
   // When
   const { result } = await lint(
-    `name: shadow\ntooling:\n  "-v":\n    cmd: echo flag\n    service: ':host'\n  "--version":\n    cmd: echo flag\n    service: ':host'\n`,
+    `name: shadow\n${task(JSON.stringify(row.name))}  other:\n    cmd: echo other\n    service: ':host'\n${row.policy}`,
   );
+  // Then
+  expect(result.valid).toBe(true);
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.tooling",
+      reason: row.reason,
+      path: ["tooling", row.name],
+      line: 3,
+      column: 3,
+    }),
+  ]);
+  const [finding] = result.violations;
+  expect(finding?.message).toContain(`lando app:${row.name}`);
+  expect(finding?.message).toContain(row.command);
+  // Only a custom binding is the app's own to change.
+  expect(finding?.suggestion?.includes("commandAliases.custom")).toBe(row.reason === "custom-alias");
+});
+
+test.each([
+  { label: "built-in alias", policy: "  disabled: [version]\n", name: "version" },
+  { label: "task's own name", policy: "  disabled: [lint]\n", name: "lint" },
+])("does not warn when the app disables the $label", async ({ policy, name }) => {
+  // When
+  const { result } = await lint(`name: shadow\n${task(name)}commandAliases:\n${policy}`);
   // Then
   expect(result).toMatchObject({ valid: true, violations: [] });
 });

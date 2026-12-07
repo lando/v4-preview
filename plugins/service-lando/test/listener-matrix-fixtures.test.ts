@@ -37,7 +37,6 @@ describe("listener matrix fixtures are Landofiles the planner accepts", () => {
           appName: "matrix",
           appRoot: "/srv/apps/matrix",
           provider: ProviderId.make("lando"),
-          primary: false,
           metadata: {
             resolvedAt: "2026-11-16T00:00:00Z",
             source: "@lando/service-lando/test/listener-matrix-fixtures",

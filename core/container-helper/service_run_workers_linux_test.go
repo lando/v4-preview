@@ -14,13 +14,11 @@ import (
 func TestServiceRunSparesDrainingChildrenWithoutAHandler(t *testing.T) {
 	dir := t.TempDir()
 	ready, done := filepath.Join(dir, "ready"), filepath.Join(dir, "done")
-	// A child with the default TERM disposition, and a different executable than
-	// its catching parent: signalling it at the descent would kill work the
-	// parent is still draining.
-	// The copy exists so the child's executable differs from the shell's; a
-	// busybox applet hard link would share the same /proc/<pid>/exe target.
+	// The child's default TERM disposition lets an early signal interrupt the drain.
+	// Copy sleep so /proc sees a different executable from the parent even when
+	// both commands are BusyBox applets.
 	parent := serviceScript(t, dir, "parent.sh", `
-cp /bin/busybox `+dir+`/sleep
+cp /bin/sleep `+dir+`/sleep
 `+dir+`/sleep 5.2 &
 child=$!
 trap 'wait "$child"; echo "child $?" > `+done+`; exit 0' TERM

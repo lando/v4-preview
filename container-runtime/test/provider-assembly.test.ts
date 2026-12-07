@@ -60,7 +60,6 @@ const failingPlan = Schema.decodeSync(AppPlan)({
       name: "web",
       type: "generic",
       provider: "lando",
-      primary: true,
       artifact: { kind: "ref", ref: "node:22" },
       environment: {},
       mounts: [],

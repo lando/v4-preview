@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import type { ToolingRunSummary, ToolingRunTarget } from "@lando/sdk/schema";
 import { ToolingInputRevision } from "@lando/sdk/schema";
-import { renderToolingHelp } from "../../src/cli/cli-help.ts";
+import { type ToolingHelpEntry, renderToolingHelp } from "../../src/cli/cli-help.ts";
+
+/** Help for a task reached by its own name and its canonical id. */
+const renderTask = (entry: ToolingHelpEntry) =>
+  renderToolingHelp(entry, { names: { primary: entry.id.slice("app:".length), extras: [entry.id] } });
 
 const input = {
   acceptsArguments: true,
@@ -18,7 +22,7 @@ const targets: readonly { readonly target: ToolingRunTarget; readonly text: stri
   { target: { kind: "dynamic" }, text: "in a dynamically selected service" },
 ];
 test.each(targets)("describes a single command $text before the ownership hint", ({ target, text }) => {
-  const help = renderToolingHelp({
+  const help = renderTask({
     id: "app:check",
     summary: "Check",
     availability: {
@@ -82,7 +86,7 @@ const cases: readonly { readonly runs: ToolingRunSummary; readonly sentence: str
 ];
 test.each(cases)("renders $sentence", ({ runs, sentence }) => {
   expect(
-    renderToolingHelp({
+    renderTask({
       id: "app:check",
       summary: "Check",
       availability: {

@@ -24,10 +24,10 @@ Save this as `.lando.yml`:
 
 ```yaml fixture="nuxt-demo/.lando.yml"
 name: nuxt-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
 ```
 
@@ -79,10 +79,10 @@ Replace `.lando.yml` with this version. It makes the dev server the service's co
 
 ```yaml fixture="nuxt-demo/files/lando.serve.yml.txt"
 name: nuxt-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     command: [":node-install-run", "dev"]
     readiness:

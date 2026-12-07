@@ -12,10 +12,10 @@ Set `TZ` under the service's `environment` map in `.lando.yml`. Landofiles have 
 
 ```yaml
 name: timezone-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       TZ: "Europe/Berlin"
 ```

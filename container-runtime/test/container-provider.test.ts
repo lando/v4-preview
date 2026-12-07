@@ -1,0 +1,564 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
+import { DateTime, Deferred, Effect, Stream } from "effect";
+import { buildProviderCapabilities } from "../src/capabilities.ts";
+import {
+  type ContainerProviderAssemblyOptions,
+  assembleContainerRuntimeProvider,
+  makeAppliedPlanServiceList,
+} from "../src/container-provider.ts";
+import { libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
+import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
+import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
+import { noPlanErrorFactory } from "../src/provider-assembly.ts";
+
+const providerId = ProviderId.make("test-provider");
+const ctx: ProviderErrorContext = {
+  providerId: "test-provider",
+  remediation: "Retry after inspecting the runtime.",
+  env: {},
+};
+const baseCapabilities = buildProviderCapabilities({
+  bindMounts: true,
+  bindMountPerformance: "native",
+  serviceHealth: "none",
+  tlsCertificates: "none",
+  rootless: true,
+  composeSpec: "none",
+  providerExtensions: [],
+});
+const makeNoPlanError = noPlanErrorFactory({
+  providerId: "test-provider",
+  implementer: "test-provider",
+  remediation: "Run `lando start` first.",
+});
+
+const makePlan = (appName = "demo-app", serviceName = "web"): AppliedAppPlan => ({
+  id: AppId.make(appName),
+  name: appName,
+  slug: appName,
+  root: AbsolutePath.make(`/tmp/${appName}`),
+  provider: providerId,
+  services: {
+    [ServiceName.make(serviceName)]: {
+      name: ServiceName.make(serviceName),
+      type: "generic",
+      provider: providerId,
+      artifact: { kind: "ref", ref: "alpine:3.20" },
+      environment: {},
+      mounts: [],
+      endpoints: [],
+      routes: [],
+      dependsOn: [],
+      hostAliases: [],
+      metadata: {
+        resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+        source: "container-provider.test",
+        runtime: 4,
+      },
+      extensions: {},
+    },
+  },
+  routes: [],
+  stores: [],
+  fileSync: [],
+  metadata: {
+    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+    source: "container-provider.test",
+    runtime: 4,
+  },
+  extensions: {},
+});
+
+const dockerLogFrame = (line: string): Uint8Array => {
+  const payload = new TextEncoder().encode(line);
+  const frame = new Uint8Array(8 + payload.length);
+  frame[0] = 1;
+  frame[4] = (payload.length >>> 24) & 0xff;
+  frame[5] = (payload.length >>> 16) & 0xff;
+  frame[6] = (payload.length >>> 8) & 0xff;
+  frame[7] = payload.length & 0xff;
+  frame.set(payload, 8);
+  return frame;
+};
+
+const assemble = (
+  api: EngineHttpApi | undefined,
+  overrides: Partial<Pick<ContainerProviderAssemblyOptions, "lifecycle" | "serviceOverrides">> & {
+    readonly events?: unknown[];
+  } = {},
+) => {
+  const events = overrides.events ?? [];
+  return assembleContainerRuntimeProvider({
+    providerId,
+    providerName: "test-provider",
+    platform: "linux",
+    ctx,
+    ...(api === undefined ? {} : { api }),
+    capabilities: baseCapabilities,
+    dialect: {
+      pull: libpodPullDialect,
+      wait: libpodWaitDialect,
+      volumeCreationLabels: podmanVolumeCreationLabels,
+    },
+    appliedState: {
+      load: () => Effect.succeed(undefined),
+      persist: () => Effect.void,
+      remove: () => Effect.void,
+      noPlanError: makeNoPlanError,
+    },
+    eventService: {
+      publish: (event) =>
+        Effect.sync(() => {
+          events.push(event);
+        }),
+    },
+    ...(overrides.lifecycle === undefined ? {} : { lifecycle: overrides.lifecycle }),
+    ...(overrides.serviceOverrides === undefined ? {} : { serviceOverrides: overrides.serviceOverrides }),
+  });
+};
+
+describe("assembleContainerRuntimeProvider", () => {
+  test("wires inspectResourceNames when an engine API is present and omits it when absent", async () => {
+    const withoutApi = assemble(undefined);
+    expect("inspectResourceNames" in withoutApi.operations).toBe(false);
+
+    const requests: EngineHttpRequest[] = [];
+    const withApi = assemble({
+      request: (req) => {
+        requests.push(req);
+        if (req.path.startsWith("/volumes")) {
+          return Effect.succeed({
+            status: 200,
+            body: JSON.stringify({ Volumes: [{ Name: "lando_vol_a" }, { Name: "lando_vol_b" }] }),
+          });
+        }
+        return Effect.succeed({ status: 404, body: "" });
+      },
+    });
+
+    const inspect = withApi.operations.inspectResourceNames;
+    expect(inspect).toBeDefined();
+    if (inspect === undefined) return;
+    const names = await Effect.runPromise(inspect({ kind: "volume", limit: 4 }));
+    expect(names).toEqual(["lando_vol_a", "lando_vol_b"]);
+    expect(requests.some((req) => req.path.startsWith("/volumes"))).toBe(true);
+  });
+
+  test("publishes pull progress events through eventService and runs beforeArtifactWrite on pullArtifact", async () => {
+    const events: unknown[] = [];
+    const trace: string[] = [];
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.method === "GET" && req.path.includes("/images/")) {
+          return Effect.succeed({
+            status: 200,
+            body: JSON.stringify({
+              Id: "sha256:1111",
+              RepoDigests: ["docker.io/library/alpine@sha256:abcdef"],
+            }),
+          });
+        }
+        return Effect.succeed({ status: 200, body: "{}" });
+      },
+      stream: () =>
+        Stream.make(
+          new TextEncoder().encode(
+            `${JSON.stringify({ stream: "Trying to pull docker.io/library/alpine:3.20...\n" })}\n${JSON.stringify({ id: "sha256:1111" })}\n`,
+          ),
+        ),
+    };
+    const assembled = assemble(api, {
+      events,
+      lifecycle: {
+        beforeArtifactWrite: (effect) =>
+          Effect.sync(() => {
+            trace.push("beforeArtifactWrite");
+          }).pipe(Effect.andThen(effect)),
+      },
+    });
+
+    const result = await Effect.runPromise(
+      assembled.operations.pullArtifact({ ref: "docker.io/library/alpine:3.20", policy: "always" }),
+    );
+
+    expect(trace).toEqual(["beforeArtifactWrite"]);
+    expect(result).toEqual({
+      providerId,
+      ref: "docker.io/library/alpine:3.20",
+      digest: "sha256:abcdef",
+    });
+    expect(events.length).toBeGreaterThan(0);
+  });
+
+  test("falls back to labeled container discovery for logs when no applied plan exists", async () => {
+    const app = AppId.make("unplanned-app");
+    const service = ServiceName.make("web");
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.path.startsWith("/containers/json")) {
+          return Effect.succeed({
+            status: 200,
+            body: JSON.stringify([
+              {
+                Id: "cid-unplanned",
+                Names: ["/lando-unplanned-app--web"],
+                State: "running",
+                Labels: {
+                  "dev.lando.app": app,
+                  "dev.lando.service": service,
+                  "dev.lando.app-root": AbsolutePath.make("/tmp/unplanned"),
+                },
+              },
+            ]),
+          });
+        }
+        return Effect.succeed({ status: 404, body: "" });
+      },
+      stream: (req) => {
+        if (req.path.startsWith("/containers/cid-unplanned/logs")) {
+          return Stream.make(dockerLogFrame("hello from unplanned container\n"));
+        }
+        return Stream.empty;
+      },
+    };
+    const assembled = assemble(api);
+
+    const chunks = await Effect.runPromise(
+      Stream.runCollect(assembled.operations.logs({ app, service }, { follow: false })),
+    );
+
+    expect([...chunks].map((chunk) => chunk.line)).toEqual(["hello from unplanned container"]);
+  });
+
+  test("applies lifecycle.wrap, beforeRestart, and afterRestart uniformly on restart", async () => {
+    const plan = makePlan("global", "proxy");
+    const trace: string[] = [];
+    const api: EngineHttpApi = {
+      request: (req) => {
+        trace.push(`${req.method} ${req.path}`);
+        return Effect.succeed({ status: 204, body: "" });
+      },
+    };
+    const assembled = assemble(api, {
+      lifecycle: {
+        beforeOperation: (op) =>
+          Effect.sync(() => {
+            trace.push(`beforeOperation:${op}`);
+          }),
+        wrap: (appId, op, body) =>
+          Effect.sync(() => {
+            trace.push(`wrap:enter:${appId}:${op}`);
+          }).pipe(
+            Effect.andThen(body),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                trace.push(`wrap:exit:${appId}:${op}`);
+              }),
+            ),
+          ),
+        beforeRestart: (incoming, _target, { resolvePlan }) =>
+          resolvePlan(incoming.id).pipe(
+            Effect.map((cached) => {
+              trace.push(`beforeRestart:${cached === undefined ? "uncached" : cached.id}`);
+              return incoming;
+            }),
+          ),
+        afterRestart: (active, target) =>
+          Effect.sync(() => {
+            trace.push(`afterRestart:${active.id}:${target.service}`);
+          }),
+      },
+    });
+
+    await Effect.runPromise(
+      assembled.operations.restart({ app: plan.id, service: ServiceName.make("proxy"), plan }),
+    );
+
+    expect(trace).toEqual([
+      "beforeOperation:restart",
+      "wrap:enter:global:restart",
+      "beforeRestart:uncached",
+      "POST /containers/lando-global--proxy/restart",
+      "afterRestart:global:proxy",
+      "wrap:exit:global:restart",
+    ]);
+  });
+
+  test("wires resolveBringDownPlan, transformPlan, wrap, and afterBringDown in order on bringDown", async () => {
+    const plan = makePlan("teardown-app", "web");
+    const trace: string[] = [];
+    const api: EngineHttpApi = {
+      request: (req) => {
+        trace.push(`${req.method} ${req.path}`);
+        if (req.method === "GET" && req.path.startsWith("/containers/json")) {
+          return Effect.succeed({ status: 200, body: "[]" });
+        }
+        if (req.method === "GET") return Effect.succeed({ status: 404, body: "" });
+        return Effect.succeed({ status: 204, body: "" });
+      },
+    };
+    const assembled = assemble(api, {
+      lifecycle: {
+        wrap: (appId, op, body) =>
+          Effect.sync(() => {
+            trace.push(`wrap:enter:${appId}:${op}`);
+          }).pipe(
+            Effect.andThen(body),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                trace.push(`wrap:exit:${appId}:${op}`);
+              }),
+            ),
+          ),
+        resolveBringDownPlan: (target, { resolvePlan }) =>
+          resolvePlan(target.app).pipe(
+            Effect.map((cached) => {
+              trace.push(`resolveBringDownPlan:${cached === undefined ? "none" : cached.id}`);
+              return { plan: target.plan ?? cached };
+            }),
+          ),
+        transformPlan: (incoming) =>
+          Effect.sync(() => {
+            trace.push(`transformPlan:${incoming.id}`);
+            return incoming;
+          }),
+        afterBringDown: (physical) =>
+          Effect.sync(() => {
+            trace.push(`afterBringDown:${physical.id}`);
+          }),
+      },
+    });
+    assembled.planState.appliedPlans.plans.set(plan.id, plan);
+
+    const outcome = await Effect.runPromise(
+      assembled.operations.bringDown({ app: plan.id }, { containers: "stop" }),
+    );
+
+    expect(outcome.kind).toBe("stopped");
+    expect(trace[0]).toBe("wrap:enter:teardown-app:bringDown");
+    expect(trace[1]).toBe("resolveBringDownPlan:teardown-app");
+    expect(trace[2]).toBe("transformPlan:teardown-app");
+    expect(trace.at(-2)).toBe("afterBringDown:teardown-app");
+    expect(trace.at(-1)).toBe("wrap:exit:teardown-app:bringDown");
+  });
+
+  test("runs transformPlan and fresh mutation-plan resolution inside lifecycle.wrap on apply", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-container-provider-apply-"));
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const stateStore = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(root),
+      access,
+    );
+    const plan: AppliedAppPlan = { ...makePlan("global", "proxy"), services: {} };
+    const trace: string[] = [];
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.method === "GET" && req.path.startsWith("/containers/json")) {
+          return Effect.succeed({ status: 200, body: "[]" });
+        }
+        return Effect.succeed({ status: 200, body: "{}" });
+      },
+    };
+    let persistedPlan: AppliedAppPlan | undefined;
+    try {
+      const assembled = assembleContainerRuntimeProvider({
+        providerId,
+        providerName: "test-provider",
+        platform: "linux",
+        ctx,
+        api,
+        capabilities: baseCapabilities,
+        dialect: {
+          pull: libpodPullDialect,
+          wait: libpodWaitDialect,
+          volumeCreationLabels: podmanVolumeCreationLabels,
+        },
+        appliedState: {
+          store: stateStore,
+          load: () =>
+            Effect.sync(() => {
+              trace.push(`load:${persistedPlan === undefined ? "none" : persistedPlan.name}`);
+              return persistedPlan;
+            }),
+          persist: (_store, next) =>
+            Effect.sync(() => {
+              persistedPlan = next;
+            }),
+          remove: () => Effect.void,
+          noPlanError: makeNoPlanError,
+        },
+        lifecycle: {
+          prepareApplyPlan: () =>
+            Effect.sync(() => {
+              trace.push("prepareApplyPlan");
+              // Simulate a concurrent apply committing while this apply waits for `wrap`.
+              persistedPlan = { ...plan, name: "updated-before-lock" };
+            }),
+          wrap: (appId, op, body) =>
+            Effect.sync(() => {
+              trace.push(`wrap:enter:${appId}:${op}`);
+            }).pipe(
+              Effect.andThen(body),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  trace.push(`wrap:exit:${appId}:${op}`);
+                }),
+              ),
+            ),
+          transformPlan: (incoming) =>
+            Effect.sync(() => {
+              trace.push(`transformPlan:${incoming.name}`);
+              return incoming;
+            }),
+          afterApply: (physical) =>
+            Effect.sync(() => {
+              trace.push(`afterApply:${physical.id}`);
+            }),
+        },
+      });
+
+      await Effect.runPromise(assembled.operations.apply(plan, { reconcile: false }));
+
+      expect(trace).toEqual([
+        "load:none",
+        "prepareApplyPlan",
+        "wrap:enter:global:apply",
+        "load:updated-before-lock",
+        "transformPlan:global",
+        "transformPlan:updated-before-lock",
+        "load:updated-before-lock",
+        "afterApply:global",
+        "wrap:exit:global:apply",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("routes exec and execStream through serviceOverrides", async () => {
+    const plan = makePlan("exec-app", "web");
+    const api: EngineHttpApi = {};
+    const assembled = assemble(api, {
+      serviceOverrides: {
+        exec: () => (_plan, _target, command) =>
+          Effect.succeed({ exitCode: 0, stdout: `override:${command.command.join(" ")}`, stderr: "" }),
+        execStream: () => () =>
+          Stream.make({ kind: "stdout" as const, chunk: new TextEncoder().encode("s") }),
+      },
+    });
+
+    const result = await Effect.runPromise(
+      assembled.operations.exec(
+        { app: plan.id, service: ServiceName.make("web"), plan },
+        { command: ["echo", "ok"] },
+      ),
+    );
+    expect(result.stdout).toBe("override:echo ok");
+
+    const chunks = await Effect.runPromise(
+      Effect.scoped(
+        Stream.runCollect(
+          assembled.operations.execStream(
+            { app: plan.id, service: ServiceName.make("web"), plan },
+            { command: ["echo", "ok"] },
+          ),
+        ),
+      ),
+    );
+    expect([...chunks]).toHaveLength(1);
+  });
+});
+
+describe("makeAppliedPlanServiceList", () => {
+  test("inspects applied plans, merges unplanned containers when requested, and probes empty lists when enabled", async () => {
+    const plan = makePlan("planned-app", "web");
+    let discoverCalls = 0;
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.path.startsWith("/containers/lando-planned-app--web/json")) {
+          return Effect.succeed({ status: 404, body: "" });
+        }
+        if (req.path.startsWith("/containers/json")) {
+          discoverCalls += 1;
+          return Effect.succeed({
+            status: 200,
+            body: JSON.stringify([
+              {
+                Id: "cid-orphan",
+                Names: ["/lando-orphan--db"],
+                State: "running",
+                Labels: {
+                  "dev.lando.app": "orphan",
+                  "dev.lando.service": "db",
+                  "dev.lando.app-root": "/tmp/orphan",
+                },
+              },
+            ]),
+          });
+        }
+        return Effect.succeed({ status: 404, body: "" });
+      },
+    };
+
+    const listPlanned = makeAppliedPlanServiceList({
+      api,
+      ctx,
+      providerId,
+      loadPlans: Effect.succeed([plan]),
+    });
+
+    const plannedOnly = await Effect.runPromise(listPlanned({}));
+    expect(plannedOnly).toHaveLength(1);
+    expect(plannedOnly[0]?.app).toBe(plan.id);
+    expect(plannedOnly[0]?.appRoot).toBe(plan.root);
+    expect(discoverCalls).toBe(0);
+
+    const withUnplanned = await Effect.runPromise(listPlanned({ includeUnplanned: true }));
+    expect(withUnplanned.map((row) => row.app)).toEqual([AppId.make("planned-app"), AppId.make("orphan")]);
+    expect(discoverCalls).toBe(1);
+
+    const listEmptyWithProbe = makeAppliedPlanServiceList({
+      api,
+      ctx,
+      providerId,
+      loadPlans: Effect.succeed([]),
+      probeWhenEmpty: true,
+    });
+    const emptyRows = await Effect.runPromise(listEmptyWithProbe({ includeUnplanned: false }));
+    expect(emptyRows).toEqual([]);
+    expect(discoverCalls).toBe(2);
+  });
+
+  test("overlaps planned-service inspects and keeps rows in plan order", async () => {
+    // Given: the first inspect answers only once the last one has been requested.
+    const plans = [
+      makePlan("first-app", "web"),
+      makePlan("second-app", "db"),
+      makePlan("third-app", "cache"),
+    ];
+    const lastRequested = Deferred.makeUnsafe<void>();
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.path.startsWith("/containers/lando-third-app--cache/json"))
+          return Deferred.succeed(lastRequested, undefined).pipe(Effect.as({ status: 404, body: "" }));
+        if (req.path.startsWith("/containers/lando-first-app--web/json"))
+          return Deferred.await(lastRequested).pipe(Effect.as({ status: 404, body: "" }));
+        return Effect.succeed({ status: 404, body: "" });
+      },
+    };
+    const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed(plans) });
+
+    // When
+    const rows = await Effect.runPromise(list({}).pipe(Effect.timeout("1 second")));
+
+    // Then
+    expect(rows.map((row) => row.app)).toEqual(plans.map((plan) => plan.id));
+  });
+});

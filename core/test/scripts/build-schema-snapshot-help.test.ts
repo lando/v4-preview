@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { HelpCatalogResult } from "../../src/cli/compiled-help.ts";
+import { HelpCatalogResult } from "../../src/cli/help-catalog.ts";
 import { HelpTargetResult } from "../../src/cli/help-target.ts";
 
 test("schema-only cli:help publishes both machine help shapes without registering an executable", async () => {

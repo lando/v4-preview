@@ -35,6 +35,9 @@ describe("lando whole-file engine", () => {
       "A $NAME ${NAME} $${literal} {{ end }}  a}}b",
     );
   });
+  test.each(["recipe", "landofile"])("still renders a Lando tag after a dollar in %s templates", (scope) => {
+    expect(run("${{ answers.name }}", { answers: { name: "demo" } }, scope)).toBe("$demo");
+  });
   test("trims whitespace at block tags and avoids evaluating inactive branches", () => {
     expect(
       run("a   {{- if answers.yes -}}  {{ answers.missing }} {{ else -}} b {{- end -}} c", {

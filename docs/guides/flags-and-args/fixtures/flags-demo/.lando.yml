@@ -1,9 +1,9 @@
 name: flags-and-args-demo
 runtime: 4
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
   worker:
     type: node:lts
 tooling:

@@ -77,8 +77,8 @@ test("verifies typed root layers and fragments with their merged recipe scope", 
         "",
       ].join("\n"),
     );
-    await writeFile(join(dir, ".lando.base.yml"), 'services:\n  web:\n    primary: "{{ recipe.flag }}"\n');
-    await writeFile(join(dir, "fragment.yml"), 'services:\n  api:\n    primary: "{{ recipe.flag }}"\n');
+    await writeFile(join(dir, ".lando.base.yml"), 'services:\n  web:\n    init: "{{ recipe.flag }}"\n');
+    await writeFile(join(dir, "fragment.yml"), 'services:\n  api:\n    init: "{{ recipe.flag }}"\n');
     // When
     const result = await Effect.runPromise(
       appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer)),

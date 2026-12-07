@@ -74,7 +74,6 @@ const database: ServicePlan = {
   name: ServiceName.make("database"),
   type: "postgres",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
   environment: {},

@@ -23,8 +23,14 @@ in one result frame carrying that envelope (see below). `--format=json` is equiv
 shorthand for that full envelope. Bare `--json` lists keys. `--json=key`
 projects that key inside `result`. `--jq` prints a raw jq selection.
 
-These flags, like Lando's other own flags (`--renderer`, `--verbose`, `--debug`,
-`--log-level`, `--trace`), always work before the command name, as in
+When more than one of these is present, an explicit `--format` decides the format, and the last one counts if you repeat it. Without `--format`, any of `-j`, `--json`, or `--jq` means JSON. Without those, the renderer decides: `--renderer`, then `LANDO_RENDERER`, then global config. So `lando version -j --format=text` prints text, on either side of `-j`. `--json=<keys>` and `--jq` still need an envelope to select from, so `--format=text --jq .ok` is an error; see [Select with `--jq`](#select-with---jq).
+
+A call Lando refuses before the command runs, such as one with an unknown flag, is reported in the format that same order picks. A `--format` value Lando doesn't accept is skipped when it picks: `lando --format=json --format=invalid version` reports the bad value as JSON. If a flag before the command name fails selection, Lando looks for the diagnostic format on both sides of the command name, stopping at `--`. At that point Lando doesn't yet know which flags belong to a wrapper, so even a wrapper's format flag can affect the failure output.
+
+`-j` can share a token with a command's other short flags, as in `lando exec -ij -- cat`. Lando's help (`-h`) and version (`-v`, `-V`) controls must stand alone. If any letter in the token isn't a flag the command knows, Lando rejects the whole token, so the `-j` in it selects nothing. [Run a command in a service](./cli/exec.mdx) shows the rule.
+
+These flags, like Lando's other own flags (`--renderer`, `--color`, `--verbose`,
+`--debug`, `--log-level`, `--trace`), always work before the command name, as in
 `lando --format=json version`. After the name they work too, unless the command
 owns the words after its name: a `wrapper: true` task, any command that
 declares a flag with the same name (a task, a script, a plugin command, or a
@@ -43,6 +49,29 @@ A script or agent that needs the exact rule for one command can ask for it.
 
 `lando help exec --format=json` reports `"afterName":"command-tail"`, and
 `lando help bun --format=json` reports `"afterName":"none"`.
+
+The same target says what the name you typed runs, and why, in
+`result.target.resolution`, under your app's and your global `commandAliases`:
+
+| Field | What it tells you |
+| --- | --- |
+| `typed` | The command name as you typed it. |
+| `kind` | How that name reached the command: `canonical` (its id, such as `app:start`), `alias` (a built-in or plugin alias), `custom` (a `commandAliases.custom` binding), `name` (a tooling task's own name), or `flag` (a built-in's flag spelling). |
+| `layer` | Only for `custom`: `app` when the app's Landofile made the binding, `global` when your global config did. |
+| `fixed` | `true` when no `commandAliases` setting can move the name, such as `start`, which always runs `app:start`. |
+
+`canonicalId` is the command that runs. Check it before you run a name you
+didn't choose, such as one an app's Landofile may have remapped:
+
+```sh
+lando help ship --format=json
+```
+
+With `commandAliases.custom.ship: app:stamp` in the Landofile, `resolution` is
+`{"typed":"ship","kind":"custom","layer":"app","fixed":false}` and
+`canonicalId` is `app:stamp`. Text help prints the same answer as one line under
+the summary, such as `lando ship runs app:stamp (commandAliases.custom in this
+app's Landofile).` or `lando start always runs app:start.`
 
 On success the envelope wraps the command's typed result under `result` with
 `ok: true`. On failure it carries the tagged error JSON under `error` with
@@ -229,6 +258,33 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     </Step>
   </Scenario>
 
+  <Scenario id="read-what-a-name-runs" render>
+    <Step name="bind-a-custom-name">
+      <UseFixture name="project-script" />
+      <Run command="lando app:config set commandAliases.custom.ship app:stamp" />
+    </Step>
+    <Step name="read-the-resolution">
+      <Verify command="lando help ship --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:stamp\"[\\s\\S]*\"resolution\":\\{\"typed\":\"ship\",\"kind\":\"custom\",\"layer\":\"app\",\"fixed\":false\\}" } }} />
+      <Verify command="lando help start --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:start\"[\\s\\S]*\"resolution\":\\{\"typed\":\"start\",\"kind\":\"alias\",\"fixed\":true\\}" } }} />
+    </Step>
+    <Hidden reason="Both help syntaxes, every kind, both layers, and the text line report the routed verdict">
+      <Step name="every-kind-and-syntax">
+        <Verify command="lando ship --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"ship\",\"kind\":\"custom\",\"layer\":\"app\",\"fixed\":false\\}" } }} />
+        <Verify command="lando stamp --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"stamp\",\"kind\":\"name\",\"fixed\":false\\}" } }} />
+        <Verify command="lando version --help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"meta:version\"[\\s\\S]*\"resolution\":\\{\"typed\":\"version\",\"kind\":\"alias\",\"fixed\":false\\}" } }} />
+        <Verify command="lando meta:version --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"meta:version\",\"kind\":\"canonical\",\"fixed\":false\\}" } }} />
+        <Verify command="lando scratch:list --help --format=json" expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"scratch:list\",\"kind\":\"alias\",\"fixed\":true\\}" } }} />
+        <Verify command="lando v4 --help --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"v4\":\"meta:version\"}}" }} expect={{ stdout: { regex: "\"resolution\":\\{\"typed\":\"v4\",\"kind\":\"custom\",\"layer\":\"global\",\"fixed\":false\\}" } }} />
+        <Verify command="lando help ship" expect={{ stdout: { regex: "lando ship runs app:stamp \\(commandAliases\\.custom in this app's Landofile\\)\\." } }} />
+        <Verify command="lando start --help" expect={{ stdout: { regex: "lando start always runs app:start\\." } }} />
+        <Verify command="lando help recipes --format=json" expect={{ stdout: { regex: "\"command\":\"cli:help\"", not: { regex: "\"resolution\"" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-resolution">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="capture-bun-child-exit" layer="e2e" render>
     <Step name="capture-bun-json">
       <Run command="lando --format=json bun -e 'console.log(2)'" />
@@ -300,6 +356,30 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     </Step>
   </Scenario>
 
+  <Scenario id="failure-format-precedence" render={false} reason="Pre-command diagnostics honor explicit formats before JSON shorthands or renderer defaults">
+    <Step name="honor-final-explicit-format">
+      <Verify command="lando --renderer=json --format=json --format=text --log-level=bogus version" expectExit={2} expect={{ stdout: "", stderr: { regex: "code: LogLevelSelectionError" } }} />
+      <Verify command="lando --format=json --format=invalid version" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" } }} />
+      <Verify command="lando version -j --format=text" expect={{ stdout: { regex: "^\\d+\\.\\d+\\.\\d+" } }} />
+      <Verify command="lando version --format=text --jq .ok" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"JsonProjectionError\"" } }} />
+      <Verify command="lando version -jX" expectExit={2} expect={{ stdout: "", stderr: { regex: "Nonexistent flag: -X\\n" } }} />
+    </Step>
+    <Step name="leading-selection-failure-uses-trailing-output-intent">
+      <Verify command="lando --renderer=bogus version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --log-level=bogus version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"LogLevelSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --color=bogus version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"ColorSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --log-level=bogus version --json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"LogLevelSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --color=bogus version -j" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"ColorSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --renderer=bogus version --format=yaml" expectExit={2} expect={{ stdout: { regex: "_tag: RendererSelectionError" }, stderr: "" }} />
+      <Verify command="lando --renderer=bogus version --format=ndjson" expectExit={2} expect={{ stdout: { regex: "^\\{\"_tag\":\"result\",\"envelope\":.*\"_tag\":\"RendererSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --renderer=bogus version --jq .ok" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --format=json --renderer=bogus version --format=text" expectExit={2} expect={{ stdout: "", stderr: { regex: "code: RendererSelectionError" } }} />
+      <Verify command="lando --format=text --renderer=bogus version --format=json --format=invalid" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --renderer=bogus meta:version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"RendererSelectionError\"" }, stderr: "" }} />
+      <Verify command="lando --renderer=bogus version -- --format=json" expectExit={2} expect={{ stdout: "", stderr: { regex: "code: RendererSelectionError" } }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="streaming-commands-offer-ndjson" render={false} reason="Streaming commands advertise the ndjson frame stream; commands without one do not">
     <Step name="read-offered-formats">
       <Verify command="lando exec --help" expect={{ stdout: { regex: "--format \\(text, json, yaml, ndjson\\)" } }} />
@@ -353,6 +433,9 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
     <Step name="machine-help-reports-advertised-formats">
       <Verify command="lando help exec --format=json" expect={{ stdout: { regex: "\"advertisedFormats\":\\[\"text\",\"json\",\"yaml\",\"ndjson\"\\]" } }} />
     </Step>
+    <Step name="repeated-short-help-keeps-catalog-output">
+      <Verify command="lando help -hh --format=json" expect={{ stdout: { regex: "\"command\":\"cli:help\",\"ok\":true" } }} />
+    </Step>
   </Scenario>
 
   <Scenario id="help-refuses-table-and-ndjson" render={false} reason="Help only produces text, json, and yaml; it refuses table and ndjson">
@@ -382,7 +465,7 @@ doesn't undo what the Bun child already did on disk. Trust you granted with
   </Scenario>
 </Guide>
 
-## List keys with --json
+## List keys with `--json`
 
 Bare `--json` after a command id lists the keys you can project. The command
 does not run, so `lando app:config --json` never needs a successful view of
@@ -394,7 +477,7 @@ for a single key.
 `--json=app` still emits the envelope. `ok` stays `true` and `result`
 contains only that key.
 
-## Select with --jq
+## Select with `--jq`
 
 `--jq .ok` prints the raw scalar `true`. Do not combine bare `--json` with
 `--jq`. An unknown key exits nonzero.
@@ -442,17 +525,19 @@ such as `app:logs` and `app:exec` emit only the terminal envelope under
 JSON and YAML results list command warnings in `warnings`, whether they came
 from Lando or a plugin and whether the command succeeded or failed. Each
 entry has a `code` and a `message`, plus `remediation` and
-string-valued `context` when the publisher supplied them. Lando redacts
+string-valued `context` when the publisher supplied them. Warnings about
+validation can also carry an `issues` array, using the same structure as
+`error.issues`. Lando redacts
 secrets, and a warning published without a code gets `LANDO_MESSAGE_WARN`.
 Look up Lando's codes in the [warning code reference](../reference/warning-codes.mdx).
 For plugin codes, see
 [Warn without failing the command](./plugins/authoring-new-plugin.mdx#warn-without-failing-the-command).
 
 Lando reports a repeated warning once per command. Text mode follows the same
-rule: it prints the message and its remediation once on stderr.
+rule: it prints the message, each issue, and its remediation once on stderr.
 
 A warning carried by the event subscription appears as a `message.warn` frame,
-with the text in `payload.body` and any `code`, `remediation`, and `context`.
+with the text in `payload.body` and any `code`, `remediation`, `context`, and `issues`.
 Read the terminal `envelope.warnings` for the bounded list, including warnings
 raised after the subscription closes. If the reader falls behind and Lando
 drops event frames, the result adds `LANDO_EVENT_FRAMES_DROPPED`. YAML
@@ -692,8 +777,9 @@ and `kind` classifies a schema problem as `type`, `value`, `missing`, or
 contract.
 
 Three independent mistakes produce three issues in one run. Branch on
-`error._tag`, then loop `error.issues`; do not parse `error.message`, which
-is the human rendering of the same list. `lando app:config:lint
+`error._tag`, then loop `error.issues`. The `error.message` headline gives
+the issue count; text output lists the individual problems under `issues:`.
+`lando app:config:lint
 --format=json` reports the same issues as `violations` inside an `ok: true`
 result with `valid: false`, which suits editors that want the list without a
 failing exit. Lint and planning run one shared validation stage, so a
@@ -734,8 +820,9 @@ a project file a service reads, such as a `.nvmrc` that conflicts with
 `package.json` for `type: node`, carries
 `{ layer: "project-file", file, path }` with that file's absolute path; fix the
 named file rather than the Landofile. Branch on
-`source.layer` to pick the fix; do not parse `error.message`, which prefixes
-the first issue with `Invalid config file <path>` or `Invalid global
+`source.layer` to pick the fix. When Lando has an authored line for an issue,
+`line` carries that one-based location. Do not parse `error.message`, which summarizes
+the issue count with `Invalid config file <path>` or `Invalid global
 configuration (<sources>)` depending on which layers failed:
 
 ```sh
@@ -754,8 +841,10 @@ A `config.yml` with broken YAML syntax also fails with `ConfigError`, but
 without `error.issues`, because there is no decoded tree to report paths into.
 `error.message` is `Invalid YAML in config file <path>: <detail>`, where the
 detail is a location such as `Unsupported YAML value at line 2, column 13` or
-`Malformed YAML at line 1, column 1`, never the offending text. `--source raw`
-fails with the same message.
+`Malformed YAML at line 1, column 1`, never the offending text. Read the
+one-based `error.line` and `error.column` fields directly. `--source raw`
+fails with the same message and coordinates. A duplicate key points to its
+repeated declaration. Errors without a source location omit both fields.
 
 `lando config set` and `unset` reject a candidate only when it introduces an
 issue (a new path/message pair) or leaves the written key or a descendant
@@ -767,14 +856,15 @@ value), `unexpected`, or `missing`; branch on it instead of parsing `message`.
 key, and `lando config describe <key> --format=json` returns the same facts,
 including the key's JSON Schema, before you write. Unchanged issues elsewhere don't block the write;
 the successful envelope carries one `LANDO_CONFIG_PREEXISTING_ISSUES` warning
-naming every remaining issue and its fix. `app:config` and `global:config`
+listing every remaining issue and its fix in that warning's `issues` array.
+`app:config` and `global:config`
 set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 `config edit` still validates the whole edited file.
 
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning
-with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message` and
-`remediation` name the source and the fix. Commands that load resolved config
+with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message`,
+`remediation`, and any `issues` name the source and the fix. Commands that load resolved config
 without rejecting unknown keys, such as `lando config`, report each unknown key
 once as `LANDO_CONFIG_UNKNOWN_KEY`. Read the key from `context.path` and its
 source from `context.file` or, for a non-file source, `context.layer`.

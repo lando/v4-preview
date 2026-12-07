@@ -51,7 +51,7 @@ export interface SocketHttpRequest {
    */
   readonly upload?: AsyncIterable<Bytes>;
   /** Called after successful stream response headers arrive, before body bytes are emitted. */
-  readonly onResponseHead?: () => void;
+  readonly onResponseHead?: (status: number) => void;
 }
 
 export interface SocketHttpResponse {
@@ -297,7 +297,7 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
               },
             );
           }
-          input.onResponseHead?.();
+          input.onResponseHead?.(parsed.status);
           flushStdin();
           chunkedBody = parsed.headers.get("transfer-encoding")?.toLowerCase() === "chunked";
           if (chunkedBody) {

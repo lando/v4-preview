@@ -18,7 +18,7 @@ type WarningWrite =
  * One warning in the run's own format. The structured modes re-project the event with the
  * schema-aware projection the bus uses, so declared keys and literal discriminants survive and
  * every field is kept; a free-text scan of the rendered line would mask the event's own name.
- * Plain and Lando compose a notice, which is free text and is redacted as such.
+ * Plain and Lando compose the notice from separately projected fields.
  */
 const warningWrite = (
   mode: RendererMode,
@@ -34,8 +34,8 @@ const warningWrite = (
       return { channel: "stderr", text: `${renderVerboseLine(projectRetainedEvent(redactor, event))}\n` };
     case "lando":
     case "plain": {
-      const text = warningNoticeText(event);
-      return text === undefined ? undefined : { channel: "warning", text: redactor.redactString(text) };
+      const text = warningNoticeText(projectRetainedEvent(redactor, event));
+      return text === undefined ? undefined : { channel: "warning", text };
     }
     default:
       return mode satisfies never;

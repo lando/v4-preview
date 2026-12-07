@@ -18,6 +18,7 @@ export const SCHEMA_POLARITY_BY_ID: Readonly<Record<string, SchemaPolarity>> = {
   EndpointInput: "input",
   GlobalConfig: "input",
   HealthcheckInput: "input",
+  InstallationRouterConfig: "input",
   KeymapConfig: "input",
   LandofileShape: "input",
   LogSourceInput: "input",

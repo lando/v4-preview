@@ -1,8 +1,8 @@
 name: node-stop-pnpm
+primary: app
 services:
   app:
     type: node:22
-    primary: true
     command: pnpm run start
     environment:
       STOP_NAME: pnpm

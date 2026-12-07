@@ -1,4 +1,6 @@
-import { ManagedFileTransactionError, StateStoreError } from "@lando/sdk/errors";
+import { ManagedFileTransactionError, StateStoreError, fileIoReason } from "@lando/sdk/errors";
+import { NativeLockError, UnsafeSentinelError } from "@lando/state-store/lock";
+import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 
 export { ManagedFileTransactionError };
@@ -33,6 +35,30 @@ export const transactionError = (
     remediation: clampRemediation(remediation),
   });
 
+// Only retain trusted diagnostics. Native/worker stderr, arbitrary Error messages,
+// and payload-bearing schema failures must not cross the transaction boundary.
+const failureDetail = (cause: unknown): string | undefined => {
+  if (cause instanceof PrivateFileAccessError)
+    return cause.reason === "timeout"
+      ? "Private file ACL worker timed out."
+      : "Private file ACL enforcement or verification failed.";
+  if (cause instanceof NativeLockError || cause instanceof UnsafeSentinelError) return cause.message;
+  const reason = fileIoReason(cause);
+  return reason === "unknown" ? undefined : `Filesystem error: ${reason}.`;
+};
+
+const withDetail = (
+  failure: ManagedFileTransactionError,
+  detail: string | undefined,
+): ManagedFileTransactionError => {
+  if (detail === undefined) return failure;
+  const { reason, phase, path, remediation, cause } = failure;
+  return new ManagedFileTransactionError({ reason, phase, path, remediation, cause, detail });
+};
+
+export const withTransactionFailure = (failure: ManagedFileTransactionError, cause: unknown) =>
+  withDetail(failure, failureDetail(cause));
+
 /**
  * Map a store failure into a transaction error. A newer-version cause keeps the
  * store's upgrade remediation instead of the generic journal advice.
@@ -43,7 +69,8 @@ export const storeAwareTransactionError = (
   cause: unknown,
   path = "",
 ): ManagedFileTransactionError => {
-  if (cause instanceof StateStoreError && cause.reason === "newer-version") {
+  if (!(cause instanceof StateStoreError)) return transactionError(reason, phase, path);
+  if (cause.reason === "newer-version") {
     return new ManagedFileTransactionError({
       reason,
       phase,
@@ -52,14 +79,29 @@ export const storeAwareTransactionError = (
       remediation: `A newer Lando wrote this journal (envelope version ${cause.storedVersion}; this Lando supports ${cause.supportedVersion}). Run the newer Lando or upgrade Lando, and leave the file in place.`,
     });
   }
-  if (cause instanceof StateStoreError && reason === "lock") {
-    return transactionError(reason, phase, cause.path ?? path, cause.remediation);
-  }
-  return transactionError(reason, phase, path);
+  const failure = transactionError(
+    reason,
+    phase,
+    cause.path ?? path,
+    reason === "lock" ? cause.remediation : undefined,
+  );
+  const detail =
+    failureDetail(cause.cause) ??
+    (cause.lockFailure === undefined
+      ? `State store failure: ${cause.reason}.`
+      : `Advisory lock ${cause.lockFailure}.`);
+  return withDetail(failure, detail);
 };
 
-export const transactionIO = <A>(phase: ManagedFileTransactionError["phase"], action: () => Promise<A>) =>
+export const transactionIO = <A>(
+  phase: ManagedFileTransactionError["phase"],
+  action: () => Promise<A>,
+  reason: "io" | "journal" = "io",
+) =>
   Effect.tryPromise({
     try: action,
-    catch: (cause) => (cause instanceof ManagedFileTransactionError ? cause : transactionError("io", phase)),
+    catch: (cause) =>
+      cause instanceof ManagedFileTransactionError
+        ? cause
+        : withTransactionFailure(transactionError(reason, phase), cause),
   });

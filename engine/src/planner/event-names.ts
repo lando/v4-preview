@@ -1,5 +1,5 @@
 import { AppLifecycleEventName } from "@lando/sdk/schema";
-import { reservedTopLevelAliasOwner } from "../operations/reserved-aliases.ts";
+import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
 import type { EffectiveTooling } from "./effective-tooling.ts";
 
 // Reserved for remote sync whether or not a remote connector is installed, so
@@ -22,7 +22,7 @@ export const validEventNames = (
 ): ReadonlyArray<string> => {
   const internal = new Set(internalToolingNames);
   const brackets = Object.keys(effectiveTooling)
-    .filter((name) => !internal.has(name) && reservedTopLevelAliasOwner(name) === undefined)
+    .filter((name) => !internal.has(name) && reservedToolingNameOwner(name) === undefined)
     .flatMap((name) => [`pre-${name}`, `post-${name}`])
     .sort();
   return [...new Set([...RESERVED_EVENT_NAMES, ...brackets])];

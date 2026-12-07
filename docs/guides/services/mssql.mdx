@@ -29,7 +29,7 @@ Lando runs the catalog image's stock entrypoint. During `lando start`, Lando app
 
 An image outside the catalog, or an override of the build or startup process, is responsible for its own database initialization. The catalog healthcheck probes `master`: a successful query or a login rejection for `sa` means the server is up. It does not prove the application database exists or the password works.
 
-A service that requires this SQL Server with `condition: service_healthy` starts after Lando has created the configured database and applied `creds`, so it can connect to that database at boot. If Lando can't do that, it doesn't start the waiting service. With `required: false`, the service may still wait for the database and credential checks, but a failure doesn't block its start. When no service requires the database to be healthy, a failure to apply `creds` is a warning and start can still finish. See [Start services that wait on the database](../tooling/db-creds-apply.mdx#start-services-that-wait-on-the-database).
+After a restart, Lando retries the login for a limited time while SQL Server opens the configured database, even if `master` already answers. A service that requires SQL Server with `condition: service_healthy` starts only after Lando verifies that its configured credentials can open that database. With `required: false`, a failed check doesn't block the waiting service. If nothing requires the database to be healthy, start can still finish, but it reports the database service as `unhealthy` and explains the credential failure. See [Start services that wait on the database](../tooling/db-creds-apply.mdx#start-services-that-wait-on-the-database).
 
 <Guide>
   <Scenario id="happy-path" render>

@@ -1,4 +1,5 @@
 import { RecipePostInitError } from "@lando/sdk/errors";
+import { numberText } from "@lando/sdk/yaml";
 
 export const resolveCreateTemplate = (
   template: string,
@@ -18,7 +19,7 @@ export const resolveCreateTemplate = (
         remediation: `Declare a prompt named "${name}" (or pass --answer ${name}=<value>) before the bun create action runs.`,
       });
     }
-    return String(value);
+    return typeof value === "number" ? numberText(value) : String(value);
   });
   const trimmed = resolved.trim();
   if (trimmed === "" || trimmed.startsWith("-")) {

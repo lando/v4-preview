@@ -22,7 +22,7 @@ test("scratch start reports the low-port warning before it applies, even when ap
       // When a scratch app whose web service listens on port 80 as a named user starts.
       const exit = await Effect.runPromiseExit(
         Effect.flatMap(ScratchAppService, (scratch) =>
-          scratch.acquire({ source: { kind: "fork" }, isolate: "none", detached: true }),
+          scratch.acquire({ source: { kind: "fork" }, isolate: "cwd", detached: true }),
         ).pipe(Effect.scoped, Effect.provide(fixture.layer)),
       );
       // Then the start fails but its warning was already printed.

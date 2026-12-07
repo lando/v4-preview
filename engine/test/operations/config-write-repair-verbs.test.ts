@@ -55,8 +55,13 @@ test.each(["set", "unset"] as const)(
     const recorded = await Effect.runPromise(warnings.list);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-    expect(recorded[0]?.message).toContain("Fix or unset name");
-    expect(recorded[0]?.message).toContain("Fix or unset enabled");
+    expect(recorded[0]?.issues).toEqual([
+      expect.objectContaining({ path: ["name"], suggestion: expect.stringContaining("Fix or unset name") }),
+      expect.objectContaining({
+        path: ["enabled"],
+        suggestion: expect.stringContaining("Fix or unset enabled"),
+      }),
+    ]);
   },
 );
 

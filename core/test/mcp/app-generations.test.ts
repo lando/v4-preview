@@ -53,7 +53,7 @@ const sessionRuntime = (session: FixtureApp, layers: ReadonlyArray<Layer.Layer<n
 /** Open a session host and its generation manager inside the surrounding scope. */
 const openSession = Effect.fnUntraced(function* (runtime: LandoGenerationRuntime) {
   const host = yield* Layer.build(runtime.host);
-  return yield* makeMcpAppGenerations({ runtime, host, sessionIds: new Set() });
+  return yield* makeMcpAppGenerations({ runtime, host });
 });
 
 /** One call's acquisition, with its own discovery memo. */

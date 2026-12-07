@@ -51,7 +51,8 @@ describe("require-derived-codegen", () => {
   });
 
   test("isModuleResolveError matches Bun cannot-find-module messages without path shape", () => {
-    const recipesMsg = "Cannot find module './bundled' imported from …/core/src/recipes/catalog.ts";
+    const recipesMsg =
+      "Cannot find module '@lando/scaffold/catalog' imported from …/core/src/recipes/catalog.ts";
     const other = new Error("something else failed");
     expect(isModuleResolveError(new Error(recipesMsg))).toBe(true);
     expect(isModuleResolveError(other)).toBe(false);

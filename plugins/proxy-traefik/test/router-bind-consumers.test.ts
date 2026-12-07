@@ -99,7 +99,8 @@ test.each(["prepare", "failed-start", "stale-runtime"])(
     const config = { defaultDomain: "lndo.site", router: { bindAddress: "127.0.0.1" } };
     if (stage === "prepare") {
       if (service.prepare === undefined) throw new Error("missing prepare");
-      await Effect.runPromise(Effect.scoped(service.prepare(config)));
+      const result = await Effect.runPromise(Effect.result(service.prepare(config)));
+      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProxySetupError" } });
     } else {
       const result = await Effect.runPromise(Effect.scoped(service.setup(config)).pipe(Effect.result));
       expect(result._tag).toBe(stage === "stale-runtime" ? "Success" : "Failure");
@@ -221,7 +222,7 @@ test.each(["192.0.2.24", "0.0.0.0"])(
         ),
     };
     const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
-    expect(decision.mode).toBe("occupied-hop");
+    expect(decision.mode).toBe("fallback");
     expect(decision.httpPort).toBe(8080);
     expect(decision.httpsPort).toBe(8443);
     expect(decision.fingerprint.bindAddress).toBe(bindAddress);
@@ -232,7 +233,8 @@ test("helper unit forwarding retains a private backend", () => {
   const config = buildTraefikServiceConfig(
     resolveTraefikPublication(
       {
-        ...acquisition,
+        httpPort: acquisition.httpPort,
+        httpsPort: acquisition.httpsPort,
         mode: "socket-helper",
         helperInstalled: true,
         socketsActive: true,

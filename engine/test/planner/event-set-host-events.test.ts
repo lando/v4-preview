@@ -62,7 +62,7 @@ describe("event-set global config load failures", () => {
     expect(failure.issues?.[0]?.source).toEqual({ layer: "host", path: ["hostEvents", "pre-start", 0] });
     expect(failure.issues?.[0]?.path).toEqual(["hostEvents", "pre-start", 0]);
     expect(failure.remediation).toContain("host config");
-    expect(failure.message).toContain("hostEvents.pre-start[0]");
+    expect(failure.message).toContain("1 validation issue.");
   });
 });
 

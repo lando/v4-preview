@@ -30,6 +30,13 @@ const expectedPlan = (name: string): readonly DrupalJourneyStep[] => [
     argv: [BINARY, "exec", "appserver", "--", "test", "-x", "/app/vendor/bin/drush"],
   },
   { id: "drush-version", argv: [BINARY, "drush", "--version"] },
+  { id: "dr-version", argv: [BINARY, "dr", "--version"] },
+  {
+    id: "site-install",
+    argv: [BINARY, "drush", "site:install", "minimal", `--db-url=mysql://lando:lando@database/${name}`, "-y"],
+  },
+  { id: "drush-uri", argv: [BINARY, "drush", "status", "--field=uri"] },
+  { id: "dr-cache-rebuild", argv: [BINARY, "dr", "cache:rebuild"] },
   { id: "destroy", argv: [BINARY, "destroy", "-y"] },
 ];
 
@@ -40,6 +47,10 @@ const passingSteps = (): readonly DrupalJourneyStepResult[] => [
   { id: "composer-json", exitCode: 0, stdout: "", stderr: "" },
   { id: "drush-bin", exitCode: 0, stdout: "", stderr: "" },
   { id: "drush-version", exitCode: 0, stdout: "", stderr: "" },
+  { id: "dr-version", exitCode: 0, stdout: "", stderr: "" },
+  { id: "site-install", exitCode: 0, stdout: "", stderr: "" },
+  { id: "drush-uri", exitCode: 0, stdout: "https://example.lndo.site\n", stderr: "" },
+  { id: "dr-cache-rebuild", exitCode: 0, stdout: "", stderr: "" },
   { id: "destroy", exitCode: 0, stdout: "", stderr: "" },
 ];
 
@@ -51,14 +62,13 @@ describe("drupal journey plan", () => {
     expect(plan).toEqual(expectedPlan("drupal-journey"));
   });
 
-  test("buildDrupalJourneyPlan honors custom name in init argv only", () => {
+  test("buildDrupalJourneyPlan names the app and its database after a custom name", () => {
     // Given: a binary and a custom app name distinct from the default.
     // When: buildDrupalJourneyPlan is called with that name.
-    // Then: only the init step argv includes the custom name.
+    // Then: init and the site install database URL use the custom name.
     const name = "site-alpha";
     const plan = buildDrupalJourneyPlan({ binary: BINARY, name });
     expect(plan).toEqual(expectedPlan(name));
-    expect(plan.slice(1).some((step) => step.argv.includes(name))).toBe(false);
   });
 });
 
@@ -94,6 +104,28 @@ describe("drupal journey classification", () => {
     // Then: the classification is failed with exitCode 1.
     const steps = passingSteps().filter((step) => step.id !== "composer-json");
     expect(classifyDrupalJourney(steps)).toMatchObject({ outcome: "failed", exitCode: 1 });
+  });
+
+  test("classify requires the Drush URI to be one of the app URLs lando info lists", () => {
+    // Given: lando info lists the routed URLs with fallback ports.
+    const withInfo = (drushUri: string) =>
+      passingSteps().map((step) => {
+        if (step.id === "info") {
+          return { ...step, stdout: "Host: http://example.lndo.site:8000, https://example.lndo.site:4443" };
+        }
+        return step.id === "drush-uri" ? { ...step, stdout: drushUri } : step;
+      });
+    // Then: another host, or the right host without its port, fails; an exact match passes.
+    for (const drushUri of ["https://other.lndo.site:4443", "https://example.lndo.site", ""]) {
+      expect(classifyDrupalJourney(withInfo(drushUri))).toMatchObject({
+        outcome: "failed",
+        reason: "Drush URI did not match the app URL.",
+      });
+    }
+    expect(classifyDrupalJourney(withInfo("https://example.lndo.site:4443\n"))).toEqual({
+      outcome: "passed",
+      exitCode: 0,
+    });
   });
 
   test("classify fails when destroy exit non-zero", () => {

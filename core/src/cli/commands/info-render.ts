@@ -7,8 +7,8 @@ import {
   worstSummaryTone,
 } from "@lando/renderer/summary";
 import type { InfoAppResult, InfoAppService, InfoLogSource } from "@lando/sdk/app";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ListenerAuthority } from "@lando/sdk/schema";
-import { escapeDiagnosticText } from "../diagnostic-text";
 import type { RenderContext } from "../renderer-boundary";
 import { contextAllowsHyperlinks, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
 import {
@@ -73,6 +73,9 @@ const listenerText = (authority: ListenerAuthority): string => {
 
 const planMetadataFields = (service: InfoAppService): NonNullable<SummaryRow["fields"]> =>
   [
+    ...(service.removedFromLandofile
+      ? [{ label: "Landofile", value: "Removed; next whole-app lando start removes any remaining container" }]
+      : []),
     ...(service.artifact === undefined
       ? []
       : [

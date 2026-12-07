@@ -27,7 +27,6 @@ const servicePlanFixture: typeof ServicePlan.Encoded = {
   name: "traefik",
   type: "compose",
   provider: "lando",
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "web" }],

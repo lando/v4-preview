@@ -1,5 +1,5 @@
 name: node-inference
+primary: app
 services:
   app:
     type: node
-    primary: true

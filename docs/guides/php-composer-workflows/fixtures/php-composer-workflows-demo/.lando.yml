@@ -1,8 +1,8 @@
 name: php-composer-workflows-demo
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
     build:
       app:
         - "composer install --no-interaction --no-progress --no-dev"

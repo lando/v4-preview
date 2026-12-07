@@ -10,6 +10,8 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { describeFailure } from "@lando/sdk/renderer";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { literalLandofile } from "../_support/value-contracts.ts";
@@ -140,7 +142,17 @@ describe("Compose config file identity", () => {
       const failure = expectFailure(await planExit(landofile));
       if (!(failure instanceof LandofileValidationError))
         throw new Error("Expected LandofileValidationError");
-      expect(failure.message).toMatch(/external/);
+      expect(failure.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["configs", "phpini"],
+            suggestion: expect.stringContaining("external configs"),
+          }),
+        ]),
+      );
+      expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toContain(
+        "external configs are not supported",
+      );
     });
   });
 
@@ -160,7 +172,14 @@ describe("Compose config file identity", () => {
       const failure = expectFailure(await planExit(landofile));
       if (!(failure instanceof LandofileValidationError))
         throw new Error("Expected LandofileValidationError");
-      expect(failure.message).toMatch(/phpini/);
+      expect(failure.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["configs", "phpini"],
+            message: expect.stringContaining("phpini"),
+          }),
+        ]),
+      );
     });
   });
 });

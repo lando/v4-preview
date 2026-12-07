@@ -28,7 +28,11 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, DateTime, Effect, Layer } from "effect";
 import {
@@ -1044,12 +1048,12 @@ describe("hostEvents runtime", () => {
     withEventsPlan(
       {
         ...eventPlan(),
+        primaryService: ServiceName.make("web"),
         services: {
           web: {
             name: ServiceName.make("web"),
             type: "test",
             provider: ProviderId.make("test"),
-            primary: true,
             image: "alpine:3",
             mounts: [],
             environment: {},
@@ -1065,7 +1069,8 @@ describe("hostEvents runtime", () => {
       compileEffectiveEvents({
         landofile: { events: {} },
         hostEvents: events,
-        services: { web: { primary: true } },
+        services: { web: {} },
+        primary: "web",
         ...(extras.skipHostEvents === true ? { skipHostEvents: true } : {}),
       }),
     );
@@ -1074,10 +1079,11 @@ describe("hostEvents runtime", () => {
     "skips a %s container step with an info notice",
     async (status) => {
       const invocations: ToolingInvocation[] = [];
+      const provider = makeTestRuntimeProvider();
       const inspecting = {
-        ...TestRuntimeProvider,
-        inspect: (target: Parameters<typeof TestRuntimeProvider.inspect>[0]) =>
-          TestRuntimeProvider.inspect(target).pipe(
+        ...provider,
+        inspect: (target: Parameters<typeof provider.inspect>[0]) =>
+          provider.inspect(target).pipe(
             Effect.map((info) => ({
               app: info.app,
               service: info.service,
@@ -1088,7 +1094,7 @@ describe("hostEvents runtime", () => {
           ),
       };
       const plan = hostPlan({ "post-start": [{ cmd: "echo web" }] });
-      await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: true })));
+      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
       const notices = await Effect.runPromise(
         Effect.gen(function* () {
           const events = yield* EventService;
@@ -1223,8 +1229,16 @@ describe("hostEvents runtime", () => {
   test("does not set LANDO_HOST_EVENT on a hostEvents container step", async () => {
     const invocations: ToolingInvocation[] = [];
     const plan = hostPlan({ "post-start": [{ cmd: "echo web" }] });
-    await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: true })));
-    await Effect.runPromise(runAppEvent(plan, "post-start").pipe(Effect.provide(eventRuntime(invocations))));
+    const registry = makeTestRuntimeProviderRegistry({ list: Effect.succeed([ProviderId.make("test")]) });
+    const provider = await Effect.runPromise(registry.select(plan));
+    await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
+    await Effect.runPromise(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provide(
+          Layer.mergeAll(eventRuntime(invocations), Layer.succeed(RuntimeProviderRegistry, registry)),
+        ),
+      ),
+    );
     expect(invocations).toHaveLength(1);
     expect(invocations[0]?.env?.[LANDO_HOST_EVENT_ENV]).toBeUndefined();
   });
@@ -1431,11 +1445,10 @@ describe("hostEvents runtime", () => {
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 
 describe("scoped start events", () => {
-  const service = (name: string, primary: boolean) => ({
+  const service = (name: string) => ({
     name: ServiceName.make(name),
     type: "test",
     provider: ProviderId.make("test"),
-    primary,
     image: "alpine:3",
     mounts: [],
     environment: {},
@@ -1451,11 +1464,16 @@ describe("scoped start events", () => {
     hostEvents: HostEvents = {},
   ) =>
     withEventsPlan(
-      { ...eventPlan(), services: { web: service("web", true), worker: service("worker", false) } },
+      {
+        ...eventPlan(),
+        primaryService: ServiceName.make("worker"),
+        services: { web: service("web"), worker: service("worker") },
+      },
       compileEffectiveEvents({
         landofile: { events: landofileEvents },
         hostEvents,
-        services: { web: { primary: true }, worker: {} },
+        services: { web: {}, worker: {} },
+        primary: "worker",
       }),
     );
   const runPostStart = (
@@ -1505,8 +1523,11 @@ describe("scoped start events", () => {
     );
   };
 
-  test("skips a project step that targets a stopped service outside the scope", async () => {
-    const plan = twoServicePlan({ "post-start": [{ cmd: "echo worker", service: "worker" }] });
+  test.each([
+    ["explicit", { cmd: "echo worker", service: "worker" }],
+    ["default", "echo worker"],
+  ] as const)("skips a project step when its %s service is stopped outside the scope", async (_, step) => {
+    const plan = twoServicePlan({ "post-start": [step] });
     const result = await runPostStart(plan, { worker: "exited" }, ["web"]);
     expect(result.notices).toContain("Skipped events.post-start[0]: service worker is not running.");
     expect(result.invocations).toHaveLength(0);

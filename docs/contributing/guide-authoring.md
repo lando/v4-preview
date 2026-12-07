@@ -228,6 +228,36 @@ When an attribute needs both quote characters, use a template literal:
 <Run command={`lando config set serviceDefaults.environment '{"TEAM":"platform"}'`} />
 ```
 
+### Set environment variables for one command
+
+Guide commands don't run through a shell, so use `env` instead of a leading
+`NAME=value` to set variables for one `<Run command>` or `<Verify command>`:
+
+```mdx
+<Hidden reason="Doctor follows the context in DOCKER_CONFIG">
+  <Step name="current-context">
+    <UseFixture name="docker-context" />
+    <Verify command="lando doctor --provider=docker --format=json" env={{ DOCKER_CONFIG: "./docker-context", DOCKER_HOST: "" }} />
+  </Step>
+</Hidden>
+```
+
+- `env` works only in a `<Hidden>` step or a `render={false}` scenario.
+  Visible steps fail with `guide.env.visible` because readers who copy
+  the command won't set those variables.
+- Names are POSIX identifiers and values are string literals. An empty string
+  sets the variable to empty, which most tools treat as unset.
+- A value that starts with `./` or `../` resolves against the scenario
+  directory, where `<UseFixture>` copies each fixture, even after a fixture or
+  `lando init` moved the working directory. Other values pass through as written.
+- The runner owns some names, and `env` can't set them (`guide.env.refused`):
+  the Lando root variables and any `LANDO_CONFIG__` variable that moves a
+  root, names starting with `LANDO_SCENARIO_`, `LANDO_TEST_`, or `LANDO_GUIDE_`,
+  and `PATH`, `PATHEXT`, `SystemRoot`, `ComSpec`, and `WINDIR`. Names are
+  compared without regard to case.
+- Values stay out of the rendered page and public transcripts. Diagnostics
+  name the variable without its value.
+
 ### What a default scenario runs
 
 A scenario without `layer="e2e"` runs the real `lando` command in process

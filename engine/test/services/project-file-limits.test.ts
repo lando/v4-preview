@@ -41,7 +41,7 @@ test.each([undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFI
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) {
       expect(result.failure._tag).toBe("LandofileValidationError");
-      expect(result.failure.message).toContain("maxBytes");
+      expect(result.failure.issues[0]?.message).toContain("maxBytes");
     }
     expect(accesses).toEqual([]);
   },
@@ -83,7 +83,7 @@ test.each(["stat", "stream"] as const)("clamps large valid limits at the %s size
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result)) {
     expect(result.failure._tag).toBe("LandofileValidationError");
-    expect(result.failure.message).toContain("1048576-byte read limit");
+    expect(result.failure.issues[0]?.message).toContain("1048576-byte read limit");
   }
   expect(reads).toBe(check === "stat" ? 0 : 1);
 });

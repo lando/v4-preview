@@ -13,7 +13,6 @@ import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { bringUp, commonContainerLabels, withServiceStartLogTail } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -52,11 +51,10 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const servicePlan = (name: ServicePlan["name"], primary: boolean): ServicePlan => ({
+const servicePlan = (name: ServicePlan["name"]): ServicePlan => ({
   name,
   type: "generic",
   provider: providerId,
-  primary,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
   environment: {},
   mounts: [],
@@ -70,7 +68,7 @@ const servicePlan = (name: ServicePlan["name"], primary: boolean): ServicePlan =
 
 const planWithDependency = (dependentName: ServicePlan["name"], required: boolean): AppPlan => {
   const db: ServicePlan = {
-    ...servicePlan(dbName, false),
+    ...servicePlan(dbName),
     healthcheck: {
       kind: "command",
       command: ["pg_isready"],
@@ -80,7 +78,7 @@ const planWithDependency = (dependentName: ServicePlan["name"], required: boolea
     },
   };
   const dependent: ServicePlan = {
-    ...servicePlan(dependentName, true),
+    ...servicePlan(dependentName),
     dependsOn: [{ service: dbName, condition: "service_healthy", required }],
   };
 
@@ -174,12 +172,12 @@ const makePodmanApi = (
     commonContainerLabels(
       planWithDependency(dependentNames.web, true),
       name.endsWith("-db")
-        ? (planWithDependency(dependentNames.web, true).services[dbName] ?? servicePlan(dbName, false))
+        ? (planWithDependency(dependentNames.web, true).services[dbName] ?? servicePlan(dbName))
         : name.endsWith("-api")
-          ? servicePlan(ServiceName.make("api"), false)
+          ? servicePlan(ServiceName.make("api"))
           : name.endsWith("-cache")
-            ? servicePlan(dependentNames.cache, true)
-            : servicePlan(dependentNames.web, true),
+            ? servicePlan(dependentNames.cache)
+            : servicePlan(dependentNames.web),
     );
   const requests: string[] = [];
   const containers = new Set(existing);
@@ -289,7 +287,6 @@ const makePodmanApi = (
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   const execCommands: ReadonlyArray<string>[] = [];
   const supervisedRequest = api.request;
@@ -358,7 +355,7 @@ test("continues only green edges before actual starts, preserving a running cons
       ...initial.services,
       [web.name]: { ...web, environment: { CONFIG_CHANGED: "true" } },
       [dependentNames.cache]: {
-        ...servicePlan(dependentNames.cache, false),
+        ...servicePlan(dependentNames.cache),
         dependsOn: [{ service: dbName, condition: "service_healthy", required: false }],
       },
     },
@@ -417,6 +414,7 @@ test("does not continue a green edge for a kept consumer, even if the dependency
   );
   expect(applied.services?.[dependentNames.web]?.action).toBe("kept");
   expect(applied.services?.[dbName]?.action).toBe("started");
+  expect(fake.execCommands).toEqual([]);
 });
 
 test("aborting a running optional continuation interrupts apply before starting the consumer", async () => {
@@ -828,7 +826,7 @@ test("a slow inspect after a completed wait still opens the completion gate", as
 });
 
 test("apply retains a supervised worker that exits before the immediate running check", async () => {
-  const worker = { ...servicePlan(dbName, false), extensions: { compose: { restart: "unless-stopped" } } };
+  const worker = { ...servicePlan(dbName), extensions: { compose: { restart: "unless-stopped" } } };
   const plan = { ...planWithDependency(dependentNames.web, true), services: { [dbName]: worker } };
   const fake = makePodmanApi(0);
   const request = fake.api.request;
@@ -936,7 +934,7 @@ test("succeeds without rolling back when only an optional gate fails", async () 
 test("optional start failure retains the failed dependency and preserves unrelated started services", async () => {
   // Given
   const base = planWithDependency(dependentNames.cache, false);
-  const apiService = servicePlan(ServiceName.make("api"), false);
+  const apiService = servicePlan(ServiceName.make("api"));
   const plan = { ...base, services: { api: apiService, ...base.services } };
   const apiName = "lando-bring-up-order-app--api";
   const db = "lando-bring-up-order-app--db";
@@ -977,8 +975,8 @@ test("interrupts an aborted optional dependency instead of starting its dependen
 
 test("unchanged container ID across failed B then retry", async () => {
   // Given two independent services; B fails on the first attempt on the same fake daemon.
-  const apiSvc = servicePlan(ServiceName.make("api"), false);
-  const webSvc = servicePlan(dependentNames.web, true);
+  const apiSvc = servicePlan(ServiceName.make("api"));
+  const webSvc = servicePlan(dependentNames.web);
   const plan: AppPlan = {
     id: appId,
     valueModel: 1,
@@ -1025,8 +1023,8 @@ test("unchanged container ID across failed B then retry", async () => {
 
 test("corrected config recreates ONLY B", async () => {
   // Given A starts and B fails start under the original create-config on one fake daemon.
-  const apiSvc = servicePlan(ServiceName.make("api"), false);
-  const webSvc = servicePlan(dependentNames.web, true);
+  const apiSvc = servicePlan(ServiceName.make("api"));
+  const webSvc = servicePlan(dependentNames.web);
   const plan: AppPlan = {
     id: appId,
     valueModel: 1,
@@ -1105,10 +1103,10 @@ test("409 create adopts only after an ownership read of the planned name", async
   const plan = planWithDependency(dependentNames.web, true);
   const db = "lando-bring-up-order-app--db";
   const dbId = "id-db-owned-409";
-  const dbLabels = commonContainerLabels(plan, plan.services[dbName] ?? servicePlan(dbName, false));
+  const dbLabels = commonContainerLabels(plan, plan.services[dbName] ?? servicePlan(dbName));
   const webLabels = commonContainerLabels(
     plan,
-    plan.services[dependentNames.web] ?? servicePlan(dependentNames.web, true),
+    plan.services[dependentNames.web] ?? servicePlan(dependentNames.web),
   );
   // Empty at first inspect; create 409 races in an owned container the ownership read adopts.
   const containers = new Set<string>();
@@ -1183,7 +1181,6 @@ test("409 create adopts only after an ownership read of the planned name", async
     },
     stream: () => Stream.empty,
   };
-  installNonCompensatingExecUmask(conflictApi);
   installSupervisedExecFixture(conflictApi);
   await Effect.runPromise(
     bringUp(plan, { api: conflictApi, ctx, ...supervisedExecFixtureOptions(conflictApi) }),
@@ -1379,8 +1376,8 @@ test("bind recovery swaps the start identity to the replacement create id", asyn
 });
 
 test("a filtered apply leaves an unselected container's real ID untouched", async () => {
-  const web = servicePlan(dependentNames.web, true);
-  const db = servicePlan(dbName, false);
+  const web = servicePlan(dependentNames.web);
+  const db = servicePlan(dbName);
   const fullPlan: AppPlan = {
     valueModel: 1,
     id: appId,

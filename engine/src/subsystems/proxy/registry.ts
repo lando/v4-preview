@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProxyError, ProxySetupError } from "@lando/sdk/errors";
+import { ProxyError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { AbsolutePath, type HostPlatform } from "@lando/sdk/schema";
 import {
@@ -8,7 +8,7 @@ import {
   ConfigService,
   EventService,
   type FileSystem,
-  GlobalAppService,
+  type GlobalAppService,
   ManagedFileService,
   PathsService,
   RouterService,
@@ -19,7 +19,6 @@ import { Context, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { bundledPluginModules } from "../../composition.ts";
-import { type GlobalMutationServices, withGlobalMutation } from "../../global-app/mutation.ts";
 import { runAllAndMergeFailures } from "../../lifecycle/failure-compensation.ts";
 import { makePublishRender } from "../../lifecycle/publish-render.ts";
 import { indexContributions } from "../../plugins/capability-registry.ts";
@@ -27,6 +26,7 @@ import type { CertificateAuthorityResolver } from "../../plugins/certificate-aut
 import { makeLandoPluginContext } from "../../plugins/context.ts";
 import * as UnavailableRouterService from "./api.ts";
 import * as DeferredCertificateAuthority from "./deferred-certificate-authority.ts";
+import { coordinateRouterStartup } from "./global-mutation.ts";
 import { selectRouterContribution } from "./selection.ts";
 
 export type RouterServiceLayer = Layer.Layer<
@@ -182,31 +182,23 @@ const registrationsFromModules = Effect.fnUntraced(function* (
 });
 
 const layerInstalled = (selected: RouterServiceRegistration) =>
-  Effect.map(Effect.context<GlobalMutationServices>(), (captured) =>
+  Effect.map(coordinateRouterStartup, (coordinate) =>
     Layer.effect(
       RouterService,
       Effect.gen(function* () {
         const router = yield* RouterService;
+        const prepare = router.prepare;
         return RouterService.of({
           ...router,
-          // Router plugins may hold a route lock while ensuring global services.
-          // Acquire the global lock first, as explicit global lifecycle commands do.
-          setup: Effect.fn("RouterService.setupWithGlobalMutation")((config, options) =>
-            withGlobalMutation(router.setup(config, options)).pipe(
-              Effect.provide(
-                Context.pick(GlobalAppService, PathsService, StateStore, PrivateFileAccessService)(captured),
-              ),
-              Effect.catchTag("GlobalAppError", (cause) =>
-                Effect.fail(
-                  new ProxySetupError({
-                    proxyId: router.id,
-                    message: "Unable to coordinate router setup with global service changes.",
-                    remediation: cause.remediation,
-                    cause,
-                  }),
+          ...(prepare === undefined
+            ? {}
+            : {
+                prepare: Effect.fn("RouterService.prepareWithGlobalMutation")((config) =>
+                  coordinate(router.id, prepare(config)),
                 ),
-              ),
-            ),
+              }),
+          setup: Effect.fn("RouterService.setupWithGlobalMutation")((config, options) =>
+            coordinate(router.id, router.setup(config, options)),
           ),
         });
       }),

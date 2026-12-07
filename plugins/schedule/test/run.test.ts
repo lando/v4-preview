@@ -72,7 +72,6 @@ const servicePlan = (name: string, clonedFrom?: string) =>
     name: ServiceName.make(name),
     type: "compose",
     provider: ProviderId.make("lando"),
-    primary: name === "web",
     environment: {},
     mounts: [],
     endpoints: [],

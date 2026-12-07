@@ -124,10 +124,10 @@ describe.serial("compiled CLI stock nginx", () => {
             "runtime: 4",
             `provider: ${provider}`,
             ...(docker ? ["router:", "  enabled: false"] : []),
+            "primary: web",
             "services:",
             "  web:",
             "    type: nginx",
-            "    primary: true",
             "    port: 8123",
             "    webroot: public",
             ...(docker

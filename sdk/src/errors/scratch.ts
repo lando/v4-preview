@@ -41,15 +41,6 @@ export class ScratchAppIdInvalidError extends Schema.TaggedError<ScratchAppIdInv
   },
 ) {}
 
-export class ScratchIsolationConflictError extends Schema.TaggedError<ScratchIsolationConflictError>()(
-  "ScratchIsolationConflictError",
-  {
-    message: Schema.String,
-    flags: Schema.Array(Schema.String),
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
 /**
  * `apps:scratch:run --service <name>` referenced a service the resolved
  * recipe does not define. Carries the requested service and the services

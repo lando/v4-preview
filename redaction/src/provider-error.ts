@@ -186,6 +186,7 @@ export function redactProviderError(
       return new ServiceStartError({
         ...baseFields(error, redactor, options),
         service: redactor.redactString(error.service),
+        ...(error.publishRefusal === undefined ? {} : { publishRefusal: error.publishRefusal }),
         ...(error.dataVersion === undefined
           ? {}
           : {

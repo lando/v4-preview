@@ -24,10 +24,10 @@ from the app directory:
 name: myapp
 sshAgent:
   sidecar: false
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 From your app directory, restart the app and check the agent inside the service:

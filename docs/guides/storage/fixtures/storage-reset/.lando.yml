@@ -1,8 +1,8 @@
 name: app-lifecycle-reset
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
   db:
     type: mysql
   cache:

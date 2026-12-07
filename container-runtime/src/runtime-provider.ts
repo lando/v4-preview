@@ -311,10 +311,10 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           ),
         ),
       ),
-    listVolumes: (filter) =>
+    listVolumes: (filter, options) =>
       requireDataPlane("listVolumes").pipe(
         Effect.flatMap((dataPlane) =>
-          before("listVolumes").pipe(Effect.flatMap(() => dataPlane.listVolumes(filter))),
+          before("listVolumes").pipe(Effect.flatMap(() => dataPlane.listVolumes(filter, options))),
         ),
       ),
     removeVolume: (ref, expectedGeneration) =>

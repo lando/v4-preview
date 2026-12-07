@@ -1,6 +1,7 @@
 export const WORKFLOW_PERFORMANCE_LANE_IDS = [
   "cold-first-start",
   "warm-stop-start",
+  "noop-start",
   "unchanged-rebuild",
   "mysql-import",
   "mysql-snapshot-restore",
@@ -29,6 +30,10 @@ export const WORKFLOW_PERFORMANCE_STEP_IDS = [
   "composer-json",
   "drush-bin",
   "drush-version",
+  "dr-version",
+  "site-install",
+  "drush-uri",
+  "dr-cache-rebuild",
   "destroy",
   "rails",
   "bundle",

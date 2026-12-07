@@ -458,11 +458,11 @@ describe("scratchRun", () => {
           join(dir, ".lando.yml"),
           [
             "name: scratch-secret",
+            "primary: web",
             "services:",
             "  web:",
             "    type: compose",
             "    home: false",
-            "    primary: true",
             "    image: alpine:latest",
             "    environment:",
             "      TOKEN: '${secret:SCRATCH_TOKEN}'",
@@ -577,11 +577,11 @@ describe("scratchRun", () => {
         join(dir, ".lando.yml"),
         [
           "name: scratch-build",
+          "primary: web",
           "services:",
           "  web:",
           "    type: compose",
           "    home: false",
-          "    primary: true",
           "    build:",
           "      context: .",
           "      dockerfile: Dockerfile",
@@ -848,7 +848,7 @@ describe("scratchRun", () => {
       expect(captured[0]?.source).toEqual({ kind: "recipe", ref: "toolbox" });
       expect(captured[0]?.isolate).toBe("cwd");
       expect(captured[0]?.detached).toBe(false);
-      expect(captured[0]?.mountCwd).toEqual({});
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
     });
   });
@@ -875,7 +875,7 @@ describe("scratchRun", () => {
         ).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       expect(captured[0]?.isolate).toBe("baked");
-      expect(captured[0]?.mountCwd).toBeUndefined();
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
     });
   });
 

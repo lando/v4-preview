@@ -33,7 +33,6 @@ const plan: AppPlan = {
       name: ServiceName.make("web"),
       type: "lando",
       provider: ProviderId.make("lando"),
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],

@@ -7,6 +7,7 @@ import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import type { ConfigError } from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
 import { FileSystem, GlobalAppService, PluginRegistry } from "@lando/sdk/services";
 import { DateTime, Effect, Layer } from "effect";
@@ -133,7 +134,7 @@ export const globalAppDoctor = Effect.fnUntraced(function* (): Effect.fn.Return<
 
 export const DefaultGlobalAppDoctorLayer: Layer.Layer<
   GlobalAppService | PluginRegistry | FileSystem,
-  never,
+  ConfigError,
   ConfigService
 > = Layer.mergeAll(
   GlobalAppServiceLayer.layer.pipe(Layer.provide(BunFileSystem.layer)),

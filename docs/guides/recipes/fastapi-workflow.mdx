@@ -17,7 +17,7 @@ lando start
 
 `--yes` accepts every prompt default. The named init creates `fastapi-demo/` and writes only `.lando.yml` there. Start brings up Python, Postgres, and Redis. The stock [Python service](../services/python.mdx) gives `web` an active `/app/.venv` that survives rebuilds. `lando pip`, `lando uvicorn`, and bare commands inside `web` use it. No application files or dependencies are installed automatically, even if `requirements.txt` exists. The URL answers after you start uvicorn.
 
-If something else owns 80 or 443, Lando takes the next free port (usually `:8080` / `:8443`), and `lando info` shows it.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold FastAPI with pip
 

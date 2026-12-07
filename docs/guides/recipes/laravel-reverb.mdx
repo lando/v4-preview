@@ -36,15 +36,17 @@ services:
 
 `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container.
 
-From the app directory on your host, start the app and install Laravel:
+From the app directory on your host, install Laravel, then start the app:
 
 ```sh
-lando start
 lando create-project laravel/laravel
 lando artisan --version
+lando start
 ```
 
-`lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
+The app is stopped when `lando create-project` runs, so Lando starts `appserver` and the services it depends on, `database` and `cache`, and then runs the command. The worker stays down until `lando start`, when `artisan` exists for `queue:listen` to run.
+
+`lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there: starting `appserver` for the command wrote it. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
 ## Send Laravel's log to Lando
 
@@ -130,7 +132,7 @@ tooling:
 lando start
 ```
 
-This starts the new services and brings the worker back up after installing Laravel. `queue:listen` reloads code for each job. Stock PHP includes the `pcntl` extension it needs. Both commands receive [the stop signal](../services/stop-cleanly.mdx#how-lando-delivers-the-signal).
+This starts `reverb` and applies the new settings to `node`. The worker is already running. `queue:listen` reloads code for each job. Stock PHP includes the `pcntl` extension it needs. Both commands receive [the stop signal](../services/stop-cleanly.mdx#how-lando-delivers-the-signal).
 
 `port: 8080` routes to Reverb, not Apache. The [port expression](../landofile/expressions.mdx#your-services-own-port) passes that port to Reverb. The scanner probes `/up` because Reverb returns 404 at `/`. All three PHP services read the same `vendor` through the app mount. Node serves nothing, so it has no endpoints.
 
@@ -299,14 +301,12 @@ lando destroy -y
   <Scenario id="runtime-reverb-url" layer="e2e" timeout={900000} render={false} reason="Check that the Node container receives the published Reverb host, port, and scheme, and that the built Echo bundle uses them instead of the .env values">
     <Step name="install-reverb">
       <UseFixture name="laravel-reverb" />
-      <Run command="lando app:config:unset services.worker.command" />
       <Run command="lando app:config:unset services.reverb.command" />
+      <Run command={`lando create-project laravel/laravel "^13"`} />
       <Run command="lando start --format=json" />
-      <Run command={`lando exec appserver -- lando-create-project laravel/laravel '^13'`} />
       <Verify command="lando exec appserver -- php artisan migrate:status" expect={{ stdout: { regex: "create_users_table[^\\n]*Ran" } }} />
       <Run command="lando exec appserver -- php artisan migrate --no-interaction" />
       <Run command="lando exec appserver -- php artisan install:broadcasting --reverb --without-node --no-interaction" />
-      <Run command="lando app:config:set services.worker.command 'php artisan queue:listen'" />
       <Run command="lando app:config:set services.reverb.command 'php artisan reverb:start --host=0.0.0.0 --port=8080'" />
     </Step>
     <Step name="check-reverb-url">

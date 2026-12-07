@@ -148,7 +148,7 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
   };
 };
 
-interface ProviderBringDownRuntime {
+export interface ProviderBringDownRuntime {
   readonly api?: EngineHttpApi;
   readonly dialect?: LifecycleDialect;
 }

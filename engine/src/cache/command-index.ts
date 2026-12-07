@@ -8,6 +8,7 @@ import type { VersionConstraintEntry } from "@lando/landofile/version-constraint
 import type { ToolingDiagnostic } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import type {
+  CommandAliasesShape,
   LandofileShape,
   ToolingInputDeclaration,
   ToolingRunSummary,
@@ -19,7 +20,7 @@ import type { CommandScriptFingerprint } from "./command-script-freshness.ts";
 
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
-export const COMMAND_INDEX_SCHEMA_VERSION = 16n;
+export const COMMAND_INDEX_SCHEMA_VERSION = 19n;
 
 export const APP_COMMAND_MAGIC = new Uint8Array([0x4c, 0x43, 0x41, 0x43]);
 
@@ -82,22 +83,6 @@ export type CommandIndexEntry =
   | DisabledCommandIndexEntry
   | UnavailableCommandIndexEntry;
 
-interface CommandAliasPolicy {
-  readonly enabled: boolean;
-  readonly disabled: ReadonlyArray<string>;
-  readonly custom: Readonly<Record<string, string>>;
-}
-
-export const normalizeAppCommandAliasPolicy = (landofile: LandofileShape): CommandAliasPolicy | undefined => {
-  const policy = landofile.commandAliases;
-  if (policy === undefined) return undefined;
-  return {
-    enabled: policy.enabled ?? true,
-    disabled: [...new Set(policy.disabled ?? [])].sort(),
-    custom: policy.custom ?? {},
-  };
-};
-
 export interface AppCommandIndexPayload {
   readonly schemaVersion: number;
   readonly landoVersion: string;
@@ -114,7 +99,11 @@ export interface AppCommandIndexPayload {
   readonly versionConstraints?: ReadonlyArray<VersionConstraintEntry>;
   readonly toolingFingerprint?: string;
   readonly entriesFingerprint?: string;
-  readonly aliasPolicy?: CommandAliasPolicy;
+  /**
+   * The app's own `commandAliases` as composed, with absent fields kept absent: readers merge it over
+   * the global policy at use time, where an absent field inherits and a present one overrides.
+   */
+  readonly aliasPolicy?: CommandAliasesShape;
   readonly generatedAtMs: number;
   readonly entries: ReadonlyArray<CommandIndexEntry>;
 }

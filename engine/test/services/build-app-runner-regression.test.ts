@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { collectProxyUrls } from "@lando/redaction/plan-values";
+import { collectSecretEnvValues, collectUrlCredentialValues } from "@lando/redaction/service";
 import { ProviderInternalError, SecretStoreUnavailableError } from "@lando/sdk/errors";
 import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
@@ -14,6 +16,29 @@ import { openArtifactBuildResults } from "../../src/services/build-artifact-resu
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import { openAppBuildResults, recordBuildResult } from "../../src/services/build-results.ts";
 import { makeLayer, planWith, providerId, withTempRoots } from "./build-app-runner-test-support.ts";
+
+const holdsAmbientSecret = (key: string, value: string): boolean =>
+  collectSecretEnvValues({ [key]: value }).length > 0 ||
+  collectUrlCredentialValues(collectProxyUrls({ [key]: value })).length > 0;
+
+/**
+ * Build output and event-history redaction both read secrets from `process.env`.
+ * A host secret that starts with the filler character of a truncated line is
+ * masked fail-closed at the truncation marker, which changes the transcribed
+ * and published lengths, so hold the ambient secret set empty for the duration.
+ */
+const withoutAmbientSecrets = async <T>(run: () => Promise<T>): Promise<T> => {
+  const hidden = Object.entries(process.env)
+    .filter(([key, value]) => value !== undefined && holdsAmbientSecret(key, value))
+    .map(([key]) => key);
+  const saved = hidden.map((key) => [key, process.env[key]] as const);
+  for (const key of hidden) Reflect.deleteProperty(process.env, key);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
+  }
+};
 
 test("waits for an app-step dependency before dispatching its dependent", async () => {
   await withTempRoots(async () => {
@@ -237,16 +262,18 @@ test("caps the published task detail line while the transcript keeps the framed 
     });
 
     // When
-    const result = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const eventService = yield* EventService;
-          const queue = yield* eventService.subscribeQueue;
-          const orchestrator = yield* BuildOrchestrator;
-          yield* orchestrator.buildApp(plan);
-          return [...(yield* Queue.clear(queue))];
-        }),
-      ).pipe(Effect.provide(makeLayer(provider))),
+    const result = await withoutAmbientSecrets(() =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const eventService = yield* EventService;
+            const queue = yield* eventService.subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            yield* orchestrator.buildApp(plan);
+            return [...(yield* Queue.clear(queue))];
+          }),
+        ).pipe(Effect.provide(makeLayer(provider))),
+      ),
     );
 
     // Then

@@ -1,4 +1,5 @@
 name: xdebug-primary
+primary: web86
 services:
   fpm86:
     type: "php:8.3"
@@ -6,5 +7,4 @@ services:
     xdebug: true
   web86:
     type: "php:8.3"
-    primary: true
     xdebug: true

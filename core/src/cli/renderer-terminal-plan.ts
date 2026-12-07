@@ -12,11 +12,13 @@ import type { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import { type ProjectedFailure, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { CommandInputValidationError, JqExpressionError } from "@lando/sdk/errors";
+import { streamStyle } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Exit, type Schema } from "effect";
 import { commandFailureOutcome, commandInterruptionExitCode } from "./command-interruption";
 import type { RenderedOutput, SettledCommand } from "./command-settlement";
 import { commandStdioExitCode } from "./command-stdio";
+import type { DiagnosticReport, RenderedResult } from "./diagnostic-report";
 import { dimBugReportDetails } from "./diagnostic-text";
 import { failureEvidenceLine } from "./failure-evidence";
 import { type RenderContext, isDecoratedContext } from "./render-context";
@@ -53,7 +55,7 @@ export interface TerminalPlanDeps<A> {
   readonly rendererMode: RendererMode;
   readonly signal: AbortSignal | undefined;
   readonly documentOutput: boolean | undefined;
-  readonly render: ((value: A, ctx: RenderContext) => string | undefined) | undefined;
+  readonly render: ((value: A, ctx: RenderContext) => RenderedResult) | undefined;
   readonly formatError: (failure: ProjectedFailure, redactor: Redactor) => string;
   readonly formatErrorAlreadyRedacted: boolean | undefined;
   readonly redactionTokens: ((value: A) => ReadonlyArray<string>) | undefined;
@@ -62,6 +64,8 @@ export interface TerminalPlanDeps<A> {
   /** The exit the run is traced with: its failure, or the `--jq` failure that replaced its document. */
   readonly setResultExit: (exit: Exit.Exit<unknown, unknown>) => void;
 }
+
+const ESC = "\u001b";
 
 /** The human result: the command's captured render, in order, then its rendered text. */
 const humanResult = (rendered: RenderedOutput | undefined, text: string | undefined) => [
@@ -89,20 +93,35 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
     };
     // The decoded value takes the type-side policy, so text and machine output apply one
     // secret-named-field rule. Plain text joins a result's line fragments into one stream, so it
-    // leaves an unterminated construct open for the line-stream to hold. Decorated output keeps
+    // leaves an unterminated construct open for the line-stream to hold. Painted output keeps
     // complete-text values, because rewriting an already-styled string can splice `[redacted]`
     // into CSI parameters.
-    const plainText = !isDecoratedContext(paintContext);
-    const displayValue = redactValueWithPolicy(
-      plainText ? { redactString: redactor.redactPrefix } : redactor,
-      structuralRedaction(deps.resultSchema, "type"),
-      value,
-    ) as A;
-    const rendered = deps.render?.(displayValue, paintContext);
-    if (rendered === undefined || rendered.length === 0) return undefined;
+    const renderWith = (policy: Pick<Redactor, "redactString">) =>
+      deps.render?.(
+        redactValueWithPolicy(policy, structuralRedaction(deps.resultSchema, "type"), value) as A,
+        paintContext,
+      );
+    // A diagnostic report masks each component as complete text and is not rescanned: the
+    // line-stream would read `<path>: <message>` under a secret-named key as a secret.
+    const composeReport = (report: DiagnosticReport) => {
+      const text = report.compose(redactor.redactString);
+      return text.length === 0 ? undefined : text;
+    };
+    if (isDecoratedContext(paintContext)) {
+      const painted = renderWith(redactor);
+      if (painted === undefined) return undefined;
+      if (typeof painted !== "string") return composeReport(painted);
+      if (painted.length === 0) return undefined;
+      if (painted.includes(ESC)) return painted;
+      // A command that prints plain text on a styled stdout gets the plain-text redaction too.
+    }
+    const rendered = renderWith({ redactString: redactor.redactPrefix });
+    if (rendered === undefined) return undefined;
+    if (typeof rendered !== "string") return composeReport(rendered);
+    if (rendered.length === 0) return undefined;
     // A rendered result can carry process output, so plain text gets the same value layer
     // and line-stream as live output instead of one whole-string pass.
-    return plainText ? redactLineText(scope, rendered) : rendered;
+    return redactLineText(scope, rendered);
   });
 
   const planFailed = Effect.fnUntraced(function* (settled: FailedCommand<A>) {
@@ -149,7 +168,9 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
         ...humanResult(retained?.rendered, text),
         ...diagnostics,
         diagnosticLine(
-          deps.rendererMode === "lando" && deps.io.isTTY === true ? dimBugReportDetails(message) : message,
+          deps.rendererMode === "lando" && streamStyle(deps.io.isTTY === true, deps.io.colorMode).styled
+            ? dimBugReportDetails(message)
+            : message,
         ),
         ...notices,
       ],

@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { assertHostProxyAllowlistSafe } from "../allowlists/host-proxy";
 import { type BugReportContext, type RendererMode, formatBugReport } from "../bug-report";
 import type { DeferredCommandPlan } from "../deferred-commands";
+import type { RenderedResult } from "../diagnostic-report";
 import type { RenderContext, StreamOutputFrame } from "../renderer-boundary";
 import type { NdjsonReport } from "../renderer-machine-output";
 
@@ -75,12 +76,13 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
     bivarianceHack(result: A): ReadonlyArray<StreamOutputFrame>;
   }["bivarianceHack"];
   /**
-   * Core CLI string render hook. Omitted from the SDK Effect union and
-   * redeclared here so built-in call sites keep `RenderContext` and a
-   * `string | undefined` return (no Effect leakage).
+   * Core CLI render hook. Omitted from the SDK Effect union and redeclared
+   * here so built-in call sites keep `RenderContext` and a plain return (no
+   * Effect leakage): free text, or a `DiagnosticReport` for structured
+   * diagnostics, which the boundary composes with its redactor.
    */
   readonly render?: {
-    bivarianceHack(result: A, input?: unknown, ctx?: RenderContext): string | undefined;
+    bivarianceHack(result: A, input?: unknown, ctx?: RenderContext): RenderedResult;
   }["bivarianceHack"];
   readonly completion?: {
     bivarianceHack(result: A, input: unknown): CommandCompletion;

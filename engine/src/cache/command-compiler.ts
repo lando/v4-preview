@@ -1,7 +1,8 @@
-import type {
-  BunShellScriptInspection,
-  BunShellScriptProblem,
-  DiscoveredBunShellScript,
+import {
+  type BunShellScriptInspection,
+  type BunShellScriptProblem,
+  type DiscoveredBunShellScript,
+  brokenScriptClaims,
 } from "@lando/landofile/bun-sh-discovery";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
@@ -15,7 +16,6 @@ import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/c
 import type { AppPlan, LandofileShape, ValidationIssue } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { type EffectiveTooling, launcherServicesForPlan } from "../planner/effective-tooling.ts";
-import { primaryServiceName } from "../planner/primary-service.ts";
 import { staticToolingLauncher } from "../tooling/launchers.ts";
 import type { CommandIndexEntry, CommandLoadError } from "./command-index.ts";
 import { toolingRunSummary } from "./tooling-run-summary.ts";
@@ -46,7 +46,7 @@ export const compileToolingCommands = (
         : undefined
       : {
           services: launcherServicesForPlan(options.plan),
-          primary: primaryServiceName(options.plan.services),
+          primary: options.plan.primaryService,
         };
   return Object.entries(effectiveTooling)
     .sort(([a], [b]) => compareOrdinal(a, b))
@@ -248,14 +248,10 @@ export const compileInspectedAppCommands = (
   },
 ): readonly CommandIndexEntry[] => {
   const entries = [...compileAppCommands(options.landofile, options.inspection.scripts, options)];
+  const io = options.inspection.problems.find((problem) => problem.io === true);
+  if (io !== undefined) throw io.error;
   const seen = new Set(entries.map((entry) => entry.id));
-  const grouped = new Map<string, BunShellScriptProblem[]>();
-  for (const problem of options.inspection.problems) {
-    if (problem.io) throw problem.error;
-    if (problem.id === undefined || seen.has(problem.id)) continue;
-    grouped.set(problem.id, [...(grouped.get(problem.id) ?? []), problem]);
-  }
-  for (const [id, problems] of grouped) {
+  for (const [id, problems] of brokenScriptClaims(options.inspection, seen)) {
     entries.push({
       id,
       summary: "Unavailable script",

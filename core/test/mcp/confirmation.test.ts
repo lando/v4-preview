@@ -4,6 +4,7 @@ import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { Effect, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { requireConfirmation } from "../../src/cli/require-confirmation";
 import { serviceLayer } from "../../src/mcp-command-executor";
 
@@ -26,6 +27,7 @@ const fixture = () => {
         Layer.succeed(
           McpRuntimeConfig,
           McpRuntimeConfig.of({
+            builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
             cwd: process.cwd(),
             env: { ...process.env },
             commandEntries: [{ kind: "command" as const, spec }],

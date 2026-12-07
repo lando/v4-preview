@@ -277,7 +277,6 @@ describe("live-app-scope: daemon polling", () => {
           name: "db",
           type: "mongodb",
           provider: "lando",
-          primary: false,
           artifact: { kind: "ref", ref: "mongo:7" },
           environment: {},
           endpoints: [],

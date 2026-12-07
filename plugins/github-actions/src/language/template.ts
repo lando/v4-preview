@@ -20,13 +20,10 @@ import {
   expressionLimits,
   measureExpressionValue,
 } from "./expressions.ts";
+import { yamlTokenPosition } from "./yaml-reader.ts";
 
 export const tokenSource = (token: TemplateToken, file: string): LanguageSource =>
-  languageSource({
-    file,
-    ...(token.line === undefined ? {} : { line: token.line }),
-    ...(token.col === undefined ? {} : { column: token.col }),
-  });
+  languageSource({ file, ...yamlTokenPosition(token) });
 export type TemplateOptions = ExpressionOptions & { readonly source: LanguageSource };
 interface TemplateBudget {
   nodes: number;
@@ -43,11 +40,10 @@ const evaluateToken = (
     const source = { ...options.source, ...tokenSource(token, options.source.file) };
     let result: data.ExpressionData;
     if (isBasicExpression(token)) {
-      const { column, ...withoutColumn } = source;
       result = yield* evaluateExpressionWithBudget(
         token.expression,
         context,
-        token.blockScalarHeader?.startsWith(">") ? withoutColumn : source,
+        source,
         options,
         budget.expression,
       );

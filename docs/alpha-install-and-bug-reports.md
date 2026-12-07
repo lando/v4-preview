@@ -29,7 +29,7 @@ Lando's managed runtime does not require Docker or a system Podman installation.
 
 **To install:**
 
-1. Go to the [Releases page](https://github.com/AaronFeledy/core4/releases) and find the latest `v4.0.0-dev.N` prerelease. Pick the asset for your platform.
+1. Go to the [Releases page](https://github.com/lando/v4-preview/releases) and find the latest `v4.0.0-dev.N` prerelease. Pick the asset for your platform.
 2. Download that binary and `SHA256SUMS`.
 3. Verify the checksum:
 
@@ -154,8 +154,8 @@ Setup saves Docker as your provider. Run `lando doctor` to verify the result. Do
 Use this alternative if you are contributing or prebuilt binaries are unavailable. You need Git and the repository-supported Bun version. Run the following in your terminal:
 
 ```bash
-git clone https://github.com/AaronFeledy/core4.git
-cd core4
+git clone https://github.com/lando/v4-preview.git
+cd v4-preview
 bun install
 bun run codegen
 bun run core/bin/lando.ts setup

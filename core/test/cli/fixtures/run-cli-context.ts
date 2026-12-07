@@ -1,5 +1,6 @@
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
+import { activeResultFormat, getActiveCommandInvocation } from "../../../src/cli/compiled-session.ts";
 import { runCli } from "../../../src/cli/index.ts";
 import { makeScenarioProvider } from "../../../src/testing/scenario-provider.ts";
 
@@ -8,6 +9,7 @@ if (cwd === undefined) throw new TypeError("Missing invocation directory");
 const before = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode ?? 0 };
 const provider = makeScenarioProvider();
 const outputs = [];
+let sessionRestored = true;
 const observedDirectories: string[] = [];
 for (const argv of [
   ["version", "--format=json"],
@@ -23,6 +25,8 @@ for (const argv of [
   const io = createBufferedRendererIO({ stdin: "host input" });
   const statuses: number[] = [];
   const controller = new AbortController();
+  const format = activeResultFormat();
+  const invocation = getActiveCommandInvocation();
   await runCli({
     argv,
     rootUrl: "",
@@ -51,6 +55,7 @@ for (const argv of [
       },
     },
   });
+  sessionRestored &&= activeResultFormat() === format && getActiveCommandInvocation() === invocation;
   outputs.push({ stdout: io.stdout(), stderr: io.stderr(), statuses });
 }
 const after = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode ?? 0 };
@@ -60,6 +65,7 @@ await Bun.write(
   JSON.stringify({
     outputs,
     untouched: JSON.stringify(before) === JSON.stringify(after),
+    sessionRestored,
     cwd: before.cwd,
     observedDirectories,
     apps: plans.map((plan) => plan.id),

@@ -1,11 +1,11 @@
 import { type ProviderCapabilities, ProviderId } from "@lando/sdk/schema";
 import { PathsService, PluginRegistry } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
-
+import { ExcludedGlobalPrimaryTargets } from "../planner/primary-service.ts";
 import { GlobalPluginManifests } from "../plugins/global-manifests.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { bundledFirstGlobalServiceLoader } from "../services/bundled-global-service-loader.ts";
-import { resolveGlobalServices } from "../services/global-services.ts";
+import { type GlobalResolution, resolveGlobalServices } from "../services/global-services.ts";
 import { type GlobalPolicy, readGlobalPolicy } from "./enablement.ts";
 
 export {
@@ -34,6 +34,22 @@ export const withGlobalResolutionCapabilities = <A, E, R>(
   body: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   body.pipe(Effect.provideService(RuntimeGlobalCapabilities, { providerId, capabilities }));
+
+export const withGlobalPrimaryExclusions = <A, E, R>(
+  resolution: GlobalResolution,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => {
+  // An authored removal is not a policy exclusion, even for a catalog service.
+  const absent = new Set(
+    resolution.entries.filter(({ reasons }) => reasons.includes("configuration-absent")).map(({ id }) => id),
+  );
+  return body.pipe(
+    Effect.provideService(
+      ExcludedGlobalPrimaryTargets,
+      resolution.excludedIds.filter((id) => !absent.has(id)),
+    ),
+  );
+};
 
 export const captureGlobalResolution = Effect.fn("GlobalApp.captureResolution")(function* (
   options: {

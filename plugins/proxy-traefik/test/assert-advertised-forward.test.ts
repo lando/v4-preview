@@ -100,7 +100,7 @@ describe("assertAdvertisedForward", () => {
   }
 
   test("probes the HTTPS authority with TLS even when the port is not 443", async () => {
-    // Given: occupied-hop advertised 8080/8443.
+    // Given: fallback advertised 8080/8443.
     const calls: Array<{ readonly port: number; readonly role: string }> = [];
 
     // When: setup checks advertised forward.

@@ -39,15 +39,17 @@ services:
 
 ## Mark the primary service
 
-A service named `web` is the primary service by default, so tooling commands
-target it without an explicit `service` field. To make a differently-named
-service the default target, set `primary: true` on it:
+Set `primary:` at the top level of the Landofile to the name of your Go
+service. That makes it the default for `lando ssh` and tooling that doesn't
+name a service, even when your app also has a `web` service. Without
+`primary:`, Lando uses the only service, or `web` when the app has several.
+See [Choose the default service](../landofile/your-landofile.mdx#choose-the-default-service).
 
 ```yaml
+primary: api
 services:
   api:
     type: "go:1.23"
-    primary: true
 ```
 
 ## Run the app

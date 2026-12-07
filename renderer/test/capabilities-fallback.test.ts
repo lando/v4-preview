@@ -1,32 +1,33 @@
 import { describe, expect, test } from "bun:test";
 import type { RendererIO } from "@lando/renderer/io";
 import { makeJsonRenderer, makePlainRenderer, makeVerboseRenderer } from "@lando/renderer/runtime";
-import { RENDERER_CAPABILITIES_NONE, RENDERER_CAPABILITIES_VERBOSE_TTY } from "@lando/sdk/renderer";
+import { RENDERER_CAPABILITIES_COLOR, RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
+import type { ColorMode } from "@lando/sdk/schema";
 
-const io = (isTTY: boolean): RendererIO => ({
+const io = (isTTY: boolean, colorMode?: ColorMode): RendererIO => ({
   writeStdout: () => undefined,
   writeStderr: () => undefined,
   isTTY,
+  ...(colorMode === undefined ? {} : { colorMode }),
 });
 
 describe("fallback renderer capabilities", () => {
-  test("verbose suppresses color when TTY IO opts out", () => {
-    // Given
-    const terminal = { ...io(true), noColor: true };
-    // When
-    const renderer = makeVerboseRenderer(terminal);
-    // Then
-    expect(renderer.capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
-  });
   test("plain and json are always all-false", () => {
-    expect(makePlainRenderer(io(true)).capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
-    expect(makePlainRenderer(io(false)).capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
-    expect(makeJsonRenderer(io(true)).capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
-    expect(makeJsonRenderer(io(false)).capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
+    for (const make of [makePlainRenderer, makeJsonRenderer])
+      for (const terminal of [io(true), io(false), io(false, "always")])
+        expect(make(terminal).capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
   });
 
-  test("verbose is color-only on TTY and all-false otherwise", () => {
-    expect(makeVerboseRenderer(io(true)).capabilities).toEqual(RENDERER_CAPABILITIES_VERBOSE_TTY);
-    expect(makeVerboseRenderer(io(false)).capabilities).toEqual(RENDERER_CAPABILITIES_NONE);
-  });
+  test.each([
+    [true, undefined, RENDERER_CAPABILITIES_COLOR],
+    [true, "never", RENDERER_CAPABILITIES_NONE],
+    [false, undefined, RENDERER_CAPABILITIES_NONE],
+    [false, "always", RENDERER_CAPABILITIES_COLOR],
+    [false, "never", RENDERER_CAPABILITIES_NONE],
+  ] as const)(
+    "verbose on isTTY=%p with color mode %p is color-only or all-false",
+    (isTTY, mode, expected) => {
+      expect(makeVerboseRenderer(io(isTTY, mode)).capabilities).toEqual(expected);
+    },
+  );
 });

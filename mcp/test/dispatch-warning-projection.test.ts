@@ -60,6 +60,15 @@ test.each([true, false])("projects the warning identically in both wire copies (
     code: "FIXTURE_SECRET",
     body: `Q${"\\".repeat(2)}u0041x`,
     remediation: `Replace ${secret}.`,
+    issues: [
+      {
+        path: ["API_TOKEN"],
+        message: `Invalid value ${secret}.`,
+        related: [
+          { path: [secret], source: { layer: "local" as const, file: `/app/${secret}`, path: [secret] } },
+        ],
+      },
+    ],
     context: {
       password: "lando",
       passwordBackup: "hunter2",
@@ -103,6 +112,18 @@ test.each([true, false])("projects the warning identically in both wire copies (
       code: warning.code,
       message: "[redacted][redacted]",
       remediation: "Replace [redacted].",
+      issues: [
+        {
+          path: ["API_TOKEN"],
+          message: "Invalid value [redacted].",
+          related: [
+            {
+              path: ["[redacted]"],
+              source: { layer: "local", file: "/app/[redacted]", path: ["[redacted]"] },
+            },
+          ],
+        },
+      ],
       context: {
         password: "[redacted]",
         passwordBackup: "[redacted]",

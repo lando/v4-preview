@@ -42,12 +42,13 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
     );
     fixtures.push(...samples);
   }
-  for (const { isTTY, noColor } of [
-    { isTTY: false, noColor: false },
-    { isTTY: true, noColor: false },
-    { isTTY: false, noColor: true },
-    { isTTY: true, noColor: true },
-  ]) {
+  for (const { isTTY, colorMode } of [
+    { isTTY: false, colorMode: "auto" },
+    { isTTY: true, colorMode: "auto" },
+    { isTTY: false, colorMode: "never" },
+    { isTTY: true, colorMode: "never" },
+  ] as const) {
+    const monochrome = colorMode === "never";
     for (const stdoutIsTTY of [false, true]) {
       let stdout = "";
       let stderr = "";
@@ -55,7 +56,7 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
       const stderrBytes: number[] = [];
       const io: RendererIO = {
         isTTY,
-        noColor,
+        colorMode,
         stdoutIsTTY,
         terminalColumns: 60,
         terminalRows: 20,
@@ -82,13 +83,13 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
           );
           yield* requireContract(Object.isFrozen(initial), "capability snapshots are immutable");
           yield* requireContract(
-            noColor
+            monochrome
               ? initial.color === false
               : (["color", "interactive", "animation", "notifications"] as const).every(
                   (key) => initial[key] === expected[key],
                 ),
-            "capabilities honor the color opt-out and depend on narration, not stdout",
-            { initial, isTTY, stdoutIsTTY, noColor },
+            "capabilities honor color mode never and depend on narration, not stdout",
+            { initial, isTTY, stdoutIsTTY, colorMode },
           );
           yield* Effect.scoped(
             Effect.gen(function* () {
@@ -109,15 +110,16 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
             stdout,
           });
           yield* requireContract(stderr.length > 0, "narration reaches stderr");
-          if (noColor) {
+          if (monochrome) {
             yield* requireContract(
               !chromaticSGR.test(stderr + new TextDecoder().decode(Uint8Array.from(stderrBytes))),
-              "host color opt-out suppresses chromatic SGR in every sampled event's narration",
+              "color mode never suppresses chromatic SGR in every sampled event's narration",
               { isTTY, stdoutIsTTY },
             );
           }
           const current = renderer.capabilities;
-          if (noColor) yield* requireContract(current.color === false, "color opt-out survives narration");
+          if (monochrome)
+            yield* requireContract(current.color === false, "color mode never survives narration");
           yield* requireContract(Object.isFrozen(current), "updated capability snapshots remain immutable");
           yield* requireContract(
             (!initial.color || current.color) &&

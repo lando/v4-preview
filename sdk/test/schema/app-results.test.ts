@@ -320,6 +320,14 @@ describe("execution result capture", () => {
       expect(roundTrip<unknown, unknown>(schema, value)).toStrictEqual(value);
     }
   });
+
+  test("tooling started names round-trip and an empty list is rejected", () => {
+    const value = { tool: "check", service: "web", exitCode: 0, started: ["cache", "web"] as const };
+    expect(roundTrip(ToolingResult, value)).toEqual(value);
+    expect(
+      Result.isFailure(decode(ToolingResult, { tool: "check", service: "web", exitCode: 0, started: [] })),
+    ).toBe(true);
+  });
 });
 
 describe("AppRemoteEntry and AppRemoteMutationResult", () => {

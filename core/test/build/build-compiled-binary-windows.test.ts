@@ -29,8 +29,10 @@ describe("compiled Windows branding", () => {
     expect(received?.compile).toEqual({
       target: `bun-${target}`,
       outfile,
+      autoloadPackageJson: true,
       autoloadDotenv: false,
       autoloadBunfig: false,
+      autoloadTsconfig: false,
       execArgv: ["--disallow-code-generation-from-strings=strict"],
       windows: {
         icon,

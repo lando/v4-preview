@@ -30,7 +30,6 @@ const plan: AppPlan = {
       name: service,
       type: "node",
       provider: ProviderId.make("lando"),
-      primary: true,
       artifact: { kind: "ref", ref: "alpine:3" },
       init: true,
       environment: {},

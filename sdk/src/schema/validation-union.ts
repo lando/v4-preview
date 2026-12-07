@@ -1,16 +1,13 @@
 import { type SchemaAST, SchemaIssue } from "effect";
 import { isPlainRecord } from "../landofile/record.ts";
 import {
-  PLAIN_TEXT_SLOT_REJECTION,
   authoringExpectation,
   authoringSource,
+  isAuthoringAlternativeRejection,
   isExpressionSlot,
   throughSemanticSite,
 } from "./authoring-issue-metadata.ts";
 import { isMergeDirectiveMemberAst } from "./landofile-directive.ts";
-
-const plainTextSlotRejection = (issue: SchemaIssue.Issue): boolean =>
-  issue._tag === "InvalidValue" && issue.annotations?.[PLAIN_TEXT_SLOT_REJECTION] === true;
 
 const forbiddenKeyIssue = (issue: SchemaIssue.Issue): boolean => {
   const transparent = throughSemanticSite(issue);
@@ -19,7 +16,7 @@ const forbiddenKeyIssue = (issue: SchemaIssue.Issue): boolean => {
     case "Encoding":
       return forbiddenKeyIssue(issue.issue);
     case "AnyOf": {
-      const real = issue.issues.filter((child) => !plainTextSlotRejection(child));
+      const real = issue.issues.filter((child) => !isAuthoringAlternativeRejection(child));
       if (real.length > 0) return real.every(forbiddenKeyIssue);
       // Never is never a union candidate, so a forbidden key under an authoring wrapper fails empty.
       const members = issue.ast.types.filter(
@@ -51,7 +48,7 @@ const fieldIssues = (issue: SchemaIssue.Issue): readonly SchemaIssue.Issue[] | u
     case "Composite":
       return issue.ast._tag === "Objects" ? issue.issues : undefined;
     case "AnyOf": {
-      const real = issue.issues.filter((child) => !plainTextSlotRejection(child));
+      const real = issue.issues.filter((child) => !isAuthoringAlternativeRejection(child));
       return real.length === 1 && real[0] !== undefined ? fieldIssues(real[0]) : undefined;
     }
     default:
@@ -139,13 +136,13 @@ export const unionValueMessage = (
           typeof authoringExpectation(issue.ast).annotations?.message !== "string" &&
           diagnosticUnionCandidates(
             issue.ast,
-            issue.issues.filter((child) => !plainTextSlotRejection(child)),
+            issue.issues.filter((child) => !isAuthoringAlternativeRejection(child)),
           ).every(canSummarize)
         );
       case "InvalidType":
         return typeof authoringExpectation(issue.ast).annotations?.message !== "string";
       case "InvalidValue":
-        return plainTextSlotRejection(issue) || typeof issue.annotations?.message !== "string";
+        return isAuthoringAlternativeRejection(issue) || typeof issue.annotations?.message !== "string";
       case "MissingKey":
       case "UnexpectedKey":
       case "Forbidden":
@@ -201,7 +198,7 @@ const rejectsDiscriminator = (issue: SchemaIssue.Issue): boolean => {
     case "MissingKey":
       return true;
     case "InvalidValue":
-      return plainTextSlotRejection(issue);
+      return isAuthoringAlternativeRejection(issue);
     case "Encoding":
       return rejectsDiscriminator(issue.issue);
     case "Composite":

@@ -32,6 +32,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -77,6 +78,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -189,6 +191,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -301,6 +304,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -338,7 +342,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" uninstall --purge --yes || true
 
       - name: Upload evidence
         if: always()
@@ -371,6 +375,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -408,7 +413,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" uninstall --purge --yes || true
 
       - name: Upload evidence
         if: always()
@@ -441,6 +446,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -519,6 +525,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+          no-cache: true
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

@@ -14,10 +14,10 @@ recipe:
     database: postgres:16
     composer: "2"
     webroot: public
+primary: appserver
 services:
   appserver:
     type: "php:{{ recipe.php }}"
-    primary: true
     framework: symfony
     webroot: "{{ recipe.webroot }}"
     composer: "{{ recipe.composer }}"

@@ -47,7 +47,6 @@ const service: ServicePlan = {
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment: {},
   mounts: [],
@@ -272,7 +271,7 @@ describe("provider-lando service lifecycle", () => {
     try {
       const store = makePluginStateStore(makeStateStore(), AbsolutePath.make(directory));
       const oldServiceName = ServiceName.make("old-worker");
-      const oldService = { ...service, name: oldServiceName, primary: false };
+      const oldService = { ...service, name: oldServiceName };
       const appliedPlan: AppPlan = {
         ...plan,
         services: { ...plan.services, [oldServiceName]: oldService },

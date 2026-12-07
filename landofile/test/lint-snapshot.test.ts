@@ -53,7 +53,7 @@ describe("retained lint snapshot", () => {
     async ({ declaration, path, line, column }) => {
       await write(".lando.yml", `name: snapshot\n${declaration}`);
       await write(".lando.local.yml", "includes: [good.yml]\n");
-      await write("good.yml", "services:\n  web:\n    primary: wrong\n");
+      await write("good.yml", "services:\n  web:\n    init: wrong\n");
       const { result } = await lint();
       expect(result.app).toBe("snapshot");
       expect(result.violations).toEqual(
@@ -66,8 +66,8 @@ describe("retained lint snapshot", () => {
             source: { file: join(root, ".lando.yml"), layer: "canonical", path },
           }),
           expect.objectContaining({
-            path: ["services", "web", "primary"],
-            source: { file: join(root, "good.yml"), layer: "local", path: ["services", "web", "primary"] },
+            path: ["services", "web", "init"],
+            source: { file: join(root, "good.yml"), layer: "local", path: ["services", "web", "init"] },
           }),
         ]),
       );
@@ -391,22 +391,22 @@ describe("retained lint snapshot", () => {
   test("retains a successful resolved object alongside masked fragment findings from includes", async () => {
     await write(
       ".lando.yml",
-      "name: snapshot\nincludes: [fragment.yml]\nservices:\n  web:\n    primary: true\n",
+      "name: snapshot\nincludes: [fragment.yml]\nservices:\n  web:\n    init: true\n",
     );
-    await write("fragment.yml", "services:\n  web:\n    primary: wrong\n");
+    await write("fragment.yml", "services:\n  web:\n    init: wrong\n");
     const snapshot = await lint();
     expect(snapshot.result.valid).toBe(false);
     expect(snapshot.landofilePath).toBe(join(root, ".lando.yml"));
     expect(snapshot.result.file).toBe(join(root, "fragment.yml"));
-    expect(snapshot.resolved?.document.services?.[ServiceName.make("web")]?.primary).toBe(true);
+    expect(snapshot.resolved?.document.services?.[ServiceName.make("web")]?.init).toBe(true);
     expect(snapshot.result.violations).toEqual([
       expect.objectContaining({
         scopes: ["fragment"],
-        path: ["services", "web", "primary"],
+        path: ["services", "web", "init"],
         source: {
           file: join(root, "fragment.yml"),
           layer: "canonical",
-          path: ["services", "web", "primary"],
+          path: ["services", "web", "init"],
         },
         line: 3,
         column: 5,
@@ -459,7 +459,7 @@ describe("retained lint snapshot", () => {
   });
 
   test("evaluates TypeScript and strictly finalizes only once", async () => {
-    await write(".lando.ts", 'export default { name: "snapshot", services: { web: { primary: true } } };\n');
+    await write(".lando.ts", 'export default { name: "snapshot", primary: "web", services: { web: {} } };\n');
     const evaluate = spyOn(TsLoader, "loadLandofileTs");
     const finalize = spyOn(Validation, "validateLandofile");
     try {
@@ -475,16 +475,16 @@ describe("retained lint snapshot", () => {
   });
 
   for (const scenario of [
-    { name: "runtime input environment", override: false, value: undefined, primary: true },
-    { name: "explicit option environment", override: true, value: "option", primary: false },
-    { name: "explicit options without an environment", override: true, value: undefined, primary: false },
+    { name: "runtime input environment", override: false, value: undefined, init: true },
+    { name: "explicit option environment", override: true, value: "option", init: false },
+    { name: "explicit options without an environment", override: true, value: undefined, init: false },
   ] as const) {
     test(`uses ${scenario.name} during effective lint finalization`, async () => {
       // Given distinct runtime, option and host-default values.
       const key = `ULW_LINT_SCOPE_${crypto.randomUUID().replaceAll("-", "")}`;
       await write(
         ".lando.yml",
-        `name: snapshot\nservices:\n  web:\n    primary: "{{ eq(default(env.${key}, 'host'), 'runtime') }}"\n`,
+        `name: snapshot\nservices:\n  web:\n    init: "{{ eq(default(env.${key}, 'host'), 'runtime') }}"\n`,
       );
       const templates: TemplateEngineInputs = {
         modules: [],
@@ -510,7 +510,7 @@ describe("retained lint snapshot", () => {
 
       // Then explicit options win; otherwise the supplied runtime environment wins.
       expect(snapshot.result.valid).toBe(true);
-      expect(snapshot.resolved?.document.services?.[ServiceName.make("web")]?.primary).toBe(scenario.primary);
+      expect(snapshot.resolved?.document.services?.[ServiceName.make("web")]?.init).toBe(scenario.init);
     });
   }
 });

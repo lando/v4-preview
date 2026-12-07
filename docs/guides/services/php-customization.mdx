@@ -240,11 +240,11 @@ root; nginx serves that directory and sends PHP requests to `app` on `9000`:
 
 ```yaml
 name: php-custom-build
+primary: app
 services:
   app:
     type: php:8.3
     via: fpm
-    primary: true
     home: false
     build:
       context: .

@@ -23,7 +23,6 @@ const key = (configSources: ReadonlyArray<ServiceConfigSource>) => {
     name: ServiceName.make("db"),
     type: "postgres",
     provider: ProviderId.make("test"),
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],

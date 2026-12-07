@@ -15,16 +15,16 @@ The recipe writes a Landofile only. After `lando start`, run
 root, promotes it without overwriting `.lando.yml`, installs `vendor` in place,
 and runs Laravel's own `post-root-package-install` and
 `post-create-project-cmd` hooks in Composer's order. Pass `--no-scripts` to
-skip those hooks and install scripts. Then build the frontend with
+skip those hooks and install scripts. With a queue worker, run `lando create-project`
+before that start. Tooling starts only its target and that service's dependencies,
+so the worker stays down until the code exists. Then build the frontend with
 `lando npm install` and `lando npm run build`. `node_modules`
 stays in the `node` service's volume; `public/build` lands in the shared `/app`.
 
 `vendor` is project content in the app mount, so every PHP service that mounts
 the app shares it, including `worker` when that option is true. The recipe
 authors no `appMount` entries for it.
-The queue worker needs the application and dependencies first. Start warns about a
-`restarting` worker while they are missing. The engine retries the worker automatically
-and it starts on its own once installation finishes. Check `lando logs --service=worker`.
+`restart: unless-stopped` brings the worker back if it crashes later.
 
 ## Generated services
 
@@ -34,7 +34,7 @@ and it starts on its own once installation finishes. Check `lando logs --service
   `sqlite.path: database/database.sqlite` beneath its `/app` mount. Composer
   creates and migrates this file when it creates the Laravel project.
 - `cache`: `redis`.
-- `node`: `node:22`, `primary: false`, no `command`, so it idles until
+- `node`: `node:22`, no `command`, so it idles until
   `lando npm` runs. It shares the app root at `/app` (sources, lockfiles,
   `public/build`) with the PHP services; the Node service type excludes
   `node_modules`, which puts it in a service-private named volume.

@@ -5,7 +5,9 @@ import { type HostChange, HostChangeId, type HostUninstallStep } from "@lando/sd
 import { Effect, Result } from "effect";
 
 import {
+  SOCKET_PROXY_EXIT_FOREIGN,
   SOCKET_PROXY_EXIT_NEEDS_FLOCK,
+  SOCKET_PROXY_EXIT_SYMLINK,
   SOCKET_PROXY_MANUAL_REMOVAL_COMMANDS,
   SOCKET_PROXY_POLKIT_PATH,
   SOCKET_PROXY_UNIT_PATHS,
@@ -14,14 +16,20 @@ import {
   socketProxyContentDigest,
   socketProxyOwnerRoot,
 } from "./socket-proxy-helper.ts";
+import {
+  type HostPathAccess,
+  inspectSocketProxy,
+  unsafeSocketProxyArtifact,
+} from "./socket-proxy-ownership.ts";
 import type { SocketProxyPriorDigests } from "./socket-proxy-script.ts";
 import { buildUninstallScript } from "./socket-proxy-units.ts";
 
 const REMOVE_STEP = "remove";
+export const REMOVE_SOCKET_HELPER = HostChangeId.make("proxy-traefik:remove-socket-helper");
 
 /** The privileged removal uninstall runs: one script that rechecks every file under the helper lock. */
 const removalChange = (script: string): HostChange => ({
-  id: HostChangeId.make("proxy-traefik:remove-socket-helper"),
+  id: REMOVE_SOCKET_HELPER,
   owner: "@lando/proxy-traefik",
   stage: "proxy",
   summary: "Remove the helper that serves ports 80 and 443",
@@ -48,6 +56,7 @@ export const makeSocketProxyHostMaintainer = (
     readonly exists?: (path: string) => boolean;
     readonly readText?: (path: string) => string;
     readonly realpath?: (path: string) => string;
+    readonly access?: HostPathAccess;
   } = {},
 ) => {
   const unitPaths = deps.unitPaths ?? SOCKET_PROXY_UNIT_PATHS;
@@ -92,6 +101,16 @@ export const makeSocketProxyHostMaintainer = (
       ownership: classifySocketProxyArtifacts(classified, root, owners),
     };
   };
+  const snapshotFor = Effect.fnUntraced(function* (root: string) {
+    if (deps.access !== undefined) {
+      const { currentRoot, ...snapshot } = yield* inspectSocketProxy({ ...deps.access, userDataRoot: root });
+      return { root: currentRoot, ...snapshot };
+    }
+    const unsafe = yield* Effect.findFirst(paths, unsafeSocketProxyArtifact);
+    return unsafe._tag === "Some"
+      ? { root, digests: {}, ownership: { kind: "foreign", reason: "mixed" } as const }
+      : yield* Effect.sync(() => inspect(root));
+  });
   const removalScript = (snapshot: ReturnType<typeof inspect>) =>
     buildUninstallScript({
       unitPaths,
@@ -101,7 +120,7 @@ export const makeSocketProxyHostMaintainer = (
     });
   const plan = Effect.fn("SocketProxyHostMaintainer.plan")(function* (input: HostUninstallInput) {
     if (input.platform !== "linux" && input.platform !== "wsl") return [];
-    const snapshot = yield* Effect.sync(() => inspect(input.userDataRoot));
+    const snapshot = yield* snapshotFor(input.userDataRoot);
     const { ownership } = snapshot;
     let status: HostUninstallStep["status"];
     let detail: string;
@@ -140,7 +159,7 @@ export const makeSocketProxyHostMaintainer = (
     "SocketProxyHostMaintainer.execute",
   )(function* (input) {
     if (input.platform !== "linux" && input.platform !== "wsl") return { outcome: "skipped" };
-    const snapshot = yield* Effect.sync(() => inspect(input.userDataRoot));
+    const snapshot = yield* snapshotFor(input.userDataRoot);
     if (snapshot.ownership.kind === "absent") return { outcome: "skipped" };
     if (snapshot.ownership.kind !== "owned") {
       return { outcome: "manual", detail: foreignSocketProxyNotice(snapshot.ownership, "commands") };
@@ -168,6 +187,12 @@ export const makeSocketProxyHostMaintainer = (
     }
     const result = elevated.success;
     if (result.exitCode === 0) return { outcome: "completed" };
+    if (result.exitCode === SOCKET_PROXY_EXIT_FOREIGN || result.exitCode === SOCKET_PROXY_EXIT_SYMLINK) {
+      return {
+        outcome: "manual",
+        detail: "The helper's files changed or their ownership could not be verified.",
+      };
+    }
     if (result.exitCode === SOCKET_PROXY_EXIT_NEEDS_FLOCK) {
       return {
         outcome: "manual",

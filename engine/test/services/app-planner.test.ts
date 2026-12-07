@@ -369,12 +369,11 @@ const planWithConfig = (
 
 const appMountOnlyServiceType = makeLegacyServiceTypeFake({
   id: "appmount-only",
-  toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+  toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) =>
     Schema.decodeUnknownSync(ServicePlan)({
       name: ServiceName.make(name),
       type: "appmount-only",
       provider,
-      primary,
       artifact: { kind: "ref", ref: "appmount-only:latest" },
       environment: {},
       workingDirectory: PortablePath.make("/app"),
@@ -401,13 +400,12 @@ const appMountOnlyServiceType = makeLegacyServiceTypeFake({
 
 const socketOnlyServiceType = makeLegacyServiceTypeFake({
   id: "socket-only",
-  toServicePlan: ({ name, service, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+  toServicePlan: ({ name, service, provider = ProviderId.make("lando"), metadata }) =>
     Schema.decodeUnknownSync(ServicePlan)({
       name: ServiceName.make(name),
       type: "socket-only",
       artifact: { kind: "ref", ref: "alpine:3.22" },
       provider,
-      primary,
       ...(service.user === undefined ? {} : { user: service.user }),
       environment: {},
       mounts: [],
@@ -429,13 +427,12 @@ const socketOnlyServiceType = makeLegacyServiceTypeFake({
 
 const publishedEndpointServiceType = makeLegacyServiceTypeFake({
   id: "published-endpoint",
-  toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+  toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
     Schema.decodeUnknownSync(ServicePlan)({
       name: ServiceName.make(name),
       type: "published-endpoint",
       artifact: { kind: "ref", ref: "alpine:3.22" },
       provider,
-      primary,
       environment: {},
       mounts: [],
       endpoints: [{ kind: "published", protocol: "http", port: 8080, name, publication: {} }],
@@ -1751,8 +1748,9 @@ describe("AppPlannerLayer.layer", () => {
       // Then
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
-      expect(String(failure)).toContain("missing.env");
-      expect(String(failure)).toContain("Create a readable env file");
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues[0]?.message).toContain("missing.env");
+      expect(failure.issues[0]?.message).toContain("Create a readable env file");
     });
   });
 
@@ -1770,7 +1768,11 @@ describe("AppPlannerLayer.layer", () => {
     // Then
     const failure = expectSomeFailure(exit);
     expect(failure).toBeInstanceOf(LandofileValidationError);
-    expect(String(failure)).toContain("FileSystem service is unavailable");
+    expect(failure).toMatchObject({
+      issues: [
+        expect.objectContaining({ message: expect.stringContaining("FileSystem service is unavailable") }),
+      ],
+    });
   });
 
   test("applies a service env_file only to its owning service", async () => {
@@ -1820,8 +1822,9 @@ describe("AppPlannerLayer.layer", () => {
       // Then
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
-      expect(String(failure)).toContain(`${join(appRoot, "broken.env")}:2`);
-      expect(String(failure)).toContain("Use KEY=VALUE entries");
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues[0]?.message).toContain(`${join(appRoot, "broken.env")}:2`);
+      expect(failure.issues[0]?.message).toContain("Use KEY=VALUE entries");
     });
   });
 
@@ -1900,8 +1903,9 @@ describe("AppPlannerLayer.layer", () => {
       // Then
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
-      expect(String(failure)).toContain(join(appRoot, "missing.env"));
-      expect(String(failure)).toContain("Create a readable env file");
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues[0]?.message).toContain(join(appRoot, "missing.env"));
+      expect(failure.issues[0]?.message).toContain("Create a readable env file");
     });
   });
 
@@ -1942,18 +1946,11 @@ describe("AppPlannerLayer.layer", () => {
       let featureApplyCalls = 0;
       const cachedType = makeLegacyServiceTypeFake({
         id: "cached-type",
-        toServicePlan: ({
-          name,
-          appRoot,
-          provider = ProviderId.make("lando"),
-          primary = false,
-          metadata,
-        }) => {
+        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) => {
           return Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "cached-type",
             provider,
-            primary,
             artifact: { kind: "ref", ref: "cached-type:latest" },
             environment: {},
             workingDirectory: PortablePath.make("/app"),
@@ -2082,18 +2079,11 @@ describe("AppPlannerLayer.layer", () => {
       const cachedType = makeLegacyServiceTypeFake({
         id: "env-file-cache-type",
         normalizeConfig: ({ environment: _environment, ...normalizedConfig }) => normalizedConfig,
-        toServicePlan: ({
-          name,
-          appRoot,
-          provider = ProviderId.make("lando"),
-          primary = false,
-          metadata,
-        }) => {
+        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) => {
           return Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "env-file-cache-type",
             provider,
-            primary,
             artifact: { kind: "ref", ref: "env-file-cache-type:latest" },
             environment: {},
             workingDirectory: PortablePath.make("/app"),
@@ -2578,13 +2568,12 @@ describe("AppPlannerLayer.layer", () => {
     await withTempCwd(async () => {
       const buildStepServiceType = makeLegacyServiceTypeFake({
         id: "build-step-backed",
-        toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "build-step-backed",
             artifact: { kind: "ref", ref: "alpine:3.22" },
             provider,
-            primary,
             environment: {},
             mounts: [],
             endpoints: [],
@@ -3163,7 +3152,7 @@ describe("AppPlannerLayer.layer", () => {
   test.each([
     [
       { type: "node:22.11.0" },
-      /services.web.type: Unsupported service type node:22\.11\.0 for service web\. Supported alternatives: node:22, node:24, node:26, node:lts\./,
+      /Unsupported service type node:22\.11\.0 for service web\. Supported alternatives: node:22, node:24, node:26, node:lts\./,
     ],
     [{ type: "node", image: "node:22" }, /cannot combine bare type: node inference with image/i],
     [
@@ -3189,7 +3178,11 @@ describe("AppPlannerLayer.layer", () => {
           (cause: unknown) => cause,
         );
         expect(failure).toBeDefined();
-        expect(String(failure)).toMatch(pattern);
+        expect(failure).toBeInstanceOf(LandofileValidationError);
+        if (!(failure instanceof LandofileValidationError)) throw failure;
+        expect(failure.issues[0]?.message).toMatch(pattern);
+        if (service.type === "node:22.11.0")
+          expect(failure.issues[0]?.path).toEqual(["services", "web", "type"]);
       });
     },
   );
@@ -3206,7 +3199,12 @@ describe("AppPlannerLayer.layer", () => {
         (cause: unknown) => cause,
       );
 
-      expect(String(failure)).toMatch(/exceeds the 1048576-byte read limit/i);
+      expect(failure).toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({ message: expect.stringMatching(/exceeds the 1048576-byte read limit/i) }),
+        ],
+      });
     });
   });
 
@@ -3223,7 +3221,10 @@ describe("AppPlannerLayer.layer", () => {
         (cause: unknown) => cause,
       );
 
-      expect(String(failure)).toMatch(/\.nvmrc is a symbolic link/i);
+      expect(failure).toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [expect.objectContaining({ message: expect.stringMatching(/\.nvmrc is a symbolic link/i) })],
+      });
     });
   });
 
@@ -3320,12 +3321,11 @@ describe("AppPlannerLayer.layer", () => {
       let fileSyncEngineIdReads = 0;
       const serviceType = makeLegacyServiceTypeFake({
         id: "accelerated-appmount",
-        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, appRoot, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "accelerated-appmount",
             provider,
-            primary,
             artifact: { kind: "ref", ref: "accelerated-appmount:latest" },
             environment: {},
             workingDirectory: PortablePath.make("/app"),
@@ -3806,8 +3806,8 @@ describe("AppPlannerLayer.layer", () => {
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
       if (failure instanceof LandofileValidationError) {
-        expect(failure.message).toContain("kind: cache");
-        expect(failure.message).toContain("scope: service");
+        expect(failure.issues[0]?.message).toContain("kind: cache");
+        expect(failure.issues[0]?.message).toContain("scope: service");
         expect(failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
           "services.web.storage[0].scope",
         );
@@ -4694,7 +4694,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("seeds composed services with normalized primary, host facts, and deduped base defaults", async () => {
+  test("seeds composed services with the authored election, host facts, and deduped base defaults", async () => {
     await withTempCwd(async () => {
       const duplicatedDefaultId = LANDO_BASE_DEFAULT_FEATURE_IDS[0] ?? "lando.user-id";
       let duplicatedFeatureApplications = 0;
@@ -4709,6 +4709,7 @@ describe("AppPlannerLayer.layer", () => {
                 if (id === duplicatedDefaultId) {
                   duplicatedFeatureApplications += 1;
                   ctx.addEnv("LANDO_HOST_OS", ctx.host?.os ?? "missing");
+                  ctx.addEnv("IS_APP_PRIMARY", ctx.primary ? "yes" : "no");
                 }
               }),
           },
@@ -4767,11 +4768,11 @@ describe("AppPlannerLayer.layer", () => {
             {
               name: "myapp",
               runtime: 4,
+              primary: ServiceName.make("api"),
               services: {
                 [ServiceName.make("api")]: {
                   type: serviceType.id,
                   image: "alpine:3.22",
-                  primary: true,
                   home: false,
                 },
               },
@@ -4785,7 +4786,8 @@ describe("AppPlannerLayer.layer", () => {
       );
 
       const servicePlan = appPlan.services[ServiceName.make("api")];
-      expect(servicePlan?.primary).toBe(true);
+      expect(appPlan.primaryService).toBe(ServiceName.make("api"));
+      expect(servicePlan?.environment.IS_APP_PRIMARY).toBe("yes");
       expect(servicePlan?.environment.LANDO_HOST_OS).toBe(process.platform);
       expect(duplicatedFeatureApplications).toBe(1);
     });
@@ -5020,12 +5022,11 @@ describe("AppPlannerLayer.layer", () => {
     const makeMatrixServiceType = (id: string): ServiceType =>
       makeLegacyServiceTypeFake({
         id,
-        toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: id,
             provider,
-            primary,
             artifact: { kind: "ref", ref: `${id}:latest` },
             environment: {},
             mounts: [],
@@ -5052,7 +5053,7 @@ describe("AppPlannerLayer.layer", () => {
           expect(failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toEqual([
             "services.db.type",
           ]);
-          expect(failure.message).toContain("Supported versions: 10.11, 11.4, 11.8");
+          expect(failure.issues[0]?.message).toContain("Supported versions: 10.11, 11.4, 11.8");
         }
       });
     });
@@ -5206,12 +5207,11 @@ describe("AppPlannerLayer.layer", () => {
     test("resolves exact artifact pins, preserves image overrides, and rejects incomplete pins", async () => {
       const basePinnedType = makeLegacyServiceTypeFake({
         id: "fake-db",
-        toServicePlan: ({ name, service, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+        toServicePlan: ({ name, service, provider = ProviderId.make("lando"), metadata }) =>
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(name),
             type: "fake-db",
             provider,
-            primary,
             artifact: { kind: "ref", ref: service.image ?? "fake-db:latest" },
             environment: {},
             mounts: [],
@@ -5319,7 +5319,8 @@ describe("AppPlannerLayer.layer", () => {
         );
         const missingArtifactFailure = expectSomeFailure(missingArtifact);
         expect(missingArtifactFailure).toBeInstanceOf(LandofileValidationError);
-        expect((missingArtifactFailure as LandofileValidationError).message).toContain(
+        if (!(missingArtifactFailure instanceof LandofileValidationError)) throw missingArtifactFailure;
+        expect(missingArtifactFailure.issues[0]?.message).toContain(
           "does not publish an artifact for supported version 2.0",
         );
 
@@ -5341,7 +5342,8 @@ describe("AppPlannerLayer.layer", () => {
         );
         const failure = expectSomeFailure(unsupported);
         expect(failure).toBeInstanceOf(LandofileValidationError);
-        expect((failure as LandofileValidationError).message).toContain("unsupported version");
+        if (!(failure instanceof LandofileValidationError)) throw failure;
+        expect(failure.issues[0]?.message).toContain("unsupported version");
       });
     });
   });
@@ -5819,13 +5821,12 @@ describe("Compose runtime knobs", () => {
 
   const knobInjectingServiceType = makeLegacyServiceTypeFake({
     id: "knob-injecting",
-    toServicePlan: ({ name, provider = ProviderId.make("lando"), primary = false, metadata }) =>
+    toServicePlan: ({ name, provider = ProviderId.make("lando"), metadata }) =>
       Schema.decodeUnknownSync(ServicePlan)({
         name: ServiceName.make(name),
         type: "knob-injecting",
         artifact: { kind: "ref", ref: "alpine:3.22" },
         provider,
-        primary,
         environment: {},
         mounts: [],
         endpoints: [],

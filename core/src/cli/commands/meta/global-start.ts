@@ -4,5 +4,6 @@ import { renderGlobalServiceRow } from "./global-common";
 
 export const renderGlobalStartResult = (result: GlobalStartResult): string => {
   const services = joinServiceRows(result.servicesStarted.map(renderGlobalServiceRow));
-  return lifecycleLine("ready", result.app, services);
+  const verb = result.servicesStarted.some(({ state }) => state === "unhealthy") ? "started" : "ready";
+  return lifecycleLine(verb, result.app, services);
 };

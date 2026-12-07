@@ -14,6 +14,29 @@ test("projects hooks out of both complete and partial applied merges", () => {
   expect(mergeAppliedPlan(plan, desired, { complete: true })).not.toHaveProperty("events");
 });
 
+test.each([
+  { desired: "db", complete: false, expected: "db" },
+  { desired: "web", complete: false, expected: "web" },
+  { desired: "web", complete: true, expected: undefined },
+  { desired: undefined, complete: false, expected: undefined },
+])(
+  "records desired primary $desired only if present (complete=$complete)",
+  ({ desired, complete, expected }) => {
+    const db = ServiceName.make("db");
+    const previous = { ...plan, primaryService: service.name };
+    const incoming = {
+      ...plan,
+      services: { [db]: { ...service, name: db } },
+      ...(desired === undefined ? {} : { primaryService: ServiceName.make(desired) }),
+    };
+
+    const merged = mergeAppliedPlan(previous, incoming, { complete });
+
+    if (expected === undefined) expect(merged).not.toHaveProperty("primaryService");
+    else expect(merged).toHaveProperty("primaryService", expected);
+  },
+);
+
 const route = Schema.decodeUnknownSync(RoutePlan)({
   hostname: "web.lndo.site",
   scheme: "http",

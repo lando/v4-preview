@@ -1,12 +1,13 @@
 import { join } from "node:path";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { makeLandoPaths } from "@lando/paths";
+import type { ConfigError } from "@lando/sdk/errors";
 import { PluginLoadError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { ConfigService, Logger, PluginRegistry } from "@lando/sdk/services";
 import { Context, Effect, Layer, Result } from "effect";
 import { bundledPluginModules } from "../composition.ts";
-import { resolveUserDataRoot } from "../config/roots.ts";
+import { resolveUserDataRoot, withConfigRootResolution } from "../config/roots.ts";
 import { composeExtendedServiceType } from "../services/extends.ts";
 import { type LoadedPluginContribution, PluginContributionGraph } from "./contribution-graph.ts";
 import { GlobalPluginManifests } from "./global-manifests.ts";
@@ -39,6 +40,7 @@ interface PluginRegistryInput {
   readonly capabilities: PluginCapabilityIndex;
   readonly staticPlugins?: ReadonlyArray<LoadedPluginContribution>;
   readonly staticGlobalPlugins?: ReadonlyArray<DiscoveredPlugin>;
+  readonly fallbackUserDataRoot?: string;
 }
 
 const serviceFeatureMissing = (id: string) =>
@@ -59,7 +61,7 @@ const makePluginRegistry = (
   const discoverGlobalPlugins = Effect.gen(function* () {
     if (input.staticGlobalPlugins !== undefined) return input.staticGlobalPlugins;
     const userDataRoot =
-      configService === undefined ? resolveUserDataRoot() : yield* configService.get("userDataRoot");
+      configService === undefined ? input.fallbackUserDataRoot : yield* configService.get("userDataRoot");
     const userPlugins =
       discovery.user === false || userDataRoot === undefined
         ? []
@@ -186,15 +188,27 @@ const makePluginRegistry = (
 
 export { PluginRegistry };
 
-export const layerWith = (
+export function layerWith(
+  discovery: PluginRegistryDiscoveryOptions & { readonly user: false },
+  modules?: ReadonlyArray<LandoPluginModule>,
+): Layer.Layer<PluginRegistry | GlobalPluginManifests>;
+export function layerWith(
+  discovery?: PluginRegistryDiscoveryOptions,
+  modules?: ReadonlyArray<LandoPluginModule>,
+): Layer.Layer<PluginRegistry | GlobalPluginManifests, ConfigError>;
+export function layerWith(
   discovery: PluginRegistryDiscoveryOptions = {},
   modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
-) =>
-  Layer.effectContext(
+) {
+  return Layer.effectContext(
     Effect.gen(function* () {
       const configService = yield* Effect.serviceOption(ConfigService);
       const logger = yield* Effect.serviceOption(Logger);
       const graph = yield* Effect.serviceOption(PluginContributionGraph);
+      const fallbackUserDataRoot =
+        configService._tag === "None" && graph._tag === "None" && discovery.user !== false
+          ? yield* withConfigRootResolution(resolveUserDataRoot)
+          : undefined;
       const staticPlugins = graph._tag === "Some" ? graph.value.plugins : undefined;
       let enabledModules: ReadonlyArray<LandoPluginModule>;
       if (staticPlugins !== undefined) {
@@ -219,6 +233,7 @@ export const layerWith = (
           discovery,
           bundledPlugins: systemPluginsFromModules(enabledModules),
           capabilities,
+          ...(fallbackUserDataRoot === undefined ? {} : { fallbackUserDataRoot }),
           ...(staticPlugins === undefined ? {} : { staticPlugins }),
           ...(graph._tag === "Some" ? { staticGlobalPlugins: graph.value.globalPlugins } : {}),
         },
@@ -228,5 +243,6 @@ export const layerWith = (
       );
     }),
   );
+}
 
 export const layer = Layer.suspend(() => layerWith());

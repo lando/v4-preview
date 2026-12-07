@@ -49,17 +49,54 @@ lando doctor
 
 The Traefik dashboard is at `traefik.lndo.site/dashboard/` over HTTP and HTTPS, and global Mailpit is at `https://mailpit.lndo.site`. Both follow global `proxy.defaultDomain`. Add the selected port when it is not 80 or 443.
 
-When Lando serves HTTP on 80 and HTTPS on 443, those URLs omit the port. When Lando picks a fallback pair because another process holds a preferred port, it names the occupied ports, any identifiable holders, and both chosen ports. With `--format=json`, look for `LANDO_ROUTER_PORT_OCCUPIED`; `context.httpPort` and `context.httpsPort` are the chosen ports. Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`.
+## Fallback ports
 
-On Linux and WSL, when `router.bindAddress` is `127.0.0.1` and binding ports 80 and 443 needs elevated permissions, `lando setup` offers to install a systemd socket proxy. It lists the helper with the other host changes it plans and asks once; `--yes` approves it, and `lando setup --dry-run --format=json` shows the exact install script; the text view summarizes the script by its size and digest. Its public listeners and Traefik's backend ports stay on `127.0.0.1`. It forwards HTTP and HTTPS traffic without changing DNS. Declining keeps the unprivileged fallback-port path. `lando start` never installs or changes the helper: while it is missing, start keeps the fallback ports and warns on every routed start that `lando setup` or `lando doctor --fix` installs it. If the helper forwards to ports this installation cannot use, start leaves it running, keeps the fallback ports, and says that `lando setup` or `lando doctor --fix` points it here. Start never asks for sudo: it starts an installed helper only through the access the helper grants your account, and if that fails it keeps the fallback ports and says that `lando doctor --fix` repairs it. Setup and `lando doctor --fix` list that repair with their other host changes; it runs as root only if starting the helper without sudo still fails.
+When Lando serves HTTP on 80 and HTTPS on 443, routed URLs omit the port. Lando checks the candidate ports on the host, but the container engine has the last word on what it can publish. If the engine can't publish a preferred port that appeared free, Lando tries the next candidate under [Set router ports](#set-router-ports). An engine running with administrator privileges can also publish a port your account can't bind, provided that port is reachable.
+
+- Another program holds the port. Lando warns with the occupied ports, any holder it can identify, and the chosen ports, for example `Port 80 is in use by nginx; using 8080.` With `--format=json`, look for `LANDO_ROUTER_PORT_OCCUPIED` in `warnings`; `context.httpPort` and `context.httpsPort` are the chosen ports.
+- The host or container engine denied permission. Lando tells you which one refused the preferred port. When [the macOS forwarder](#serve-ports-80-and-443-on-macos) can help, Lando warns that setup can install it.
+- Lando could not tell why. It reports only the ports it chose.
+
+Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`.
+
+## Serve ports 80 and 443 on macOS
+
+With the default `router.bindAddress` of `127.0.0.1`, Lando keeps using an owned forwarder that already serves ports 80 and 443. Otherwise, if the container engine runs with administrator privileges (for example, Docker Desktop), Lando tries publishing those ports directly. `lando setup` can ask for approval to install a forwarder, but skips the installation if the engine can serve both ports.
+
+The forwarder needs no administrator access and listens only on `127.0.0.1`, so it does not make your apps reachable from other devices. When either direct publication or forwarding works on 80 and 443, `lando info` shows routed URLs without port numbers.
+
+If neither the engine nor the forwarder can serve the preferred ports, Lando uses the configured fallback ports, usually 8080 and 8443. `lando start` never installs the forwarder. Use `lando info` for the actual URLs.
+
+Run `lando doctor --all` to check an installed `loopback-forwarder`. An absent forwarder or files that do not belong to Lando get no separate finding. `lando doctor --fix` can offer to install it and asks before making the change. `lando uninstall --purge` removes the forwarder if this Lando installation owns it.
+To stop future offers, [turn off the port helper](#turn-off-the-port-helper).
+
+## Serve ports 80 and 443 on Linux and WSL
+
+On Linux and WSL, `lando setup` can offer a systemd socket proxy when the router binds to `127.0.0.1` and the engine cannot serve ports 80 and 443 without help. It lists the helper with the other host changes it plans and asks once; `--yes` approves it, and `lando setup --dry-run --format=json` shows the exact install script; the text view summarizes the script by its size and digest. Its public listeners and Traefik's backend ports stay on `127.0.0.1`. It forwards HTTP and HTTPS traffic without changing DNS. Declining keeps the unprivileged fallback-port path. `lando start` never installs or changes the helper: if it needs the helper and it is missing, start keeps the fallback ports and warns that `lando setup` or `lando doctor --fix` installs it. If the helper forwards to ports this installation cannot use, start leaves it running, keeps the fallback ports, and says that `lando setup` or `lando doctor --fix` points it here. Start never asks for sudo: it starts an installed helper only through the access the helper grants your account, and if that fails it keeps the fallback ports and says that `lando doctor --fix` repairs it. Setup and `lando doctor --fix` list that repair with their other host changes; it runs as root only if starting the helper without sudo still fails.
 
 Each of those helper notices is a warning with code `LANDO_ROUTER_HELPER_UNAVAILABLE` in `--format=json`. `context.reason` says which condition applied, `context.httpPort` and `context.httpsPort` are the ports Lando chose instead, and `remediation` holds the fix when Lando has one.
+To stop future offers, [turn off the port helper](#turn-off-the-port-helper).
+
+## Turn off the port helper
+
+Run these commands on your host to disable the Linux socket proxy or macOS forwarder for this installation:
+
+```sh
+lando config set router.portHelper false
+lando config get router.portHelper
+```
+
+The default is `true`. Set the key in installation config, not in a Landofile or an environment variable. With the helper disabled, Lando still binds the preferred ports directly if the engine can publish them. Otherwise it uses fallback ports and still warns about occupied ports, but it no longer warns that the helper is unavailable.
+
+If your installation's helper is already serving, it keeps serving until you approve a switch. Run `lando setup` or `lando doctor --fix` to review the removal. `lando setup --yes` approves it; doctor asks in a terminal. Lando checks that the router answers without the helper before removing it. Declining leaves the helper in place. Lando doesn't remove files it can't prove belong to your installation.
+
+In `lando doctor --format=json`, the `router` finding shows `portHelper: disabled` in `context`. A healthy router with nothing to remove passes even if it uses high ports because binding the preferred ports was denied. If there are owned files still to remove, the check warns that cleanup is pending.
 
 ## Share ports 80 and 443 between Lando installs
 
 The socket proxy belongs to the Lando install (data root) that installed it. Lando stamps that root's path into the systemd units and the polkit rule it writes under `/etc`. A second install on the same host, for example one selected with `LANDO_USER_DATA_ROOT`, never rewrites, starts, or stops that helper. It uses its own fallback high ports instead.
 
-`lando start` reports the fallback ports when it picks a new pair, not when it reuses one. Each routed start still warns if a helper problem prevents Lando from using the preferred ports. Run `lando setup` for the ownership details and available recovery steps:
+`lando start` reports the fallback ports when it picks a new pair, not when it reuses one. When the port helper is enabled, each routed start still warns if a helper problem prevents Lando from using the preferred ports. Run `lando setup` for the ownership details and available recovery steps:
 
 - Another live Lando install owns the helper. Setup names that install's data root and leaves the helper alone. If you no longer use that install, remove it with `LANDO_USER_DATA_ROOT=<that root> lando uninstall --purge`, then run `lando setup` again here.
 - The owner install no longer exists. Setup offers to take the helper over for this install with its other host changes, so `--yes` approves it too. Declining leaves the helper and prints the manual removal commands.
@@ -86,7 +123,18 @@ lando info
 lando doctor --format=json
 ```
 
-`lando doctor --format=json` lists every check in `result.checks`. The `preferred-host-ports` check has `section: provider`. It is `warn` with `runtimeStatus: preferred-port-occupied` when something else owns 80 or 443. The `router` check has `section: subsystems`. It sets `context.acquisitionMode` to `occupied-hop` and reports the selected `httpPort` and `httpsPort`. Use the URL from `lando info`. To move back to your preferred ports, free them, then run `lando setup`.
+`lando doctor --format=json` lists every check in `result.checks`. The `preferred-host-ports` check has `section: provider`. It is `warn` with `runtimeStatus: preferred-port-occupied` when something else owns 80 or 443.
+
+The `router` check has `section: subsystems`. When the router serves a fallback port, it sets `context.acquisitionMode` to `fallback` and reports the selected `context.httpPort` and `context.httpsPort`. For each protocol that fell back, `context.httpFallbackReason` or `context.httpsFallbackReason` says why:
+
+| Reason | Meaning | `router` check |
+| --- | --- | --- |
+| `occupied` | Another program holds the preferred port. | `warn`. Free the port, then run `lando setup`. |
+| `permission-denied` | The host or the container engine denied permission. For an engine refusal, `context.httpRefusedBy` or `context.httpsRefusedBy` is `engine`. | `pass` when it is the only reason and the router is running. `context.urlHint` points you to `lando info`. |
+| `unknown` | Lando could not tell why the preferred port was unavailable. | `warn`. Check whether the port can be bound, then run `lando setup`. |
+| `retained` | The preferred port is free again, but Lando kept the pair it already owned. | `warn`. Run `lando setup` to move back. |
+
+`lando start` normally keeps a fallback pair it already owns. Run `lando setup` to try the preferred ports again. Either way, use the URL from `lando info`.
 
 In doctor JSON, `preferred-host-ports`, `proxy-loopback-ports`, and `proxy-advertised-ports` report `context.ports` as an array of strings, such as `["80", "443"]`. The `legacy-route-files` check lists paths in `context.generatedFiles` and `context.unrecognizedFiles` when present. Check their counts and truncation flags for files omitted from large lists.
 
@@ -145,14 +193,14 @@ Lando does not add DNS for your domain. Point `*.lndo.test` at `127.0.0.1` with 
 
 ## Set router ports
 
-HTTP tries `80`, then `8080`, `8000`, `8888`, `8008`, `18080`, `28080`, `38080`. HTTPS tries `443`, then `8443`, `4443`, `4433`, `4444`, `444`, `18443`, `28443`, `38443`. First free port per protocol wins. An empty fallback array means preferred-only.
+HTTP tries `80`, then `8080`, `8000`, `8888`, `8008`, `18080`, `28080`, `38080`. HTTPS tries `443`, then `8443`, `4443`, `4433`, `4444`, `444`, `18443`, `28443`, `38443`. Lando uses the first port it can serve for each protocol. An empty fallback array means preferred-only.
 
 ```yaml
 name: proxy-host-ports
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 router:
   httpPort: 8080
   httpsPort: 8443
@@ -227,9 +275,9 @@ lando doctor
 lando info
 ```
 
-After setup, the `router` check should pass when Traefik holds 80 and 443. If it fails, rerun `lando setup`, then start the app again.
+After setup, the `router` check should pass when Traefik holds 80 and 443. It also passes when the only reason for the fallback ports is that the host refused the bind, as on macOS. If it fails, rerun `lando setup`, then start the app again.
 
-A `preferred-host-ports` warn means something else owns 80 or 443. Read the selected URLs with `lando info`. If a URL is empty, inspect the `router` check.
+A `router` warn names why Lando left a preferred port and what moves it back. A `preferred-host-ports` warn means something else owns 80 or 443. Either way, read the selected URLs with `lando info`. If a URL is empty, inspect the `router` check.
 
 Lando starts the proxy. Do not launch Traefik yourself.
 
@@ -263,6 +311,62 @@ Lando starts the proxy. Do not launch Traefik yourself.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsPort\":\\s*443" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpFallbacks\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"httpsFallbacks\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="port-helper-opt-out" render={false} reason="The helper opt-out belongs to installation config and not the Landofile">
+    <Step name="disable-the-port-helper">
+      <Run command="lando config set router.portHelper false --format=json" />
+      <Verify command="lando config get router.portHelper --format=json" expect={{ stdout: { regex: "\"value\":\\s*false\\s*[,}]" } }} />
+    </Step>
+    <Step name="inspect-the-disabled-router">
+      <Verify command={`lando doctor --section subsystems --format=json --jq '.result.checks[] | select(.name == "router") | .context.portHelper'`} expect={{ stdout: { regex: "^disabled\\s*$" } }} />
+    </Step>
+    <Step name="reject-the-key-in-a-landofile">
+      <UseFixture name="proxy-port-helper-landofile" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"router\",\\s*\"portHelper\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="macos-loopback-forwarder" render={false} reason="Read-only preview and diagnosis without assuming who owns the Mac's ports" platforms={["darwin"]} layer="scenario">
+    <Step name="preview-forwarder-installation">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando setup --dry-run --provider=docker --skip-provider --skip-install-ca --skip-file-sync --skip-shell-integration --format=json");
+const preview = yield* child.result;
+expect(preview.exitCode).toBe(0);
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+  result: Schema.Struct({
+    dryRun: Schema.Boolean,
+    changes: Schema.Array(Schema.Struct({ change: Schema.Struct({
+      id: Schema.String,
+      stage: Schema.String,
+      consent: Schema.String,
+      requirement: Schema.String,
+      persistent: Schema.Boolean,
+      steps: Schema.Array(Schema.Struct({ privileged: Schema.Boolean })),
+    }) })),
+  }),
+})));
+const { result } = decode(preview.stdout);
+expect(result.dryRun).toBe(true);
+const forwarder = result.changes.filter(({ change }) => change.id === "proxy-traefik:install-loopback-forwarder");
+if (forwarder.length > 0) {
+  expect(forwarder).toMatchObject([{ change: {
+    stage: "proxy", consent: "standard", requirement: "recommended", persistent: true,
+    steps: [{ privileged: false }],
+  } }]);
+}`} />
+    </Step>
+    <Step name="inspect-forwarder-without-repairing-it">
+      <Run runtime="library" displayCode="" code={`const doctor = yield* context.runCli([
+  "doctor", "--section", "provider", "--provider=docker", "--format=json",
+  "--jq", '[.result.checks[] | select(.name == "loopback-forwarder") | .status]',
+]);
+expect(doctor.exitCode).toBe(0);
+const statuses = Schema.decodeUnknownSync(Schema.fromJsonString(
+  Schema.Array(Schema.Literals(["pass", "warn"])),
+))(doctor.stdout);
+expect(statuses.length).toBeLessThanOrEqual(1);`} />
     </Step>
   </Scenario>
 </Guide>

@@ -18,3 +18,24 @@ test("a response-budget omission stays inside the 64 KiB warning array", () => {
     expect.objectContaining({ code: "LANDO_WARNINGS_OMITTED", context: { omitted: "2" } }),
   ]);
 });
+
+test("a warning with an oversized issue is omitted whole", () => {
+  const envelope = fitEnvelope(
+    {
+      ok: true,
+      result: "done",
+      warnings: [
+        {
+          code: "INVALID",
+          message: "Issues remain.",
+          issues: [{ path: ["setting"], message: "x".repeat(65_536) }],
+        },
+      ],
+      output: { chunks: [], truncated: false },
+    },
+    0,
+  );
+  expect(envelope.warnings).toEqual([
+    expect.objectContaining({ code: "LANDO_WARNINGS_OMITTED", context: { omitted: "1" } }),
+  ]);
+});

@@ -30,8 +30,9 @@ const landofileYaml = (hasDatabase: boolean): string =>
     `name: ${appName}`,
     "runtime: 4",
     `provider: ${TestRuntimeProvider.id}`,
+    "primary: app",
     "services:",
-    serviceBlock("app", ["type: redis", "primary: true"]),
+    serviceBlock("app", ["type: redis"]),
     ...(hasDatabase ? [serviceBlock("db", ["type: mariadb"])] : []),
     "",
   ].join("\n");

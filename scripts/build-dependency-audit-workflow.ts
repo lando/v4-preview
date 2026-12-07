@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
+import { setupBunAction } from "./_bun-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import { pinnedAction } from "./action-pins.ts";
 
@@ -27,9 +28,7 @@ jobs:
       - uses: ${pinnedAction("actions/checkout")}
         with:
           persist-credentials: false
-      - uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+      - ${setupBunAction}
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Reconcile dependency audit issue
         env:
