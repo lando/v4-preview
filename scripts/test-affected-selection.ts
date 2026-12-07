@@ -6,7 +6,7 @@ import { loadWorkspacePackages, resolveFile, resolveWorkspaceSpecifier } from ".
 import { scanLiterals } from "./boundary/literals.ts";
 import { readFileAtCommit, resolveMergeBase } from "./git-changes.ts";
 import { scanModuleEdgesFromSource } from "./module-edge-scan.ts";
-import { blindManifestImports, classifyConfigChanges } from "./test-affected-manifest.ts";
+import { blindManifestImports, classifyConfigChanges, namesAnyManifest } from "./test-affected-manifest.ts";
 import { modelPreloads } from "./test-affected-preload.ts";
 import {
   SOURCE,
@@ -38,6 +38,8 @@ export interface Selection {
   readonly unmatched: readonly string[];
   readonly uncertain: readonly string[];
   readonly broadReason?: string;
+  /** Workspace manifest -> its changed top-level fields, for manifest changes selected by their readers only. */
+  readonly manifestFields: ReadonlyMap<string, readonly string[]>;
 }
 
 export const selectAffectedTests = async (options: {
@@ -105,16 +107,14 @@ export const selectAffectedTests = async (options: {
   const scan = (file: string, sourceText: string, prior = false): readonly string[] => {
     const source = parseSource(file, sourceText);
     const blindImports = blindManifestImports(source, (specifier) =>
-      config.exportsOnlyManifests.has(importBase(file, specifier) ?? ""),
+      config.changedFields.get(importBase(file, specifier) ?? ""),
     );
     const literals = prior ? [] : scanLiterals(source).filter((literal) => !blindImports.has(literal.value));
-    if (resourcePaths.length > 0) {
-      for (const path of resourcePaths) {
-        if (!literals.some((literal) => referenceMatches(literal.value, path, file, root))) continue;
-        const sources = fixtureSources.get(path) ?? [];
-        sources.push(file);
-        fixtureSources.set(path, sources);
-      }
+    for (const path of resourcePaths) {
+      const manifest = config.manifestFields.has(path);
+      const reads = ({ value }: { value: string }): boolean =>
+        referenceMatches(value, path, file, root) || (manifest && namesAnyManifest(file, norm(value)));
+      if (literals.some(reads)) fixtureSources.set(path, [...(fixtureSources.get(path) ?? []), file]);
     }
     const targets: string[] = [];
     if (!prior) sources.set(file, source);
@@ -255,6 +255,7 @@ export const selectAffectedTests = async (options: {
     preloadGlobalTests: sorted(preloadGlobalTests),
     unmatched,
     uncertain: sorted(uncertain),
+    manifestFields: config.manifestFields,
     ...(broadReason ? { broadReason } : {}),
   };
 };

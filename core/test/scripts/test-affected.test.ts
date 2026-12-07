@@ -405,6 +405,86 @@ test("an exports-only manifest change skips data importers that read only other 
   ]);
 });
 
+const metadataFixture = async (): Promise<string> => {
+  const root = await exportsFixture();
+  await put(
+    root,
+    "lib/src/about.ts",
+    'import lib from "../package.json";\nexport const about = lib.description;\n',
+  );
+  await put(root, "lib/src/named.ts", 'import lib from "../package.json";\nexport const named = lib.name;\n');
+  await put(root, "pkg/test/about.test.ts", 'import "../../lib/src/about";\n');
+  await put(root, "pkg/test/named.test.ts", 'import "../../lib/src/named";\n');
+  await put(
+    root,
+    "pkg/test/every-manifest.test.ts",
+    'for (const dir of ["pkg", "lib"]) void Bun.file(`${dir}/package.json`);\n',
+  );
+  await put(root, "lib/src/fixture-writer.ts", 'export const name = "package.json";\n');
+  await put(root, "pkg/test/writer.test.ts", 'import "../../lib/src/fixture-writer";\n');
+  await commitBase(root);
+  return root;
+};
+
+const metadataEligible = [
+  ...exportsEligible,
+  "pkg/test/about.test.ts",
+  "pkg/test/every-manifest.test.ts",
+  "pkg/test/named.test.ts",
+  "pkg/test/writer.test.ts",
+].sort();
+
+const libExports = {
+  "./feature": "./src/feature.ts",
+  "./other": "./src/other.ts",
+  "./gone": "./src/gone.ts",
+};
+
+test("a metadata-only manifest change selects only modules that read the changed fields", async () => {
+  const root = await metadataFixture();
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({ name: "@demo/lib", description: "new", exports: libExports, dependencies: {} }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: metadataEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "pkg/test/about.test.ts",
+    "pkg/test/every-manifest.test.ts",
+    "pkg/test/manifest.test.ts",
+  ]);
+  expect(result.manifestFields).toEqual(new Map([["lib/package.json", ["description"]]]));
+});
+
+test("a manifest change to exports and metadata selects export importers and metadata readers", async () => {
+  const root = await metadataFixture();
+  const exports = { ...libExports, "./other": "./src/other-next.ts" };
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({ name: "@demo/lib", license: "MIT", description: "new", exports, dependencies: {} }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: metadataEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "pkg/test/about.test.ts",
+    "pkg/test/every-manifest.test.ts",
+    "pkg/test/manifest.test.ts",
+    "pkg/test/other.test.ts",
+  ]);
+});
+
 test("keeps a broad selection for workspace manifest changes it cannot attribute to exports", async () => {
   const cases: readonly { readonly name: string; readonly manifest: string; readonly baseRef?: string }[] = [
     {
@@ -425,6 +505,21 @@ test("keeps a broad selection for workspace manifest changes it cannot attribute
       }),
       baseRef: "HEAD",
     },
+    ...(
+      [
+        ["name", "@demo/renamed"],
+        ["scripts", { build: "tsc -b" }],
+        ["files", ["./src"]],
+        ["version", "1.0.0"],
+        ["landoPlugin", { name: "@demo/lib", description: "new" }],
+        ["sideEffects", false],
+        ["unknownField", true],
+      ] as const
+    ).map(([field, value]) => ({
+      name: `${field} changed`,
+      manifest: JSON.stringify({ name: "@demo/lib", exports: libExports, dependencies: {}, [field]: value }),
+      baseRef: "HEAD",
+    })),
     {
       name: "no base to compare",
       manifest: JSON.stringify({ name: "@demo/lib", exports: { "./feature": "./src/feature.ts" } }),
