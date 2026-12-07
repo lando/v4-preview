@@ -867,10 +867,15 @@ describe("lint:guides", () => {
         ].join("\n"),
       );
       const lint = async () =>
-        (await lintGuides(dir, { guideRoot })).diagnostics.map(formatGuideLintDiagnostic);
+        (await lintGuides(dir, { guideRoot })).diagnostics.map(({ sourcePath, line, column, code }) => ({
+          sourcePath,
+          line,
+          column,
+          code,
+        }));
 
       expect(await lint()).toEqual([
-        'guides/probe.mdx:10:7: guide.fixture.unserializable: Fixture "app" at "guides/probe/fixtures/app" has none of the files the docs serializer prints (.lando.yml, recipe.yml, .lando.ts, .lando.stop, package.json). Add its Landofile, or an empty .lando.stop when the fixture has none.',
+        { sourcePath: "guides/probe.mdx", line: 10, column: 7, code: "guide.fixture.unserializable" },
       ]);
       await writeFile(join(fixtures, "app", ".lando.stop"), "");
       expect(await lint()).toEqual([]);

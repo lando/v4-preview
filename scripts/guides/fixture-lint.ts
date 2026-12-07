@@ -75,10 +75,11 @@ const serializedFixtureReferences = (
   found: Map<string, MdxNode>,
 ): Map<string, MdxNode> => {
   if (typeof node.name === "string") {
-    const rendered = node.attributes?.some((attribute) => attribute.name === "render") === true;
-    if (!isSerializedElement(node.name, rendered ? propsOf(node, sourcePath).render : undefined))
-      return found;
-    const name = node.name === "UseFixture" ? propsOf(node, sourcePath).name : undefined;
+    const props = node.attributes?.some((attribute) => attribute.name === "render")
+      ? propsOf(node, sourcePath)
+      : undefined;
+    if (!isSerializedElement(node.name, props?.render)) return found;
+    const name = node.name === "UseFixture" ? (props ?? propsOf(node, sourcePath)).name : undefined;
     if (typeof name === "string" && !found.has(name)) found.set(name, node);
   }
   for (const child of node.children ?? []) serializedFixtureReferences(child, sourcePath, found);
