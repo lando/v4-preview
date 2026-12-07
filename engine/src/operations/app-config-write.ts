@@ -175,10 +175,8 @@ export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: App
     ...io,
     openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
   });
-  const save =
-    edited?.kind === "edited"
-      ? withConfigMutation(root, options.dryRun, assertCurrent.pipe(Effect.andThen(edit)))
-      : edit;
-  const outcome = yield* save;
+  const outcome = yield* edited?.kind === "edited"
+    ? withConfigMutation(root, options.dryRun, assertCurrent.pipe(Effect.andThen(edit)))
+    : edit;
   return { subcommand: "edit" as const, filePath: file, ...outcome };
 });

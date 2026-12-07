@@ -182,7 +182,6 @@ const staleConfig = (path: string, verb: ConfigWriteVerb): LandofileWriteValidat
         : `Review the current file, then retry \`lando config ${verb}\`.`,
   });
 
-// Dry runs publish nothing, so they read without waiting for a writer.
 const withConfigMutation = <A, E, R>(
   path: string,
   dryRun: boolean | undefined,

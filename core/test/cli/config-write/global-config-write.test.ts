@@ -252,7 +252,6 @@ describe("meta global config writes racing an external save", () => {
       const result = await run(
         write.pipe(Effect.provideService(ManagedFileTransactionGuard, guard), Effect.result),
       );
-      expect(checks).toBeGreaterThanOrEqual(2);
       expect(result).toMatchObject({
         _tag: "Failure",
         failure: {

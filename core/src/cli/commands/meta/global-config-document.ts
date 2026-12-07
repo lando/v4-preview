@@ -18,7 +18,6 @@ import { Effect, Predicate, Result } from "effect";
 
 type GlobalConfigVerb = "set" | "unset" | "edit";
 
-/** Readiness-checked bytes of the global Landofile, or `undefined` when it is absent. */
 export const readGlobalSnapshot = (filePath: string) =>
   assertConfigReadable(dirname(filePath)).pipe(
     Effect.andThen(

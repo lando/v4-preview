@@ -25,10 +25,9 @@ export const configSnapshotsMatch = (expected: ConfigSnapshot, current: ConfigSn
 const publication = Semaphore.makeUnsafe(1);
 
 /**
- * Publish `content` only while `file` still holds `snapshot`; otherwise fail with `stale()`.
- * The comparison runs after staging, immediately before the rename, and an absent snapshot
- * publishes through a no-clobber create. A writer that ignores Lando's locks can still
- * replace an existing file between that comparison and the rename.
+ * Publish `content` only while `file` still holds `snapshot`, failing with `stale()` otherwise;
+ * an absent snapshot publishes through a no-clobber create. A writer that ignores Lando's locks
+ * can still replace an existing file between the comparison and the rename.
  */
 export const publishIfUnchanged = <EStale, EWrite>(options: {
   readonly file: string;
