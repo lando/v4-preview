@@ -9,12 +9,14 @@ import { detectTemplateDirective } from "./template-render.ts";
 // Pure memo of an immutable source document; not provenance, never consulted for attribution.
 const sourceEligibility = new WeakMap<SourceDocument, boolean>();
 
+/** A user-profile include stays on the user's machine, so it never counts as shared configuration. */
 const eligibleSource = (source: SourceDocument): boolean => {
   const cached = sourceEligibility.get(source);
   if (cached !== undefined) return cached;
   const eligible =
     source.form === "yaml" &&
     ["base", "dist", "upstream", "canonical"].includes(source.layer) &&
+    source.include?.location !== "user" &&
     detectTemplateDirective(source.content) === undefined;
   sourceEligibility.set(source, eligible);
   return eligible;

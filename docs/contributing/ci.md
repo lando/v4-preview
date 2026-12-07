@@ -558,7 +558,7 @@ Do not commit profile dumps or `*.metafile.md` artifacts.
 
 ## Startup and tooling perf budgets
 
-The `perf-budget-linux-x64` job runs for `runtime` and `providers` PRs and broad CI. It runs `bun run bench:opentui-startup -- --binary <binary>` and the tooling hot-path benchmark against the `build-linux-x64` binary artifact. The tracked budgets live in `scripts/bench-baselines.json`; deliberate changes to that file are reviewed like code. `openTuiStartup` keeps the 50 ms startup and first-output p95 budgets for `lando --version`. `ttyRendererOverhead` runs `lando version --renderer=lando` 20 times piped and 20 times under a Bun PTY, then requires the TTY median to stay within 150 ms of the piped median. The explicit renderer flag bypasses the app-free `version` fast path so every sample constructs the default renderer. This catches renderer work that keeps the process alive after output. The tooling gate checks its warm p95 baseline and regression budget separately.
+The `perf-budget-linux-x64` job runs for `runtime` and `providers` PRs and broad CI. It runs `bun run bench:opentui-startup -- --binary <binary>` and the tooling hot-path benchmark against the `build-linux-x64` binary artifact. The tracked budgets live in `scripts/bench-baselines.json`; deliberate changes to that file are reviewed like code. `openTuiStartup` keeps the 50 ms startup and first-output p95 budgets for `lando --version`. `ttyRendererOverhead` runs `lando version --renderer=lando` 20 times piped and 20 times under a Bun PTY, then requires the TTY median to stay within 150 ms of the piped median. The measurement starts before spawn, including PTY allocation, and ends at process exit. The explicit renderer flag bypasses the app-free `version` fast path so every sample constructs the default renderer. This catches renderer work that keeps the process alive after output. The report also includes median time to first output and from last observed output to process exit in both modes, plus the individual samples in JSON. These measurements diagnose where the time went; they do not add a deadline or change the existing gate. The tooling gate checks its warm p95 baseline and regression budget separately.
 
 The tooling hot-path benchmark runs a host-only fixture with no provider exec. The CI gate enforces a 25% allowance over its current 900 ms warm p95 baseline (a 1,125 ms warm p95 ceiling); the listed 150 ms warm target is an optimization target, not the pass threshold. The separate live-tooling review budgets defined in [Record PR evidence](#record-pr-evidence), < 600 ms cold and < 250 ms hot including provider exec, are manual acceptance requirements, not thresholds enforced by this benchmark or the selected `ci` check. Separately measure a compiled tooling command against an actual running app through provider exec. Record same-toolchain cold and hot end-to-end timings, the app and provider, binary identity, provider request counts, timing method, and logs in the PR evidence table. A skipped or missing live measurement leaves broader acceptance unmet even when the selected `ci` check passes.
 
@@ -854,7 +854,15 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 `bun run check:public-transcripts` is also a standalone clean-tree gate. When `dist/transcripts/public/guides` is empty after `bun run clean` or on a fresh clone, the command deterministically emits the public transcript corpus before checking its inventory. Existing or partially populated corpora are checked without regeneration, so missing-artifact diagnostics remain actionable. The generated corpus is gitignored and must not be committed.
 
-The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its two shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers, then splits them by alternating sorted paths. It assigns the Drupal CMS docroot case to shard 1 and the Nuxt scaffold case to shard 2 to spread their runtime cost. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. With `--shard=<i>/<n>`, it splits them the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. A scenario with no recorded duration uses the median of the recorded ones. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set; regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+
+Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
+
+```bash
+bun run scripts/update-guide-e2e-timings.ts --runs=30
+```
+
+The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test fails when either leg's recorded total, plus 4.5 minutes of provider setup, leaves less than a tenth of the job's 30-minute limit free; add a shard when that happens.
 
 With an explicit `LANDO_TEST_PODMAN_SOCKET`, guide runs with `LANDO_GUIDE_E2E=1` and test selections that opt into runner-owned Podman roots use one temporary directory for the data, config, cache, and system-plugin roots. An `[e2e]` name filter alone does not enable guide e2e or allocate roots. The runner allocates roots only if none of the four root variables is set and `LANDO_TEST_USE_REAL_ROOTS` is not `1`. Before allocating or purging, it checks that the compiled CLI (`core/dist/lando`, or `LANDO_SCENARIO_E2E_BINARY` when set) exists and is executable. If not, it stops with that path and `(cd core && bun run build)` on POSIX or `bun --cwd=core run build` on Windows, and the `retire` command exits 2 without touching the directory. Before the tests run, it runs `lando setup` in those roots for the Podman provider and the local CA tooling, so routed scenarios can issue certificates. It skips the router helper, shell integration, the file-sync engine, and trust-store changes, which belong to your installation. If that setup fails, the runner skips the tests and still retires the roots. Selections that need an existing managed installation use the job's or caller's roots instead. The runner never retires those roots. A fixture that supplies its own temporary roots retires them itself.
 
@@ -868,7 +876,7 @@ LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directo
 
 Use the same `LANDO_SCENARIO_E2E_BINARY` if the original run did not use `core/dist/lando`. On `SIGINT` or `SIGTERM`, the runner forwards the signal, reaps the child, and attempts retirement before exiting with status 130 or 143, respectively. `SIGKILL` cannot be handled and can prevent cleanup.
 
-Run the whole subset locally, or add `--shard=1/2` to run the first CI shard:
+Run the whole subset locally, or add `--shard=1/3` to run the first CI shard:
 
 ```bash
 LANDO_GUIDE_E2E=1 \
@@ -1046,13 +1054,17 @@ The `docs-build` job runs on Linux x64 for every PR profile and broad CI. Its re
 ```bash
 bun run docs:check
 bun run docs:test
-bun run docs:build
+LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build
 test -f docs/dist/reference/schemas/app-plan/index.html
 ```
 
+The layout check renders representative built guides at 390px and desktop width, including the original overflow regression, and verifies that long code blocks scroll inside the guide rather than widening the page. Broad CI runs the same check against every built guide and recipe page. Use `LANDO_DOCS_CHECK_LAYOUT=all bun run docs:build` to reproduce broad coverage locally.
+
+The check uses the installed Google Chrome with its sandbox enabled and does not run guide commands. To use an installed Chromium instead, set `LANDO_DOCS_CHROMIUM` to its executable path.
+
 | Job | Commands |
 | --- | --- |
-| `docs-build` | `bun run docs:check`, `bun run docs:test`, `bun run docs:build`, then confirm `docs/dist/reference/schemas/app-plan/index.html` |
+| `docs-build` | `bun run docs:check`, `bun run docs:test`, `LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build` (or `all` for broad CI), then confirm `docs/dist/reference/schemas/app-plan/index.html` |
 
 ## Branch protection
 

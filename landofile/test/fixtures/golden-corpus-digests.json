@@ -1547,6 +1547,10 @@
       "digest": "afda3bc4fa8c194a654244dbf4eaafdddf777bcdc4dbe566c0267429de898d8a"
     },
     {
+      "fixture": "docs/guides/python/fixtures/python-presets",
+      "digest": "2101fbf19c85986ddb9c168fe8e16dc79a8443900342d7123f7fe16369849535"
+    },
+    {
       "fixture": "docs/guides/python/fixtures/python-unsupported-webroot",
       "digest": "66ffb1362f58d5059abe3f95707aa166b5bc794a7ee34901fff04eeebbc671bb"
     },
@@ -2199,9 +2203,9 @@
         "digest": "3715d09e705d1dbc5025e94f2f777cd4d7c115372077ee3399b25b312e79a470"
       },
       "after": {
-        "digest": "fc84b2a5df8fdccecb17abd939dd8351749a90c681b5a2fefc8a68ee470f9f57"
+        "digest": "ebaece9b35d9c102db35dcc86eacfe0b8eb3ed7b8805d07051e7dc1d80e54fc7"
       },
-      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level."
+      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level. The documentation example now uses APP_MODE instead of NODE_ENV (#3230), an authored fixture change."
     },
     "docs/guides/external-access/fixtures/external-access-demo": {
       "before": {

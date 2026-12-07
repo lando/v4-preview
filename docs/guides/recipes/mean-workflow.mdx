@@ -31,7 +31,7 @@ Init writes `.lando.yml`, `package.json`, and `server.js`. The Express scaffold 
 | Tooling | `lando node` against `api`. The `api` service adds `lando npm` and `lando npx` |
 | Scaffold | `package.json` with Express and a `start` script, `server.js` starter |
 
-Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTTPS.
+Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTTPS. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
 
 ## Init, start, and tear down
 
@@ -48,6 +48,7 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mongodb\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"NODE_ENV\")[\\s\\S]*$" } }} />
       <Verify file="{{appName}}/package.json" expect={{ regex: "\"start\":\\s*\"node server\\.js\"" }} />
     </Step>
     <Step name="start">
@@ -73,6 +74,34 @@ Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTT
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "REDIS_URL" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="node-env-unset" layer="e2e" timeout={600000} render={false} reason="Regression for #3209: api starts without exporting NODE_ENV so Express defaults to development and test runners can default to test">
+    <Step name="start-and-check-node-env">
+      <Run command="lando init --recipe mean --name=mean-node-env --yes" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec api -- printenv NODE_ENV" expectExit={1} />
+      <Verify command="lando exec api -- printenv PORT" expect={{ stdout: { regex: "^3000\\s*$" } }} />
+      <Verify command={`lando exec api -- node -e 'process.env.NODE_ENV ||= "test"; console.log(process.env.NODE_ENV)'`} expect={{ stdout: { regex: "^test\\s*$" } }} />
+      <Verify command={`lando exec api -- node -e 'const express = require("express"); console.log(express().get("env"))'`} expect={{ stdout: { regex: "^development\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="framework-env-shadow-node-env" render={false} reason="Exporting NODE_ENV=development on api triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run command="lando init --recipe mean --name=mean-env-shadow --yes" />
+      <Run command="lando app:config:set services.api.environment.NODE_ENV development" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.framework-env") | .reason] | join(",")'`} expect={{ stdout: "node-env-development\n" }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_FRAMEWORK_ENV_SHADOWED") | .context.issue] | join(",")'`} expect={{ stdout: "node-env-development\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 </Guide>

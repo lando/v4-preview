@@ -221,7 +221,7 @@ Scheduled cadences add provider and runtime coverage to the PR gates; a broader 
 
 Contributor timing diagnostics MUST preserve the run, attempt, job and tested revision for each supplied observation, distinguish individual test results from file wall-clock measurements, and report absent or partial evidence explicitly. File-baseline slowdown comparisons are advisory and MUST use the same threshold policy as unit shard timing warnings. Diagnostic reports MUST NOT change test exit status, timeout budgets, test selection or CI gates.
 
-When selected (§13.6), the Linux x64 perf gate MUST also bound TTY renderer process-exit overhead on the compiled artifact: it runs a command that constructs the default renderer both piped and under a PTY, measures whole-process duration through exit, and fails when the TTY median exceeds the piped median by more than 150 ms. This gate adds to the §2.1 startup and first-paint budgets and MUST NOT replace or relax them.
+When selected (§13.6), the Linux x64 perf gate MUST also bound TTY renderer process-exit overhead on the compiled artifact: it runs a command that constructs the default renderer both piped and under a PTY, measures duration from spawn through process exit (including PTY allocation), and fails when the TTY median exceeds the piped median by more than 150 ms. It reports first observed output and the gap from last observed output to exit for both modes as diagnostic measurements, not additional deadline gates. This gate adds to the §2.1 startup and first-paint budgets and MUST NOT replace or relax them.
 
 ### 13.7 Release flow
 

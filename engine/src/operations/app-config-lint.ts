@@ -48,6 +48,11 @@ import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
+import {
+  planMayHaveFrameworkEnvShadow,
+  readFrameworkEnvConfig,
+  selectFrameworkEnvLintViolations,
+} from "./framework-env-shadow.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvLintViolations } from "./phpunit-env-shadow.ts";
 import { projectUserLintFindings } from "./project-user-lint.ts";
 import {
@@ -286,6 +291,10 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
         const railsDatabase = yield* readRailsDatabaseConfig(fileSystem, resolution.appRoot);
         if (railsDatabase !== undefined)
           planningFindings.push(...selectRailsDatabaseLintViolations(planned.success, railsDatabase));
+      }
+      if (planMayHaveFrameworkEnvShadow(planned.success)) {
+        const frameworkEnv = yield* readFrameworkEnvConfig(fileSystem, resolution.appRoot, planned.success);
+        planningFindings.push(...selectFrameworkEnvLintViolations(planned.success, frameworkEnv));
       }
     }
   } else {
