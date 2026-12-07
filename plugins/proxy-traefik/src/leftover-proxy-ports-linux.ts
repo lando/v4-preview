@@ -4,14 +4,16 @@ import { isPathWithin } from "@lando/paths";
 import {
   COMM_SCAN_BUDGET_MS,
   type ProcWalk,
-  parseListenInodeForPort,
+  listenInodesFor,
   pastDeadline,
+  socketInodeOf,
   systemProcWalk,
 } from "./proc-walk.ts";
 
 export type { ProcWalk } from "./proc-walk.ts";
 
 const DELETED_EXE_SUFFIX = " (deleted)";
+const LOOPBACK_ADDRESS = "127.0.0.1";
 
 type LoopbackHolder = {
   readonly comm: string;
@@ -22,9 +24,6 @@ type LoopbackHolder = {
 type RootlessportOrigin = "this-runtime" | "other-data-root" | "unknown";
 
 export const commLooksLikeRootlessport = (comm: string): boolean => /rootlessport|rootlessp\b/iu.test(comm);
-
-export const parseListenInodeForLoopbackPort = (table: string, port: number): string | undefined =>
-  parseListenInodeForPort(table, port, true);
 
 export const normalizeProcExe = (raw: string): string => {
   const stripped = raw.endsWith(DELETED_EXE_SUFFIX) ? raw.slice(0, -DELETED_EXE_SUFFIX.length) : raw;
@@ -73,8 +72,8 @@ export const classifyRootlessportOrigin = (
  * not. When a holder is found, also capture /proc/<pid>/exe so a live forwarder
  * from another data root is never labeled leftover.
  */
-export const holderForSocketInode = async (
-  inode: string,
+export const holderForSocketInodes = async (
+  inodes: ReadonlySet<string>,
   walk: ProcWalk = systemProcWalk,
   budgetMs: number = COMM_SCAN_BUDGET_MS,
 ): Promise<LoopbackHolder | undefined> => {
@@ -93,8 +92,8 @@ export const holderForSocketInode = async (
     if (fds === undefined) continue;
     for (const fd of fds) {
       if (pastDeadline(walk, deadline)) return undefined;
-      const target = await walk.link(`/proc/${pid}/fd/${fd}`);
-      if (target !== `socket:[${inode}]`) continue;
+      const inode = socketInodeOf(await walk.link(`/proc/${pid}/fd/${fd}`));
+      if (inode === undefined || !inodes.has(inode)) continue;
       const exeRaw = await walk.link(`/proc/${pid}/exe`);
       const holder: LoopbackHolder = { comm: trimmed, pid: Number(pid) };
       if (exeRaw === undefined || exeRaw.length === 0) return holder;
@@ -104,27 +103,12 @@ export const holderForSocketInode = async (
   return undefined;
 };
 
-export const commForSocketInode = async (
-  inode: string,
-  walk: ProcWalk = systemProcWalk,
-  budgetMs: number = COMM_SCAN_BUDGET_MS,
-): Promise<string | undefined> => {
-  const holder = await holderForSocketInode(inode, walk, budgetMs);
-  return holder?.comm;
-};
-
+/** The rootlessport-shaped process holding a listener that would refuse a bind to `127.0.0.1:<port>`. */
 export const identifyLoopbackHolder = async (
   port: number,
   walk: ProcWalk = systemProcWalk,
   budgetMs: number = COMM_SCAN_BUDGET_MS,
 ): Promise<LoopbackHolder | undefined> => {
-  const tables = await Promise.all([walk.text("/proc/net/tcp"), walk.text("/proc/net/tcp6")]);
-  for (const table of tables) {
-    if (table === undefined) continue;
-    const inode = parseListenInodeForLoopbackPort(table, port);
-    if (inode === undefined) continue;
-    const holder = await holderForSocketInode(inode, walk, budgetMs);
-    if (holder !== undefined) return holder;
-  }
-  return undefined;
+  const inodes = await listenInodesFor(walk, { address: LOOPBACK_ADDRESS, port });
+  return inodes.size === 0 ? undefined : holderForSocketInodes(inodes, walk, budgetMs);
 };

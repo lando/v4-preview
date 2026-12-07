@@ -3,42 +3,57 @@ import { describe, expect, test } from "bun:test";
 import type { ProcWalk } from "../src/leftover-proxy-ports-linux.ts";
 import {
   classifyRootlessportOrigin,
-  commForSocketInode,
   commLooksLikeRootlessport,
-  holderForSocketInode,
+  holderForSocketInodes,
+  identifyLoopbackHolder,
   normalizeProcExe,
-  parseListenInodeForLoopbackPort,
   runtimeBinDirOfExe,
 } from "../src/leftover-proxy-ports-linux.ts";
 
 const TCP_HEADER =
   "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
 
-describe("parseListenInodeForLoopbackPort", () => {
-  test("reads the listen inode for a loopback IPv4 port", () => {
-    // Given: /proc/net/tcp with 127.0.0.1:38080 listening (38080 = 0x94C0)
-    const table = [
-      TCP_HEADER,
-      "   0: 0100007F:94C0 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 424242 1 0000000000000000 100 0 0 10 0",
-    ].join("\n");
+describe("identifyLoopbackHolder", () => {
+  const rootlessportHolding = (table: string): ProcWalk =>
+    walkFrom({
+      "/proc/net/tcp": table,
+      "/proc": ["2"],
+      "/proc/2/comm": "rootlessport",
+      "/proc/2/fd": ["3"],
+      "/proc/2/fd/3": "socket:[424242]",
+    });
+
+  test.each([
+    { name: "names a rootlessport listening on 127.0.0.1", local: "0100007F", expected: "rootlessport" },
+    { name: "names a rootlessport listening on 0.0.0.0", local: "00000000", expected: "rootlessport" },
+    { name: "skips a rootlessport listening on another address", local: "0BC0A8C0", expected: undefined },
+  ])("$name", async ({ local, expected }) => {
+    // Given: /proc/net/tcp with <local>:38080 listening (38080 = 0x94C0)
+    const walk = rootlessportHolding(
+      [
+        TCP_HEADER,
+        `   0: ${local}:94C0 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 424242 1 0000000000000000 100 0 0 10 0`,
+      ].join("\n"),
+    );
 
     // When
-    const inode = parseListenInodeForLoopbackPort(table, 38080);
+    const holder = await identifyLoopbackHolder(38080, walk);
 
     // Then
-    expect(inode).toBe("424242");
+    expect(holder?.comm).toBe(expected);
   });
 
-  test("ignores established rows and non-loopback listeners", () => {
-    // Given: established 38080 plus a 0.0.0.0 listener
-    const table = [
-      TCP_HEADER,
-      "   0: 0100007F:94C0 0100007F:1234 01 00000000:00000000 00:00000000 00000000     0        0 111 1 0000000000000000 100 0 0 10 0",
-      "   1: 00000000:94C0 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 222 1 0000000000000000 100 0 0 10 0",
-    ].join("\n");
+  test("ignores established rows", async () => {
+    // Given: only an established 127.0.0.1:38080 row
+    const walk = rootlessportHolding(
+      [
+        TCP_HEADER,
+        "   0: 0100007F:94C0 0100007F:1234 01 00000000:00000000 00:00000000 00000000     0        0 424242 1 0000000000000000 100 0 0 10 0",
+      ].join("\n"),
+    );
 
     // When / Then
-    expect(parseListenInodeForLoopbackPort(table, 38080)).toBeUndefined();
+    expect(await identifyLoopbackHolder(38080, walk)).toBeUndefined();
   });
 });
 
@@ -98,7 +113,7 @@ const walkFrom = (files: Readonly<Record<string, string | ReadonlyArray<string>>
   },
 });
 
-describe("holderForSocketInode / commForSocketInode", () => {
+describe("holderForSocketInodes", () => {
   test("walks fds only for rootlessport-shaped comms and captures exe", async () => {
     // Given: hundreds of foreign pids plus one leftover holder
     const files: Record<string, string | ReadonlyArray<string>> = {
@@ -121,16 +136,14 @@ describe("holderForSocketInode / commForSocketInode", () => {
     };
 
     // When
-    const holder = await holderForSocketInode("424242", counted);
-    const comm = await commForSocketInode("424242", counted);
+    const holder = await holderForSocketInodes(new Set(["424242"]), counted);
 
     expect(holder).toEqual({
       comm: "rootlessport",
       pid: 2,
       exe: "/data/this/runtime/bin/rootlessport",
     });
-    expect(comm).toBe("rootlessport");
-    expect(fdWalks).toBe(2);
+    expect(fdWalks).toBe(1);
   });
 
   test("identifies an early leftover before later pids exhaust the budget", async () => {
@@ -151,7 +164,7 @@ describe("holderForSocketInode / commForSocketInode", () => {
     };
 
     // When
-    const holder = await holderForSocketInode("424242", walk, 1);
+    const holder = await holderForSocketInodes(new Set(["424242"]), walk, 1);
 
     expect(holder?.comm).toBe("rootlessport");
     expect(holder?.exe).toBe("/data/this/runtime/bin/rootlessport");
@@ -174,7 +187,7 @@ describe("holderForSocketInode / commForSocketInode", () => {
     };
 
     // When
-    const holder = await holderForSocketInode("424242", walk, 1);
+    const holder = await holderForSocketInodes(new Set(["424242"]), walk, 1);
 
     expect(holder).toBeUndefined();
   });
