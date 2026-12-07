@@ -20,14 +20,13 @@ import {
   PrivilegeService,
 } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
-
-import { landoInvocationPrefix } from "../../recipes/prompts/choices-command";
 import { approveHostChanges, askingInteraction } from "../host-changes/approve";
 import {
   REPAIR_ROOT_OWNERSHIP,
   type RootOwnershipRepairPlan,
   planRootOwnershipRepair,
 } from "../host-changes/root-ownership-change";
+import { landoInvocationPrefix } from "../lando-invocation-prefix";
 import { failCheck, passCheckNamed, warnCheck } from "./doctor-check-builders";
 import type { DoctorFinding } from "./doctor-contract";
 import { type DoctorSectionRun, deferDoctorHostFix } from "./doctor-host-fix";

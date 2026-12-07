@@ -45,5 +45,5 @@ export const source = {
     },
   },
   variants: [optionalWebDatabase],
-  postInit: [{ type: "message", text: "Run 'lando start' inside the new app directory to bring Astro up." }],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring Astro up." }],
 } as const satisfies RecipeSource;

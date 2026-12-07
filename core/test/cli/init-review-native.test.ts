@@ -18,7 +18,6 @@ test("fully supplied init answers never invoke the review consumer", async () =>
       name: "supplied-app",
       full: false,
       nonInteractive: false,
-      runPostInit: false,
       userDataRoot: join(root, "data"),
       onPrepared: async () => {
         reviews++;

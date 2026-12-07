@@ -138,7 +138,10 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "compiled-template-rendering",
-    paths: ["core/test/build/template-rendering-compiled.integration.test.ts"],
+    paths: [
+      "core/test/build/template-rendering-compiled.integration.test.ts",
+      "core/test/build/recipe-support-files-compiled.integration.test.ts",
+    ],
     jobs: builds,
     needs: "LANDO_TEST_COMPILED_CLI",
   },

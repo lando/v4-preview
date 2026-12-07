@@ -153,14 +153,13 @@ describe("rails decomposition", () => {
     },
   );
 
-  test("publishes the Gemfile auxiliary asset alongside declared files and postInit", () => {
-    expect(manifest.files).toEqual([{ src: "assets/Gemfile", dest: "Gemfile", template: false }]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes the Gemfile auxiliary asset alongside declared files and messages", () => {
+    expect(manifest.files).toEqual([{ src: "assets/Gemfile", dest: "Gemfile" }]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
       {
         dest: "Gemfile",
         digest: `sha256:${new Bun.CryptoHasher("sha256").update(RAILS_GEMFILE, "utf8").digest("hex")}`,
-        template: false,
       },
     ]);
   });

@@ -12,6 +12,5 @@ config:
 files:
   - src: README.tmpl
     dest: README.md
-    template: true
   - src: banner.txt
     dest: banner.txt

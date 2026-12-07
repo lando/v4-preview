@@ -19,21 +19,21 @@ const fixture = async (
 ) => {
   const root = await mkdtemp(join(tmpdir(), "pipeline-aux-"));
   roots.push(root);
-  await Bun.write(join(root, "asset"), content);
+  const source = options.template ? "asset.tmpl" : "asset";
+  await Bun.write(join(root, source), content);
   const compiled = await compileTestSource(
     {
       ...testSource,
-      files: [{ src: "asset", dest: "asset", template: options.template ?? false }],
+      files: [{ src: source, dest: "asset" }],
       ...(options.secret === undefined
         ? {}
         : {
             options: {
               token: {
                 type: { kind: "secret" },
-                disposition: { kind: "init-only", sink: { kind: "stdin" } },
+                disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
               },
             },
-            postInit: [{ type: "command", cmd: "app:config:translate", stdin: { prompt: "token" } }],
           }),
     },
     root,
@@ -72,11 +72,10 @@ test("preserves the BOM and literal app name when the pipeline renders template 
   );
 });
 
-test("stops static publication and post-init when an authorized destination appears during commit", async () => {
+test("stops static publication when an authorized destination appears during commit", async () => {
   // Given
   const f = await fixture(new TextEncoder().encode("prepared"));
   const prepared = await ready(f.request);
-  let ran = false;
   // When
   const result = await Effect.runPromise(
     Effect.result(
@@ -89,10 +88,6 @@ test("stops static publication and post-init when an authorized destination appe
                 await Bun.write(join(f.request.appRoot, "asset"), "competitor");
               })
             : Effect.void,
-        runPostInit: async () => {
-          ran = true;
-          return { executed: [] };
-        },
       }),
     ),
   );
@@ -103,7 +98,6 @@ test("stops static publication and post-init when an authorized destination appe
     transactionState: "committing",
   });
   expect(await Bun.file(join(f.request.appRoot, "asset")).text()).toBe("competitor");
-  expect(ran).toBe(false);
 });
 
 test("succeeds when the conflict policy withholds the whole scaffold set", async () => {
@@ -120,17 +114,17 @@ test("succeeds when the conflict policy withholds the whole scaffold set", async
   expect(await Bun.file(join(f.request.appRoot, "asset")).text()).toBe("owned");
 });
 
-test("blocks raw secrets in invalid UTF-8 before the pipeline commits anything", async () => {
+test("blocks raw secret answers before the pipeline commits anything", async () => {
   // Given
-  const f = await fixture(new Uint8Array([0xff, ...new TextEncoder().encode("raw-secret-marker"), 0xfe]), {
-    secret: "raw-secret-marker",
+  const f = await fixture(new Uint8Array([0xff, ...new TextEncoder().encode("RAW_SECRET_MARKER"), 0xfe]), {
+    secret: "RAW_SECRET_MARKER",
   });
   // When
   const result = await Effect.runPromise(Effect.result(prepareRecipeInit(f.request)));
   // Then
-  expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "validate" });
+  expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "secret-prompts" });
   expect(await readdir(f.root)).toEqual(["asset"]);
-  expect(JSON.stringify(result)).not.toContain("raw-secret-marker");
+  expect(JSON.stringify(result)).not.toContain("RAW_SECRET_MARKER");
 });
 
 test("blocks malformed explicit template bytes before committing the Landofile", async () => {
@@ -140,7 +134,7 @@ test("blocks malformed explicit template bytes before committing the Landofile",
   const result = await Effect.runPromise(Effect.result(prepareRecipeInit(f.request)));
   // Then
   expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "validate" });
-  expect(await readdir(f.root)).toEqual(["asset"]);
+  expect(await readdir(f.root)).toEqual(["asset.tmpl"]);
 });
 
 test("publishes prepared static bytes when the source changes after preparation", async () => {

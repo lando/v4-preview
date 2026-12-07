@@ -333,7 +333,6 @@ describe("lando init — canonical common-stack recipes", () => {
           recipe: canonical.recipe,
           nonInteractive: true,
           answers: canonical.answers,
-          postInitIO: { out: () => {}, err: () => {} },
         });
         expect(result.appName).toBe(canonical.answers.name as string);
         expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
@@ -392,7 +391,6 @@ describe("lando init — transaction and user-owned scaffolds", () => {
         yes: true,
         answers: { name: "marker-app" },
         userDataRoot: join(dir, "lando-data"),
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const landofile = await Bun.file(join(result.directory, ".lando.yml")).text();

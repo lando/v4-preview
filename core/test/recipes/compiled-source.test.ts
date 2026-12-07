@@ -83,23 +83,3 @@ test("excludes private source roots and derives local trust despite a package la
   expect(compiled[0]?.producer).toEqual(compiled[1]?.producer);
   expect(compiled[0]?.producer.sourceKind).toBe("local");
 });
-
-test("includes observed script digests in identity without publishing them as output assets", async () => {
-  // Given
-  const root = await directory();
-  await writeFile(join(root, "init.bun.sh"), "first");
-  const scripted: RecipeSource = {
-    ...source,
-    files: [],
-    postInit: [{ type: "bun", verb: "script", script: "init.bun.sh" }],
-  };
-  const resolution = composeRecipeSources([], declaration(root, scripted));
-  const before = await Effect.runPromise(compileResolvedRecipe(resolution));
-  // When
-  await writeFile(join(root, "init.bun.sh"), "second");
-  const after = await Effect.runPromise(compileResolvedRecipe(resolution));
-  // Then
-  expect(after.producer.contentDigest).not.toBe(before.producer.contentDigest);
-  expect(after.snapshot.assets).toEqual([]);
-  expect(new TextDecoder().decode(before.postInit[0]?.content)).toBe("first");
-});

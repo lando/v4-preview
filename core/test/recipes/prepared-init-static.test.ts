@@ -2,10 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installEngineComposition } from "@lando/engine/composition";
 import { plugin } from "@lando/lando4";
-import type { RecipeFile, RecipePostInitAction } from "@lando/sdk/schema";
+import type { RecipeFile } from "@lando/sdk/schema";
+import { landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Result } from "effect";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
+import { baseEngineCompositionInputs } from "../../src/runtime/engine-composition.ts";
 import { compileTestSource, testSource } from "./fixtures/prepared-source.ts";
 
 const roots: string[] = [];
@@ -51,7 +54,6 @@ const invalidFiles = [
   ],
   [{ src: "asset", dest: "asset", mode: "08" }],
   [{ src: "asset", dest: "asset", mode: "1777" }],
-  [{ src: "asset", dest: "asset", template: true }],
   [
     { src: "asset", dest: "asset" },
     { src: "asset", dest: "nested/../asset" },
@@ -108,39 +110,6 @@ test.each(invalidFiles)(
   },
 );
 
-const invalidActions = [
-  { type: "bun", verb: "add", dependencies: ["--global"] },
-  { type: "bun", verb: "add", devDependencies: ["--cwd=/outside"] },
-  { type: "bun", verb: "add", peerDependencies: ["--global"] },
-  { type: "bun", verb: "add", optionalDependencies: ["--cwd=/outside"] },
-  { type: "bun", verb: "add", dependencies: [] },
-  { type: "bun", verb: "run", script: "--cwd=/outside" },
-  { type: "bun", verb: "script", script: "--cwd=/outside" },
-  { type: "bun", verb: "run", script: "  " },
-  { type: "bun", verb: "create", template: "--global" },
-  { type: "bun", verb: "x", spec: "--cwd=/outside" },
-  { type: "gitInit" },
-] satisfies readonly RecipePostInitAction[];
-
-test.each(invalidActions)("rejects invalid actions before missing answers: %j", async (value) => {
-  // Given an unanswered required option and an otherwise compiled recipe.
-  const f = await fixture(new Uint8Array());
-  const observed = f.request.compiled.files[0];
-  if (observed === undefined) throw new Error("Missing observed fixture file");
-  // When an invalid action reaches the shared read-only preparation boundary.
-  const result = await Effect.runPromise(
-    Effect.result(
-      prepareRecipeInit({
-        ...f.request,
-        compiled: { ...f.request.compiled, postInit: [{ ...observed, value }] },
-      }),
-    ),
-  );
-  // Then it fails before output directories or publication state can be created.
-  expect(Result.isFailure(result) && result.failure).toMatchObject({ stage: "validate" });
-  expect(await readdir(f.root)).toEqual(["asset"]);
-});
-
 test.each([{ enabled: "false" }, { unknown: "answer" }])(
   "rejects invalid supplied answers while another answer is missing: %j",
   async (answers) => {
@@ -157,8 +126,9 @@ test("previews rendered byte lengths while keeping prepared and observed bytes i
   // Given
   const original = new TextEncoder().encode("\uFEFF{{ app.name }}\r\n");
   const f = await fixture(original);
+  await Bun.write(join(f.root, "asset.tmpl"), original);
   const compiled = await compileTestSource(
-    { ...testSource, files: [{ src: "asset", dest: "bin/run", template: true, mode: "0755" }] },
+    { ...testSource, files: [{ src: "asset.tmpl", dest: "bin/run", mode: "0755" }] },
     f.root,
   );
   // When
@@ -172,5 +142,97 @@ test("previews rendered byte lengths while keeping prepared and observed bytes i
   expect(output.content).toEqual(new TextEncoder().encode("\uFEFFcafé\r\n"));
   expect(prepared.preview.outputs[1]).toMatchObject({ destination: "bin/run", mode: 0o755, bytes: 10 });
   expect(compiled.files[0]?.content).toEqual(original);
-  expect(await readdir(f.root)).toEqual(["asset"]);
+  expect((await readdir(f.root)).sort()).toEqual(["asset", "asset.tmpl"]);
+});
+
+test.each([
+  [new Uint8Array([0xff]), "not valid UTF-8"],
+  [new TextEncoder().encode("{{ if options.required }}"), "compilation failed"],
+] as const)("validates unconditional template bytes before asking for answers", async (bytes, reason) => {
+  const f = await fixture(bytes);
+  await Bun.write(join(f.root, "asset.tmpl"), bytes);
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: { required: { type: { kind: "string" } } },
+      files: [{ src: "asset.tmpl", dest: "asset" }],
+    },
+    f.root,
+  );
+  const result = await Effect.runPromise(Effect.result(prepareRecipeInit({ ...f.request, compiled })));
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) expect(result.failure.message).toContain(reason);
+});
+
+test("does not compile an inactive marked support template", async () => {
+  const f = await fixture(new Uint8Array([0xff]));
+  await Bun.write(join(f.root, "asset.tmpl"), new Uint8Array([0xff]));
+  const compiled = await compileTestSource(
+    {
+      ...testSource,
+      options: { enabled: { type: { kind: "boolean" }, default: false } },
+      files: [{ src: "asset.tmpl", dest: "asset", when: "options.enabled" }],
+    },
+    f.root,
+  );
+  const prepared = await Effect.runPromise(prepareRecipeInit({ ...f.request, compiled }));
+  expect(prepared.status).toBe("ready");
+  if (prepared.status === "ready")
+    expect(prepared.outputs.map((file) => file.destination)).toEqual([".lando.yml"]);
+  const active = await Effect.runPromise(
+    Effect.result(
+      prepareRecipeInit({
+        ...f.request,
+        compiled,
+        answers: { enabled: true },
+      }),
+    ),
+  );
+  expect(Result.isFailure(active) && active.failure.message).toContain("not valid UTF-8");
+});
+
+test("uses the registered whole-file engine for a custom support suffix", async () => {
+  const bytes = new TextEncoder().encode("Hello {{ app.name }}");
+  const f = await fixture(bytes);
+  await Bun.write(join(f.root, "asset.recipe-fixture"), bytes);
+  const compiled = await compileTestSource(
+    { ...testSource, files: [{ src: "asset.recipe-fixture", dest: "out.recipe-fixture" }] },
+    f.root,
+  );
+  const engine = { ...landoTemplateEngine, id: "recipe-fixture", extensions: [".recipe-fixture"] };
+  const contribution = { ...plugin, templateEngines: new Map([[engine.id, engine]]) };
+  const current = globalThis.__landoEngineCompositionInputs ?? baseEngineCompositionInputs;
+  try {
+    installEngineComposition({
+      ...current,
+      landofileRuntimeInputs: {
+        ...current.landofileRuntimeInputs,
+        templates: { modules: [contribution] },
+      },
+    });
+    const prepared = await Effect.runPromise(prepareRecipeInit({ ...f.request, compiled }));
+    if (prepared.status !== "ready") throw new Error("Unexpected missing answers");
+    expect(prepared.outputs[1]?.destination).toBe("out");
+    expect(new TextDecoder().decode(prepared.outputs[1]?.content)).toBe("Hello café");
+  } finally {
+    installEngineComposition(current);
+  }
+});
+
+test("rejects undeclared secret answers before reporting missing required options", async () => {
+  const f = await fixture(new Uint8Array([0xff]));
+  const orphan = "inert-secret-answer";
+  const result = await Effect.runPromise(
+    Effect.result(
+      prepareRecipeInit({
+        ...f.request,
+        secretAnswers: { unknown: orphan },
+      }),
+    ),
+  );
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    _tag: "RecipeInitBlockedError",
+    stage: "secret-prompts",
+  });
+  expect(JSON.stringify(result)).not.toContain(orphan);
 });

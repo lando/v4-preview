@@ -13,8 +13,6 @@ import { homeOfUid } from "@lando/engine/host/account-home";
 import type { RootOwnedEntry } from "@lando/engine/host/root-ownership";
 import { type HostChangeApplier, PathsService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-
-import { landoInvocationPrefix } from "../../../recipes/prompts/choices-command";
 import {
   REPAIR_ROOT_OWNERSHIP,
   type RootOwnershipRepairPlan,
@@ -22,6 +20,7 @@ import {
   remainingRootOwnedMessage,
   rootOwnedManualCommands,
 } from "../../host-changes/root-ownership-change";
+import { landoInvocationPrefix } from "../../lando-invocation-prefix";
 import { RootOwnedLandoFilesError } from "./setup-steps";
 
 const rootOwnedError = (entries: ReadonlyArray<RootOwnedEntry>, preface = "") =>

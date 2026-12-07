@@ -28,7 +28,7 @@ const fileExists = async (path: string): Promise<boolean> => {
   }
 };
 
-describe("initApp destination + runPostInit", () => {
+describe("initApp destination", () => {
   test("rejects invalid installation config before creating the destination", async () => {
     await withTempDir("lando-init-invalid-config-", async (cwd) => {
       const path = join(cwd, "config.yml");
@@ -43,7 +43,6 @@ describe("initApp destination + runPostInit", () => {
               full: false,
               recipe: "empty",
               nonInteractive: true,
-              runPostInit: false,
             }),
           ).rejects.toMatchObject({
             _tag: "ConfigError",
@@ -66,7 +65,6 @@ describe("initApp destination + runPostInit", () => {
         recipe: "lamp",
         name: "not-yet-created",
         nonInteractive: true,
-        runPostInit: false,
       });
 
       expect(result.directory).toBe(join(cwd, "not-yet-created"));
@@ -84,7 +82,6 @@ describe("initApp destination + runPostInit", () => {
           recipe: "empty",
           name: "scratch-empty-abc123",
           nonInteractive: true,
-          runPostInit: false,
         });
 
         expect(result.directory).toBe(destination);
@@ -99,23 +96,6 @@ describe("initApp destination + runPostInit", () => {
     });
   });
 
-  test("runPostInit:false skips the recipe post-init actions", async () => {
-    await withTempDir("lando-init-cwd-", async (cwd) => {
-      await withTempDir("lando-init-dest-", async (destination) => {
-        const result = await initApp({
-          cwd,
-          destination,
-          full: false,
-          recipe: "empty",
-          name: "scratch-empty-def456",
-          nonInteractive: true,
-          runPostInit: false,
-        });
-        expect(result.postInit.executed).toEqual([]);
-      });
-    });
-  });
-
   test("defaults the app name from the destination basename, not cwd", async () => {
     await withTempDir("lando-init-parent-dir-", async (cwd) => {
       const destination = join(cwd, "my-site");
@@ -126,7 +106,6 @@ describe("initApp destination + runPostInit", () => {
         recipe: "empty",
         yes: true,
         nonInteractive: true,
-        runPostInit: false,
       });
 
       expect(result.appName).toBe("my-site");

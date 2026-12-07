@@ -11,5 +11,5 @@ export default defineRecipe({
       tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" },
     },
   },
-  files: [{ src: "README.tmpl", dest: "README.md", template: true }],
+  files: [{ src: "README.tmpl", dest: "README.md" }],
 });

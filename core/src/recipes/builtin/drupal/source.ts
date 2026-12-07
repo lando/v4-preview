@@ -67,9 +67,8 @@ export const source = {
       config: scaffold(major, true),
     })),
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
     },
   ],

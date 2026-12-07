@@ -47,10 +47,8 @@ export const source = {
     },
   ],
   files: [
-    { src: "templates/package.json.tmpl", dest: "package.json", template: true },
-    { src: "templates/server.js.tmpl", dest: "server.js", template: true },
+    { src: "templates/package.json.tmpl", dest: "package.json" },
+    { src: "templates/server.js.tmpl", dest: "server.js" },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring the MEAN stack up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring the MEAN stack up." }],
 } as const satisfies RecipeSource;

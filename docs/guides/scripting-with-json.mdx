@@ -181,15 +181,13 @@ invocation, across every child the command starts. Going past that limit is a
 stage. Order within one channel is preserved; don't read exact interleaving
 between `stdout` and `stderr` from collected output.
 
-The plugin and recipe commands that run Bun for you emit the same envelope
+The plugin and update commands that run Bun for you emit the same envelope
 under `--format=json` or `--format=yaml`: `meta:plugin:test`,
 `meta:plugin:build`, `meta:plugin:publish`, `plugin:add`, `plugin:remove`,
-`update`, and `lando init` with recipe `postInit` Bun actions. Without a format
+and `update`. Without a format
 flag those managed commands show live progress through the renderer and keep
 their completion summaries, except `plugin:remove`, which collects quietly in
-both modes. Managed children don't read your stdin. A recipe `postInit` Bun or
-command action can instead receive input explicitly bound by the recipe;
-that input takes precedence over the default closed stdin.
+both modes. Managed children don't read your stdin.
 
 ### Which error a Bun-backed command reports
 
@@ -201,7 +199,6 @@ with Lando's usual nonzero exit.
 | Child ran and exited nonzero (`bun`, `x`, direct `meta:plugin:test` or `meta:plugin:build`, the final `meta:plugin:publish` child) | `ok: false`, `result.exitCode`, `error._tag: LandoCommandError` |
 | A managed plugin operation failed: `resolve`, `download`, `verify`, `extract`, `postinstall`, or `remove` | `PluginPackageOperationError` with `operation`, the package spec, and `exitCode` only when a child exited nonzero; the CLI exits `1` |
 | Publish's prerequisite rebuild or retest exited nonzero | `PluginPublishValidationError`, before any publish result exists |
-| A recipe `postInit` action failed during `lando init` | `RecipeInitPostInitError` with the failed action, scaffold context, and `rolledBack: false` |
 | Working directory or launcher could not be prepared | `FileIoError`, before any child starts |
 | Child never started, I/O failed, or a channel passed 1 MiB | `ProcessExecError`, with no invented exit code |
 | Child ran past its timeout | `ProcessTimeoutError` |
@@ -224,7 +221,7 @@ readable so you can see which env var to export. The human `lando bun` and
 `lando x` passthrough is the exception: that output is yours, unchanged.
 
 The shared Bun runner applies Lando's resolved CA and proxy policy to plugin
-installation, builds, tests, publication, removal, post-init commands, and
+installation, builds, tests, publication, removal, and
 `lando bun` / `lando x`. Default host trust uses `NODE_EXTRA_CA_CERTS`; strict
 trust uses `--cafile` for supported package commands. Because bunx doesn't honor
 that replacement-CA flag, strict `lando x` adds `--no-install`: an installed
