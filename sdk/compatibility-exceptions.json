@@ -4879,11 +4879,26 @@
     "fingerprint": "sha256:b19cdd50e95a89645fcbeab8e6dd3c416b5e91b86f8e13412f7bf557d662dff7",
     "changeKind": "unsupported-construct",
     "locations": [
-      { "surface": "command:app:config", "path": "$.anyOf" },
-      { "surface": "command:app:config:edit", "path": "$.anyOf" },
-      { "surface": "command:app:config:set", "path": "$.anyOf" },
-      { "surface": "command:app:config:unset", "path": "$.anyOf" },
-      { "surface": "command:app:config:validate", "path": "$.anyOf" }
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
     ],
     "justification": "App config results may echo optional createHostPath on expanded bind mounts. Result variants, existing fields, and default bind behavior are unchanged."
   },
@@ -4891,11 +4906,26 @@
     "fingerprint": "sha256:29eeb8a60937bf68c02bf136afec04c8586b247656daa39fa893c9cf947e5a6d",
     "changeKind": "unsupported-construct",
     "locations": [
-      { "surface": "command:meta:global:config", "path": "$.anyOf" },
-      { "surface": "command:meta:global:config:edit", "path": "$.anyOf" },
-      { "surface": "command:meta:global:config:set", "path": "$.anyOf" },
-      { "surface": "command:meta:global:config:unset", "path": "$.anyOf" },
-      { "surface": "command:meta:global:config:validate", "path": "$.anyOf" }
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
     ],
     "justification": "Global config results may echo optional createHostPath on expanded bind mounts, including the bundled SSH sidecar. Result variants and previously valid mount forms remain unchanged."
   },
@@ -4903,29 +4933,82 @@
     "fingerprint": "sha256:a4d34e4f8940ff16cde5e1101e90e06844bb35e8b2ebcde833be53918722b456",
     "changeKind": "unsupported-construct",
     "locations": [
-      { "surface": "schema:AdminerServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:DotnetServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:LocalStackServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:MailhogServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:MailpitServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:MinIOServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:MountInput", "path": "$.anyOf" },
-      { "surface": "schema:MssqlServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:MysqlServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:PhpMyAdminServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:PhpServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:RabbitMQServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:ServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:ServiceConfigInput", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:TomcatServiceConfig", "path": "$.mounts.items.anyOf" },
-      { "surface": "schema:VarnishServiceConfig", "path": "$.mounts.items.anyOf" }
+      {
+        "surface": "schema:AdminerServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DotnetServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LocalStackServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MailhogServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MailpitServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MinIOServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MountInput",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:MssqlServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MysqlServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PhpMyAdminServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PhpServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RabbitMQServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceConfigInput",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TomcatServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:VarnishServiceConfig",
+        "path": "$.mounts.items.anyOf"
+      }
     ],
     "justification": "The expanded mount object gains optional boolean createHostPath for binds. Omitting it preserves the previous behavior, and the shorthand branch and existing properties are unchanged."
   },
   {
     "fingerprint": "sha256:aad14269fa1353c545d445e5140f2fc0b77ce9203a0172518cac77b86a516e3b",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:CompiledLandofile", "path": "$.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
     "justification": "Compiled Landofile variants retain optional createHostPath on expanded bind mounts. No Landofile variant or previously valid mount is removed."
   },
   {
@@ -4936,60 +5019,120 @@
         "surface": "schema:ConfigTranslateDocumentSetInput",
         "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
       },
-      { "surface": "schema:ConfigTranslateEncodeInput", "path": "$.fragment.anyOf" },
-      { "surface": "schema:ConfigTranslateLayerFragment", "path": "$.fragment.anyOf" },
-      { "surface": "schema:ConfigTranslateOutput", "path": "$.fragment.anyOf" },
-      { "surface": "schema:ConfigTranslateResult", "path": "$.outputs.items.fragment.anyOf" },
-      { "surface": "schema:RecipeDecomposeResult", "path": "$.fragment.anyOf" }
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
     ],
     "justification": "Translated and decomposed fragments can carry optional createHostPath on expanded bind mounts. Existing fragments and directive encodings remain valid."
   },
   {
     "fingerprint": "sha256:7f012de6daf6f45aba882119ceb2bd995b80a4fa7d21dd7fdd672113bf75697e",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:ConfigTranslateEncodeInput", "path": "$.context.services.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
     "justification": "The encode context's service map permits optional createHostPath on expanded bind mounts without changing service identifiers or other fields."
   },
   {
     "fingerprint": "sha256:524192ba4165248ed3f38f84ea0cc60d326a1a6a9599044d44c2c751fdc0a3d2",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:ConfigTranslateInput", "path": "$.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
     "justification": "The translation input union embeds the widened bind mount object. Its existing variants and mount forms remain accepted."
   },
   {
     "fingerprint": "sha256:a8baf5dbfa18c41ce3e3e520b9caaf41c9b92d0a9f375e3c9eb423e9c96407dc",
     "changeKind": "unsupported-keyword",
     "locations": [
-      { "surface": "schema:IdentityScopedLandofile", "path": "$.document.services.patternProperties" },
-      { "surface": "schema:LandofileShape", "path": "$.services.patternProperties" },
-      { "surface": "schema:LoadScopedLandofile", "path": "$.document.services.patternProperties" },
-      { "surface": "schema:ServiceScopedLandofile", "path": "$.document.services.patternProperties" },
-      { "surface": "schema:TemplateRenderContext", "path": "$.landofile.services.patternProperties" }
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
     ],
     "justification": "Service-map values embed the widened bind mount object. The service-name pattern is unchanged and no existing service configuration becomes invalid."
   },
   {
     "fingerprint": "sha256:48fca07d31a181ba4afec3240cdb77a8158b89035a5f27529936b4bf6aa0fd52",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:LandofileAuthoringFragment", "path": "$.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
     "justification": "The authoring fragment accepts optional createHostPath on expanded bind mounts and its usual layered expressions and directives. Previously authored fragments still validate."
   },
   {
     "fingerprint": "sha256:2deaf232315b05f0c338f102c772d1d6248cbed3fafbc5b614548bf367c52509",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:LandofileAuthoringFragmentWire", "path": "$.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
     "justification": "The fragment wire schema can transport optional createHostPath on expanded bind mounts. Override envelope tags and existing wire forms are unchanged."
   },
   {
     "fingerprint": "sha256:f28c4dbc11e68139221827f2bf3dcae4b2d0d024a291dc2713a8621bad511f7b",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:LandofileAuthoringShape", "path": "$.services.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
     "justification": "Full Landofile authoring accepts optional createHostPath on expanded binds. Existing service options, shorthand mounts, and defaults are unchanged."
   },
   {
     "fingerprint": "sha256:279cc3552b898574f9a9987a35001da27f380bf69bfe0dbf07846b710a9143cc",
     "changeKind": "unsupported-construct",
-    "locations": [{ "surface": "schema:LandofileAuthoringShapeWire", "path": "$.services.anyOf" }],
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
     "justification": "The full Landofile wire schema can carry optional createHostPath on expanded binds without changing existing encoded service or mount forms."
   },
   {
@@ -6229,5 +6372,16 @@
       }
     ],
     "justification": "Adds `service.framework-env` to ConfigLintRuleId for container environment variables that shadow framework or test-runner defaults. Existing rule IDs remain unchanged."
+  },
+  {
+    "fingerprint": "sha256:e56d31e3f0d7af1f9d6be47278c17fce1d25d8dc0ca7a1aba53e4e2d7b213a47",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "command:meta:sources:gc",
+        "path": "$.entries.items.kind"
+      }
+    ],
+    "justification": "The source store adds file/<sha256>/ entries for pinned single-file build downloads, so GC reports them with kind \"file\". Existing git and archive rows and their meaning are unchanged; a consumer that switches on kind sees one new value."
   }
 ]

@@ -19,6 +19,7 @@ export const keyId = (key: SourceKey): string => {
     case "git":
       return key.commit;
     case "archive":
+    case "file":
       return key.sha256;
     default: {
       const exhaustive: never = key;
@@ -31,6 +32,7 @@ export const validKey = (key: SourceKey): boolean => {
     case "git":
       return /^[a-f\d]{40}$/u.test(key.commit);
     case "archive":
+    case "file":
       return /^[a-f\d]{64}$/u.test(key.sha256);
     default: {
       const exhaustive: never = key;

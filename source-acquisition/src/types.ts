@@ -15,18 +15,25 @@ export type NpmPin = {
   readonly dist: NpmPackageDist;
 };
 export type ArchivePin = { readonly kind: "archive"; readonly url: string; readonly sha256: string };
+export type FilePin = { readonly kind: "file"; readonly url: string; readonly sha256: string };
 
-export type SourcePin = GitPin | NpmPin | ArchivePin;
+export type SourcePin = GitPin | NpmPin | ArchivePin | FilePin;
 
 export type SourceKey =
   | { readonly kind: "git"; readonly commit: string }
-  | { readonly kind: "archive"; readonly sha256: string };
+  | { readonly kind: "archive"; readonly sha256: string }
+  | { readonly kind: "file"; readonly sha256: string };
 
 export interface SourceSnapshot<P extends SourcePin = SourcePin> {
   readonly root: string;
   readonly key: SourceKey;
   readonly pin: P;
   readonly treeDigest: string;
+}
+
+/** A leased single-file entry; `path` is the verified blob, never a name joined by the caller. */
+export interface FileSnapshot extends SourceSnapshot<FilePin> {
+  readonly path: string;
 }
 
 export type NpmAuthoredIntegrity = {
@@ -142,6 +149,11 @@ export interface SourceSession {
     locator: { readonly url: string; readonly sha256?: string },
     options?: ArchiveAcquisitionOptions,
   ) => Effect.Effect<SourceSnapshot<ArchivePin>, SourceAcquisitionError>;
+  /** Fetches through the archive byte transport; a cached blob is re-hashed and refetched when it no longer matches. */
+  readonly acquireFile: (locator: {
+    readonly url: string;
+    readonly sha256: string;
+  }) => Effect.Effect<FileSnapshot, SourceAcquisitionError>;
 }
 
 export interface SourceStore {

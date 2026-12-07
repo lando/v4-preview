@@ -14,7 +14,7 @@ import { acquisitionError } from "./errors.ts";
  */
 export const EntryRecord = Schema.Struct({
   version: Schema.Literal(1),
-  kind: Schema.Literals(["git", "archive"]),
+  kind: Schema.Literals(["git", "archive", "file"]),
   id: Schema.String,
   format: Schema.Literal(1),
   treeDigest: Schema.String.check(Schema.isPattern(/^[a-f\d]{64}$/u)),
