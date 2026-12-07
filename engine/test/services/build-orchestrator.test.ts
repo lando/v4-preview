@@ -2878,17 +2878,55 @@ describe("BuildOrchestratorLayer.layer", () => {
     });
   });
 
-  test("dispatches a user artifact build again when its build key changes", async () => {
+  test("reuses a user artifact when only container settings change", async () => {
     await withTempUserRoots(async () => {
-      // Given the same user app described with different build inputs.
+      // Given the same user app with a changed environment, command, and working directory.
       const firstPlan: AppPlan = {
         ...plan,
         services: { [web.name]: derivedService({ environment: { BUILD_INPUT: "one" } }) },
       };
-      const secondPlan: AppPlan = {
-        ...plan,
-        services: { [web.name]: derivedService({ environment: { BUILD_INPUT: "two" } }) },
+      const changed: ServicePlan = {
+        ...derivedService({ environment: { BUILD_INPUT: "two" } }),
+        command: ["apache2-foreground", "-X"],
+        workingDirectory: PortablePath.make("/srv"),
       };
+      const secondPlan: AppPlan = { ...plan, services: { [web.name]: changed } };
+      const { provider, calls } = derivedProvider();
+
+      // When the changed plan builds against the same state store.
+      const second = await Effect.runPromise(
+        Effect.flatMap(BuildOrchestrator, (orchestrator) =>
+          Effect.gen(function* () {
+            yield* orchestrator.build(firstPlan);
+            return yield* orchestrator.build(secondPlan);
+          }),
+        ).pipe(Effect.provide(layer(provider))),
+      );
+
+      // Then the image is reused and the service keeps its new container settings.
+      expect(calls.builds).toBe(1);
+      expect(second.services[web.name]).toMatchObject({
+        environment: { BUILD_INPUT: "two" },
+        command: ["apache2-foreground", "-X"],
+        workingDirectory: "/srv",
+        artifact: { kind: "ref", ref: "php-derived:1", digest: "sha256:derived-1", origin: "build" },
+      });
+    });
+  });
+
+  test("dispatches a user artifact build again when its build key changes", async () => {
+    await withTempUserRoots(async () => {
+      // Given the same user app described with a different image build step.
+      const withStep = (command: ReadonlyArray<string>): ServicePlan => ({
+        ...derivedService(),
+        extensions: {
+          "@lando/core/service-features": {
+            buildSteps: [{ id: "php-extension", phase: "build", command }],
+          },
+        },
+      });
+      const firstPlan: AppPlan = { ...plan, services: { [web.name]: withStep(["echo", "one"]) } };
+      const secondPlan: AppPlan = { ...plan, services: { [web.name]: withStep(["echo", "two"]) } };
       const { provider, calls } = derivedProvider();
 
       // When the changed plan builds against the same state store.
