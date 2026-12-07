@@ -11,6 +11,7 @@ import {
 } from "./opentui/substrate-availability.ts";
 import { outputJournalFor } from "./renderer-output-journal.ts";
 import { isProvisionalStartupCommand } from "./task-tree-provisional.ts";
+import { QuietTreeLedger } from "./task-tree-quiet.ts";
 import { type TaskTreeSession, idleSession, shouldFlushSessionOnDispose } from "./task-tree-session.ts";
 import { type SessionSubstrate, commitOpenSession, routeSessionEvent } from "./task-tree-session-consume.ts";
 import { type LiveRegionHandle, makeTaskTreeSubstrateHandler } from "./task-tree-substrate-handler.ts";
@@ -61,11 +62,12 @@ export const layer = (
       let unsubscribe: (() => void) | undefined;
       let session: TaskTreeSession = idleSession();
       const toolingStatus = createToolingStatusPainter(color, undefined, () => closing);
-      let active:
-        | (SessionSubstrate & { readonly dispose: () => void; readonly hasTasks: () => boolean })
-        | undefined;
+      let active: (SessionSubstrate & { readonly dispose: () => void }) | undefined;
+      // Fed every event, including those narrated as lines before a live region exists.
+      const ledger = new QuietTreeLedger();
 
       const line = (event: LandoEvent): void => {
+        ledger.observe(event);
         const text = renderLandoLine(event, true, io.terminalColumns, color);
         if (text !== null) journal.writeStderr(`${text}\n`);
       };
@@ -115,9 +117,8 @@ export const layer = (
           renderFooter,
           openSession,
           closeSession,
-          hasTasks,
           dispose,
-        } = makeTaskTreeSubstrateHandler(io, controller, color);
+        } = makeTaskTreeSubstrateHandler(io, controller, { color, ledger });
         const transcriptTail = yield* makeTranscriptTailController({
           reader: transcriptReader,
           viewModel,
@@ -235,7 +236,6 @@ export const layer = (
           viewModel,
           openSession,
           closeSession,
-          hasTasks,
           transcriptTail,
         };
         journal.attach(controller);
@@ -279,7 +279,7 @@ export const layer = (
           // moved behind it, and the still-open final frame commits only after everything drains.
           for (const event of queued) yield* serialized(consume(event));
           const substrate = active;
-          if (substrate !== undefined && shouldFlushSessionOnDispose(session, substrate.hasTasks())) {
+          if (substrate !== undefined && shouldFlushSessionOnDispose(session)) {
             session = yield* serialized(commitOpenSession(session, substrate, recordOpenTuiSubstrateFailure));
           }
           if (substrate !== undefined) {

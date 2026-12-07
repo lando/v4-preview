@@ -8,31 +8,10 @@ import {
   streamStyle,
 } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
-import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
+import { Clock, DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 import { renderLandoLine } from "./format.ts";
+import { LineNarration } from "./line-narration.ts";
 import { outputJournalFor } from "./renderer-output-journal.ts";
-
-const layerEventConsumer = (handle: (event: LandoEvent) => void): Layer.Layer<never, never, EventService> =>
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const events = yield* EventService;
-      const queue = yield* events.subscribeQueue;
-      const fiber = yield* Effect.forkScoped(
-        Effect.gen(function* () {
-          while (true) handle(yield* Queue.take(queue));
-        }),
-      );
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          const remaining = yield* Queue.clear(queue).pipe(Effect.option);
-          if (Option.isSome(remaining)) {
-            for (const event of remaining.value) handle(event);
-          }
-          yield* Fiber.interrupt(fiber);
-        }),
-      );
-    }),
-  );
 
 /** Boxed notices follow the stderr terminal, or a pipe under color mode `always`. */
 const decorated = (io: RendererNarrationIO): boolean => streamStyle(io.isTTY === true, io.colorMode).styled;
@@ -97,11 +76,52 @@ export const makeLandoService = (
     })(),
   );
 
+/**
+ * Narrates events one line each. A tree's lines are held until it proves worth reading, so the
+ * consumer also wakes when the oldest held tree turns slow.
+ */
 export const makeLineModeConsumer = (
   io: RendererNarrationIO,
   color: boolean,
 ): Layer.Layer<never, never, EventService> =>
-  layerEventConsumer((event) => {
-    const line = renderLandoLine(event, decorated(io), io.terminalColumns, color);
-    if (line !== null) io.writeStderr(`${line}\n`);
-  });
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const events = yield* EventService;
+      const queue = yield* events.subscribeQueue;
+      const narration = new LineNarration(
+        (event) => renderLandoLine(event, decorated(io), io.terminalColumns, color),
+        (line) => io.writeStderr(`${line}\n`),
+      );
+      const journal = outputJournalFor(io);
+      journal.holdNarration(() => narration.release());
+      const takeNext = Effect.gen(function* () {
+        const slowAt = narration.nextSlowAt();
+        if (slowAt === undefined) return Option.some(yield* Queue.take(queue));
+        const wait = Math.max(0, slowAt - (yield* Clock.currentTimeMillis));
+        return yield* Queue.take(queue).pipe(Effect.timeoutOption(wait));
+      });
+      const fiber = yield* Effect.forkScoped(
+        Effect.gen(function* () {
+          while (true) {
+            const next = yield* takeNext;
+            const now = yield* Clock.currentTimeMillis;
+            if (Option.isSome(next)) narration.consume(next.value, now);
+            else narration.releaseSlow(now);
+          }
+        }),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          const remaining = yield* Queue.clear(queue).pipe(Effect.option);
+          const now = yield* Clock.currentTimeMillis;
+          if (Option.isSome(remaining)) {
+            for (const event of remaining.value) narration.consume(event, now);
+          }
+          yield* Fiber.interrupt(fiber);
+          // A tree still open when the command ends never settled, so its lines are shown.
+          narration.release();
+          journal.holdNarration(undefined);
+        }),
+      );
+    }),
+  );

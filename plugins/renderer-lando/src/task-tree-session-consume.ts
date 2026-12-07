@@ -40,8 +40,9 @@ export const commitOpenSession = Effect.fnUntraced(function* <E>(
     yield* substrate.transcriptTail.close;
     substrate.viewModel.collapse();
   }
-  substrate.closeSession();
-  substrate.controller.setFooter([]);
+  // A session with nothing left to show erases its title; otherwise its last frame is released.
+  if (substrate.closeSession().length === 0) substrate.controller.clearFooter();
+  else substrate.controller.setFooter([]);
   return markSessionCommitted(session);
 });
 

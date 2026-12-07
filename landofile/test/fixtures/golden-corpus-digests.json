@@ -1930,6 +1930,10 @@
       "digest": "8827f31b0a039e240264992e1edba873a77eee6806d3c8ea86a36d6de45166f7"
     },
     {
+      "fixture": "docs/guides/verbosity-and-debug/fixtures/quiet-progress-demo",
+      "digest": "30657fc30138f1baae6ec9c8f13d92267a34ae9417c012563f084ab2a09fefa7"
+    },
+    {
       "fixture": "docs/guides/vscode/fixtures/vscode-demo",
       "digest": "e15d891c1699750eda94a57c9f5297346d2c441f9a02d82bfa5c867ec535145d"
     },

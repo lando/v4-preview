@@ -82,7 +82,7 @@ For the image phase, Lando resolves every step's user during planning and only e
 
 Lando doesn't repeat a step whose work is still there. What "still there" means depends on the phase.
 
-A `build.artifact` step is part of the image. While its inputs are unchanged and the built image still exists, `lando start` reports the image build as cached, however often the containers come and go.
+A `build.artifact` step is part of the image. While its inputs are unchanged and the built image still exists, `lando start` reuses the image instead of building it, however often the containers come and go.
 
 Lando keeps the images of each service's five most recent image builds, so switching back to a recent version of a Dockerfile or build step reuses its image. Older ones are removed automatically after a build or a teardown. Lando never removes an image a container still uses, and it never removes images you pulled.
 
@@ -132,7 +132,7 @@ lando logs --build
 
 Image build lines are labeled `[build]` and `build.app` lines `[build:<step id>]`. Secrets Lando knows about, and text shaped like `password=...`, `password: "..."`, `{"token": "..."}`, `scheme://user:pass@host`, or `Bearer ...`, are masked as `[redacted]` in the live lines and before the output is saved. Masking follows a value across line breaks, so a quoted secret that wraps onto the next line is still hidden. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If a value still has not closed at that limit or at the end of the step, Lando masks what it held and hides the rest of that value until its closing quote, for at most another 64 lines or 16 KiB, then shows later lines normally. A live line longer than 512 characters is cut there; the saved output keeps the line, up to 64 KiB.
 
-A step that `lando start` reports as cached prints nothing new, and `lando logs --build` still prints the output of the run that produced it. A successful `lando destroy` removes the app's saved build output along with its containers.
+A cached step prints nothing new, and `lando logs --build` still prints the output of the run that produced it. `lando start` names a cached step only when another step of the same build ran. When every step is cached it leaves the build out of its progress, and `lando start --renderer=plain` still lists each one. A successful `lando destroy` removes the app's saved build output along with its containers.
 
 Saved output belongs to the project folder, not to the app's `name`. A folder never prints output that another folder saved under the same name. Rename the app in its Landofile and the output you already saved stays with the folder.
 

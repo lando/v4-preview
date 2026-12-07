@@ -12,6 +12,7 @@ const MAX_RETAINED_CHARACTERS = 256 * 1024;
 class RendererOutputJournal {
   readonly #io: RendererNarrationIO;
   #active: LiveRegionOutput | undefined;
+  #releaseHeld: (() => void) | undefined;
   #retained: string[] = [];
   #retainedCharacters = 0;
 
@@ -21,18 +22,25 @@ class RendererOutputJournal {
 
   /** Resolves after `write` ran; a pending full-tail terminal transition delays it. */
   writeOutput(chunk: string | Uint8Array, write: () => void, terminal: boolean): void | Promise<void> {
+    this.#releaseHeld?.();
     if (terminal && this.#active?.suspendOutput !== undefined)
       return this.#active.suspendOutput(chunk, write);
     write();
   }
 
   writeStderr(text: string): void {
+    this.#releaseHeld?.();
     if (this.#active !== undefined) {
       this.#active.commitScrollback(text);
       return;
     }
     this.#remember(text);
     this.#io.writeStderr(text);
+  }
+
+  /** Narration holding lines back registers their release, which runs before any payload or notice. */
+  holdNarration(release: (() => void) | undefined): void {
+    this.#releaseHeld = release;
   }
 
   attach(output: LiveRegionOutput): void {

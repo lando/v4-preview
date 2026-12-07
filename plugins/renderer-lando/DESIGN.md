@@ -141,6 +141,19 @@ resets the page, and resizing rewraps and clamps the current page.
 - **Motion**: braille spinner on the focused running row only. No decorative motion.
 - **Layout**: open-right left rail. First paint is title, pending rows, footer, emitted together after the declared children are known. Start, restart, and rebuild may show the command title alone before their first tree. The tree replaces that title in place. If no tree starts, the title is erased on completion, failure, or renderer shutdown, not left as scrollback. Prompt-first and nested commands do not open a provisional title.
 
+### Quiet trees
+
+A tree is quiet when it succeeds in under one second, no step wrote output, warned, or failed, and no notice was written while it was open. One second is where the duration grammar switches from milliseconds to seconds. `task-tree-quiet.ts` owns the rule, and two kinds of quiet tree are not narrated:
+
+- **Cache hit**: every step that settled reported `cached` or `skipped`.
+- **Global upkeep**: the tree opened between `pre-global-start` with `triggeredBy: "ensure-running"` and the next `post-global-start`, while Lando made sure the global services another command needs were running.
+
+A quiet tree that was open around that upkeep, the `Global services` phase of a start, keeps its completion line and nothing else in line mode, provided none of its own steps reported a result. Its rows stay in the terminal frame. Any other tree renders in full, and so does a tree of these kinds that is not quiet. A failed tree ends the upkeep, because a failed ensure publishes no `post-global-start`.
+
+- **Terminal frame**: rows show while their tree runs. A cache-hit or upkeep tree that settles quiet leaves the frame, unless the reader expanded one of its tasks. With no rows left, a running command shows its title alone, and a finished one erases the frame without leaving scrollback.
+- **Line mode**: a tree's lines are held until it settles or stops being quiet. They are written, oldest tree first, when a step writes output, warns, fails, or finishes work that was not cached, when any other line or payload is written, when the tree has been open for one second, or when the command ends with the tree still open. The output is the line stream in event order without the trees that were left out.
+- **Events**: every renderer receives the same events. plain, JSON, and verbose narrate all of them.
+
 ### Information and warning messages
 
 - **Structure**: `i {body}` for information and `! {body}` for warnings, one ASCII marker followed by one space. A warning's notice text is its body plus its remediation, joined by a space, or by a line break when the body spans lines.
@@ -161,6 +174,9 @@ plain, JSON, verbose, non-TTY, and CI stay undecorated. They do not use this
 rail, these glyphs, or these colors. A host color force is the exception: the
 `lando` renderer then styles non-TTY notices and result summaries, and `verbose`
 publishes the `color` capability. plain and JSON stay uncolored either way.
+
+Non-TTY `lando` narration leaves out [quiet trees](#quiet-trees). plain, JSON,
+and verbose print every event.
 
 Every renderer message, live tree, prompt, alternate-screen tail, and OSC 99
 notification uses stderr. stdout carries only command results and payloads.
