@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
-import { ProcessRunner } from "@lando/sdk/services";
+import { HostEnvironment, ProcessRunner } from "@lando/sdk/services";
 import { Effect, Layer, Stream } from "effect";
 import { readGitChanges } from "../src/operations.ts";
 
@@ -129,6 +129,36 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     const repo = await forkedRepository(box, Object.fromEntries(names.map((name) => [name, "x\n"])));
 
     expect((await read(repo, "main")).changedFiles.toSorted()).toEqual(names.toSorted());
+  });
+
+  it("compares the repository at root even when the environment selects another one", async () => {
+    await using box = await sandbox();
+    const repo = await forkedRepository(box, { "feature.txt": "x\n" });
+    const other = join(box.path, "other");
+    await mkdir(other);
+    await git(box, other, ["init", "-q", "-b", "main"]);
+    await commit(box, other, { "other.txt": "x\n" });
+    await git(box, other, ["switch", "-q", "-c", "feature"]);
+    await commit(box, other, { "elsewhere.txt": "x\n" });
+    // A git hook exports these, and `lando github-actions:plan --diff` may run from one.
+    const hookEnvironment = {
+      ...process.env,
+      GIT_DIR: join(other, ".git"),
+      GIT_WORK_TREE: other,
+      GIT_INDEX_FILE: join(other, ".git", "index"),
+    };
+
+    const comparison = await Effect.runPromise(
+      readGitChanges({ root: repo, base: "main" }).pipe(
+        Effect.provide(processRunnerLayer),
+        Effect.provideService(HostEnvironment, hookEnvironment),
+      ),
+    );
+
+    expect({ head: comparison.head, changedFiles: comparison.changedFiles }).toEqual({
+      head: await git(box, repo, ["rev-parse", "HEAD"]),
+      changedFiles: ["feature.txt"],
+    });
   });
 
   it("names the base branch only for a branch or remote-tracking branch ref", async () => {

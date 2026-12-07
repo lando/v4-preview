@@ -1,6 +1,11 @@
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import type { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
-import { type ProcessResult, ProcessRunner, type ProcessSpawnOptions } from "@lando/sdk/services";
+import {
+  HostEnvironment,
+  type ProcessResult,
+  ProcessRunner,
+  type ProcessSpawnOptions,
+} from "@lando/sdk/services";
 import { Effect, Schema, Stream } from "effect";
 import {
   type GitChangesErrorReason,
@@ -12,7 +17,26 @@ import { CommitId, type GitComparison, maxChangedFiles } from "./git-comparison.
 const maxListingBytes = 1024 * 1024;
 const timeoutMs = 10_000;
 // Reading history must never prompt, page, fetch (including a partial clone's lazy fetch), or lock.
-const env = { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_PAGER: "cat" };
+const gitSettings = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_PAGER: "cat",
+};
+type Environment = Readonly<Record<string, string>>;
+/**
+ * The host environment without any `GIT_*` variable, plus the settings above. Git hooks export
+ * `GIT_DIR` and friends, which would otherwise make git read another repository than `root`.
+ */
+const gitEnvironment = Effect.fnUntraced(function* () {
+  const host = (yield* HostEnvironment) ?? process.env;
+  const kept = Object.entries(host).flatMap(([name, value]): [string, string][] =>
+    value === undefined || (process.platform === "win32" ? name.toUpperCase() : name).startsWith("GIT_")
+      ? []
+      : [[name, value]],
+  );
+  return { ...Object.fromEntries(kept), ...gitSettings } satisfies Environment;
+});
 const globalArgs = ["--no-pager", "--no-optional-locks", "-c", "protocol.allow=never"];
 
 const isCommitId = Schema.is(CommitId);
@@ -24,11 +48,12 @@ export interface ReadGitChangesOptions {
   readonly base: string;
 }
 
-const request = (root: string, args: readonly string[]): ProcessSpawnOptions => ({
+const request = (root: string, env: Environment, args: readonly string[]): ProcessSpawnOptions => ({
   cmd: "git",
   args: [...globalArgs, ...args],
   cwd: root,
   env,
+  replaceEnv: true,
   capture: true,
   timeoutMs,
 });
@@ -74,7 +99,11 @@ const branchOf = Effect.fnUntraced(function* (git: Git, base: string) {
   return branch === "HEAD" ? undefined : branch;
 });
 
-const listChanges = Effect.fnUntraced(function* (root: string, from: string, to: string) {
+const listChanges = Effect.fnUntraced(function* (
+  root: string,
+  env: Environment,
+  range: { readonly from: string; readonly to: string },
+) {
   const runner = yield* ProcessRunner;
   const chunks: Uint8Array[] = [];
   let bytes = 0;
@@ -82,7 +111,7 @@ const listChanges = Effect.fnUntraced(function* (root: string, from: string, to:
   let exitCode: number | undefined;
   yield* runner
     .streamWithExit({
-      ...request(root, [
+      ...request(root, env, [
         "diff-tree",
         "-r",
         "-z",
@@ -91,8 +120,8 @@ const listChanges = Effect.fnUntraced(function* (root: string, from: string, to:
         "--no-ext-diff",
         "--no-textconv",
         "--ignore-submodules=none",
-        from,
-        to,
+        range.from,
+        range.to,
       ]),
       // The listing enforces its own byte and path budget instead of the runner's capture limit.
       capture: false,
@@ -143,7 +172,8 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
   options: ReadGitChangesOptions,
 ): Effect.fn.Return<GitComparison, GithubActionsGitChangesError, ProcessRunner> {
   const runner = yield* ProcessRunner;
-  const git: Git = (args) => runner.run(request(options.root, args)).pipe(mapFailures(processFailure));
+  const env = yield* gitEnvironment();
+  const git: Git = (args) => runner.run(request(options.root, env, args)).pipe(mapFailures(processFailure));
   const probe = yield* git(["rev-parse", "--is-inside-work-tree", "--is-shallow-repository"]);
   const [inside, shallow] = probe.stdout.split("\n");
   if (probe.exitCode !== 0 || inside !== "true") return yield* gitChangesError("not-a-work-tree");
@@ -157,7 +187,7 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
   const mergeBase = found.stdout.trimEnd();
   if (found.exitCode === 1) return yield* gitChangesError("no-merge-base");
   if (found.exitCode !== 0 || !isCommitId(mergeBase)) return yield* gitChangesError("incomplete-history");
-  const changedFiles = yield* listChanges(options.root, mergeBase, head);
+  const changedFiles = yield* listChanges(options.root, env, { from: mergeBase, to: head });
   return {
     base: { ref: options.base, commit: base, ...(branch === undefined ? {} : { branch }) },
     mergeBase,
