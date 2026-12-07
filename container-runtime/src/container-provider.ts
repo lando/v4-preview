@@ -391,6 +391,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           const physicalPlan = yield* transformPlan(plan);
           const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
           const adoptionReceipts = yield* planState.ownership.prepare(physicalPlan, previousPhysicalPlan);
+          const completion = applyOptions.completionPlan ?? applyOptions.recordedPlan;
+          const completionPlan = completion === undefined ? physicalPlan : yield* transformPlan(completion);
           const result = yield* bringUp(physicalPlan, {
             adoptionReceipts,
             ...(applyOptions.executeReadinessAttempt === undefined
@@ -418,7 +420,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             reconcile: applyOptions.reconcile,
             onVolumeCreated: applyOptions.onVolumeCreated,
             continueHealthyDependency: applyOptions.continueHealthyDependency,
-            completionPlan: applyOptions.completionPlan ?? applyOptions.recordedPlan ?? plan,
+            completionPlan,
           });
           yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
           yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
