@@ -61,7 +61,7 @@ export class AppPlanner extends Context.Service<
     readonly plan: (
       landofile: LoadScopedLandofile,
       providerCapabilities: ProviderCapabilities,
-      options?: { readonly kind?: AppRef["kind"]; readonly dataName?: string },
+      options?: { readonly kind?: AppRef["kind"]; readonly dataName?: string; readonly readOnly?: boolean },
     ) => Effect.Effect<CurrentExecutableAppPlan, AppPlannerError>;
   }
 >()("@lando/core/AppPlanner") {}

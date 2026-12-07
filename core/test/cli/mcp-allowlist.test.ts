@@ -27,6 +27,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:restart",
   "app:start",
   "app:stop",
+  "app:storage:list",
   "apps:list",
   "apps:scratch:list",
   "db:snapshots",

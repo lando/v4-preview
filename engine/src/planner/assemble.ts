@@ -1,9 +1,7 @@
-import { resolveNetworkTrustPlan } from "@lando/http-client/network-trust";
 import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -17,7 +15,6 @@ import {
   defaultRouteHostname,
   landoNativeAppSlug,
   normalizeAppSlug,
-  validationIssue,
 } from "@lando/sdk/schema";
 import {
   type AppPlannerError,
@@ -42,7 +39,7 @@ import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-pol
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
-import { loadGlobalSecurityCas, resolveSecurityFeature } from "../services/network-inject.ts";
+import { resolveSecurityFeature } from "../services/network-inject.ts";
 import { certificateLeafLocation, resolveCertsFeature } from "../services/service-certs.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY, resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import {
@@ -80,6 +77,7 @@ import { type ResolvedLandofile, resolveKnownEventSet } from "./event-set.ts";
 import { verifyComposedExtraArgs } from "./extra-args.ts";
 import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
+import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
 import { planNetworking } from "./networks.ts";
@@ -108,6 +106,7 @@ export interface PlanAppInput {
   readonly providerCapabilities: ProviderCapabilities;
   readonly appRoot: string;
   readonly mode?: "validate";
+  readonly readOnly?: boolean;
   readonly resolution?: ResolvedLandofile;
 }
 function* assemblePlan(
@@ -183,22 +182,11 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
-  const networkPlan = yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network: globalConfig?.network }, process.env),
-    catch: (cause) =>
-      new LandofileValidationError({
-        message: `Global network trust configuration is invalid: ${causeMessage(cause)}`,
-        remediation: "Correct the global network trust configuration and retry planning.",
-        file: landofilePath,
-        issues: [
-          validationIssue(
-            ["network"],
-            `Global network trust configuration is invalid: ${causeMessage(cause)}`,
-          ),
-        ],
-      }),
+  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
+    network: globalConfig?.network,
+    appRoot,
+    landofilePath,
   });
-  const globalCas = yield* loadGlobalSecurityCas(appRoot, networkPlan.caCertPaths);
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -573,7 +561,11 @@ function* assemblePlan(
   yield* assertComposeFieldsSupported(capabilityContext, plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
   yield* assertProjectUserSupported(provider, providerCapabilities, plan.services);
-  if (planCache !== undefined && !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)) {
+  if (
+    planCache !== undefined &&
+    input.readOnly !== true &&
+    !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)
+  ) {
     yield* publishAppPlanCache(planCache, {
       cacheRoot,
       appName: appSlug,

@@ -19,6 +19,7 @@ import {
   STORE_LABEL,
 } from "./labels.ts";
 import { redactString, withApiReason } from "./redact.ts";
+import { isProviderDataHelperLabels } from "./stale-data-helpers.ts";
 
 export const ephemeralDataHelperLabels = (input: {
   readonly providerId: string;
@@ -76,6 +77,7 @@ type HolderRequest<E> = (input: {
 export const readVolumeHolders = Effect.fnUntraced(function* <E>(
   request: HolderRequest<E>,
   volumeName: string,
+  providerId: string,
 ) {
   const response = yield* request({
     method: "GET",
@@ -101,7 +103,7 @@ export const readVolumeHolders = Effect.fnUntraced(function* <E>(
       holders.push({
         id: Id,
         name: Names[0]?.replace(/^\//u, "") || Id,
-        ...(Labels?.[ROLE_LABEL] === undefined ? {} : { helper: true }),
+        ...(isProviderDataHelperLabels(Labels ?? {}, providerId) ? { helper: true } : {}),
       });
   }
   return { kind: complete ? "complete" : "incomplete", holders } as const;
@@ -111,8 +113,9 @@ export const readVolumeHolders = Effect.fnUntraced(function* <E>(
 export const listVolumeHolders = (
   request: HolderRequest<unknown>,
   volumeName: string,
+  providerId: string,
 ): Effect.Effect<ReadonlyArray<VolumeHolder>> =>
-  readVolumeHolders(request, volumeName).pipe(
+  readVolumeHolders(request, volumeName, providerId).pipe(
     Effect.map((inventory) => (inventory.kind === "unavailable" ? [] : inventory.holders)),
     Effect.catch(() => Effect.succeed([])),
     Effect.timeoutOption("1 second"),

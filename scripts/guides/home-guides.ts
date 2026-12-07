@@ -61,6 +61,35 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "storage-list",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-list.ts",
+      "core/src/cli/commands/storage.ts",
+      "core/src/cli/command-specs/app/storage/list.ts",
+      "container-runtime/src/planned-volume-proof.ts",
+    ],
+  },
+  {
+    feature: "storage-prune",
+    guide: "docs/guides/cli/storage.mdx",
+    sources: [
+      "engine/src/operations/storage-prune.ts",
+      "engine/src/operations/storage-prune-observe.ts",
+      "engine/src/operations/storage-prune-recheck.ts",
+      "engine/src/operations/storage-prune-target.ts",
+      "engine/src/operations/storage-holders.ts",
+      "engine/src/lifecycle/volume-delete-refusal.ts",
+      "core/src/cli/commands/storage-prune.ts",
+      "core/src/cli/command-specs/app/storage/prune.ts",
+    ],
+  },
+  {
+    feature: "doctor-unused-volumes",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-unused-volumes.ts"],
+  },
+  {
     feature: "service-stop-order",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: ["container-runtime/src/service-stop-schedule.ts"],

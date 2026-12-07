@@ -28,6 +28,7 @@ const unambiguousAppliedDataName = Effect.fnUntraced(function* (root: AppPlan["r
  */
 export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(function* (
   target: ResolvedAppTarget,
+  options?: { readonly readOnly?: boolean },
 ) {
   if (target.app.kind !== "user") return target;
 
@@ -56,7 +57,11 @@ export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(f
   const planner = yield* AppPlanner;
   const registry = yield* RuntimeProviderRegistry;
   const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities, { kind: "user", dataName });
+  const plan = yield* planner.plan(landofile, capabilities, {
+    ...options,
+    kind: "user",
+    dataName,
+  });
   return {
     ...target,
     plan,

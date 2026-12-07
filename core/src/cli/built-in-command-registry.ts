@@ -42,6 +42,8 @@ import { appShellSpec } from "./command-specs/app/shell";
 import { sshSpec } from "./command-specs/app/ssh";
 import { startSpec } from "./command-specs/app/start";
 import { stopSpec } from "./command-specs/app/stop";
+import { storageListSpec } from "./command-specs/app/storage/list";
+import { storagePruneSpec } from "./command-specs/app/storage/prune";
 import { storageResetSpec } from "./command-specs/app/storage/reset";
 import { appsGcSpec } from "./command-specs/apps/gc";
 import { initSpec } from "./command-specs/apps/init";
@@ -190,6 +192,8 @@ export const builtInCommandCatalog: Readonly<Record<string, BuiltInCommandEntry>
       sshSpec,
       startSpec,
       stopSpec,
+      storageListSpec,
+      storagePruneSpec,
       storageResetSpec,
       embeddingExempt(
         initSpec,

@@ -26,6 +26,13 @@ const declined = () =>
     remediation: "Re-run and confirm, or pass --yes.",
   });
 
+export const canRequestConfirmation = Effect.gen(function* () {
+  const prompt = yield* Effect.serviceOption(ConfirmationPrompt);
+  if (Option.isSome(prompt)) return prompt.value.canPresent;
+  const interaction = yield* Effect.serviceOption(InteractionService);
+  return Option.isSome(interaction) ? yield* interaction.value.isInteractive : false;
+});
+
 export const requireConfirmation = Effect.fnUntraced(function* (options: {
   readonly yes: boolean;
   readonly message: string;

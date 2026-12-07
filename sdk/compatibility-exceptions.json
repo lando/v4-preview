@@ -1,5 +1,31 @@
 [
   {
+    "fingerprint": "sha256:e7f4d45103ef6ec11a421557cd260c2526a706ea9daeed1ca738a1e9f6dc9ef3",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:storage:list",
+        "path": "$.unused.anyOf"
+      },
+      {
+        "surface": "schema:StorageListResult",
+        "path": "$.unused.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Listing adds an optional approval string to prune candidates in the observed inventory. Other rows and the unavailable-inventory variant are unchanged."
+  },
+  {
+    "fingerprint": "sha256:d486bed2418b72d0d7816d25abe8bf42e58cee385014355b0da86d1df1691f37",
+    "changeKind": "surface-removed",
+    "locations": [
+      {
+        "surface": "schema:StoragePruneCandidate",
+        "path": "$"
+      }
+    ],
+    "justification": "Unreleased. Storage listing now supplies opaque approval tokens directly; callers no longer construct or depend on engine identity records."
+  },
+  {
     "fingerprint": "sha256:49adf3b17d0a204674a20dc06227f25c2b13ce62a1b0dfc11813e2596d616765",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -4394,6 +4420,21 @@
       }
     ],
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:16eab5777d9f91a615aa72dd3d667f3057c5fd3e7aa5466bf5e7fe08ddf65bdc",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.section"
+      },
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.skipped.items.section"
+      }
+    ],
+    "justification": "Unreleased. Doctor gains the app-only unused-volumes section, which reports volumes the app owns that no Landofile service mounts. Existing section ids are unchanged, so consumers that filter on known sections keep working and can ignore the new id."
   },
   {
     "fingerprint": "sha256:cc13130a30f277ddbe9c7c65386adfb7bbb064d86c38af839e76c537f843b96b",

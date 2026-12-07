@@ -42,13 +42,9 @@ export type {
 
 const PROTECTION_ORDER: ReadonlyArray<ProtectedReason> = ["cache", "global", "subpath", "home", "shared"];
 
-const booleanSelection = (input: {
-  readonly plan: AppPlan;
-  readonly named: ReadonlySet<ServiceName>;
-  readonly services: ReadonlyArray<ServiceName>;
-}): Result.Result<PlannedStorageReset, ServiceStorageResetError> => {
-  const { plan, named } = input;
-  const kept: KeptStore[] = [];
+/** Every store a named service mounts is either reset or kept for a protection reason. */
+export const classifyServiceStorageReset = (plan: AppPlan, named: ReadonlySet<ServiceName>) => {
+  const kept: Extract<KeptStore, { readonly disposition: "protected" }>[] = [];
   const reset: SelectedStore[] = [];
   for (const store of plan.stores) {
     const mounts = mountedVolumes(plan, store.name);
@@ -71,9 +67,7 @@ const booleanSelection = (input: {
     }
     reset.push(selected);
   }
-  return reset.length === 0
-    ? Result.fail(nothingToReset(plan, input.services, kept))
-    : Result.succeed(withHolders(plan, named, reset, kept));
+  return { reset, kept };
 };
 
 const unresettableMount = (
@@ -189,8 +183,12 @@ export const selectStorageReset = (
   if (request.services.length === 0) return Result.fail(selectionRequired(plan));
   const named = new Set(request.services);
   switch (request.scope.kind) {
-    case "service":
-      return booleanSelection({ plan, named, services: request.services });
+    case "service": {
+      const { reset, kept } = classifyServiceStorageReset(plan, named);
+      return reset.length === 0
+        ? Result.fail(nothingToReset(plan, request.services, kept))
+        : Result.succeed(withHolders(plan, named, reset, kept));
+    }
     case "targets":
       return targetSelection({
         plan,
