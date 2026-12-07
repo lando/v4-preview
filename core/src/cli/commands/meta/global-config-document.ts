@@ -8,8 +8,10 @@ import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
 import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
+import { configEditRecoveryDir } from "@lando/paths";
 import { ConfigError, type GlobalAppError, NotImplementedError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
 import { Effect, Predicate, Result } from "effect";
 
 type GlobalConfigVerb = "set" | "unset" | "edit";
@@ -37,6 +39,9 @@ export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
         cause,
         remediation: `Make ${file} writable, then retry the config write.`,
       }),
+    recoveryDir: PathsService.pipe(
+      Effect.map((paths) => configEditRecoveryDir(paths.roots.userDataRoot, paths.platform)),
+    ),
   }).lockedBy<GlobalAppError, GlobalMutationServices>(withGlobalMutation);
 
 export const parseGlobalTree = Effect.fnUntraced(function* (filePath: string, content: string) {

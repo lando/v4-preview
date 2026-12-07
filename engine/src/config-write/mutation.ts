@@ -1,7 +1,12 @@
-import { lstat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { ConfigWriteConflictError, NotImplementedError, isErrnoCode } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { writeFileAtomicScoped } from "@lando/state-store/atomic";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { DateTime, Effect } from "effect";
 import type { EditorRunResult } from "./editor.ts";
+import { mergeConfigText } from "./merge.ts";
 import {
   type ConfigSnapshot,
   configSnapshotText,
@@ -20,6 +25,8 @@ interface ConfigStoreFields<ERead, EWrite, RRead> {
   readonly ready: Effect.Effect<void, ERead, RRead>;
   readonly readFailure: (cause: unknown) => ERead;
   readonly writeFailure: (cause: unknown) => EWrite;
+  /** Where an `edit` keeps a buffer it could not merge: `configEditRecoveryDir` under the user data root. */
+  readonly recoveryDir: Effect.Effect<string, ERead, RRead>;
 }
 
 export interface ConfigStore<ERead, EWrite, ELock, RRead, RLock>
@@ -58,17 +65,12 @@ const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, u
     remediation: `Edit the file the link points to directly, or replace the link at ${store.file} with a regular file.`,
   });
 
+// An `edit` never surfaces this: it merges again, then keeps the buffer in a recovery file.
 const conflict = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
   new ConfigWriteConflictError({
     file: store.file,
-    message:
-      verb === "edit"
-        ? `The ${store.label} changed while the editor was open.`
-        : `The ${store.label} kept changing during \`${store.command} ${verb}\`.`,
-    remediation:
-      verb === "edit"
-        ? `Run \`${store.command} edit\` again and apply your changes to the current file.`
-        : `Retry \`${store.command} ${verb}\` once nothing else is writing ${store.file}.`,
+    message: `The ${store.label} kept changing during \`${store.command} ${verb}\`.`,
+    remediation: `Retry \`${store.command} ${verb}\` once nothing else is writing ${store.file}.`,
   });
 
 const readStore = <ERead, EWrite, ELock, RRead, RLock>(
@@ -143,11 +145,86 @@ export interface ConfigEditAttempt<ERead, EWrite, RRead> extends ConfigWriteAtte
   readonly edited: EditorRunResult | undefined;
 }
 
+// An edit merges again when the file changes once more while the merged text validates.
+const EDIT_ATTEMPTS = 3;
+
+type EditRefusal = "overlap" | "changing";
+
+/** Keep the edited buffer owner-only under the recovery directory and return its path. */
+const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLock>(
+  store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
+  content: string,
+) {
+  const dir = yield* store.recoveryDir;
+  const stamp = DateTime.formatIso(yield* DateTime.now).replaceAll(":", "-");
+  const file = join(dir, `${stamp}-${randomUUID().slice(0, 8)}-${basename(store.file).replace(/^\.+/u, "")}`);
+  const kept = yield* PrivateFileAccessService.pipe(
+    Effect.flatMap((access) =>
+      Effect.tryPromise(() => mkdir(dir, { recursive: true, mode: 0o700 })).pipe(
+        Effect.andThen(
+          Effect.scoped(
+            writeFileAtomicScoped(file, content, {
+              mode: 0o600,
+              privateFileAccess: access.enforce,
+              createOnly: true,
+            }),
+          ),
+        ),
+      ),
+    ),
+    Effect.provide(PrivateFileAccessService.layer),
+    Effect.as(file),
+    Effect.catch((cause) => Effect.succeed({ unsaved: cause })),
+  );
+  return kept;
+});
+
+const refuseEdit = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLock>(
+  store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
+  content: string,
+  refusal: EditRefusal,
+) {
+  const kept = yield* keepEditedBuffer(store, content);
+  const message =
+    refusal === "overlap"
+      ? `Your edits overlap changes made to the ${store.label} while the editor was open, so nothing was saved.`
+      : `The ${store.label} kept changing while your edits were saved, so nothing was saved.`;
+  if (typeof kept !== "string") {
+    const reason = kept.unsaved instanceof Error ? kept.unsaved.message : String(kept.unsaved);
+    return yield* Effect.fail(
+      new ConfigWriteConflictError({
+        file: store.file,
+        message,
+        remediation: `Your edits could not be kept in a recovery file (${reason}). Run \`${store.command} edit\` again and apply your changes to the current file.`,
+      }),
+    );
+  }
+  return yield* Effect.fail(
+    new ConfigWriteConflictError({
+      file: store.file,
+      message,
+      recoveryFile: kept,
+      remediation: `Your edits are saved at ${kept}. Run \`${store.command} edit\` again and apply them to the current file.`,
+    }),
+  );
+});
+
 /**
  * Run one `edit`. The editor runs without the store's lock so other writers aren't blocked while
- * someone types; saving takes the lock and refuses a buffer opened on bytes that have since changed.
+ * someone types. Saving takes the lock; when the file changed meanwhile, the buffer is merged
+ * line by line with the current file and the merged text is saved over the current bytes.
+ * Overlapping changes publish nothing and keep the buffer in a recovery file.
  */
-export const editConfig = Effect.fnUntraced(function* <A, E, R, ERead, EWrite, ELock, RRead, RLock>(
+export const editConfig = Effect.fnUntraced(function* <
+  A extends object,
+  E,
+  R,
+  ERead,
+  EWrite,
+  ELock,
+  RRead,
+  RLock,
+>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   options: {
     readonly dryRun: boolean;
@@ -156,17 +233,41 @@ export const editConfig = Effect.fnUntraced(function* <A, E, R, ERead, EWrite, E
   run: (attempt: ConfigEditAttempt<ERead, EWrite, RRead>) => Effect.Effect<A, E, R>,
 ) {
   const snapshot = yield* readStore(store, "edit");
-  const attempt = attemptFor(store, snapshot, "edit");
+  const opened = configSnapshotText(snapshot);
   const { openEditor } = options;
-  const edited = openEditor === undefined ? undefined : yield* Effect.promise(() => openEditor(attempt.text));
-  const save = run({ ...attempt, edited });
-  if (edited?.kind !== "edited") return yield* save;
-  const checked = readStore(store, "edit").pipe(
-    Effect.filterOrFail(
-      (current) => configSnapshotsMatch(snapshot, current),
-      () => conflict(store, "edit"),
-    ),
-    Effect.andThen(save),
+  const edited = openEditor === undefined ? undefined : yield* Effect.promise(() => openEditor(opened));
+  if (edited?.kind !== "edited") {
+    const outcome = yield* run({ ...attemptFor(store, snapshot, "edit"), edited });
+    return { ...outcome, merged: false };
+  }
+  const buffer = edited.content;
+  type Saved = EditRefusal | (A & { readonly merged: boolean });
+  const once = readStore(store, "edit").pipe(
+    Effect.flatMap((current) => {
+      const attempt = attemptFor(store, current, "edit");
+      if (configSnapshotsMatch(snapshot, current))
+        return run({ ...attempt, edited }).pipe(
+          Effect.map((outcome): Saved => ({ ...outcome, merged: false })),
+        );
+      return mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text }).pipe(
+        Effect.flatMap((merge) =>
+          merge.kind === "conflict"
+            ? Effect.succeed<Saved>("overlap")
+            : run({ ...attempt, edited: { kind: "edited", content: merge.text } }).pipe(
+                Effect.map((outcome): Saved => ({ ...outcome, merged: true })),
+              ),
+        ),
+      );
+    }),
   );
-  return yield* options.dryRun ? checked : store.withLock(checked);
+  const attempt = (remaining: number): typeof once =>
+    once.pipe(
+      Effect.catchIf(
+        (error) => error instanceof ConfigWriteConflictError,
+        () => (remaining <= 1 ? Effect.succeed<Saved>("changing") : attempt(remaining - 1)),
+      ),
+    );
+  const saved = yield* options.dryRun ? once : store.withLock(attempt(EDIT_ATTEMPTS));
+  if (saved === "overlap" || saved === "changing") return yield* refuseEdit(store, buffer, saved);
+  return saved;
 });

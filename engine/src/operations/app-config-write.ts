@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
+import { configEditRecoveryDir } from "@lando/paths";
 import {
   type AppLockTimeoutError,
   ConfigError,
@@ -8,7 +9,7 @@ import {
 } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
-import type { PathsService } from "@lando/sdk/services";
+import { PathsService } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Predicate, Result, Schema } from "effect";
 import {
@@ -75,6 +76,9 @@ const appConfigStore = (root: string, verb: AppConfigVerb) => {
         cause,
         remediation: `Make ${file} and its parent directory writable, then retry.`,
       }),
+    recoveryDir: PathsService.pipe(
+      Effect.map((paths) => configEditRecoveryDir(paths.roots.userDataRoot, paths.platform)),
+    ),
   }).lockedBy<AppLockTimeoutError | StateStoreError, PathsService | PrivateFileAccessService>((body) =>
     withAppMutationLock({ id: root, root, kind: "user" }, body),
   );

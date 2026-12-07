@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { resolveConfigDiscovery } from "@lando/paths";
+import { configEditRecoveryDir, resolveConfigDiscovery, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -84,12 +84,14 @@ const ConfigValueResultSchema = Schema.Struct({
   ),
   changed: Schema.optionalKey(Schema.Boolean),
   dryRun: Schema.optionalKey(Schema.Boolean),
+  merged: Schema.optionalKey(Schema.Boolean),
   valid: Schema.optionalKey(Schema.Boolean),
   issues: Schema.optionalKey(Schema.Array(Schema.String)),
   configPath: Schema.optionalKey(Schema.String),
 });
 const ConfigReadFields = {
   changed: Schema.optionalKey(Schema.Never),
+  merged: Schema.optionalKey(Schema.Never),
   dryRun: Schema.optionalKey(Schema.Never),
   valid: Schema.optionalKey(Schema.Never),
   issues: Schema.optionalKey(Schema.Never),
@@ -165,6 +167,18 @@ const installationStore = (path: string) =>
     ready: Effect.void,
     readFailure: (cause) => configReadError(path, cause),
     writeFailure: (cause) => configWriteError(path, cause),
+    recoveryDir: GlobalConfigSources.pipe(
+      Effect.flatMap((inputs) =>
+        withConfigRootResolution(() =>
+          configEditRecoveryDir(
+            resolveLandoRoots(
+              { ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources: inputs.sources },
+              ["userDataRoot"],
+            ).userDataRoot,
+          ),
+        ),
+      ),
+    ),
   }).lockedBy<ConfigError>((body) =>
     PrivateFileAccessService.pipe(
       Effect.flatMap((access) =>
@@ -195,7 +209,7 @@ const decodeConfigCandidate = (input: unknown, path: string, reportOtherSources 
   );
 const installationDocument = (
   path: string,
-  attempt: ConfigWriteAttempt<ConfigError, ConfigError, never>,
+  attempt: ConfigWriteAttempt<ConfigError, ConfigError, GlobalConfigSources>,
 ) => ({
   file: path,
   readText: Effect.succeed(attempt.text),
