@@ -151,28 +151,26 @@ export interface ConfigEditAttempt<ERead, EWrite, RRead> extends ConfigWriteAtte
  * Run one `edit`. The editor runs without the store's lock so other writers aren't blocked while
  * someone types; saving takes the lock and refuses a buffer opened on bytes that have since changed.
  */
-export const editConfig = <A, E, R, ERead, EWrite, ELock, RRead, RLock>(
+export const editConfig = Effect.fnUntraced(function* <A, E, R, ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   options: {
     readonly dryRun: boolean;
     readonly openEditor: ((text: string) => Promise<EditorRunResult>) | undefined;
   },
   run: (attempt: ConfigEditAttempt<ERead, EWrite, RRead>) => Effect.Effect<A, E, R>,
-) =>
-  Effect.gen(function* () {
-    const snapshot = yield* readStore(store, "edit");
-    const attempt = attemptFor(store, snapshot, "edit");
-    const { openEditor } = options;
-    const edited =
-      openEditor === undefined ? undefined : yield* Effect.promise(() => openEditor(attempt.text));
-    const save = run({ ...attempt, edited });
-    if (edited?.kind !== "edited") return yield* save;
-    const checked = readStore(store, "edit").pipe(
-      Effect.filterOrFail(
-        (current) => configSnapshotsMatch(snapshot, current),
-        () => conflict(store, "edit"),
-      ),
-      Effect.andThen(save),
-    );
-    return yield* options.dryRun ? checked : store.withLock(checked);
-  });
+) {
+  const snapshot = yield* readStore(store, "edit");
+  const attempt = attemptFor(store, snapshot, "edit");
+  const { openEditor } = options;
+  const edited = openEditor === undefined ? undefined : yield* Effect.promise(() => openEditor(attempt.text));
+  const save = run({ ...attempt, edited });
+  if (edited?.kind !== "edited") return yield* save;
+  const checked = readStore(store, "edit").pipe(
+    Effect.filterOrFail(
+      (current) => configSnapshotsMatch(snapshot, current),
+      () => conflict(store, "edit"),
+    ),
+    Effect.andThen(save),
+  );
+  return yield* options.dryRun ? checked : store.withLock(checked);
+});
