@@ -43,3 +43,12 @@ test("does not mistake malformed quoted keys inside scalar text for a diagnostic
     ]),
   ).toEqual({ line: 3, column: 1 });
 });
+
+test("locates scalar-valued keys in a CRLF Landofile", () => {
+  const crlf = { form: "yaml" as const, content: source.content.replaceAll("\n", "\r\n") };
+  expect(sourceCoordinates(crlf, ["tooling", "config:lint", "cmd"])).toEqual({ line: 3, column: 5 });
+  expect(sourceCoordinates(crlf, ["commandAliases", "custom", "namespace:alias"])).toEqual({
+    line: 12,
+    column: 5,
+  });
+});

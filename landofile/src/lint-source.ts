@@ -26,7 +26,7 @@ export const sourceCoordinates = (
   if (source.form !== "yaml" || /^template:/m.test(source.content)) return {};
   const parents: { indent: number; path: readonly (string | number)[] }[] = [];
   const indexes = new Map<string, number>();
-  const lines = source.content.split("\n");
+  const lines = source.content.split(/\r?\n/u);
   const matches = (current: readonly (string | number)[]) =>
     current.length === path.length && current.every((part, position) => part === path[position]);
   for (const [index, line] of lines.entries()) {
