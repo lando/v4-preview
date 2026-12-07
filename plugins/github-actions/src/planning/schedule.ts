@@ -175,10 +175,17 @@ const dependencyFacts = (
     const result = resultOf(id, jobs, legs);
     return result === undefined ? {} : { result };
   });
+  const complete = job.needs.every((id) => needs[id]?.result !== undefined);
   return {
     facts: { ...baseFacts, needs },
-    complete: job.needs.every((id) => needs[id]?.result !== undefined),
-    snapshot: { cancelled, previousSteps: [], ancestorJobs },
+    complete,
+    // GitHub evaluates a job when its needs finish, so a run that is not cancelled yet
+    // may still be by then; only a cancellation, which cannot be undone, is known early.
+    snapshot: {
+      ...(cancelled || complete ? { cancelled } : {}),
+      previousSteps: [],
+      ancestorJobs,
+    },
   };
 };
 const admitLimits = (options: ScheduleOptions): Effect.Effect<void, PlanningError> => {
@@ -279,22 +286,34 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       continue;
     }
     if (state.cancelled) {
+      // GitHub re-evaluates a running job's condition on cancellation, and evaluates a job
+      // none of whose legs has started like any other: `cancelled()` and `always()` hold.
+      const started = legs.some(
+        (other) =>
+          other.jobId === leg.jobId &&
+          (other.active || other.state === "completed" || other.state === "cancel-requested"),
+      );
+      const raw = rawJob(state.parsed, owner.id);
+      const source = tokenSource(raw?.find("if") ?? raw ?? state.parsed.token, state.parsed.source.file);
+      const condition =
+        leg.state === "running" || !started
+          ? yield* classifyCondition({
+              text: state.conditions[owner.id] ?? "success()",
+              hasNeeds: owner.needs.length > 0,
+              facts: dependency.facts,
+              snapshot: dependency.snapshot,
+              source,
+            })
+          : undefined;
       if (leg.state === "running") {
-        const raw = rawJob(state.parsed, owner.id);
-        const source = tokenSource(raw?.find("if") ?? raw ?? state.parsed.token, state.parsed.source.file);
-        const condition = yield* classifyCondition({
-          text: state.conditions[owner.id] ?? "success()",
-          hasNeeds: owner.needs.length > 0,
-          facts: dependency.facts,
-          snapshot: dependency.snapshot,
-          source,
-        });
-        if (condition.status !== "always" && condition.status !== "never")
+        if (condition?.status !== "always" && condition?.status !== "never")
           return yield* Effect.fail(languageError("context-unavailable", source));
         if (condition.status === "always") continue;
       }
-      legs[index] = { ...leg, state: "cancel-requested", cancellation: "workflow" };
-      continue;
+      if (condition?.status !== "always") {
+        legs[index] = { ...leg, state: "cancel-requested", cancellation: "workflow" };
+        continue;
+      }
     }
     if (leg.state === "running") continue;
     if (!dependency.complete) {

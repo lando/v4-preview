@@ -333,3 +333,18 @@ it("an always-admitted rescue job starts with successful ordinary step status af
       value,
     });
 });
+it("decides a cancelled() job only once its needs finish, and runs it after a cancellation", async () => {
+  const workflow = await parse(body() + body("    needs: build\n    if: cancelled()\n", "cleanup"));
+  const initial = await run(scheduleWorkflow(workflow));
+  expect(initial.jobs.find((job) => job.id === "cleanup")?.state).toBe("deferred");
+  const running = await run(advanceSchedule(initial, { started: [firstId(initial)] }));
+  const cancelled = await run(advanceSchedule(running, { cancelled: true }));
+  const stopped = await run(
+    advanceSchedule(cancelled, { completions: [{ legId: firstId(initial), outcome: "cancelled" }] }),
+  );
+  expect(stopped.legs.find((leg) => leg.jobId === "cleanup")?.state).toBe("ready");
+  const finished = await run(
+    advanceSchedule(running, { completions: [{ legId: firstId(initial), outcome: "success" }] }),
+  );
+  expect(finished.jobs.find((job) => job.id === "cleanup")?.state).toBe("skipped");
+});

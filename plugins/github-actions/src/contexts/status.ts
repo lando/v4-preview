@@ -7,8 +7,11 @@ export const statuses = ["success", "failure", "cancelled", "skipped"] as const;
 export type Status = (typeof statuses)[number];
 export const isStatus = (value: string): value is Status => (statuses as readonly string[]).includes(value);
 export interface StatusSnapshot {
-  /** Whether the workflow run was cancelled; a cancelled job does not cancel the run. */
-  readonly cancelled: boolean;
+  /**
+   * Whether the workflow run was cancelled; a cancelled job does not cancel the run.
+   * Absent while a running workflow could still be cancelled before the job is evaluated.
+   */
+  readonly cancelled?: boolean;
   readonly previousSteps: readonly { readonly outcome: Status; readonly conclusion: Status }[];
   /** Every transitive ancestor job; an absent result is not known. */
   readonly ancestorJobs: readonly { readonly result?: Status }[];
@@ -16,7 +19,7 @@ export interface StatusSnapshot {
 export const statusNames = ["always", "cancelled", "success", "failure"] as const;
 /** Each status function's value; `undefined` when the known facts cannot decide it. */
 export interface StatusValues {
-  readonly cancelled: boolean;
+  readonly cancelled: boolean | undefined;
   readonly success: boolean | undefined;
   readonly failure: boolean | undefined;
 }
@@ -30,16 +33,27 @@ const jobStatus = (snapshot: StatusSnapshot): StatusValues => {
   return {
     cancelled: snapshot.cancelled,
     failure: results.includes("failure") ? true : complete ? false : undefined,
-    success: snapshot.cancelled || refuted ? false : complete ? true : undefined,
+    success:
+      snapshot.cancelled === true || refuted
+        ? false
+        : complete && snapshot.cancelled === false
+          ? true
+          : undefined,
   };
 };
-const stepStatus = (snapshot: StatusSnapshot): StatusValues => ({
-  cancelled: snapshot.cancelled,
-  failure: !snapshot.cancelled && snapshot.previousSteps.some((step) => step.conclusion === "failure"),
-  success:
-    !snapshot.cancelled &&
-    !snapshot.previousSteps.some((step) => step.conclusion === "failure" || step.conclusion === "cancelled"),
-});
+const unknownStep = { cancelled: undefined, success: undefined, failure: undefined } as const;
+const stepStatus = (snapshot: StatusSnapshot): StatusValues => {
+  if (snapshot.cancelled === undefined) return unknownStep;
+  return {
+    cancelled: snapshot.cancelled,
+    failure: !snapshot.cancelled && snapshot.previousSteps.some((step) => step.conclusion === "failure"),
+    success:
+      !snapshot.cancelled &&
+      !snapshot.previousSteps.some(
+        (step) => step.conclusion === "failure" || step.conclusion === "cancelled",
+      ),
+  };
+};
 export const statusValues = (
   site: "job.if" | "step.if",
   snapshot: StatusSnapshot | undefined,
@@ -52,7 +66,7 @@ export const statusValues = (
 export const unknownStatusNames = (values: StatusValues | undefined): readonly string[] =>
   values === undefined
     ? ["success", "failure", "cancelled"]
-    : (["success", "failure"] as const).filter((name) => values[name] === undefined);
+    : (["success", "failure", "cancelled"] as const).filter((name) => values[name] === undefined);
 
 export const statusFunctions = (
   site: "job.if" | "step.if",
