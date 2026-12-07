@@ -163,6 +163,55 @@ test("a stopped removed service is taken down once across its two approved volum
   expect(byTag(f.events, "post-service-stop").map((e) => e.serviceName)).toEqual([queue]);
 });
 
+test("a kept volume reports only the holder left after pruning another volume", async () => {
+  const provider = resetProvider();
+  const shared = { name: "shared-data", scope: "app", kind: "data" } as const;
+  const prior = {
+    ...desired,
+    stores: [...desired.stores, shared],
+    services: {
+      ...desired.services,
+      [queue]: {
+        ...web,
+        name: queue,
+        mounts: [volumeMount(queueStore, "/queue"), volumeMount(shared.name, "/shared")],
+      },
+    },
+  };
+  const f = fixture({
+    provider,
+    prior,
+    wanted: { ...wanted, stores: desired.stores.filter((s) => s.name !== queueStore) },
+    harness: {
+      listVolumes: provider.listVolumes,
+      providerOverrides: {
+        volumeHolders: (ref) =>
+          provider
+            .volumeHolders(ref)
+            .pipe(
+              Effect.map((holders) =>
+                ref.store === shared.name
+                  ? [
+                      ...holders.map((h) => ({ ...h, name: "old-queue-name" })),
+                      { id: "outside-id", name: "outside" },
+                    ]
+                  : holders,
+              ),
+            ),
+      },
+    },
+  });
+  await f.seed();
+  const holder = await f.inspect(queue);
+  if (!holder.containerId) throw new TypeError("Missing shared volume holder");
+  const result = await Effect.runPromise(pruneAppStorage(undefined, f.target).pipe(Effect.provide(f.layer)));
+  expect(result.containersRemoved).toEqual([{ container: holder.containerId, service: queue }]);
+  expect(result.removed.map(({ store }) => store)).toEqual([queueStore]);
+  expect(result.skipped).toMatchObject([
+    { store: shared.name, reason: "held", heldBy: "other", holders: ["outside"] },
+  ]);
+});
+
 test.each([true, false])(
   "unlabelled holder needs an exact container adoption receipt (matching ID: %s)",
   async (matching) => {

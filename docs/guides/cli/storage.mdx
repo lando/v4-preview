@@ -182,7 +182,7 @@ Read these three lists under `result`:
 
 | `reason` | Why the volume was kept |
 | --- | --- |
-| `held` | A container prune can't remove mounts it. `holders` names the containers. `heldBy` is `app` for this app's own containers (run `lando start`, then rerun prune) or `other` for a container Lando doesn't manage for this app (remove it with your container runtime). |
+| `held` | A container prune can't remove mounts it. `holders` names the known holders, excluding containers this prune removed for another volume. `heldBy` is `app` for this app's own containers (run `lando start`, then rerun prune) or `other` for a container Lando doesn't manage for this app (remove it with your container runtime). |
 | `helpers` | A Lando data helper that may still be working uses it. |
 | `unproven` | Lando couldn't prove it created this exact volume. `detail` says what was missing. |
 | `not-approved` | The volume or its containers changed after you confirmed, or you didn't approve it. |

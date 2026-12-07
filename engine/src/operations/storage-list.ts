@@ -84,6 +84,7 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
           ...(createdAt === undefined ? {} : { createdAt }),
         };
         const unproven = {
+          holders: [],
           candidate: undefined,
           listed: { ...listed, usage: { kind: "unproven" } },
         } as const;
@@ -105,8 +106,8 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
         const entry = { ...listed, usage };
         const candidate = candidateOf(entry, binding.identity, owningEngine(provider));
         return candidate === undefined
-          ? { candidate, listed: entry }
-          : { candidate, listed: { ...entry, approval: approvalToken(candidate.identity) } };
+          ? { candidate, holders, listed: entry }
+          : { candidate, holders, listed: { ...entry, approval: approvalToken(candidate.identity) } };
       }),
   );
 });

@@ -15,14 +15,13 @@ import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
 import { observePruneTarget } from "./storage-prune-observe.ts";
-import { releaseCandidate } from "./storage-prune-recheck.ts";
+import { type PendingSkip, type RemovedContainer, releaseCandidate } from "./storage-prune-recheck.ts";
 import type { Candidate, ListedVolume } from "./storage-prune-target.ts";
 
 type Removed = StoragePruneResult["removed"][number];
-type Skipped = StoragePruneResult["skipped"][number];
 type Outcome =
   | { readonly kind: "removed"; readonly volume: Removed }
-  | { readonly kind: "skipped"; readonly skip: Skipped };
+  | { readonly kind: "skipped"; readonly skip: PendingSkip };
 /** Invocation-local deletion progress, reported only in the failure context. */
 type DeletionProgress = { readonly deleted: readonly string[]; readonly pending?: string };
 
@@ -53,7 +52,7 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
 
 const removeCandidate = Effect.fnUntraced(function* (input: {
   readonly owner: StorageOwner;
-  readonly removedContainers: Map<string, StoragePruneResult["containersRemoved"][number]>;
+  readonly removedContainers: Map<string, RemovedContainer>;
   readonly candidate: Candidate;
   readonly progress: Ref.Ref<DeletionProgress>;
 }) {
@@ -117,13 +116,16 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
 });
 
 /** Why an inventory row is kept without a deletion attempt under the lock. */
-const keptRow = ({ store, scope, usage, approval }: ListedVolume): Skipped => {
+const keptRow = (
+  { store, scope, usage, approval }: ListedVolume,
+  holders: Extract<PendingSkip, { reason: "held" }>["holders"],
+): PendingSkip => {
   const reported = scope === undefined ? { store } : { store, scope };
   switch (usage.kind) {
     case "unproven":
       return { ...reported, reason: "unproven", detail: "its exact native volume binding was not proven" };
     case "held":
-      return { ...reported, reason: "held", holders: usage.holders, heldBy: usage.heldBy };
+      return { ...reported, reason: "held", holders, heldBy: usage.heldBy };
     case "helpers":
     case "removed-service":
     case "unheld":
@@ -146,15 +148,15 @@ const executePrune = Effect.fnUntraced(function* (input: {
   );
   const { plan, provider, rows } = owner;
   const approvals = input.approved === undefined ? undefined : new Set(input.approved);
-  const skipped: Skipped[] = [];
+  const skipped: PendingSkip[] = [];
   const candidates: Candidate[] = [];
-  for (const { candidate, listed } of rows) {
+  for (const { candidate, holders, listed } of rows) {
     if (candidate !== undefined && (approvals === undefined || approvals.has(listed.approval)))
       candidates.push(candidate);
-    else skipped.push(keptRow(listed));
+    else skipped.push(keptRow(listed, holders));
   }
   const removed: Removed[] = [];
-  const removedContainers = new Map<string, StoragePruneResult["containersRemoved"][number]>();
+  const removedContainers = new Map<string, RemovedContainer>();
   if (candidates.length > 0) {
     // Delete in the canonical physical order the volume locks use, independent of listing order.
     candidates.sort(({ identity: left }, { identity: right }) =>
@@ -188,11 +190,28 @@ const executePrune = Effect.fnUntraced(function* (input: {
       }
     }
   }
+  const removedHolders = new Set(
+    [...removedContainers.values()].flatMap(({ container, holderName }) => [container, holderName]),
+  );
   return {
     app: plan.name,
-    containersRemoved: [...removedContainers.values()],
+    containersRemoved: [...removedContainers.values()].map(({ container, service }) => ({
+      container,
+      service,
+    })),
     removed,
-    skipped,
+    skipped: skipped.map<StoragePruneResult["skipped"][number]>((entry) =>
+      entry.reason === "held"
+        ? {
+            ...entry,
+            holders: entry.holders.flatMap((holder) => {
+              // An engine refusal may name holders without providing their IDs.
+              if (typeof holder === "string") return removedHolders.has(holder) ? [] : [holder];
+              return removedContainers.has(holder.id) ? [] : [holder.name];
+            }),
+          }
+        : entry,
+    ),
   } satisfies StoragePruneResult;
 });
 

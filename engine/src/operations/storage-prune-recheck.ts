@@ -11,7 +11,15 @@ import { type Candidate, approvalToken, frozenIdentity, owningEngine } from "./s
 import { proveOwnedVolume } from "./storage-reset.ts";
 
 type Skipped = StoragePruneResult["skipped"][number];
-type RemovedContainer = StoragePruneResult["containersRemoved"][number];
+type Held = Extract<Skipped, { reason: "held" }>;
+export type PendingSkip =
+  | Exclude<Skipped, Held>
+  | (Omit<Held, "holders"> & {
+      readonly holders: readonly (string | { readonly id: string; readonly name: string })[];
+    });
+export type RemovedContainer = StoragePruneResult["containersRemoved"][number] & {
+  readonly holderName: string;
+};
 
 /** A prior approved removal can release multiple volumes in this same locked execution. */
 export const releaseCandidate = Effect.fnUntraced(function* (
@@ -21,7 +29,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
 ) {
   const { plan, provider } = owner;
   const reported = { store: candidate.store.name, scope: candidate.store.scope };
-  const keep = (skip: Skipped) => ({ kind: "skipped", skip }) as const;
+  const keep = (skip: PendingSkip) => ({ kind: "skipped", skip }) as const;
   const changed = keep({ ...reported, reason: "not-approved" });
   const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider });
   switch (proof.kind) {
@@ -47,7 +55,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const { usage, leftovers } = yield* classifyStorageHolders(owner, holders);
   switch (usage.kind) {
     case "held":
-      return keep({ ...reported, reason: "held", holders: usage.holders, heldBy: usage.heldBy });
+      return keep({ ...reported, reason: "held", holders, heldBy: usage.heldBy });
     case "helpers":
       return keep({ ...reported, reason: "helpers", holders: usage.holders });
     case "unheld":
@@ -70,12 +78,18 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   if (live !== undefined) return keep({ ...reported, reason: "helpers", holders: [live, ...rest] });
   const app = userAppRef(plan);
   const events = yield* EventService;
+  const holderNames = new Map(holders.map(({ id, name }) => [id, name]));
   for (const [container, observation] of leftovers) {
     const result = yield* removeObservedService(provider, observation, {
       app,
       events,
       providerId: plan.provider,
-      onRemoved: () => removed.set(container, { container, service: observation.service }),
+      onRemoved: () =>
+        removed.set(container, {
+          container,
+          service: observation.service,
+          holderName: holderNames.get(container) ?? container,
+        }),
     });
     if (result.action !== "removed") return changed;
     yield* events.publish(
