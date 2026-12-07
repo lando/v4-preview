@@ -10,6 +10,7 @@ import {
 import { ServiceExecError, type ServiceStartError } from "@lando/sdk/errors";
 import {
   type AppPlan,
+  type DependencyPlan,
   type HealthcheckPlan,
   type ServiceDependencyCondition,
   type ServiceName,
@@ -49,8 +50,10 @@ export type CompletionWaitResult =
   | { readonly dependencyExit: DependencyExit }
   | { readonly dependencyUnavailable: { readonly reason: DependencyUnavailableReason } };
 
-interface ScheduledStart {
+export interface ScheduledStart {
   readonly changed: boolean;
+  /** The service did not start because `admit` reported a failed required gate. */
+  readonly gateBlocked?: true;
   readonly terminalExit?: DependencyExit;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
   readonly continuationFailure?: {
@@ -97,14 +100,30 @@ export type ServiceStartResult =
       readonly blocked: ReadonlyArray<BlockedService>;
     };
 
+/**
+ * The verdict of a service's `service_healthy` gates, evaluated when the service is
+ * about to start. `greenDependencies` lists the healthy edges whose gate passed.
+ */
+export type StartAdmission =
+  | { readonly _tag: "Admitted"; readonly greenDependencies: ReadonlyArray<DependencyPlan> }
+  | { readonly _tag: "Blocked" };
+
 export interface ServiceStartHandlers<E, R> {
   readonly redactor?: Redactor;
   readonly redactProbeError?: (error: unknown) => string;
-  /** Brings one service up. Only optional-only start failures are tolerated. */
+  /**
+   * Brings one service up. Only optional-only start failures are tolerated.
+   *
+   * A handler that is about to start or recreate the service yields `admit` first and
+   * returns `{ gateBlocked: true }` without starting when it reports `Blocked`. A
+   * handler that keeps a running service never yields it, so no `service_healthy`
+   * gate probe runs for a service that does not start. Each gate is probed at most
+   * once per schedule and its verdict is shared by every dependent that admits on it.
+   */
   readonly startService: (
     service: ServicePlan,
-    greenDependencies: readonly ServicePlan["dependsOn"][number][],
-  ) => Effect.Effect<ScheduledStart, E, R>;
+    admit: Effect.Effect<StartAdmission, E | ProviderError, R>,
+  ) => Effect.Effect<ScheduledStart, E | ProviderError, R>;
   /** Runs one healthcheck attempt at its declared execution target. */
   readonly execHealthcheck: (
     service: ServicePlan,
@@ -355,13 +374,37 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
   );
   const blocked: Array<BlockedService> = [];
   const gateOutcomes = new Map<string, GateProbeResult>();
+  const healthyGates = new Map<string, Effect.Effect<GateProbeResult, E | ProviderError, R>>();
   const startFailures = new Map<string, Omit<GateProbeResult, "ok">>();
+  const admissionFailures = new Set<string>();
   let changed = false;
 
   const recordGateOutcome = (nodeId: string, result: GateProbeResult): "succeeded" | "failed" => {
     gateOutcomes.set(nodeId, result);
     return result.ok ? "succeeded" : "failed";
   };
+
+  const admit = (nodeId: string, dependent: ServicePlan) =>
+    Effect.gen(function* (): Effect.fn.Return<StartAdmission, E | ProviderError, R> {
+      const greenDependencies: DependencyPlan[] = [];
+      for (const edge of dependent.dependsOn) {
+        if (edge.condition !== "service_healthy") continue;
+        const gate = healthyGates.get(gateNodeId(String(edge.service), edge.condition));
+        if (gate === undefined) continue;
+        const { ok, ...outcome } = yield* gate;
+        if (ok) greenDependencies.push(edge);
+        else if (edge.required) {
+          blocked.push({
+            service: String(dependent.name),
+            unmetGate: gateId(String(edge.service), edge.condition),
+            dependency: String(edge.service),
+            ...outcome,
+          });
+          return { _tag: "Blocked" };
+        }
+      }
+      return { _tag: "Admitted", greenDependencies };
+    }).pipe(Effect.onError(() => Effect.sync(() => admissionFailures.add(nodeId))));
 
   const settled = yield* runDependencySchedule(graph, {
     concurrency: 1,
@@ -389,16 +432,12 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
         return Effect.succeed("blocked" as const);
       }
       if (value._tag === "service") {
-        const greenDependencies = value.service.dependsOn.filter(
-          (edge) =>
-            edge.condition === "service_healthy" &&
-            gateOutcomes.get(gateNodeId(edge.service, edge.condition))?.ok === true,
-        );
-        const start = handlers.startService(value.service, greenDependencies);
+        const start = handlers.startService(value.service, admit(node.id, value.service));
+        // A gate failure is the dependency's, never this service's own start failure.
         const started = optionalOnlyServices.has(node.id)
           ? start.pipe(
               Effect.catchCause((cause) =>
-                unscopedFailureReason(cause)?._tag === "Fail"
+                unscopedFailureReason(cause)?._tag === "Fail" && !admissionFailures.has(node.id)
                   ? Effect.succeed(undefined)
                   : Effect.failCause(cause),
               ),
@@ -408,6 +447,7 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
           Effect.flatMap((result) => {
             if (result === undefined) return Effect.succeed("failed" as const);
             if (result.continuationCause !== undefined) return Effect.failCause(result.continuationCause);
+            if (result.gateBlocked === true) return Effect.succeed("blocked" as const);
             changed = changed || result.changed;
             if (result.continuationFailure !== undefined) {
               const { dependency, error } = result.continuationFailure;
@@ -436,8 +476,12 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
         case "service_started":
           return Effect.succeed("succeeded" as const);
         case "service_healthy":
-          return probeHealthy(value.service, handlers).pipe(
-            Effect.map((result) => recordGateOutcome(node.id, result)),
+          // Probed lazily by the first dependent that actually starts (see `admit`).
+          return Effect.cached(probeHealthy(value.service, handlers)).pipe(
+            Effect.map((gate) => {
+              healthyGates.set(node.id, gate);
+              return "succeeded" as const;
+            }),
           );
         case "service_completed_successfully":
           // Provider errors propagate; optional edges forgive gate verdicts only.
