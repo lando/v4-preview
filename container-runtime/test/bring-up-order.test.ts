@@ -416,6 +416,7 @@ test("does not continue a green edge for a kept consumer, even if the dependency
   );
   expect(applied.services?.[dependentNames.web]?.action).toBe("kept");
   expect(applied.services?.[dbName]?.action).toBe("started");
+  expect(fake.execCommands).toEqual([]);
 });
 
 test("aborting a running optional continuation interrupts apply before starting the consumer", async () => {
