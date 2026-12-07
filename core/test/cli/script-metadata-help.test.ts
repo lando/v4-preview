@@ -9,7 +9,7 @@ import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize"
 import { Effect, Result } from "effect";
 import { renderToolingHelp } from "../../src/cli/cli-help.ts";
 import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
 import { type ToolingRoute, resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context";
 
@@ -176,12 +176,20 @@ test.each([true, false])("carries normalized script help metadata when cached=%s
 });
 
 test.each([
-  { cached: true, argv: ["hi", "--help"] },
-  { cached: false, argv: ["greet", "--help"] },
-  { cached: false, argv: ["help", "app:greet"] },
+  {
+    cached: true,
+    argv: ["hi", "--help"],
+    resolution: "lando hi runs app:greet (commandAliases.custom in this app's Landofile).",
+  },
+  {
+    cached: false,
+    argv: ["greet", "--help"],
+    resolution: "lando greet runs app:greet (this app's tooling task).",
+  },
+  { cached: false, argv: ["help", "app:greet"], resolution: undefined },
 ])(
   "renders resolved help without inventory refresh for $argv (cached=$cached)",
-  async ({ cached, argv }) => {
+  async ({ cached, argv, resolution }) => {
     // Given: invalid Landofile and unrelated script rule out planning or full inventory discovery.
     await withScript(cached, async (root, cacheRoot) => {
       await writeFile(join(root, ".lando/scripts/unrelated.bun.sh"), "invalid front matter");
@@ -189,10 +197,7 @@ test.each([
       if (route._tag !== "bun-script") throw new Error(`Expected script, got ${route._tag}`);
       const expected = renderToolingHelp(
         { ...route, id: route.commandId, source: "bun-script" },
-        {
-          styled: false,
-          ...(route.aliasPolicy === undefined ? {} : { aliasPolicy: route.aliasPolicy }),
-        },
+        { styled: false, names: route.names, resolution },
       );
       // When
       const child = Bun.spawn([process.execPath, cli, ...argv], {
@@ -274,6 +279,8 @@ test.each([
     summary: "Greet",
     hidden: overrides.hidden ?? false,
     appRoot: "/app",
+    names: { primary: "greet", extras: ["app:greet"] },
+    resolution: { typed: "greet", kind: "name" as const, fixed: false },
     availability: {
       _tag: "Ready" as const,
       input: input ?? Result.getOrThrow(normalizeToolingInput("greet", {})),

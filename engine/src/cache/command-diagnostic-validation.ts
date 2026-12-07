@@ -59,7 +59,19 @@ const location = (value: unknown): boolean =>
   (!Object.hasOwn(value, "source") || source(value.source));
 const issue = (value: unknown): boolean =>
   cacheMapping(value) &&
-  exactCacheKeys(value, ["path", "source", "message", "suggestion", "rule", "kind", "reason", "related"]) &&
+  exactCacheKeys(value, [
+    "path",
+    "source",
+    "message",
+    "suggestion",
+    "rule",
+    "kind",
+    "reason",
+    "related",
+    "line",
+  ]) &&
+  (!Object.hasOwn(value, "line") ||
+    (typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0)) &&
   path(value.path) &&
   typeof value.message === "string" &&
   ["suggestion", "reason"].every((key) => optionalText(value, key)) &&

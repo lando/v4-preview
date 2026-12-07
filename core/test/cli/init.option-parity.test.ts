@@ -81,7 +81,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).not.toContain("via:");
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
 
       const landofile = await discoverFrom(result.directory);
@@ -110,7 +110,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).not.toContain("via:");
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       const expected = await previewBuiltinRecipe("lamp", "option-parity-lamp", {
         name: "option-parity-lamp",
@@ -559,7 +559,7 @@ describe("recipe option parity", () => {
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain("framework: backdrop");
       expect(yaml).toContain("allowOverride: true");
@@ -595,7 +595,7 @@ describe("recipe option parity", () => {
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain("framework: joomla");
       expect(yaml).toContain("joomla:");

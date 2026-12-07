@@ -188,6 +188,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetResult,
   ToolingResult,
@@ -203,6 +205,7 @@ import {
   ProviderArtifactRef,
 } from "./artifacts.ts";
 import { BuildPlan, BuildStep } from "./build-plan.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
 import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
@@ -361,7 +364,6 @@ import {
   AppMountInput,
   CaInput,
   CertsInput,
-  CommandAliasesShape,
   EndpointInput,
   HealthcheckInput,
   IncludeEntry,
@@ -597,6 +599,7 @@ import { SqliteTargetConfig } from "./sqlite.ts";
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
+import { ComposedTemplateFileStep, ComposedTemplateMessageStep } from "./template-steps.ts";
 import {
   NormalizedToolingArg,
   NormalizedToolingFlag,
@@ -1018,6 +1021,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   StorageResetApproval,
   StorageResetRequest,
   StorageResetResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
@@ -1074,6 +1079,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   RecipeRegistryResolution,
   RecipeRegistryResponse,
   TemplateRenderContext,
+  ComposedTemplateFileStep,
+  ComposedTemplateMessageStep,
   RecipeSource,
   RecipeSourceOption,
   RecipeSourcePrompt,

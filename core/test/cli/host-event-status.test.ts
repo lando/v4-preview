@@ -172,13 +172,17 @@ describe("hostEventStatusesForPlan", () => {
     await withConfRoot(
       (dir) => writeFile(join(dir, "config.yml"), "hostEvents:\n  pre-start:\n    - echo container\n"),
       () => {
-        expect(() =>
-          hostEventStatusesForPlan({
+        const error = Effect.runSync(
+          statusesEffect({
             name: "site",
             root: "/apps/site",
             services: { web: {} },
-          }),
-        ).toThrow(/config\.yml hostEvents\.pre-start\[0\]/);
+          }).pipe(Effect.provide(ConfigLayer.layer), Effect.flip),
+        );
+        expect(error).toMatchObject({
+          _tag: "ConfigError",
+          issues: [{ path: ["hostEvents", "pre-start", 0] }],
+        });
       },
     );
   });

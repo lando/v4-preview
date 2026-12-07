@@ -115,6 +115,7 @@ If you are looking for a public surface or policy:
 | Certificates and trust injection | 06 | §6.8 |
 | Reserved service environment variables and agent context | 06 | §6.9 |
 | `ServiceInfo`, scoped `ServiceConnection`, `ServiceRoute`, and `ScratchPublishedRoute` | 06 + 19 | §6.10 + §21.10 |
+| `ServiceInfo.removedFromLandofile`, omission of absent removed services, and explicit selection refusal | 06 | §6.10 |
 | `InfoAppResult.appliedStateIssue` for a protected applied-state record | 05 + 06 + 08 | §5.5.2 + §6.10 + §8.2 |
 | `ServiceType` (including planned primary listen-port selection), `ServiceFeature`, and `AppFeature` contracts | 06 | §6.11 |
 | Provider-independent service/app endpoint declarations (`EndpointDeclaration.Encoded`, strict decode once, tagged feature failures), effective numeric route declarations before application, finalization replay from original inputs, immutable selection facts, and non-endpoint application | 06 | §6.11.0 + §6.11.4 |
@@ -125,7 +126,7 @@ If you are looking for a public surface or policy:
 | Service-type configuration issues and service-relative paths | 06 | §6.11 |
 | Explicit webroot declarations, pre-cache diagnostics, and language root context | 06 | §6.11.0 + §6.12.2 |
 | Authored versus resolved service credentials and explicit credential claims | 06 | §6.11 + §6.12.4 |
-| Catalog database credential convergence on activation, managed `lando_admin`, native-container-bound writes, `credentialChanges`, `db:creds:apply`, and observe-only doctor | 05 + 06 + 08 + 11 | §5.3 + §6.12.4 + §6.15 + §8.3.1 + §10.7 + §10.9.1 |
+| Catalog database credential convergence on activation, managed `lando_admin`, MySQL/MariaDB scoped test-schema grants, native-container-bound writes, `credentialChanges`, `db:creds:apply`, and observe-only doctor | 05 + 06 + 08 + 11 | §5.3 + §6.12.4 + §6.15 + §8.3.1 + §10.7 + §10.9.1 |
 | Credential-free catalog database liveness probes and SQL Server stock process/health | 06 | §6.7 + §6.12.1 |
 | Default database name, system-database refusal, `service.system-database`, remembered convergence failures, and `LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED` | 06 + 07 + 08 + 11 + 12 | §6.12.4 + §7.8 + §8.2.1 + §8.11.1 + §10.7 + §12.4 + §12.7.2 |
 | `DatabaseCredentialConvergence` SDK port and `UserAppResolver` | 03 + 09 + 10 | §3.2 + §3.4 + §9.2 + §16.3 |
@@ -141,9 +142,10 @@ If you are looking for a public surface or policy:
 | `BuildOrchestrator`, `BuildPlan`, owner-scoped results and transcripts, app-step settlement, container-bound app-step reuse, and errors | 06 + 05 + 12 | §6.13 + §5.3 + §12.1 |
 | Whole-app and selected start, convergence, failure warning, restart, rebuild, selected stop, and physical-volume lock policy | 06 | §6.15 |
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
+| Storage inventory and prune (`storage:list`, `storage:prune`, `App.storage.list`/`prune`, doctor `unused-volumes`): opaque approval tokens for exact prune consent via CLI, library, or MCP; `unmatchedApprovals` result | 06 + 05 + 08 + 09 + 11 + 12 | §6.15 + §5.3.1 + §8.2 + §16.2 + §10.9 + §10.14 + §12 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
-| Rails recipe libpq database variables, `app_development` default, and unset `RAILS_ENV` in the Ruby `rails` preset | 06 + 08 | §6.12.2 + §8.8.10 |
+| Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
 | User-app admission order, single admission for whole-app restart and rebuild, and the activation applier | 06 + 11 | §6.15 + §10.3 |
 | Pathless console aliases, pipe selection, file followers, and PHP Apache/FPM routing | 06 | §6.10 + §6.14 |
 | Landofile discovery and file forms | 07 | §7.1 |
@@ -163,6 +165,7 @@ If you are looking for a public surface or policy:
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
 | Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
+| Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
 | Editor naming gate, exact debt ledger, and removed-spelling repairs | 07 + 13 | §7.8 + §13.2 |
 | Authored HTTP route binding with route-declared listeners and TCP/UDP protocol conflicts, indexed provenance, incomplete endpoint facts, and no-realization coverage | 06 + 07 + 13 | §6.6 + §7.8 + §13.1 |
@@ -170,8 +173,8 @@ If you are looking for a public surface or policy:
 | Dependency environments: sharing, preparation, scheduling and cancellation, logs, storage and offline reuse, recipes, and scratch exclusion | 05 + 06 + 08 + 11 + 12 + 13 + 14 + 17 + 19 | §5.3 + §6.5.1 + §6.12.1 + §6.15 + §8.2 + §8.5 + §8.8.10 + §10.6 + §12.4 + §12.6 + §13.1 + §15.C + §15.E + §19.9 + §21.7 |
 | Canonical Landofile parser and serializer | 07 | §7.8.1 |
 | Command kinds and namespaces | 08 | §8.1 |
-| Top-level aliases and collision errors | 08 | §8.1.2 |
-| Tooling tasks shadowed by built-ins, `built-in-command-id`/`built-in-alias`, `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
+| Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
+| Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, command input, and command errors | 08 | §8.3 |
@@ -244,6 +247,7 @@ If you are looking for a public surface or policy:
 | Scope-owned per-service environment overrides | 06 | §6.9 |
 | `LANDO_PHPUNIT_ENV_SHADOWED` and `service.phpunit-env` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
 | `LANDO_RAILS_DATABASE_CONFIG` and `service.rails-database` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
+| `LANDO_FRAMEWORK_ENV_SHADOWED` and `service.framework-env` | 06 + 07 + 08 | §6.15 + §7.8 + §8.11.1 |
 | Managed-file ownership, ledger, and errors | 11 | §10.13 |
 | MCP service, catalog, transport, and errors | 11 | §10.14 |
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |
@@ -311,7 +315,7 @@ If you are looking for a public surface or policy:
 | Template plugin contributions and persistence | 21 | §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |
 | Service profiles (`profiles`, `--profile`, `LANDO_PROFILES`) and dependency-closure rules | 06 + 22 | §6.2.4 + §24.2 |
-| `AgentProvider` plugin abstraction (`provides.agentProviders`), Landofile `agent:`, sandbox synthesis, and `app:agent:*` commands | 04 + 07 + 08 + 10 + 22 | §4.2 + §7.4 + §8.2 + §9.5 + §24.3 |
+| `AgentProvider` plugin abstraction (`contributes.agentProviders`), Landofile `agent:`, sandbox synthesis, and `app:agent:*` commands | 04 + 07 + 08 + 10 + 22 | §4.2 + §7.4 + §8.2 + §9.5 + §24.3 |
 | Sandboxed `EgressProxy`, `internalNetwork` fail-closed capability, ephemeral egress CA, host-side `SecretStore` header injection, and full-posture §7.9 approval | 05 + 07 + 12 + 22 | §5.4 + §7.9 + §12.4 + §24.4 |
 | Streamable HTTP MCP (`--transport http` with mandatory bearer auth and sandbox-bridged Unix socket, `Host`/`Origin` validation, restricted sandbox allowlist) | 08 + 11 + 22 | §8.2.6 + §10.14 + §24.5 |
 | Private-by-default tunnels (`TunnelVisibility`, owning-identity auth, `Host` pinning, sensitive-target `--allow-public` guard) | 04 + 08 + 10 + 11 + 22 | §4.2 + §8.2 + §9.5 + §10.2.2 + §24.6 |

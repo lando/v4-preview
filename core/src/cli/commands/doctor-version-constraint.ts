@@ -146,7 +146,7 @@ export const appVersionConstraintsForReport = Effect.fnUntraced(function* (): Ef
       skipped: [
         {
           check: "app-version-constraint",
-          reason: `The Landofile could not be loaded, so its version constraint was not evaluated: ${redact(resolved.failure.message)}`,
+          reason: `The Landofile could not be loaded, so its version constraint was not evaluated: ${redact(resolved.failure.message)} The app-config checks list each problem.`,
         },
       ],
     };

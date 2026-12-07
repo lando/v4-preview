@@ -65,6 +65,7 @@ export {
   type StyledSpanTone as StyledSpanToneType,
 } from "../schema/renderer-panel.ts";
 export * from "./format.ts";
+export { describeFailure, escapeDiagnosticText, formatStructuredIssue } from "./validation-issue-text.ts";
 
 /**
  * Narration-only terminal access. Event consumers cannot write command stdout.

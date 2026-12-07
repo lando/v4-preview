@@ -1,6 +1,7 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { type AppPlan, EnvironmentValue, type ServicePlan } from "@lando/sdk/schema";
 import {
+  collectPublicCredentialValues,
   isPublicDefaultCredential,
   isSecretEnvName,
   isSecretStructuralName,
@@ -8,7 +9,7 @@ import {
 } from "@lando/sdk/secrets";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { collectPublicCredentialValues, nonEmpty } from "./heuristic-values.ts";
+import { nonEmpty } from "./heuristic-values.ts";
 import { collectUrlCredentialValues } from "./service.ts";
 
 type Candidate = {

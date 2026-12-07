@@ -4,13 +4,23 @@ import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { dispatchTool } from "@lando/mcp/dispatch";
 import { type McpCommandEntry, validateToolInput } from "@lando/mcp/registry";
 import { RedactionService } from "@lando/redaction/service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { McpToolInputError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { buildMcpListResult } from "../../src/cli/commands/meta/mcp-list";
+import { listMcpCatalog } from "../../src/cli/commands/meta/mcp-list-catalog";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
-import { defaultIdsOf, knownIdsOf, validateMcpAllowlistIds } from "../../src/cli/commands/meta/mcp-registry";
+import {
+  MCP_BUILT_IN_COMMAND_FACTS,
+  defaultIdsOf,
+  knownIdsOf,
+  mcpRegistryWithToolingEntries,
+  validateMcpAllowlistIds,
+} from "../../src/cli/commands/meta/mcp-registry";
+import { CliInvocation } from "../../src/runtime/invocation-context";
+import { emptyToolingInput } from "../_support/tooling-input";
 import { bundledMcpRegistry, pluginFixtureGraph } from "./plugin-fixture";
 
 const spec: ExecutableCommandSpec = {
@@ -33,6 +43,7 @@ test("bundled db:snapshots defaults and explicit db:export validate and list", a
     validateMcpAllowlistIds({ allow: ["db:export"], deny: [], tooling: false }, knownIdsOf(registry)),
   );
   const result = buildMcpListResult({
+    builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
     ...registry,
     defaultAllowlist: defaultIdsOf(registry),
     allow: ["db:export"],
@@ -64,6 +75,7 @@ test("Lando output-selection switches never enter any built-in or bundled plugin
   const registry = await Effect.runPromise(bundledMcpRegistry().pipe(Effect.provide(RedactionService.layer)));
   const ids = registry.commandEntries.map(({ spec }) => spec.id);
   const catalog = buildCatalog({
+    builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
     commandEntries: registry.commandEntries,
     effective: computeEffectiveAllowlist({ defaults: [], allow: ids }),
   });
@@ -92,6 +104,7 @@ test("a plugin's format and json flags read Lando's selection, so its tool rejec
 
   // When: the catalog projects the tool and a client sends format anyway.
   const catalog = buildCatalog({
+    builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
     commandEntries: registry.commandEntries,
     effective: computeEffectiveAllowlist({ defaults: [], allow: [spec.id] }),
   });
@@ -112,7 +125,11 @@ test("a plugin's format and json flags read Lando's selection, so its tool rejec
 
 test("external mcpAllowed commands need explicit allowance", async () => {
   const registry = await Effect.runPromise(registryFor());
-  const input = { ...registry, defaultAllowlist: defaultIdsOf(registry) };
+  const input = {
+    ...registry,
+    builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+    defaultAllowlist: defaultIdsOf(registry),
+  };
   expect(buildMcpListResult(input).tools).toEqual([]);
   expect(buildMcpListResult({ ...input, allow: [spec.id] }).tools).toContainEqual(
     expect.objectContaining({
@@ -126,28 +143,49 @@ test("external mcpAllowed commands need explicit allowance", async () => {
 test("external replacement cannot inherit the bundled db:snapshots default", async () => {
   const registry = await Effect.runPromise(registryFor({ ...spec, id: "db:snapshots", namespace: "db" }));
   expect(defaultIdsOf(registry)).not.toContain("db:snapshots");
-  expect(buildMcpListResult({ ...registry, defaultAllowlist: defaultIdsOf(registry) }).tools).toEqual([]);
+  expect(
+    buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...registry,
+      defaultAllowlist: defaultIdsOf(registry),
+    }).tools,
+  ).toEqual([]);
 });
 
 test("a yes declaration conflicts with self-allow but stays explicitly allowable", async () => {
   const registry = await Effect.runPromise(
     registryFor({ ...spec, flags: { yes: { type: "boolean" } } }, { source: "bundled" }),
   );
-  const result = buildMcpListResult({ ...registry, defaultAllowlist: defaultIdsOf(registry) });
+  const result = buildMcpListResult({
+    builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+    ...registry,
+    defaultAllowlist: defaultIdsOf(registry),
+  });
   expect(result.tools).toEqual([]);
   expect(result.diagnostics).toContainEqual(expect.objectContaining({ _tag: "McpAllowlistConflictError" }));
   await Effect.runPromise(
     validateMcpAllowlistIds({ allow: [spec.id], deny: [], tooling: false }, knownIdsOf(registry)),
   );
   expect(
-    buildMcpListResult({ ...registry, defaultAllowlist: [], allow: [spec.id] }).tools[0]?.destructive,
+    buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...registry,
+      defaultAllowlist: [],
+      allow: [spec.id],
+    }).tools[0]?.destructive,
   ).toBe(true);
 });
 
 test("deny wins over a plugin's explicit allow", async () => {
   const registry = await Effect.runPromise(registryFor());
   expect(
-    buildMcpListResult({ ...registry, defaultAllowlist: [], allow: [spec.id], deny: [spec.id] }).tools,
+    buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...registry,
+      defaultAllowlist: [],
+      allow: [spec.id],
+      deny: [spec.id],
+    }).tools,
   ).toEqual([]);
 });
 
@@ -161,7 +199,14 @@ test("invalid loaded specs are excluded with diagnostics and an allowance for th
     validateMcpAllowlistIds({ allow: [spec.id], deny: [], tooling: false }, knownIdsOf(registry)),
   );
   expect(pending).toEqual([spec.id]);
-  expect(buildMcpListResult({ ...registry, defaultAllowlist: [], allow: [spec.id] }).tools).toEqual([]);
+  expect(
+    buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...registry,
+      defaultAllowlist: [],
+      allow: [spec.id],
+    }).tools,
+  ).toEqual([]);
 });
 
 test("a failing loader is excluded and reported without losing sibling commands", async () => {
@@ -184,6 +229,44 @@ test("a failing loader is excluded and reported without losing sibling commands"
   );
   expect(registry.commandEntries.map((entry) => entry.spec.id)).toEqual([spec.id]);
   expect(registry.diagnostics).toContainEqual(expect.objectContaining({ _tag: "PluginLoadError" }));
+});
+
+test("a plugin id that spells a built-in alias never enters the MCP registry", async () => {
+  // Given a plugin whose canonical id is the built-in alias recipes:list
+  // When the MCP registry admits plugin commands
+  const registry = await Effect.runPromise(
+    registryFor({ ...spec, id: "recipes:list", namespace: "recipes" }),
+  );
+  // Then dispatch's owner, the built-in, keeps the token from it
+  expect(knownIdsOf(registry).has("recipes:list")).toBe(false);
+});
+
+test("an internal or disabled task keeps its id from a same-id plugin in mcp --list", async () => {
+  // Given a plugin app:deploy and an app whose deploy task is internal, so never a tool
+  const plugin = await Effect.runPromise(registryFor({ ...spec, id: "app:deploy", namespace: "app" }));
+  const registry = mcpRegistryWithToolingEntries(plugin, [
+    {
+      id: "app:deploy",
+      summary: "Internal deploy",
+      _tag: "Ready",
+      sourceKind: "tooling",
+      visibility: "internal",
+      input: emptyToolingInput(),
+    },
+  ]);
+  // When the list projects with tooling on
+  const listing = await Effect.runPromise(
+    listMcpCatalog(registry, { allow: ["app:deploy"], deny: [], tooling: true }, []).pipe(
+      Effect.provideService(CliInvocation, {
+        cwd: process.cwd(),
+        env: {},
+        io: createBufferedRendererIO(),
+        setExitCode: () => undefined,
+      }),
+    ),
+  );
+  // Then the plugin is no tool, as dispatch runs the task for app:deploy
+  expect(listing.tools).toEqual([]);
 });
 
 const tether = "app:remote:tether";

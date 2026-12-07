@@ -8,6 +8,7 @@ import {
   LOCK_REMEDIATION,
   NO_NETWORK_REMEDIATION,
   type NormalizedInclude,
+  READ_ONLY_REMEDIATION,
   type ResolveContext,
 } from "./include-context.ts";
 import { hasIncludeCycle } from "./include-graph.ts";
@@ -54,6 +55,7 @@ const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fa
         case "git":
           return snapshot.key.commit;
         case "archive":
+        case "file":
           return fallback ?? "";
         default: {
           const exhaustive: never = snapshot.key;
@@ -65,6 +67,7 @@ const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fa
         case "npm":
           return snapshot.pin.version;
         case "archive":
+        case "file":
         case "git":
           return fallback ?? "";
         default: {
@@ -116,6 +119,10 @@ export const readPinnedFragment = async (
   layout: RemoteFragmentLayout,
 ): Promise<RemoteFragmentResult | undefined> => {
   const { sourceId, version } = layout;
+  const offline = ctx.networkPolicy !== "online";
+  const offlineLabel = ctx.networkPolicy === "--no-network" ? "--no-network" : "Read-only loading";
+  const offlineRemediation =
+    ctx.networkPolicy === "--no-network" ? NO_NETWORK_REMEDIATION : READ_ONLY_REMEDIATION;
   if (hasIncludeCycle(ctx.ancestors ?? [], sourceId))
     throw includeError({
       message: `Landofile include cycle detected at ${entry.source}.`,
@@ -138,7 +145,7 @@ export const readPinnedFragment = async (
     });
 
   // Online refresh always fetches authoritative bytes with repair.
-  if (ctx.mode === "refresh" && !ctx.noNetwork) {
+  if (ctx.mode === "refresh" && !offline) {
     const snapshot = await layout.acquire(undefined, { repair: true });
     const resolved = resolvedIdentity(snapshot, layout.cacheKind, layout.version);
     if (!RESOLVED_FORMAT[layout.cacheKind].pattern.test(resolved))
@@ -151,12 +158,12 @@ export const readPinnedFragment = async (
   }
 
   if (locked === undefined || locked.version !== version) {
-    if (ctx.noNetwork)
+    if (offline)
       throw includeError({
-        message: `--no-network: no matching pinned cache for ${entry.source} at requested selector ${selectorLabel(version)}.`,
+        message: `${offlineLabel}: no matching pinned cache for ${entry.source} at requested selector ${selectorLabel(version)}.`,
         source: entry.source,
         kind: "source-unresolved",
-        remediation: NO_NETWORK_REMEDIATION,
+        remediation: offlineRemediation,
       });
     if (ctx.mode === "verify") {
       ctx.walk.issues.set(sourceId, {
@@ -184,12 +191,12 @@ export const readPinnedFragment = async (
 
     let snapshot = await layout.openCached(locked.resolved);
     if (snapshot === undefined) {
-      if (ctx.noNetwork)
+      if (offline)
         throw includeError({
-          message: `--no-network: cached fragment for ${entry.source} at requested selector ${selectorLabel(version)} is missing.`,
+          message: `${offlineLabel}: cached fragment for ${entry.source} at requested selector ${selectorLabel(version)} is missing.`,
           source: entry.source,
           kind: "fetch-failed",
-          remediation: NO_NETWORK_REMEDIATION,
+          remediation: offlineRemediation,
         });
       snapshot = await layout.acquire(locked.resolved, { repair: false });
     }

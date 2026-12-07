@@ -196,6 +196,38 @@ describe("warning notice composition", () => {
     expect(warningNoticeText(event)).toBe("Port busy. Run `lando info`.");
   });
 
+  test("warning text includes structured issues after the body and before remediation", () => {
+    const event = warn({
+      body: "Issues remain.",
+      remediation: "Repair them.",
+      issues: [
+        {
+          path: ["services", "web", "environment", "API_TOKEN"],
+          message: "Supply a concrete value.",
+          related: [
+            {
+              path: ["services", "web", "environment", "API_TOKEN"],
+              source: {
+                layer: "local",
+                file: "/app/.lando.local.yml",
+                path: ["services", "web", "environment", "API_TOKEN"],
+              },
+            },
+          ],
+        },
+        {
+          path: ["services", "web", "image"],
+          message: "Expected string.",
+          source: { layer: "canonical", file: "/app/.lando.yml", path: ["services", "web", "image"] },
+          line: 4,
+        },
+      ],
+    });
+    expect(warningNoticeText(event)).toBe(
+      "Issues remain.\nservices.web.environment.API_TOKEN: Supply a concrete value. (related services.web.environment.API_TOKEN at /app/.lando.local.yml)\n/app/.lando.yml:4: services.web.image: Expected string.\nRepair them.",
+    );
+  });
+
   test("warningNoticeText ignores an event that is not a warning", () => {
     const info: LandoEvent = MessageInfoEvent.make({
       body: "Pulling image.",

@@ -6,6 +6,7 @@ import { buildKeyForService } from "@lando/engine/services/build-key";
 import * as FileSystem from "@lando/engine/services/file-system";
 import * as Planner from "@lando/engine/services/planner";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
@@ -151,14 +152,16 @@ export const acquirePhpStack = Effect.fn("PhpAcceptance.acquire")(function* (
   const service = requireWeb(authoredPlan);
   evidence.phase = "build";
   const buildKey = yield* buildKeyForService(provider, service);
-  const artifact = yield* provider.buildArtifact({
-    labels: liveBuildLabels(),
-    app: authoredPlan.id,
-    service: web,
-    plan: authoredPlan,
-    buildKey,
-    ref: `lando-build-test-${crypto.randomUUID()}-php-ownership`,
-  });
+  const artifact = yield* Effect.promise(() =>
+    buildArtifactWithSources(provider, {
+      labels: liveBuildLabels(),
+      app: authoredPlan.id,
+      service: web,
+      plan: authoredPlan,
+      buildKey,
+      ref: `lando-build-test-${crypto.randomUUID()}-php-ownership`,
+    }),
+  );
   evidence.facts.builtRef = artifact.ref;
   const plan: CurrentExecutableAppPlan = {
     ...isolatedPlan,

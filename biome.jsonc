@@ -172,6 +172,43 @@
   },
   "overrides": [
     {
+      "includes": [
+        "core/src/cli/*renderer*.ts",
+        "core/src/cli/renderer/**/*.ts",
+        "renderer/src/**/*.ts",
+        "plugins/renderer-*/src/**/*.ts",
+        "!plugins/renderer-lando/src/paint-timer.ts"
+      ],
+      // noRestrictedGlobals covers bare names; the plugin covers qualified property references.
+      "plugins": ["./scripts/biome/qualified-renderer-timers.grit"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "setTimeout": "Use scoped Effect timing or an unreferenced paint timer.",
+                  "setInterval": "Use scoped Effect timing or an unreferenced paint timer."
+                }
+              }
+            },
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:timers": "Use scoped Effect timing or an unreferenced paint timer.",
+                  "timers": "Use scoped Effect timing or an unreferenced paint timer.",
+                  "node:timers/promises": "Use scoped Effect timing.",
+                  "timers/promises": "Use scoped Effect timing."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/package.json"],
       "json": {
         "formatter": {

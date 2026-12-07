@@ -246,9 +246,11 @@ lando app:config:unset services.db
 lando start
 ```
 
+Before you run `lando start`, `lando info` marks services removed from the Landofile whose containers still exist (`removedFromLandofile: true` in JSON). Services whose containers are already gone no longer appear, and requesting one explicitly with `lando info -s` returns a service-not-found error. If Lando can't resolve the current Landofile, info still shows the last applied services without marking any as removed.
+
 `lando start` removes the container of every service the Landofile no longer defines, prints a notice naming those services, and stops publishing their URLs. `lando restart` and `lando rebuild` remove them too and print the same notice. With `--format=json`, all three commands list the removed services under `result.servicesRemoved`: the field is present and empty when nothing was removed, and a selected `-s` operation that removed nothing omits it. Run `lando info` and check that the removed service no longer appears.
 
-The service's named volumes stay, so if you add the service back later with the same storage, it starts with its old data. To delete that data, use the flags in [Keep data across stop, restart, and destroy](#keep-data-across-stop-restart-and-destroy).
+The service's named volumes stay, so if you add the service back later with the same storage, it starts with its old data. The notice names the retained data volumes, distinguishes those still in use by the app, and points you to `lando storage:prune` for app- or service-scoped data volumes your Landofile no longer declares. Global data volumes stay and aren't eligible for prune. See [Remove volumes your Landofile no longer uses](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
 
 If the removed service was the last one that used `lando` from inside a container, SSH agent forwarding, or GPG agent forwarding, the same command also stops the background worker that served it.
 
@@ -263,7 +265,7 @@ Lando removes a container only when its labels prove it belongs to this app. If 
       <Run command="lando app:config:unset services.db" />
     </Step>
     <Step name="converge">
-      <Verify command="lando start" expect={{ stderr: { regex: "db is no longer defined in the Landofile, so Lando removed its container" } }} />
+      <Verify command="lando start" expect={{ stderr: { regex: "db is no longer defined in the Landofile, so Lando removed its container[\\s\\S]*lando storage:prune" } }} />
     </Step>
     <Step name="inspect">
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"db\"" } } }} />
@@ -271,6 +273,87 @@ Lando removes a container only when its labels prove it belongs to this app. If 
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="info-removed-service" render={false} reason="Report a stopped container whose service was removed from the Landofile.">
+    <Step name="start">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando start" />
+      <Run command="lando stop -s db" />
+    </Step>
+    <Step name="remove">
+      <Run command="lando app:config:unset services.db" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"(?:(?!\"service\")[\\s\\S])*?\"removedFromLandofile\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="info-absent-removed-service" render={false} reason="Remove a container independently of the applied record and verify info selection.">
+    <Step name="inspect-absent-container">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run runtime="library" displayCode="" code={`const [{ makeTestRuntimeProvider, TestRouterService }, { runCli }, { Layer }, { ServiceName }, { RouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/sdk/test"), import("@lando/core/cli"), import("effect"), import("@lando/core/schema"), import("@lando/core/services")]),
+);
+const cwd = join(context.testDir, "app-lifecycle-demo");
+const memory = makeTestRuntimeProvider();
+const applied = new Map<string, import("@lando/core/schema").AppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...memory,
+  apply: (plan, options) => memory.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => applied.set(plan.root, plan))),
+  ),
+});
+const registry = LandoTesting.makeTestRuntimeProviderRegistry({
+  select: (target) => Effect.succeed({
+    ...provider,
+    id: typeof target === "string" ? target : target?.provider ?? provider.id,
+  }),
+  appliedPlansFor: (root) => Effect.sync(() => [...applied.values()].filter((plan) => plan.root === root)),
+  resolveAppliedPlan: (root) => Effect.sync(() => applied.get(root)),
+  appliedStateInventory: () => Effect.sync(() => ({ plans: [...applied.values()], unreadable: [] })),
+});
+const run = (argv: readonly string[]) => Effect.promise(async () => {
+  const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+  let exitCode = 0;
+  await runCli({
+    argv: [...argv, "--format=json"],
+    rootUrl: "",
+    context: {
+      cwd,
+      env: {
+        LANDO_USER_CONF_ROOT: join(context.testDir, "conf"),
+        LANDO_USER_DATA_ROOT: join(context.testDir, "data"),
+        LANDO_USER_CACHE_ROOT: join(context.testDir, "cache"),
+      },
+      io,
+      providerRegistry: Layer.succeed(LandoCore.RuntimeProviderRegistry, registry),
+      serviceLayers: [Layer.succeed(RouterService, { ...TestRouterService, id: "traefik" })],
+      setExitCode: (code) => { exitCode = code; },
+    },
+  });
+  return { exitCode, stdout: io.stdout() };
+});
+const started = yield* run(["start"]);
+expect(started.exitCode, started.stdout.trim().split(String.fromCharCode(10)).at(-1)).toBe(0);
+expect((yield* run(["stop", "-s", "db"])).exitCode).toBe(0);
+expect((yield* run(["app:config:unset", "services.db"])).exitCode).toBe(0);
+const retained = yield* run(["info", "-s", "db"]);
+expect(retained.exitCode).toBe(0);
+expect(JSON.parse(retained.stdout)).toMatchObject({
+  ok: true, result: { services: [{ service: "db", status: "stopped", removedFromLandofile: true }] },
+});
+const plan = [...applied.values()].find((plan) => plan.name === "app-lifecycle-demo");
+if (plan === undefined) throw new Error("Expected recorded app plan.");
+const db = yield* memory.inspect({ app: plan.id, service: ServiceName.make("db"), plan });
+expect(yield* memory.bringDownObserved(db, "remove")).toMatchObject({ action: "removed" });
+const info = yield* run(["info"]);
+expect(info.exitCode).toBe(0);
+expect(JSON.parse(info.stdout)).toMatchObject({ ok: true, result: { services: [{ service: "app" }] } });
+const selected = yield* run(["info", "-s", "db"]);
+expect(selected.exitCode).toBe(1);
+expect(JSON.parse(selected.stdout)).toMatchObject({
+  ok: false, error: { _tag: "ServiceNotFoundError", service: "db", details: { available: ["app"] } },
+});`} />
     </Step>
   </Scenario>
 

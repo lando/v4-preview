@@ -192,7 +192,7 @@ Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 517
     <Step name="reject">
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
 expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.app\\.environment\\.PORT" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"environment\",\\s*\"PORT\"\\s*\\]" }} />
     </Step>
   </Scenario>
 

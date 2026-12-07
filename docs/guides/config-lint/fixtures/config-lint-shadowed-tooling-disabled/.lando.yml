@@ -8,5 +8,4 @@ tooling:
     cmd: cat VERSION
 commandAliases:
   disabled:
-    - logs
     - version

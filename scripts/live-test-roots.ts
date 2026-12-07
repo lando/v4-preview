@@ -5,11 +5,11 @@ import { join, resolve } from "node:path";
 import {
   type RetirementResult,
   TEMP_PODMAN_ROOT_SETUP_ARGS,
-  TEST_ROOT_ENV_KEYS,
   type TempRootRetirement,
   retireTempRoots,
   tempPodmanRootEnv,
 } from "@lando/engine/testing/temp-root-retirement";
+import { suppliedRootEnvVariables } from "@lando/paths/overlay";
 import { causeMessage } from "@lando/sdk/errors";
 
 type Env = TempRootRetirement["env"];
@@ -58,11 +58,7 @@ const assertLiveTestBinary = async (cwd: string, env: Env): Promise<void> => {
 
 async function allocateLiveTestRoots(env: Env, cwd: string): Promise<TempRootRetirement | undefined> {
   const endpoint = env.LANDO_TEST_PODMAN_SOCKET;
-  if (
-    !endpoint ||
-    env.LANDO_TEST_USE_REAL_ROOTS === "1" ||
-    TEST_ROOT_ENV_KEYS.some((key) => env[key] !== undefined)
-  ) {
+  if (!endpoint || env.LANDO_TEST_USE_REAL_ROOTS === "1" || suppliedRootEnvVariables(env).length > 0) {
     return undefined;
   }
   await assertLiveTestBinary(cwd, env);

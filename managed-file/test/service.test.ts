@@ -798,7 +798,7 @@ describe("ManagedFileService (disk backend)", () => {
     });
   });
 
-  test("block mode recreates deleted managed files but not deleted adopted files", async () => {
+  test("block mode recreates deleted managed files", async () => {
     await withTemp(async (dirs) => {
       const service = await run(makeService(dirs));
       const managed = file({ id: "d:block-managed", path: "block-managed.conf", mode: "block" });
@@ -810,34 +810,31 @@ describe("ManagedFileService (disk backend)", () => {
       expect(await readFile(join(dirs.base, "block-managed.conf"), "utf8")).toContain(
         ">>> lando:d:block-managed >>>",
       );
-
-      const adopted = file({ id: "d:block-adopted", path: "block-adopted.conf", mode: "block" });
-      await runScoped(service.apply([adopted]));
-      await run(service.adopt(PortablePath.make("block-adopted.conf")));
-      await rm(join(dirs.base, "block-adopted.conf"), { force: true });
-
-      const skipped = await runScoped(service.apply([adopted]));
-      expect(skipped.entries[0]?.action).toBe("skip-adopted");
-      await expect(readFile(join(dirs.base, "block-adopted.conf"), "utf8")).rejects.toBeDefined();
     });
   });
 
-  test("an adopted missing file is not recreated", async () => {
-    await withTemp(async (dirs) => {
-      const service = await run(makeService(dirs));
-      const mf = file({ id: "d:adopt-missing", path: "adopt-missing.txt" });
-      await runScoped(service.apply([mf]));
-      await run(service.adopt(PortablePath.make("adopt-missing.txt")));
-      await rm(join(dirs.base, "adopt-missing.txt"), { force: true });
+  for (const mode of ["file", "block"] as const) {
+    test(`${mode} mode protects adopted content until the file is deleted`, async () => {
+      await withTemp(async (dirs) => {
+        const service = await run(makeService(dirs));
+        const mf = file({ id: "d:adopt-missing", path: "adopt-missing.txt", mode });
+        const target = join(dirs.base, mf.path);
+        await runScoped(service.apply([mf]));
+        const original = await readFile(target, "utf8");
+        const custom = "user-owned replacement\n";
+        await writeFile(target, custom);
+        expect((await runScoped(service.apply([mf]))).entries[0]?.action).toBe("adopt-detected");
+        expect((await runScoped(service.apply([mf], { force: true }))).entries[0]?.action).toBe(
+          "skip-adopted",
+        );
+        expect(await readFile(target, "utf8")).toBe(custom);
+        await rm(target);
 
-      const result = await runScoped(service.apply([mf]));
-      const exists = await readFile(join(dirs.base, "adopt-missing.txt"), "utf8").then(
-        () => true,
-        () => false,
-      );
-
-      expect(result.entries[0]?.action).toBe("skip-adopted");
-      expect(exists).toBe(false);
+        expect((await run(service.plan([mf]))).entries[0]?.action).toBe("create");
+        expect((await runScoped(service.apply([mf]))).entries[0]?.action).toBe("create");
+        expect(await readFile(target, "utf8")).toBe(original);
+        expect((await run(service.status))[0]?.state).toBe("managed");
+      });
     });
-  });
+  }
 });

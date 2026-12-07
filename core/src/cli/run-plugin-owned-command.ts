@@ -35,10 +35,10 @@ import { validateEventCommandInput } from "./event-command-input";
 import { specOwnerPolicy } from "./flag-claims";
 import {
   type PluginCommandCatalog,
-  type PluginCommandDiagnostic,
   type PluginCommandRow,
   createPluginCommandCatalog,
 } from "./plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
 
@@ -277,7 +277,7 @@ const dispatchPluginOwnedCommand = async (
   token: string,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<"dispatched" | "not-found"> => {
   if (signal?.aborted) return "dispatched";
   const spec = row.spec;
@@ -349,6 +349,6 @@ export const tryPluginOwnedCommand = async (
   row: PluginCommandRow,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<boolean> =>
   (await dispatchPluginOwnedCommand(row, token, tokens, signal, catalog)) === "dispatched";

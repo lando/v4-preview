@@ -251,12 +251,20 @@
       "digest": "9af58cc2876625db8d252f8d3e0135ff558c57f81bd7bdc5d8189b911f9e3a14"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-reserved-builtins",
+      "digest": "c2089eedcf7a576ef5f485c26c900a192af356fb02703b4b6d2f0ac9c01a82d1"
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-script-names",
+      "digest": "73a32af6a646f9952a3099689e2624c4f7b8f247649d5841a9e2844a31fff7c5"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-scripts",
       "digest": "8915d062ed66e315386002f280dc0ab4abec22ca9c1602ccb1f3bc0c005f8686"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-disabled",
-      "digest": "9247ae93db5aac645c0d61e90eaad56e1cf7f137c6fa451c5d6eb4baf2c3c1c7"
+      "digest": "90e76971d066b72bd6a4e20743a9d8fdeed166cd1f7222c9358d20bd59845177"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-fixed",
@@ -276,6 +284,10 @@
         "status": "invalid",
         "tag": "LandofileIncludeError"
       }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
+      "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unsupported-scopes",
@@ -423,6 +435,13 @@
     {
       "fixture": "docs/guides/config-views/fixtures/layered",
       "digest": "9f55f2c26570df31df819cf50c45f871e3a8ce37ef5742544afdb73458a01621"
+    },
+    {
+      "fixture": "docs/guides/config-views/fixtures/secret-named-issue",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
     },
     {
       "fixture": "docs/guides/config-views/fixtures/selector-paths",
@@ -1547,6 +1566,10 @@
       "digest": "afda3bc4fa8c194a654244dbf4eaafdddf777bcdc4dbe566c0267429de898d8a"
     },
     {
+      "fixture": "docs/guides/python/fixtures/python-presets",
+      "digest": "2101fbf19c85986ddb9c168fe8e16dc79a8443900342d7123f7fe16369849535"
+    },
+    {
       "fixture": "docs/guides/python/fixtures/python-unsupported-webroot",
       "digest": "66ffb1362f58d5059abe3f95707aa166b5bc794a7ee34901fff04eeebbc671bb"
     },
@@ -1679,12 +1702,24 @@
       "digest": "fdcbb2c31af9d73c7b9f5a98b5dd8f48de01d0beb5bfe8f20cb3fea0af887657"
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env-layers",
+      "digest": "42189d316920457f32b9a5dee50cc7f8e44f400fc8d34f48530c6b5b9d602bd1"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
+      "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
       "digest": "129bb83ef1bf4571ca18662ff8789457241433a6931b4d0158f075eda41ccc25"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-direct-commands",
       "digest": "4d1e600e52a5916dd4e0c994cc18dc509253639c23f2b5bd3ea4470bd50e3c78"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-git-states",
+      "digest": "9defe54efdcb4dcfb11290c7eff5ebe8905de3cddc6e1ce470ffe07466172ec7"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-refused-position",
@@ -2199,9 +2234,9 @@
         "digest": "3715d09e705d1dbc5025e94f2f777cd4d7c115372077ee3399b25b312e79a470"
       },
       "after": {
-        "digest": "fc84b2a5df8fdccecb17abd939dd8351749a90c681b5a2fefc8a68ee470f9f57"
+        "digest": "ebaece9b35d9c102db35dcc86eacfe0b8eb3ed7b8805d07051e7dc1d80e54fc7"
       },
-      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level."
+      "reason": "Upstream c1855d462 adds the number-converted env example router.httpsPort=8443 and changes worker.primary to an equivalent boolean-converted env expression. Independently reproduced on integrated parent ed5ee8443; this is a parent fixture change, not an A1 merge-semantic change. The authored primary now names the service at the top level. The documentation example now uses APP_MODE instead of NODE_ENV (#3230), an authored fixture change."
     },
     "docs/guides/external-access/fixtures/external-access-demo": {
       "before": {

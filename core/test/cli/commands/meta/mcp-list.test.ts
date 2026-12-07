@@ -6,11 +6,13 @@ import {
   buildMcpListResult,
   renderMcpListResult,
 } from "../../../../src/cli/commands/meta/mcp-list.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../../../src/cli/commands/meta/mcp-registry";
 
 describe("buildMcpListResult", () => {
   test("lists default-allowed commands sorted by id", () => {
     // Given: two default-allowed command entries in non-sorted order.
     const input = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: ["app:info", "meta:version"],
       commandEntries: [
         { spec: { id: "meta:version", summary: "Show version" } },
@@ -38,6 +40,7 @@ describe("buildMcpListResult", () => {
 
     // When: an extra command is allowed.
     const allowed = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: ["app:info"],
       commandEntries,
       allow: ["app:logs"],
@@ -51,6 +54,7 @@ describe("buildMcpListResult", () => {
 
     // When: a default id is denied.
     const denied = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: ["app:info"],
       commandEntries,
       deny: ["app:info"],
@@ -61,6 +65,7 @@ describe("buildMcpListResult", () => {
 
     // When: tooling entries are requested.
     const withTooling = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: [],
       commandEntries,
       toolingEntries,
@@ -72,6 +77,7 @@ describe("buildMcpListResult", () => {
 
     // When: tooling entries are not requested.
     const withoutTooling = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: [],
       commandEntries,
       toolingEntries,
@@ -83,6 +89,7 @@ describe("buildMcpListResult", () => {
 
     // When: an id is both defaulted and explicitly allowed.
     const combined = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: ["app:info"],
       commandEntries,
       allow: ["app:info"],
@@ -98,6 +105,7 @@ describe("buildMcpListResult", () => {
     const sample = Effect.runSync(Arbitrary.sampleEffect(arbitrary, { count: 1, seed: 398 }))[0];
     if (sample === undefined) throw new Error("expected sample");
     const result = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: ["app:info"],
       commandEntries: [{ spec: { id: "app:info", summary: "Show app info" } }],
     });
@@ -114,6 +122,7 @@ describe("buildMcpListResult", () => {
 describe("renderMcpListResult", () => {
   test("renders excluded plugin diagnostics alongside the tool listing", () => {
     const result = buildMcpListResult({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: [],
       commandEntries: [],
       diagnostics: [

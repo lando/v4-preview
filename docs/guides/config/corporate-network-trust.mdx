@@ -183,6 +183,12 @@ and `all_proxy` in that order. Bypass entries come from `NO_PROXY`, then `no_pro
 borrows the other scheme's proxy; without its own resolved proxy, requests use a direct connection.
 To configure one proxy for both schemes, set both `http` and `https`, as above.
 
+Some image-build downloads are Lando-owned requests too. Lando fetches them on your host, through
+this proxy and the CAs in `network.ca`, instead of inside the build container: the
+[Yarn or pnpm release](../services/node.mdx#where-the-release-comes-from) for a Node service, and
+[Composer, WP-CLI, and the Xdebug source](../tooling/php-composer-workflows.mdx#where-composer-comes-from)
+for a stock PHP service. They work behind the proxy whether or not `injectIntoServices` is on.
+
 For Lando-owned outbound requests, `noProxy` matching is case-insensitive and does not resolve DNS.
 `corp.example` matches that hostname and its descendants; `.corp.example` and `*.corp.example`
 match descendants only. An entry such as `registry.corp.example:8443` restricts the match to that

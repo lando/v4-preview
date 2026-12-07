@@ -157,7 +157,7 @@ Check that the output includes `status: available` and `Casablanca` in `hits`. K
 
 ## Use a private key
 
-For anything beyond the disposable demo, generate a random master key of at least 16 bytes. Add `.lando.local.yml` to `.gitignore` before saving a real key there. Use this local override, replacing the placeholder with your generated value:
+For anything beyond the disposable demo, generate a random master key of at least 16 bytes. Add `.lando.local.yml` to `.gitignore` before saving a real key there; in a git repository, `lando app:config:lint` warns while git would still keep it. Use this local override, replacing the placeholder with your generated value:
 
 ```yaml
 services:

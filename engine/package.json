@@ -32,6 +32,14 @@
     "./cache/command-script-freshness": "./src/cache/command-script-freshness.ts",
     "./cache/paths": "./src/cache/paths.ts",
     "./cache/service": "./src/cache/service.ts",
+    "./commands/alias-policy": "./src/commands/alias-policy.ts",
+    "./commands/alias-registration": "./src/commands/alias-registration.ts",
+    "./commands/alias-registration-error": "./src/commands/alias-registration-error.ts",
+    "./commands/global-alias-policy": "./src/commands/global-alias-policy.ts",
+    "./commands/ownership": "./src/commands/ownership.ts",
+    "./commands/plugin-command-claims": "./src/commands/plugin-command-claims.ts",
+    "./commands/reserved-tokens": "./src/commands/reserved-tokens.ts",
+    "./commands/tooling-reachability": "./src/commands/tooling-reachability.ts",
     "./composition": "./src/composition.ts",
     "./config-write/dot-path": "./src/config-write/dot-path.ts",
     "./config-write/editor": "./src/config-write/editor.ts",
@@ -42,7 +50,9 @@
     "./config-write/write-core": "./src/config-write/write-core.ts",
     "./config/agent-env": "./src/config/agent-env.ts",
     "./config/agent-env-policy": "./src/config/agent-env-policy.ts",
+    "./config/config-file-error": "./src/config/config-file-error.ts",
     "./config/global-config": "./src/config/global-config.ts",
+    "./config/global-config-errors": "./src/config/global-config-errors.ts",
     "./config/proxy-default-domain": "./src/config/proxy-default-domain.ts",
     "./config/roots": "./src/config/roots.ts",
     "./config/router-config": "./src/config/router-config.ts",
@@ -153,6 +163,8 @@
     "./operations/start-incomplete-notice": "./src/operations/start-incomplete-notice.ts",
     "./operations/start-warnings": "./src/operations/start-warnings.ts",
     "./operations/stop": "./src/operations/stop.ts",
+    "./operations/storage-list": "./src/operations/storage-list.ts",
+    "./operations/storage-prune": "./src/operations/storage-prune.ts",
     "./operations/storage-reset-app": "./src/operations/storage-reset-app.ts",
     "./operations/tooling": "./src/operations/tooling.ts",
     "./operations/tooling-bun-script": "./src/operations/tooling-bun-script.ts",
@@ -334,7 +346,8 @@
   },
   "devDependencies": {
     "@lando/service-lando": "workspace:*",
-    "@types/semver": "^7.8.0"
+    "@types/semver": "^7.8.0",
+    "yaml": "2.9.1"
   },
   "scripts": {
     "build": "tsc -b",

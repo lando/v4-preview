@@ -182,7 +182,11 @@ describe("Engine package seam", () => {
       // The range moves with dependency updates; the seam only requires semver 7 at runtime.
       ["semver", expect.stringMatching(/^\^7\./)],
     ]);
-    expect(nonWorkspaceDevDependencies).toEqual([["@types/semver", "^7.8.0"]]);
+    expect(nonWorkspaceDevDependencies).toEqual([
+      ["@types/semver", "^7.8.0"],
+      // Global dist round-trips need an independent YAML reader, not only Lando's own parser.
+      ["yaml", "2.9.1"],
+    ]);
   });
 
   test("runs the package seam test in CI unit shards", async () => {

@@ -318,6 +318,8 @@ ${codegenStep}
         run: ${testSelectionCommand("docs")}
 
       - name: Build docs
+        env:
+          LANDO_DOCS_CHECK_LAYOUT: \${{ needs.selection.outputs.broad == 'true' && 'all' || 'smoke' }}
         run: bun run docs:build
 
       - name: Confirm generated schema reference is published
@@ -373,6 +375,9 @@ ${setupBunSteps}
 
       - name: Run tooling hot-path benchmark
         run: bun run bench:tooling-hot-path -- --binary dist/lando
+
+      - name: Run command alias routing benchmark
+        run: bun run bench:command-alias-routing -- --binary dist/lando
 
 ${timingNoticeStep("perf-budget-linux-x64", 10)}
 `;
@@ -808,7 +813,7 @@ ${timingNoticeStep(timingLabel, platform.providerTimeoutMinutes)}
 
 // The @smoke [e2e] scenarios run serially against one real provider, so they are split across
 // shards that each start their own provider instead of sharing the generated-scenario job's clock.
-const GUIDE_E2E_SHARD_COUNT = 2;
+const GUIDE_E2E_SHARD_COUNT = 3;
 
 const guideScenarioRunner = "bun run scripts/test-reporters/run-guide-scenarios.ts";
 const guideScenarioLiveOutputEnv = `          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"`;

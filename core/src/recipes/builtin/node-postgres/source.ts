@@ -14,7 +14,6 @@ export const source = {
       web: {
         type: "node:lts",
         ports: ["3000:3000"],
-        environment: { NODE_ENV: "development" },
         volumes: ["./:/app"],
         command: ["node", "/app/server.js"],
         depends_on: ["database"],

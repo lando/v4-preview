@@ -53,6 +53,7 @@ lando node --version
     </Step>
     <Step name="start">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"api\":\\s*\\{[^}]*\"command\":\\s*\\[\\s*\":node-install-run\",\\s*\"start\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"NODE_ENV\")[\\s\\S]*$" } }} />
       <Run command="lando start" />
       <Verify event="post-start" />
     </Step>

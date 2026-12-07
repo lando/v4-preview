@@ -7,8 +7,9 @@ import { Effect, Layer } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { rejectBuiltInCliInput } from "./built-in-cli-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
+import { hostProxyAliasPolicy } from "./built-in-help-names";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
-import { isHelpTopic } from "./cold-path-output";
+import { isHelpTopic } from "./cold-help-rows";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
 import type { CommandTokens } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
@@ -25,6 +26,7 @@ import {
   runCompiledCommand,
   setActiveCommandId,
 } from "./compiled-runtime";
+import { type AliasPolicyFailure, type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
 import {
   type ToolingSelectionOwnership,
   renderAliasResolutionFailure,
@@ -34,6 +36,7 @@ import { applyFailureOutputMode } from "./failure-output";
 import { isEnvelopeResultFormat } from "./format-flags";
 import { install as installCompiledDecoders } from "./generated/compiled-decoders.mjs";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./generated/host-proxy-allowlist";
+import { printAllHelp, printHelpCatalogPage, printRootHelpPage } from "./help-pages";
 import {
   HOST_PROXY_CALL_COMMAND,
   type HostProxyLandoCall,
@@ -50,7 +53,8 @@ import {
   splitInvocation,
 } from "./invocation";
 import { inferFailurePayloadStdout, renderInvocationFailure } from "./invocation-failure";
-import { type InvocationOwner, ownerPolicy, resolveInvocationOwner } from "./invocation-owner";
+import { resolveInvocationOwner } from "./invocation-owner";
+import { type InvocationOwner, ownerPolicy } from "./invocation-owner-policy";
 import {
   type PayloadStdoutIntent,
   applyInvocationSelections,
@@ -63,25 +67,18 @@ import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { tryPluginCommandHelp } from "./plugin-command-help";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-import { readConfigCliGlobals } from "./renderer-mode-resolution";
 import { setActiveLogLevel } from "./renderer-mode-state";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { runBuiltInCommand } from "./run-built-in-command";
-import {
-  dispatchHelpTarget,
-  printAllHelp,
-  printHelpCatalogPage,
-  printRootHelpPage,
-  rejectUnknownHelpFlags,
-} from "./run-help";
+import { dispatchHelpTarget, rejectUnknownHelpFlags } from "./run-help";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
-import { toolingTypeableName } from "./tooling-route";
+import type { BuiltInReach } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
-import { unknownCommandError } from "./unknown-command-error";
+import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
 export { normalizeCompiledCommandArgv } from "./compiled-normalize";
 export { compiledCommandInputFromArgv };
@@ -153,14 +150,20 @@ const routedPayloadStdout = (
   }
 };
 
+interface CompiledInvocation {
+  readonly signal: AbortSignal | undefined;
+  readonly hostProxy: HostProxyLandoCall | undefined;
+  readonly context: CliInvocationContext;
+  /** Global settings the entry already read for this invocation; read here when absent. */
+  readonly configGlobals?: ConfigCliGlobals | undefined;
+}
+
 const runCompiledCli = async (
   rawArgv: ReadonlyArray<string>,
-  signal: AbortSignal | undefined,
-  hostProxy: HostProxyLandoCall | undefined,
-  context: CliInvocationContext,
+  invocation: CompiledInvocation,
 ): Promise<void> => {
+  const { signal, hostProxy, context } = invocation;
   if (signal?.aborted) return;
-  const catalog = createPluginCommandCatalog(signal, undefined, context);
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
     throw hostProxyDenied("cli:internal");
@@ -197,7 +200,14 @@ const runCompiledCli = async (
   }
 
   setActiveTrace(undefined);
-  const configGlobals = await readConfigCliGlobals(context.env);
+  const configGlobals = invocation.configGlobals ?? (await readConfigCliGlobals(context.env));
+  // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
+  const catalog = createPluginCommandCatalog({
+    signal,
+    context,
+    globalAliasPolicy: configGlobals.commandAliases,
+    aliasPolicyFailure: configGlobals.aliasPolicyFailure,
+  });
   const head = resolveInvocationHead(rawArgv);
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head);
   const owner = await resolveInvocationOwner({
@@ -213,6 +223,8 @@ const runCompiledCli = async (
         protocolStdout: false,
         commandAbsent: false,
         payloadStdout: inferStdout,
+        diagnosticOutputArgv: async () =>
+          (await import("./failure-payload-stdout")).staticCommandTailGlobals(rawArgv, head),
       }),
   });
   if (owner === "handled") return;
@@ -242,10 +254,7 @@ const runCompiledCli = async (
     });
     return;
   }
-  const toolingTaskName =
-    owner.kind === "tooling"
-      ? toolingTypeableName(owner.route.commandId, owner.route.aliasPolicy).primary
-      : undefined;
+  const toolingTaskName = owner.kind === "tooling" ? owner.route.names.primary : undefined;
   let toolingOwnership: { readonly taskName: string } | undefined;
   if (owner.kind === "tooling" && toolingTaskName !== undefined) {
     switch (owner.route.availability._tag) {
@@ -288,9 +297,7 @@ const runCompiledCli = async (
       const targetIndex = tokens.argv.indexOf(target);
       await runCompiledCli(
         [...split.globals, target, "--help", ...tokens.argv.slice(targetIndex + 1), ...split.controls],
-        signal,
-        hostProxy,
-        context,
+        { ...invocation, configGlobals },
       );
       return;
     }
@@ -339,10 +346,25 @@ const runCompiledCli = async (
 
   const failUnknown = (argv: ReadonlyArray<string>, suggest = true) =>
     failUnknownCommand(argv, catalog, suggest, context);
+  // A token nothing owns while the global alias policy is unknown: the alias the user meant never registered.
+  const failAliasPolicy = async (failure: AliasPolicyFailure) => {
+    setActiveCommandId("cli:unknown-command");
+    await renderPreCommandFailure({
+      context,
+      commandId: "cli:unknown-command",
+      error: aliasPolicyFailureError(failure),
+      rendererMode: activeRendererMode(),
+      resultFormat: activeResultFormat(),
+    });
+  };
 
-  const runBuiltInOwner = async (
-    entry: Extract<InvocationOwner, { kind: "built-in" }>["entry"],
-  ): Promise<void> => {
+  const runBuiltInOwner = async (owner: Extract<InvocationOwner, { kind: "built-in" }>): Promise<void> => {
+    const { entry } = owner;
+    // A host-proxy call never reads the Landofile, so help names the built-in by the index's policy.
+    const helpReach = async (): Promise<BuiltInReach> =>
+      hostProxy === undefined || owner.routedPolicy !== undefined
+        ? owner
+        : { ...owner, routedPolicy: await hostProxyAliasPolicy(context, catalog.globalAliasPolicy) };
     if (entry.spec.id === "meta:mcp") {
       const terminator = tokens.argv.indexOf("--");
       const beforeTerminator = terminator === -1 ? tokens.argv : tokens.argv.slice(0, terminator);
@@ -354,12 +376,12 @@ const runCompiledCli = async (
       const separator = tail.indexOf("--");
       const beforeSeparator = separator === -1 ? tail : tail.slice(0, separator);
       if (beforeSeparator.length > 0 && beforeSeparator.every((arg) => arg === "-h" || arg === "--help")) {
-        await dispatchHelpTarget(entry.spec.id, catalog, signal);
+        await dispatchHelpTarget(entry.spec.id, catalog, signal, await helpReach());
         return;
       }
     }
     if (split.help) {
-      await dispatchHelpTarget(entry.spec.id, catalog, signal);
+      await dispatchHelpTarget(entry.spec.id, catalog, signal, await helpReach());
       return;
     }
     if (split.version) {
@@ -432,7 +454,7 @@ const runCompiledCli = async (
       return;
     }
     case "built-in":
-      await runBuiltInOwner(owner.entry);
+      await runBuiltInOwner(owner);
       return;
     case "tooling": {
       const route = owner.route;
@@ -447,7 +469,7 @@ const runCompiledCli = async (
               id: route.commandId,
               ...(route._tag === "bun-script" ? { source: route._tag } : {}),
             },
-            route.aliasPolicy,
+            route,
             context,
           );
         return;
@@ -487,7 +509,7 @@ const runCompiledCli = async (
     }
     case "plugin": {
       if (split.help) {
-        await tryPluginCommandHelp(owner.token, catalog);
+        await tryPluginCommandHelp(owner.token, catalog, owner.resolution);
         return;
       }
       if (split.version) {
@@ -501,6 +523,11 @@ const runCompiledCli = async (
       const output = applyFailureOutputMode(rawArgv, context.env);
       const payloadStdout = output.rendererMode === "json" && (await inferStdout());
       currentInvocationSession().failureOutput = { ...failureOutput, payloadStdout };
+      // Discovery failed on the config the alias policy comes from: config loading's error says more.
+      if ("unavailable" in owner.row && catalog.aliasPolicyFailure?._tag === "unreadable") {
+        await failAliasPolicy(catalog.aliasPolicyFailure);
+        return;
+      }
       const outcome = await dispatchPluginUnavailable({
         token: owner.token,
         row: owner.row,
@@ -544,6 +571,10 @@ const runCompiledCli = async (
         await dispatchHelpTarget(owner.token, catalog, signal);
         return;
       }
+      if (catalog.aliasPolicyFailure !== undefined) {
+        await failAliasPolicy(catalog.aliasPolicyFailure);
+        return;
+      }
       await failUnknown([owner.token, ...tokens.argv]);
       return;
     }
@@ -559,6 +590,8 @@ export interface RunCliOptions {
   readonly signal?: AbortSignal;
   readonly hostProxy?: HostProxyLandoCall;
   readonly context?: CliInvocationContext;
+  /** Global settings the entry already read for this invocation, so dispatch shares that snapshot. */
+  readonly configGlobals?: ConfigCliGlobals;
 }
 
 export const runCli = (options: RunCliOptions): Promise<void> =>
@@ -577,8 +610,17 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       context = { ...supplied, cwd: await hostProxyCallCwd(options.hostProxy) };
     }
     await runDiscoveryOperation(
-      options.discovery ?? { cwd: context.cwd, resolver: makeAppDiscoveryResolver() },
-      () => runCompiledCli(options.argv, options.signal, options.hostProxy, context),
+      options.discovery ?? {
+        cwd: context.cwd,
+        resolver: makeAppDiscoveryResolver(undefined, undefined, { env: context.env }),
+      },
+      () =>
+        runCompiledCli(options.argv, {
+          signal: options.signal,
+          hostProxy: options.hostProxy,
+          context,
+          configGlobals: options.configGlobals,
+        }),
     );
   } catch (error) {
     await renderInvocationFailure({ error, context, argv: options.argv, signal: options.signal });

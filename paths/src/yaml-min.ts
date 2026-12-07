@@ -6,6 +6,7 @@ import {
   plainYamlScalarProblem,
   resolveYamlPlainKey,
   resolveYamlPlainScalar,
+  stripYamlLineComment,
 } from "@lando/sdk/yaml";
 import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
 
@@ -13,13 +14,14 @@ export { DuplicateYamlKeyError, MinimalYamlError } from "./yaml-keys.ts";
 
 const locatedError = (
   category: string,
-  at: YamlLocation,
+  at: YamlLocation | undefined,
   offset = 0,
   remediation?: string,
 ): MinimalYamlError =>
   new MinimalYamlError(
-    `${category.replace(/\.$/, "")} at line ${at.line}, column ${at.column + offset}`,
-    remediation,
+    category,
+    at === undefined ? undefined : { line: at.line, column: at.column + offset },
+    { remediation },
   );
 
 export const parseScalar = (value: string, location?: YamlLocation): unknown => {
@@ -34,14 +36,11 @@ export const parseScalar = (value: string, location?: YamlLocation): unknown => 
       return parsed;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
-      throw new MinimalYamlError(
-        `Unsupported YAML value${location === undefined ? "" : ` at line ${location.line}, column ${location.column}`}`,
-      );
+      throw new MinimalYamlError("Unsupported YAML value", location);
     }
   }
-  const at = location ?? { line: 1, column: 1 };
   const fail = (message: string, offset: number, remediation?: string): never => {
-    throw locatedError(message, at, offset, remediation);
+    throw locatedError(message, location, offset, remediation);
   };
   if (/^[|>]/.test(trimmed))
     fail("Block scalars are not supported in config.yml", 0, "Write the value as one quoted string.");
@@ -63,7 +62,7 @@ interface ParsedLine extends YamlLocation {
 }
 
 const yamlError = (category: string, line: ParsedLine): MinimalYamlError =>
-  new MinimalYamlError(`${category} at line ${line.line}, column ${line.indent + 1}`);
+  new MinimalYamlError(category, { line: line.line, column: line.indent + 1 });
 
 const MAPPING_KEY = String.raw`(?:[A-Za-z0-9_./-]+|"(?:[^"\\\u0000-\u001F]|\\.)*"|'(?:[^'\u0000-\u001F]|'')*')`;
 const VALUE_PREFIX = new RegExp(`^ *(?:- \\s*)?(?:${MAPPING_KEY}:[ \\t]*)?`);
@@ -83,41 +82,7 @@ const decodeKey = (key: string, at: YamlLocation): string => {
 /** Track quotes in quoted scalars and JSON flow values, not apostrophes in plain text. */
 const stripInlineComment = (line: string): string => {
   const valueStart = VALUE_PREFIX.exec(line)?.[0].length ?? 0;
-  const value = line.slice(valueStart);
-  const quoted = /^["'[{]/.test(value);
-  if (!quoted) {
-    for (let index = valueStart; index < line.length; index += 1) {
-      if (line[index] === "#" && (index === valueStart || /\s/.test(line[index - 1] ?? ""))) {
-        return line.slice(0, index);
-      }
-    }
-    return line;
-  }
-  let inSingle = false;
-  let inDouble = false;
-  for (let index = valueStart; index < line.length; index += 1) {
-    const char = line[index];
-    if (inDouble && char === "\\") {
-      index += 1;
-      continue;
-    }
-    if (char === "'" && !inDouble) {
-      if (inSingle && line[index + 1] === "'") {
-        index += 1;
-        continue;
-      }
-      inSingle = !inSingle;
-      continue;
-    }
-    if (char === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (char === "#" && !inSingle && !inDouble && (index === 0 || /\s/.test(line[index - 1] ?? ""))) {
-      return line.slice(0, index);
-    }
-  }
-  return line;
+  return line.slice(0, valueStart) + stripYamlLineComment(line.slice(valueStart));
 };
 
 const toLines = (text: string): ReadonlyArray<ParsedLine> => {
@@ -129,8 +94,9 @@ const toLines = (text: string): ReadonlyArray<ParsedLine> => {
     const tab = withoutComment.match(/^ *\t/)?.[0].length;
     if (tab !== undefined)
       throw new MinimalYamlError(
-        `Tabs are not allowed in YAML indentation at line ${index + 1}, column ${tab}`,
-        "Indent with spaces.",
+        "Tabs are not allowed in YAML indentation",
+        { line: index + 1, column: tab },
+        { remediation: "Indent with spaces." },
       );
     lines.push({
       indent: withoutComment.match(/^ */)?.[0].length ?? 0,

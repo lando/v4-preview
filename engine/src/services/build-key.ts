@@ -2,8 +2,8 @@ import { buildContextContentDigest } from "@lando/container-runtime/image-build"
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError } from "@lando/sdk/errors";
 import type { Environment, ServicePlan } from "@lando/sdk/schema";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect, Predicate } from "effect";
+import { type RuntimeProviderShape, ServiceBuildAcquisition } from "@lando/sdk/services";
+import { Effect, Predicate, Schema } from "effect";
 
 import { compareFingerprintText } from "../cache/canonical.ts";
 import { CORE_VERSION } from "../version.ts";
@@ -127,6 +127,37 @@ export const buildStepsFor = (service: ServicePlan): ReadonlyArray<unknown> => {
   return Array.isArray(buildSteps) ? [...buildSteps] : [];
 };
 
+// A file is identified by its bytes: its URL is a location, so a mirror change never rebuilds.
+const acquisitionInput = (value: unknown): unknown => {
+  if (!Schema.is(ServiceBuildAcquisition)(value)) return undefined;
+  switch (value.kind) {
+    case "npm":
+      return {
+        kind: value.kind,
+        name: value.name,
+        version: value.version,
+        contextName: value.contextName,
+        destination: value.destination,
+        integrity:
+          value.integrity === undefined
+            ? undefined
+            : { algorithm: value.integrity.algorithm, hex: value.integrity.hex, file: value.integrity.file },
+      };
+    case "file":
+      return {
+        kind: value.kind,
+        sha256: value.sha256,
+        contextName: value.contextName,
+        path: value.path,
+        executable: value.executable,
+      };
+    default: {
+      const exhaustive: never = value;
+      return exhaustive;
+    }
+  }
+};
+
 const artifactBuildStepInput = (step: unknown): unknown => {
   if (!Predicate.isObject(step)) return step;
   return {
@@ -136,26 +167,7 @@ const artifactBuildStepInput = (step: unknown): unknown => {
     user: typeof step.user === "string" ? step.user : undefined,
     dependsOn: step.dependsOn,
     buildKeyInputs: step.buildKeyInputs,
-    acquisitions: Array.isArray(step.acquisitions)
-      ? step.acquisitions.map((value) => {
-          if (!Predicate.isObject(value)) return undefined;
-          const integrity = Predicate.isObject(value.integrity)
-            ? {
-                algorithm: value.integrity.algorithm,
-                hex: value.integrity.hex,
-                file: value.integrity.file,
-              }
-            : undefined;
-          return {
-            kind: value.kind,
-            name: value.name,
-            version: value.version,
-            contextName: value.contextName,
-            destination: value.destination,
-            integrity,
-          };
-        })
-      : undefined,
+    acquisitions: Array.isArray(step.acquisitions) ? step.acquisitions.map(acquisitionInput) : undefined,
     caFiles: Array.isArray(step.caFiles)
       ? step.caFiles
           .map((descriptor) =>

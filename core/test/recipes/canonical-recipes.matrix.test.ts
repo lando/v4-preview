@@ -7,10 +7,10 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
-import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
@@ -173,7 +173,15 @@ const planLandofile = (landofile: LoadScopedLandofile) =>
     ),
   );
 
-const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "NODE_ENV"] as const;
+const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "LOG_LEVEL"] as const;
+const FORBIDDEN_CONTAINER_SELECTOR_ENV = [
+  "NODE_ENV",
+  "RAILS_ENV",
+  "DJANGO_SETTINGS_MODULE",
+  "FLASK_APP",
+  "APP_ENV",
+  "SYMFONY_ENV",
+] as const;
 
 const withScrubbedRecipeEnv = async <T>(run: () => Promise<T>): Promise<T> => {
   const scrubbed = DETERMINISTIC_RECIPE_ENV_KEYS;
@@ -267,6 +275,14 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           });
 
           const appPlan = await planLandofile(landofile);
+          for (const planned of Object.values(appPlan.services)) {
+            for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
+              expect(
+                planned.environment[key],
+                `[${recipeId}/${planned.name}] must not export ${key} in container environment`,
+              ).toBeUndefined();
+            }
+          }
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
           if (recipeId === "laravel") {
             const appserver = appPlan.services[ServiceName.make("appserver")];

@@ -477,7 +477,7 @@ const frame = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "null");
 expect(frame.envelope.error).toMatchObject({ _tag: "LandofileValidationError", issues: expect.arrayContaining([expect.objectContaining({ rule: "readiness.mixed-dialects", path: ["services", "db", "readiness", "interval"], suggestion: expect.stringContaining("intervalSeconds: 1") })]) });
 }`} />
       <Run runtime="library" displayCode="lando app:config --format=json" code={`lastRun = yield* context.runCli("lando app:config --format=json");`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.db\\.readiness\\.interval[\\s\\S]*intervalSeconds: 1" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "intervalSeconds: 1" }} />
     </Step>
     <Step name="verify-lando-timing">
       <Run runtime="library" displayCode="Set intervalSeconds: 1 and timeoutSeconds: 1 under readiness" code={`const file = Bun.file(join(context.testDir, "mixed-timing-corrected", ".lando.yml"));

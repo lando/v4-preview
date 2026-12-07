@@ -4,6 +4,7 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { PhpVia, SupportedPhpVersion } from "./default-images.ts";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 import pins from "./php-xdebug-pins.json" with { type: "json" };
 
 type PhpXdebugRelease = {
@@ -82,18 +83,17 @@ export const phpXdebugBuildStep = (
 ): ServiceBuildStepIntent => {
   const { mode } = xdebug;
   const { version, sha256, url } = XDEBUG_RELEASE_BY_PHP_VERSION[phpVersion];
-  const release = { version, sha256, url };
-  const sourceDir = `/tmp/xdebug-${release.version}`;
+  const sourceDir = `/tmp/xdebug-${version}`;
+  const tarball = `/tmp/lando-xdebug-${version}.tgz`;
   const command = [
     "set -eux",
     "apt-get update",
     "apt-get install -y --no-install-recommends $PHPIZE_DEPS",
-    `php -r '$url = "${release.url}"; $target = "/tmp/xdebug.tgz"; if (copy($url, $target) !== true) { exit(1); } $actual = hash_file("sha256", $target); if ($actual === false || !hash_equals("${release.sha256}", $actual)) { fwrite(STDERR, "Xdebug checksum mismatch\\n"); exit(1); }'`,
-    "tar -xzf /tmp/xdebug.tgz -C /tmp",
+    `tar -xzf ${tarball} -C /tmp`,
     `( cd ${sourceDir} && phpize && ./configure --enable-xdebug && make -j"$(nproc)" && make install )`,
     "docker-php-ext-enable xdebug",
     `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${PHP_XDEBUG_INI}`,
-    `rm -rf /tmp/xdebug.tgz ${sourceDir}`,
+    `rm -rf ${tarball} ${sourceDir}`,
     "apt-get purge -y $PHPIZE_DEPS",
     "rm -rf /var/lib/apt/lists/*",
   ].join(" && ");
@@ -105,8 +105,11 @@ export const phpXdebugBuildStep = (
     user: "root",
     dependsOn: ["service-lando.php:prerequisites"],
     buildKeyInputs: {
-      xdebug: { ...release, phpVersion, mode },
+      xdebug: { version, sha256, phpVersion, mode },
     },
+    acquisitions: [
+      phpPinnedFileAcquisition({ tool: "xdebug", version, url, sha256, path: tarball, executable: false }),
+    ],
   };
 };
 

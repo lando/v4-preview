@@ -31,6 +31,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { Context, Effect, Fiber, type Layer, Predicate, Schema } from "effect";
 import { serviceLayer } from "../../mcp-command-executor";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { BUILT_IN_COMMAND_FACTS } from "../built-in-command-facts";
 import type { LandoCommandSpec } from "../spec/command-base";
 import type { DoctorFinding, DoctorSectionResult, DoctorSolution } from "./doctor-contract";
 
@@ -123,6 +124,7 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
   const catalog = yield* Effect.result(
     Effect.try(() =>
       buildCatalog({
+        builtInCommands: BUILT_IN_COMMAND_FACTS,
         commandEntries: [canaryEntry],
         effective: computeEffectiveAllowlist({ defaults: [CANARY_TOOL_ID] }),
       }),
@@ -151,6 +153,7 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
         McpRuntimeConfig.of({
           env: (yield* CliInvocation).env,
           cwd: (yield* CliInvocation).cwd,
+          builtInCommands: BUILT_IN_COMMAND_FACTS,
           commandEntries: [canaryEntry],
           defaultAllowlist: [CANARY_TOOL_ID],
           apps: Effect.succeed(singleAppGenerations(Context.make(RedactionService, redaction))),

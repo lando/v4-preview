@@ -25,6 +25,7 @@ export type LedgerState = typeof LedgerStateSchema.Type;
 export const LEDGER_VERSION = 1;
 
 export const ledgerTransitions = defineTransitions<"absent" | LedgerEntry["state"]>()({
+  create: { from: ["absent", "managed", "adopted"], to: "managed" },
   manage: { from: ["absent", "managed"], to: "managed", settledIn: ["adopted"] },
   "detect-adoption": { from: ["absent", "managed"], to: "adopted", settledIn: ["adopted"] },
   adopt: { from: ["managed"], to: "adopted", settledIn: ["adopted", "absent"] },
@@ -34,7 +35,7 @@ export const ledgerTransitions = defineTransitions<"absent" | LedgerEntry["state
 
 type LedgerCommand =
   | {
-      readonly operation: "manage" | "detect-adoption";
+      readonly operation: "create" | "manage" | "detect-adoption";
       readonly body: Omit<LedgerEntry, "state">;
     }
   | { readonly operation: "adopt" | "release"; readonly updatedAt: string }
@@ -53,7 +54,9 @@ export const planLedgerWrite = (
         new ManagedFileError({
           reason: "conflict",
           operation:
-            command.operation === "manage" || command.operation === "detect-adoption"
+            command.operation === "create" ||
+            command.operation === "manage" ||
+            command.operation === "detect-adoption"
               ? "apply"
               : command.operation,
           remediation: illegalTransitionMessage("Managed-file ledger entry", command.operation, verdict),
@@ -62,6 +65,12 @@ export const planLedgerWrite = (
     case "Advance": {
       if (verdict.to === "absent") return Effect.succeed(undefined);
       switch (command.operation) {
+        case "create":
+          return Effect.succeed({
+            ...command.body,
+            state: verdict.to,
+            createdAt: previous?.state === "managed" ? command.body.createdAt : command.body.updatedAt,
+          });
         case "manage":
         case "detect-adoption":
           return Effect.succeed({ ...command.body, state: verdict.to });

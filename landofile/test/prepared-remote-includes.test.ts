@@ -101,7 +101,6 @@ test.each(["prepare", "read-only acquisition"] as const)(
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileIncludeError" } });
     expect(acquisitions).toEqual([]);
     expect(await readdir(candidate.appRoot)).toEqual([]);
-    // Session may create lease/cache dirs; app tree stays empty.
   },
 );
 
