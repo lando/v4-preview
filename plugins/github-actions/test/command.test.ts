@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import { Renderer } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { spec } from "../src/command.ts";
+import { spec as planSpec } from "../src/plan-command.ts";
+import { renderPlan } from "../src/plan-render.ts";
 import { renderInspection } from "../src/render.ts";
 import { repository, validWorkflow } from "./fixtures.ts";
 
@@ -116,4 +118,38 @@ it("provides an actionable empty-state formatter without requiring runtime servi
   const output = renderInspection(result);
   expect(output).toContain("No workflow files found");
   expect(output).toContain("--root <directory>");
+});
+
+it("plans through the command and renders the report only through Renderer stdout", async () => {
+  await using repo = await repository({ "ci.yml": validWorkflow });
+  const input = {
+    argv: [],
+    parsedArgv: [],
+    flags: { root: repo.root, event: "push", ref: "main", "changed-file": ["src/a.ts"] },
+    args: {},
+  };
+  const result = await Effect.runPromise(planSpec.run(input));
+  expect(result.event).toMatchObject({ name: "push", ref: "refs/heads/main", changedFiles: 1 });
+  expect(planSpec.completion()).toEqual({ ok: true, exitCode: 0 });
+  let output = "";
+  const renderer = Renderer.of({
+    id: "test",
+    capabilities: { color: false, interactive: false, animation: false, notifications: false },
+    message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
+    output: {
+      stdout: (chunk) =>
+        Effect.sync(() => {
+          output += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+        }),
+      stderr: () => Effect.void,
+    },
+  });
+  await Effect.runPromise(
+    planSpec
+      .render({ input, result, stdout: "", stderr: "", exitCode: 0 })
+      .pipe(Effect.provideService(Renderer, renderer)),
+  );
+  expect(output).toBe(`${renderPlan(result)}\n`);
+  expect(output).toContain(".github/workflows/ci.yml  Checks  matched");
+  expect(output).not.toContain("PRIVATE_SCRIPT");
 });

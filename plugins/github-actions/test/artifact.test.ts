@@ -53,20 +53,29 @@ it("ships a split artifact with truthful install metadata, cold help, and workin
     pathToFileURL(resolve(dist, "operations.js")).href
   );
   const result = await Effect.runPromise(operations.listWorkflows({ root: repo.root }));
+  const plan = await Effect.runPromise(
+    operations.planWorkflows({ root: repo.root, event: "push", ref: "main" }),
+  );
 
   // Then runtime entry metadata is artifact-relative and parser code stays off descriptor/help's static graph.
   expect(manifest.entry).toBe("./index.js");
   const { entry: _entry, ...descriptorManifest } = manifest;
   expect(descriptor.manifest).toEqual(descriptorManifest);
   expect(result.summary).toEqual({ discovered: 1, inspected: 1, failed: 0, uninspected: 0 });
+  expect(plan.summary).toMatchObject({ workflows: 1, matched: 1, jobs: 1, legs: 1 });
+  expect(manifest.contributes?.commands?.map((command) => command.id)).toEqual([
+    "github-actions:list",
+    "github-actions:plan",
+  ]);
   const rootSource = await Bun.file(resolve(dist, "index.js")).text();
-  const command = new Bun.Transpiler({ loader: "js" })
+  const commands = new Bun.Transpiler({ loader: "js" })
     .scanImports(rootSource)
-    .find((edge) => edge.kind === "dynamic-import");
-  if (command === undefined) throw new TypeError("Artifact must retain a lazy command chunk");
+    .filter((edge) => edge.kind === "dynamic-import");
+  expect(commands).toHaveLength(2);
   const heavyModule =
-    /^\/\/ .*?(?:node_modules\/(?:@actions|yaml)\/|src\/(?:inspect|acquisition|preflight|bounded-read)\.ts)/mu;
+    /^\/\/ .*?(?:node_modules\/(?:@actions|yaml)\/|src\/(?:inspect|acquisition|preflight|bounded-read|plan|plan-admission|planning\/intent)\.ts)/mu;
   expect(await staticClosure(resolve(dist, "index.js"))).not.toMatch(heavyModule);
-  expect(await staticClosure(resolve(dist, command.path))).not.toMatch(heavyModule);
+  for (const command of commands)
+    expect(await staticClosure(resolve(dist, command.path))).not.toMatch(heavyModule);
   expect(await staticClosure(resolve(dist, "operations.js"))).toMatch(heavyModule);
 }, 30_000);

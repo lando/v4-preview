@@ -1,261 +1,206 @@
-import { Effect } from "effect";
-import { type LanguageSource, languageSource } from "../language/errors.ts";
-import { expressionDataFromUnknownSync } from "../language/expressions.ts";
-import { EventError, eventError } from "./errors.ts";
-import { matchGlob, orderedMatch, validatePatterns } from "./glob.ts";
+import type { LanguageSource } from "../language/errors.ts";
+import {
+  type FilterBudget,
+  FilterLimit,
+  compileFilterPattern,
+  orderedFilterMatch,
+} from "./filter-pattern.ts";
 
 export type EventName = "push" | "pull_request" | "workflow_dispatch" | "workflow_call" | "schedule";
+export type FilterKind =
+  | "branches"
+  | "branches-ignore"
+  | "tags"
+  | "tags-ignore"
+  | "paths"
+  | "paths-ignore"
+  | "types";
+export interface EventFilter {
+  readonly patterns: readonly string[];
+  readonly source: LanguageSource;
+}
 export interface InputDefinition {
   readonly type: "boolean" | "number" | "string" | "choice" | "environment";
-  readonly required?: boolean;
+  readonly required: boolean;
   readonly default?: string | number | boolean;
   readonly options?: readonly string[];
 }
+/** One declared trigger. Undeclared-by-us events (`release`, `issues`, ...) keep only their name. */
 export interface EventTrigger {
-  readonly name: EventName;
-  readonly branches?: readonly string[];
-  readonly branchesIgnore?: readonly string[];
-  readonly tags?: readonly string[];
-  readonly tagsIgnore?: readonly string[];
-  readonly paths?: readonly string[];
-  readonly pathsIgnore?: readonly string[];
-  readonly types?: readonly string[];
+  readonly name: string;
+  readonly source: LanguageSource;
+  readonly filters: Readonly<Partial<Record<FilterKind, EventFilter>>>;
   readonly schedules?: readonly string[];
   readonly inputs?: Readonly<Record<string, InputDefinition>>;
-  readonly secrets?: Readonly<Record<string, { readonly required?: boolean }>>;
+  readonly secrets?: Readonly<Record<string, { readonly required: boolean }>>;
 }
-export interface SimulationClock {
-  readonly minute: number;
-  readonly hour: number;
-  readonly dayOfMonth: number;
-  readonly month: number;
-  readonly dayOfWeek: number;
-}
+/** A normalized event request. `changedFiles` absent means the diff is unknown. */
 export interface EventRequest {
-  readonly mode: "supplied" | "simulation";
   readonly name: EventName;
-  readonly payload: Readonly<Record<string, unknown>>;
   readonly ref?: string;
   readonly baseRef?: string;
   readonly activity?: string;
   readonly changedFiles?: readonly string[];
-  readonly inputs?: Readonly<Record<string, unknown>>;
-  // Names of values already explicitly admitted by the host, never secret bytes.
-  readonly secretNames?: readonly string[];
   readonly schedule?: string;
-  readonly clock?: SimulationClock;
 }
-export type EventSelection =
+export type NotMatchedReason =
+  | "event-not-declared"
+  | "branch-filter"
+  | "branch-ignore"
+  | "tag-filter"
+  | "tag-ignore"
+  | "ref-kind"
+  | "path-filter"
+  | "path-ignore"
+  | "activity-filter"
+  | "schedule-not-declared";
+export type UndeterminedReason = "changed-files-required" | "schedule-required" | "filter-unsupported";
+export type TriggerDecision =
+  | { readonly status: "matched"; readonly reason: "event-matched"; readonly source: LanguageSource }
+  | { readonly status: "not-matched"; readonly reason: NotMatchedReason; readonly source: LanguageSource }
   | {
-      readonly kind: "selected";
-      readonly mode: EventRequest["mode"];
-      readonly name: EventName;
-      readonly inputs: Readonly<Record<string, string | number | boolean>>;
-      readonly schedule?: string;
-    }
-  | { readonly kind: "not-selected" }
-  | { readonly kind: "deferred"; readonly reason: "event-data-unavailable"; readonly source: LanguageSource };
-const deferred = (source: LanguageSource): EventSelection => ({
-  kind: "deferred",
-  reason: "event-data-unavailable",
-  source: languageSource(source),
-});
+      readonly status: "undetermined";
+      readonly reason: UndeterminedReason;
+      readonly source: LanguageSource;
+      readonly remediation: string;
+    };
 
-export const validateEventInputs = (
+const remediation: Record<UndeterminedReason, string> = {
+  "changed-files-required":
+    "This workflow filters on changed paths. Pass --changed-file <path> for each changed file, or --no-changed-files when the diff is empty.",
+  "schedule-required": "Pass --schedule '<cron>' with the declared cron expression that fired.",
+  "filter-unsupported":
+    "This filter uses a pattern outside GitHub's documented filter syntax, or one too costly to evaluate locally, so only GitHub can decide it.",
+};
+class Undetermined extends Error {
+  constructor(
+    readonly reason: UndeterminedReason,
+    readonly source: LanguageSource,
+  ) {
+    super(reason);
+  }
+}
+const defaultActivities = ["opened", "synchronize", "reopened"];
+
+// Validate only the filters the request consults; an unsupported pattern stops at that filter.
+const filterMatches = (filter: EventFilter, value: string, budget: FilterBudget): boolean => {
+  const compiled = filter.patterns.map(compileFilterPattern);
+  if (compiled.length === 0 || compiled.length > 128)
+    throw new Undetermined("filter-unsupported", filter.source);
+  const patterns = compiled.flatMap((pattern) => (pattern === undefined ? [] : [pattern]));
+  if (patterns.length !== compiled.length || value.length > 4096)
+    throw new Undetermined("filter-unsupported", filter.source);
+  try {
+    return orderedFilterMatch(patterns, value, budget);
+  } catch (error) {
+    if (error instanceof FilterLimit) throw new Undetermined("filter-unsupported", filter.source);
+    throw error;
+  }
+};
+
+const notMatched = (reason: NotMatchedReason, source: LanguageSource): TriggerDecision => ({
+  status: "not-matched",
+  reason,
+  source,
+});
+const refFilters = (
   trigger: EventTrigger,
-  request: EventRequest,
-  source: LanguageSource,
-): Readonly<Record<string, string | number | boolean>> => {
-  expressionDataFromUnknownSync(trigger, { limits: { valueNodes: 5000, valueBytes: 65536 } });
-  expressionDataFromUnknownSync(request.inputs ?? {}, { limits: { valueNodes: 1000, valueBytes: 65536 } });
-  expressionDataFromUnknownSync(request.secretNames ?? [], {
-    limits: { valueNodes: 1000, valueBytes: 65536 },
-  });
-  const definitions = trigger.inputs ?? {};
-  const supplied = request.inputs ?? {};
-  if (Object.keys(definitions).length > 100 || Object.keys(supplied).length > 100)
-    throw eventError("event-limit", source);
-  if (Object.keys(supplied).some((name) => !Object.hasOwn(definitions, name)))
-    throw eventError("event-input", source);
-  const result: Record<string, string | number | boolean> = Object.create(null);
-  for (const [name, definition] of Object.entries(definitions)) {
-    if (
-      trigger.name === "workflow_call" &&
-      (definition.type === "choice" || definition.type === "environment")
-    )
-      throw eventError("event-input", source);
-    if (!["boolean", "number", "string", "choice", "environment"].includes(definition.type))
-      throw eventError("event-input", source);
-    const value = Object.hasOwn(supplied, name) ? supplied[name] : definition.default;
-    if (value === null || (Object.hasOwn(supplied, name) && value === undefined))
-      throw eventError("event-input", source);
-    if (value === undefined && definition.required) throw eventError("event-input", source);
-    const chosen = value ?? (definition.type === "boolean" ? false : definition.type === "number" ? 0 : "");
-    if (
-      (definition.type === "boolean"
-        ? typeof chosen !== "boolean"
-        : definition.type === "number"
-          ? typeof chosen !== "number"
-          : typeof chosen !== "string") ||
-      (typeof chosen === "number" && !Number.isFinite(chosen)) ||
-      (definition.type === "choice" &&
-        (!definition.options?.length || !definition.options.includes(chosen as string)))
-    )
-      throw eventError("event-input", source);
-    result[name] = chosen as string | number | boolean;
+  kind: "branch" | "tag",
+  name: string,
+  budget: FilterBudget,
+): TriggerDecision | undefined => {
+  const include = trigger.filters[kind === "tag" ? "tags" : "branches"];
+  const ignore = trigger.filters[kind === "tag" ? "tags-ignore" : "branches-ignore"];
+  if (include !== undefined && ignore !== undefined)
+    throw new Undetermined("filter-unsupported", ignore.source);
+  if (include === undefined && ignore === undefined) {
+    // Declaring only the other ref kind's filters excludes this kind entirely.
+    const other =
+      trigger.filters[kind === "tag" ? "branches" : "tags"] ??
+      trigger.filters[kind === "tag" ? "branches-ignore" : "tags-ignore"];
+    return other === undefined ? undefined : notMatched("ref-kind", other.source);
   }
-  const secrets = trigger.secrets ?? {};
-  if (
-    (request.secretNames ?? []).some((name) => !Object.hasOwn(secrets, name)) ||
-    Object.entries(secrets).some(([name, rule]) => rule.required && !request.secretNames?.includes(name))
-  )
-    throw eventError("event-secret", source);
-  return result;
+  if (include !== undefined && !filterMatches(include, name, budget))
+    return notMatched(kind === "tag" ? "tag-filter" : "branch-filter", include.source);
+  if (ignore !== undefined && filterMatches(ignore, name, budget))
+    return notMatched(kind === "tag" ? "tag-ignore" : "branch-ignore", ignore.source);
+  return undefined;
 };
-const cronMatches = (cron: string, clock: SimulationClock, source: LanguageSource): boolean => {
-  const parts = cron.trim().split(/\s+/u);
-  const values = [clock.minute, clock.hour, clock.dayOfMonth, clock.month, clock.dayOfWeek];
-  const ranges = [
-    [0, 59],
-    [0, 23],
-    [1, 31],
-    [1, 12],
-    [0, 6],
-  ] as const;
-  if (parts.length !== 5) throw eventError("schedule-unsupported", source);
-  for (const [index, range] of ranges.entries()) {
-    const part = parts[index];
-    const value = values[index];
-    if (
-      part === undefined ||
-      (part !== "*" && (!/^\d{1,2}$/u.test(part) || Number(part) < range[0] || Number(part) > range[1]))
-    )
-      throw eventError("schedule-unsupported", source);
-    if (value === undefined || !Number.isInteger(value) || value < range[0] || value > range[1])
-      throw eventError("event-invalid", source);
+const pathFilters = (
+  trigger: EventTrigger,
+  changedFiles: readonly string[] | undefined,
+  budget: FilterBudget,
+): TriggerDecision | undefined => {
+  const include = trigger.filters.paths;
+  const ignore = trigger.filters["paths-ignore"];
+  const consulted = include ?? ignore;
+  if (consulted === undefined) return undefined;
+  if (include !== undefined && ignore !== undefined)
+    throw new Undetermined("filter-unsupported", ignore.source);
+  if (changedFiles === undefined) throw new Undetermined("changed-files-required", consulted.source);
+  if (include !== undefined && !changedFiles.some((file) => filterMatches(include, file, budget)))
+    return notMatched("path-filter", include.source);
+  if (ignore !== undefined && changedFiles.every((file) => filterMatches(ignore, file, budget)))
+    return notMatched("path-ignore", ignore.source);
+  return undefined;
+};
+
+const decide = (trigger: EventTrigger, request: EventRequest, budget: FilterBudget): TriggerDecision => {
+  const matched: TriggerDecision = { status: "matched", reason: "event-matched", source: trigger.source };
+  switch (request.name) {
+    case "workflow_dispatch":
+    case "workflow_call":
+      return matched;
+    case "schedule":
+      if (request.schedule === undefined) throw new Undetermined("schedule-required", trigger.source);
+      return trigger.schedules?.includes(request.schedule) === true
+        ? matched
+        : notMatched("schedule-not-declared", trigger.source);
+    case "pull_request": {
+      const types = trigger.filters.types;
+      if (!(types?.patterns ?? defaultActivities).includes(request.activity ?? ""))
+        return notMatched("activity-filter", types?.source ?? trigger.source);
+      return (
+        refFilters(trigger, "branch", request.baseRef ?? "", budget) ??
+        pathFilters(trigger, request.changedFiles, budget) ??
+        matched
+      );
+    }
+    case "push": {
+      const ref = request.ref ?? "";
+      const tag = ref.startsWith("refs/tags/");
+      const name = ref.slice(tag ? "refs/tags/".length : "refs/heads/".length);
+      // Tag pushes never consult path filters.
+      return (
+        refFilters(trigger, tag ? "tag" : "branch", name, budget) ??
+        (tag ? undefined : pathFilters(trigger, request.changedFiles, budget)) ??
+        matched
+      );
+    }
+    default: {
+      const exhaustive: never = request.name;
+      return exhaustive;
+    }
   }
-  const matches = parts.map((part, i) => part === "*" || Number(part) === values[i]);
-  return (
-    matches[0] === true &&
-    matches[1] === true &&
-    matches[3] === true &&
-    (parts[2] !== "*" && parts[4] !== "*"
-      ? matches[2] === true || matches[4] === true
-      : matches[2] === true && matches[4] === true)
-  );
 };
+
+/** Decide whether one workflow's declared triggers accept the request, and why not. */
 export const selectEvent = (
   triggers: readonly EventTrigger[],
   request: EventRequest,
-  source: LanguageSource,
-): Effect.Effect<EventSelection, EventError> =>
-  Effect.try({
-    try: (): EventSelection => {
-      expressionDataFromUnknownSync(triggers, { limits: { valueNodes: 10000, valueBytes: 131072 } });
-      expressionDataFromUnknownSync(request, { limits: { valueNodes: 10000, valueBytes: 262144 } });
-      if (
-        !["supplied", "simulation"].includes(request.mode) ||
-        !["push", "pull_request", "workflow_dispatch", "workflow_call", "schedule"].includes(request.name) ||
-        request.payload === null ||
-        typeof request.payload !== "object" ||
-        Array.isArray(request.payload)
-      )
-        throw eventError("event-invalid", source);
-      if (
-        (request.name === "push" &&
-          (typeof request.ref !== "string" || !/^refs\/(?:heads|tags)\/.+$/u.test(request.ref))) ||
-        (request.name === "pull_request" &&
-          (typeof request.baseRef !== "string" ||
-            !request.baseRef ||
-            typeof request.activity !== "string" ||
-            !request.activity)) ||
-        (request.name === "schedule" &&
-          request.mode === "supplied" &&
-          (typeof request.schedule !== "string" || !request.schedule))
-      )
-        throw eventError("event-invalid", source);
-      if (triggers.length > 100 || (request.changedFiles?.length ?? 0) > 3000)
-        throw eventError("event-limit", source);
-      const budget = { remaining: 2_000_000 };
-      // Validate every pattern before matching; unsupported intent must not masquerade as false.
-      for (const trigger of triggers)
-        for (const [include, ignore] of [
-          [trigger.branches, trigger.branchesIgnore],
-          [trigger.tags, trigger.tagsIgnore],
-          [trigger.paths, trigger.pathsIgnore],
-        ]) {
-          if (include && ignore) throw eventError("event-invalid", source);
-          if (include) {
-            validatePatterns(include, source, "event");
-            if (!include.some((p) => !p.startsWith("!"))) throw eventError("event-invalid", source);
-          }
-          if (ignore) validatePatterns(ignore, source, "event", false);
-        }
-      for (const trigger of triggers) {
-        if (trigger.name !== request.name) continue;
-        if (request.name === "workflow_dispatch" || request.name === "workflow_call")
-          return {
-            kind: "selected",
-            mode: request.mode,
-            name: request.name,
-            inputs: validateEventInputs(trigger, request, source),
-          };
-        if (request.name === "schedule") {
-          if (request.schedule !== undefined) {
-            if (trigger.schedules?.includes(request.schedule))
-              return {
-                kind: "selected",
-                mode: request.mode,
-                name: request.name,
-                inputs: {},
-                schedule: request.schedule,
-              };
-          } else {
-            if (request.mode === "supplied" || request.clock === undefined) return deferred(source);
-            const clock = request.clock;
-            const matches = trigger.schedules?.map((cron) => ({
-              cron,
-              matches: cronMatches(cron, clock, source),
-            }));
-            const schedule = matches?.find((entry) => entry.matches)?.cron;
-            if (schedule)
-              return { kind: "selected", mode: request.mode, name: request.name, inputs: {}, schedule };
-          }
-          continue;
-        }
-        const isPr = request.name === "pull_request";
-        if (isPr) {
-          if (!(trigger.types ?? ["opened", "synchronize", "reopened"]).includes(request.activity ?? ""))
-            continue;
-        }
-        const requestedRef = request.ref ?? "";
-        const tag = !isPr && requestedRef.startsWith("refs/tags/");
-        if (!isPr && !tag && !requestedRef.startsWith("refs/heads/"))
-          throw eventError("event-invalid", source);
-        const ref = isPr ? (request.baseRef ?? "") : requestedRef.slice(tag ? 10 : 11);
-        const include = tag ? trigger.tags : trigger.branches;
-        const ignore = tag ? trigger.tagsIgnore : trigger.branchesIgnore;
-        if (tag && !include && !ignore && (trigger.branches || trigger.branchesIgnore)) continue;
-        if (!tag && !include && !ignore && (trigger.tags || trigger.tagsIgnore)) continue;
-        if (include && !orderedMatch(include, ref, budget, source)) continue;
-        if (ignore?.some((pattern) => matchGlob(pattern, ref, budget, source))) continue;
-        if (!tag && (trigger.paths || trigger.pathsIgnore)) {
-          if (!request.changedFiles) return deferred(source);
-          const paths = trigger.paths;
-          const pathsIgnore = trigger.pathsIgnore;
-          if (paths && !request.changedFiles.some((file) => orderedMatch(paths, file, budget, source)))
-            continue;
-          if (
-            pathsIgnore &&
-            request.changedFiles.every((file) =>
-              pathsIgnore.some((pattern) => matchGlob(pattern, file, budget, source)),
-            )
-          )
-            continue;
-        }
-        return { kind: "selected", mode: request.mode, name: request.name, inputs: {} };
-      }
-      return { kind: "not-selected" };
-    },
-    catch: (error) => (error instanceof EventError ? error : eventError("event-invalid", source)),
-  });
+  workflowSource: LanguageSource,
+): TriggerDecision => {
+  const trigger = triggers.find((candidate) => candidate.name === request.name);
+  if (trigger === undefined) return notMatched("event-not-declared", workflowSource);
+  try {
+    return decide(trigger, request, { remaining: 2_000_000 });
+  } catch (error) {
+    if (!(error instanceof Undetermined)) throw error;
+    return {
+      status: "undetermined",
+      reason: error.reason,
+      source: error.source,
+      remediation: remediation[error.reason],
+    };
+  }
+};

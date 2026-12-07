@@ -3,10 +3,12 @@ version: "0.0.0"
 api: 4
 requires:
   "@lando/core": "^4.0.0"
-description: "Optional offline GitHub Actions workflow inspection for Lando."
+description: "Optional offline GitHub Actions workflow inspection and planning for Lando."
 enabled: true
 entry: ./src/index.ts
 contributes:
   commands:
     - id: github-actions:list
       summary: Inspect local GitHub Actions workflows without executing or fetching anything.
+    - id: github-actions:plan
+      summary: Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything.

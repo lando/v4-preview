@@ -12,8 +12,9 @@ tags: [docs, plugins, github-actions]
 in a repository and reports what each one declares: its name, triggers, jobs,
 declared `needs`, runner labels, step kinds, and any file-level problem with a
 line and column. It reads files on your machine and nothing else. It does not
-run a workflow, simulate an event, resolve expressions, fetch a reusable
-workflow, or tell you whether a workflow would run under Lando.
+run a workflow, resolve expressions, or fetch a reusable workflow. To ask which
+workflows and jobs an event would start, use
+[`github-actions:plan`](./github-actions-planning.mdx).
 
 The command comes from the optional `@lando/github-actions` plugin. That plugin
 is not bundled with Lando and is not published to npm, so you build its
@@ -49,9 +50,9 @@ Check that the plugin's commands are now registered:
 lando help github-actions
 ```
 
-The `GITHUB-ACTIONS` topic lists `github-actions:list` under the plugin's
-description. The same command appears in `lando help --all` with every other
-built-in and plugin command. For the command's own flags, ask it directly:
+The `GITHUB-ACTIONS` topic lists `github-actions:list` and
+`github-actions:plan` under the plugin's description. The same commands appear
+in `lando help --all` with every other built-in and plugin command. For the command's own flags, ask it directly:
 
 ```sh
 lando github-actions:list --help
@@ -184,8 +185,9 @@ directory:
 lando github-actions:list --root /path/to/other/repo --format=json
 ```
 
-Both flags combine. Flags that pick an event, a job, a secret, or a runtime are
-rejected because the plugin has nothing to run.
+Both flags combine. `github-actions:list` accepts no other flags; choosing an
+event, a job, or matrix legs belongs to
+[`github-actions:plan`](./github-actions-planning.mdx).
 
 ## Fix a command that would not start
 

@@ -93,15 +93,16 @@ The agent-facing rules are in [`core/AGENTS.md`](../../core/AGENTS.md#engine-ope
 `@lando/github-actions` plugin. It is not bundled with Lando and is not
 published to npm; a user builds and links its artifact from a source checkout, as described in
 [Inspect GitHub Actions workflows with Lando](../guides/plugins/github-actions-inspection.mdx).
-It contributes one command, `github-actions:list`, and exports the public
-inspection operation `listWorkflows` from `@lando/github-actions/operations`,
-with its input and report schemas under `/schema` and its tagged error under
-`/errors`.
+It contributes `github-actions:list` and `github-actions:plan`, and exports the
+public operations `listWorkflows` and `planWorkflows` from
+`@lando/github-actions/operations`, with their input and report schemas under
+`/schema` and their tagged errors under `/errors`.
 
-Inspection is offline and read-only. It reads bounded workflow files under
-`.github/workflows/`, reports source-located facts and diagnostics, and never
-executes a workflow, evaluates expressions, fetches a reusable workflow, reads a
-Landofile, or uses a provider or the network. Keep that boundary when changing
+Inspection and planning are offline and read-only. They read bounded workflow
+files under `.github/workflows/`, report source-located facts and diagnostics,
+and never execute a workflow, fetch an action or a reusable workflow, read git
+or a Landofile, or use a provider or the network. Planning evaluates
+expressions only against the event facts the caller supplies. Keep that boundary when changing
 the package: reports carry names, identities, positions and declared requirements;
 errors carry safe codes and remediation, never scripts, environment/input values
 or raw upstream messages. Review essential metadata before sharing it. `assessment` stays
@@ -115,10 +116,11 @@ bun run --filter='@lando/github-actions' typecheck
 bun run test:affected --run
 ```
 
-The last command selects `docs/guides/plugins/github-actions-inspection.mdx`
-for any change under `plugins/github-actions/src/`, because that guide is the
-package's home guide, and runs its scenarios after the affected unit tests.
-The guide scenarios call `listWorkflows` directly against fixtures. To exercise
+The last command selects `docs/guides/plugins/github-actions-inspection.mdx` or
+`docs/guides/plugins/github-actions-planning.mdx` for changes to the sources
+each guide owns, and runs their scenarios after the affected unit tests. The
+guide scenarios call `listWorkflows` and `planWorkflows` directly against
+fixtures. To exercise
 the linked command, build the distribution with
 `bun run --filter='@lando/github-actions' build:artifact` and set
 `LANDO_ACTIONS_TEST_BINARY` to that binary before running the package tests.

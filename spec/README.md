@@ -327,7 +327,7 @@ If you are looking for a public surface or policy:
 
 ## Plugin implementation plans
 
-- [GitHub Actions plugin](./github-actions-plugin-plan.md): a planned optional integration, evaluated against the completed execution-foundation contracts (§22). It is not a shipped feature, a new spec part, or a release commitment.
+- [GitHub Actions plugin](./github-actions-plugin-plan.md): a planned optional integration, evaluated against the completed execution-foundation contracts (§22). Its offline `github-actions:list` and `github-actions:plan` slices ship in the optional plugin; execution and the remote runner are not shipped, a new spec part, or a release commitment.
 
 ---
 
@@ -352,6 +352,7 @@ Canonical owners:
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).
 - Landofile literal expression encoding: `encodeExpressionLiteral` on `@lando/sdk/expressions` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
 - Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
+- Offline GitHub Actions event planning (`github-actions:plan`, `planWorkflows` and their report schema): [plugin plan, offline plan slice](./github-actions-plugin-plan.md#offline-plan-slice-1777-plan-half-1767-1769-1765-1784).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).
 - Acceptance checklist items: stable ids mapped to tests and public surfaces (§15, §17.9).
 - Deprecation notices: schema annotations, contract fields, manifest fields, or TSDoc tags per §18.5, merged by `DeprecationService` (§18.3) and published as `dist/schemas/deprecation-notice.json` (§18.2).
