@@ -188,7 +188,10 @@ export const PublishedEndpoint = Schema.Struct({
 });
 export type PublishedEndpoint = typeof PublishedEndpoint.Type;
 
-export const EndpointPlan = Schema.Union([InternalEndpoint, PublishedEndpoint]);
+export const EndpointPlan = Schema.Union([InternalEndpoint, PublishedEndpoint]).annotate({
+  description:
+    "Resolved service listener in an application plan, either an internal network listener or Unix socket, or a network listener published to a host port.",
+});
 export type EndpointPlan = typeof EndpointPlan.Type;
 
 export const ObservedPublication = Schema.Struct({

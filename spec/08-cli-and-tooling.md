@@ -354,13 +354,13 @@ Lookup failures are tagged and precede any provider action. A name that matches 
 
 ### 8.3 Command contract
 
-Every built-in command conforms to `LandoCommandSpec`; invocation conforms to `CommandInput`. Plugin commands split their contract in two. The manifest command descriptor (§9.4) owns identity and everything listed or routed without running plugin code: `id`, `summary`, `hidden`, `aliases`, `topLevelAlias`, `mcpAllowed`, and `deprecated`. The command module implements `ExecutableCommandSpec` from `@lando/sdk/plugins`, the executable subset `LandoCommandSpec` extends: `id`, `namespace`, `bootstrap`, optional `summary`, optional `flags`, `args`, and `strict`, optional `streamingMode`, `run`, `resultSchema`, and optional `completion`, `render`, and `redactionTokens`; positional arg declarations may carry `stdio`. `LandoCommandSpec` keeps `summary` required. Loading validates the id against the descriptor and canonical form, the namespace against the id prefix, the bootstrap level, a module `summary` (when present) against the descriptor summary, `run`, `resultSchema`, flag and arg declaration shapes, `streamingMode` (absent or `"live"`), and §8.3.1 `yes`; a mismatch fails only that command with `PluginDescriptorMismatchError` or `PluginLoadError` (§9.7). Built-in registry fields without a plugin counterpart (`helpGroup`, docs and acceptance metadata, host-proxy and recipe allowlists, `streaming`) do not apply to plugin commands.
+Every built-in command conforms to `LandoCommandSpec`. Plugin commands receive `ExecutableCommandInput` and split their contract in two. The manifest command descriptor (§9.4) owns identity and everything listed or routed without running plugin code: `id`, `summary`, `hidden`, `aliases`, `topLevelAlias`, `mcpAllowed`, and `deprecated`. The command module implements `ExecutableCommandSpec` from `@lando/sdk/plugins`, the executable subset `LandoCommandSpec` extends: `id`, `namespace`, `bootstrap`, optional `summary`, optional `flags`, `args`, and `strict`, optional `streamingMode`, `run`, `resultSchema`, and optional `completion`, `render`, and `redactionTokens`; positional arg declarations may carry `stdio`. `LandoCommandSpec` keeps `summary` required. Loading validates the id against the descriptor and canonical form, the namespace against the id prefix, the bootstrap level, a module `summary` (when present) against the descriptor summary, `run`, `resultSchema`, flag and arg declaration shapes, `streamingMode` (absent or `"live"`), and §8.3.1 `yes`; a mismatch fails only that command with `PluginDescriptorMismatchError` or `PluginLoadError` (§9.7). Built-in registry fields without a plugin counterpart (`helpGroup`, docs and acceptance metadata, host-proxy and recipe allowlists, `streaming`) do not apply to plugin commands.
 
 A plugin command that declares `streamingMode: "live"` streams exactly as a live built-in does. Plugin dispatch and command-step dispatch provide a live `StreamFrameSink` under the §8.11.3 routing, so the command offers `ndjson`, `json` emits frames ending in one `result` frame, and `yaml` collects. Help, machine help `advertisedFormats`, the bundled command descriptor table, and the format refusal all derive the command's formats from that one declaration through the same capability derivation built-ins use; a command without it refuses `ndjson`. The sink and `collectExecStream`, which applies the collected-only-without-a-sink rule to a provider exec stream, are public in `@lando/sdk/services`. The manifest descriptor does not declare streaming: cold surfaces read it from the generated descriptor table, and every other surface loads the module.
 
 A positional `ExecutableCommandArgSpec` may declare `stdio: "stdin" | "stdout"`: its bare value `-` selects that process stream for the command's data payload (for example `db:export -`). Load validation permits the marker only on non-multiple string/option positional args with string values and no `-` default, at most one arg per stream per command, because the dash must be the caller's explicit choice; invalid markers, flag markers, and command-level stdio declarations fail only that command with `PluginLoadError` and remediation. Only the CLI grants streams as `input.stdio`; MCP rejects `-` on marked args up front with a tool-input error and path remediation, and its arg descriptions state that a path is required and `-` is CLI-only. Event and library invocations never grant streams, so the command MUST fail with `CommandStdioError` (reason `unavailable`) when a requested stream is absent and MUST NOT read or write process stdio itself. Help and reference derive `Use - to write to stdout.` or `Use - to read from stdin.` from the marker. The CLI computes refusals from parsed argv and declarative metadata alone, without invoking plugin parsers or other plugin code, before the app runtime boots: it MUST refuse with `CommandStdioError` and exit `2` when a requested stream is a terminal (reason `terminal`), in every result format. Machine formats are permitted with a stdout payload: the envelope, frames, and optional `--jq` output move to stderr (§8.11.3), including pre-command failures inferred from that stdout request. Command-input validation happens only inside the command lifecycle with its lifecycle events; grants derive from that validated input. A granted stdout uses the renderer's guarded writer over the real stdout, independently of the machine-output destination, so the renderer still owns backpressure, live-region suspension in human formats, and broken-pipe exit `141`. The payload bypasses payload redaction (§3.7): it is a data artifact, byte-exact like a file destination, and the command MUST write nothing else to stdout. A granted stdin is a lazy, single-consumer, cancellable byte stream; read failures surface as `CommandStdioError` reason `read` (exit `1`), and consuming it twice is a command defect.
 
-Named command types are `CommandNamespace`, `LandoCommandSpec<A, E extends LandoCommandError>`, `CommandInput`, `FlagSpec`, `ArgSpec`, `CommandDocsMetadata`, `AcceptanceCheckId`, `StreamFrameSchema`, and `LandoCommandRequirements`.
+The SDK publishes `ExecutableCommandNamespace`, `ExecutableCommandSpec<A, E, R, Input>`, `ExecutableCommandInput`, `ExecutableCommandFlagSpec`, `ExecutableCommandArgSpec`, and `StreamFrameSchema`. Core uses `LandoCommandNamespace` and `LandoCommandSpec<A, E, R>` for its built-in registry. The specified `CommandDocsMetadata`, `AcceptanceCheckId`, and `LandoCommandRequirements` concepts are not additional published SDK type names.
 
 | `LandoCommandSpec` field | Contract |
 |---|---|
@@ -369,7 +369,7 @@ Named command types are `CommandNamespace`, `LandoCommandSpec<A, E extends Lando
 | `aliases`, `topLevelAlias` | Namespaced and top-level aliases, optionally with `DeprecationNotice` |
 | `helpGroup` | Only `"common"` and only for §8.4.2 locked ids |
 | `bootstrap` | Required `BootstrapLevel` |
-| `flags`, `args` | `FlagSpec` and `ArgSpec`, including optional deprecation |
+| `flags`, `args` | `ExecutableCommandFlagSpec` and `ExecutableCommandArgSpec`, with the specified optional deprecation metadata |
 | `deprecated` | Command `DeprecationNotice`; contradictions return `DeprecationContradictionError` |
 | `templateStepAllowed` | Generated template `command` step allowlist membership (§23.7) |
 | `hostProxyAllowed` | Generated `host-proxy-allowlist` membership |
@@ -379,19 +379,19 @@ Named command types are `CommandNamespace`, `LandoCommandSpec<A, E extends Lando
 | `resultSchema` | Required `Schema.Codec<A, unknown>` for the `run` success value `A`; result-consuming hooks accept that same type. Empty results use an empty struct |
 | `completion` | Optional format-independent policy over the returned value and normalized command input, yielding `CommandCompletion` |
 | `streaming` | Optional `StreamFrame` schema for streaming commands |
-| `run` | Effect program over `CommandInput` and `LandoCommandRequirements` |
+| `run` | Effect program over validated command input and its required services |
 
-`CommandInput` is the imperative-shell boundary:
+`ExecutableCommandInput` is the public plugin command input:
 
 | Field | Contract |
 |---|---|
-| `args` | Schema-decoded positional values |
-| `flags` | Schema-decoded named values |
-| `raw` | Unprocessed argv after `--` |
-| `stdin` | Effect stream of bytes |
-| `stdout`, `stderr` | Effect sinks of bytes |
+| `args` | Validated positional values keyed by argument name |
+| `flags` | Validated named values |
+| `argv` | Raw argument tokens supplied by the adapter |
+| `parsedArgv` | Normalized positional argument tokens |
+| `stdio` | Optional `ExecutableCommandStdio` grant, as specified above: optional `stdin` (`Stream.Stream<Uint8Array, CommandStdioError>`) and optional `stdout` (`(chunk: Uint8Array) => Effect.Effect<void>`) |
 
-The adapter supplies universal format flags and IO bindings.
+The adapter supplies universal format flags. The SDK input has no general `stdin`, `stdout`, or `stderr` fields; built-in host stdin belongs to the CLI host-I/O adapter, and command output rendering is separate from this input. The `stdio` grant is subject to the rules above.
 
 Built-in positional arg declarations MAY carry `options?: readonly string[]`, matching plugin arg choices. After mapping CLI positionals to declared arg names, the dispatcher MUST reject each supplied value outside those choices before the command lifecycle with SDK `CommandInputValidationError` (`target` is the canonical id, `field` is the arg name, `kind: "arg"`, `reason: "option"`), exit `2`, and no log locations. The shared option check and remediation apply to CLI and event inputs, including MCP command execution: suggest the closest declared value within the closest-name threshold of §7.8 when available, then state `<arg> takes one of: <choices>.` Text help, machine help, MCP enum schemas, and the generated command reference project the same declared choices.
 
@@ -525,7 +525,7 @@ Tooling help states what the task runs, from a bounded `ToolingRunSummary` recor
 
 Human tooling help ends with one short ownership hint, using the typeable task name. Wrappers say that arguments and flags after the task name go to the command, that Lando's own flags go before it, and name `lando help <task>` for Lando's page. Scripts name `lando <task> -- --help` to pass help to the script. Other Landofile tasks name the same escape for the command and `wrapper: true` for thin CLI wrappers. Tasks with declared flags or args, or with `arguments: false`, get no such hint; a task or script that declares a flag spelled like a dispatcher flag instead gets one line naming those flags and the before-the-name placement for Lando's own.
 
-Named tooling schemas and types include `ToolingTask`, `Command`, `TaskDependency`, `Precondition`, `Glob`, `Expression`, `FlagSpec`, and `ArgSpec`. The SDK owns the Schema-derived `NormalizedToolingFlag`, `NormalizedToolingArg`, `ToolingInputRevision`, `ToolingInputDeclaration`, `ToolingInvocationInput`, and `ToolingInputValues` contracts.
+The specification uses the `ToolingTask`, `Command`, `TaskDependency`, `Precondition`, `Glob`, and `Expression` concepts. The published SDK authoring schemas are `ToolingTaskInput`, `ToolingTaskShape`, `ToolingStepShape`, `ToolingFlagShape`, and `ToolingArgShape`. The SDK owns the Schema-derived `NormalizedToolingFlag`, `NormalizedToolingArg`, `ToolingInputRevision`, `ToolingInputDeclaration`, `ToolingInvocationInput`, and `ToolingInputValues` contracts.
 
 Metadata MUST normalize once after layers/includes and drive CLI, help, machine indexes, cache, and MCP identically. Stale caches MUST NOT bypass `disabled`. Unknown services, dynamic flags, invalid args, disabled tasks, and unsupported fields fail before execution with tagged source-aware remediation.
 
@@ -690,7 +690,7 @@ Scripts run through the selected `ShellRunner`'s `runScript`; realpaths MUST rem
 
 Sessions use this tooling executor under §22.6 admission. Aliases, authoring eligibility, hooks, and IO remain unchanged; §22 adds no command or workflow language.
 
-The Effect service tag `ToolingEngine` has `id`, `canHandle(ToolingSpec)`, `compile(ToolingSpec) -> ToolingProgram | ToolingCompileError`, and `execute(ToolingProgram, CommandInput) -> ExecResult | ToolingExecError` with provider/process/shell requirements.
+The public Effect service tag `ToolingEngine` in `@lando/sdk/services` has `id: string` and `run(invocation: ToolingInvocation, plan: AppPlan, provider: RuntimeProviderShape): Effect.Effect<ToolingEngineResult, ProviderError | ToolingCompileError | ToolingExecError>`. The engine receives a normalized invocation; compilation is a separate responsibility (§8.7), not a method on this service. The provider/process/shell requirements below remain in force.
 
 Core ships `providerExec` and `host`. `providerExec` targets services through the active `RuntimeProvider`, preferring exec against a running service and using ephemeral run only when explicitly configured. `host` targets `:host`: string steps run through the selected `ShellRunner` and list steps as exact argv through `ProcessRunner`. Script-backed tasks, `app:shell`, and host dynamic vars (§8.5.3) call the selected `ShellRunner` directly. Plugin engines include `processExec` for argv-precise host work, `remote`, and `dryRun`; none is bundled except the two core engines.
 
@@ -920,7 +920,7 @@ Declarative recipes MUST NOT execute arbitrary code, install plugins, mutate glo
 
 This section is the deferred application-code/source-layering contract, distinct from current remote recipe acquisition. Its auth, metadata, namespaced prompts, and placement phases are not implemented by the recipe-source redesign; they remain tracked with pluggable init sources in issue #1526.
 
-`InitSource` (§4.2) supplies the material a recipe is layered onto: the built-in `cwd`, `git`, and `tarball` sources, and plugin sources contributed under `provides.initSources[]` as `{ id, module, summary }`, typically one per hoster. Source files precede recipe files; recipe files win according to conflict policy. Source and recipe validation MUST succeed before Landofile commit. Init sources MUST NOT plan or contact a provider.
+`InitSource` (§4.2) supplies the material a recipe is layered onto: the built-in `cwd`, `git`, and `tarball` sources, and plugin sources contributed under `contributes.initSources[]` as `{ id, module, summary }`, typically one per hoster. Source files precede recipe files; recipe files win according to conflict policy. Source and recipe validation MUST succeed before Landofile commit. Init sources MUST NOT plan or contact a provider.
 
 The contract is `id`, `summary`, `prompts`, optional `auth`, optional `choices`, and `resolve`:
 
