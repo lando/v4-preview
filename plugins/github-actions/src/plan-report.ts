@@ -9,6 +9,7 @@ import type { LanguageError, LanguageSource } from "./language/errors.ts";
 import type { AnalysisDiagnostic, FeatureFinding, PlannedJob, PlannedLeg } from "./plan-schema.ts";
 import type { PlanningError } from "./planning/errors.ts";
 import type { JobIntent, LegIntent } from "./planning/intent.ts";
+import type { Unresolved } from "./planning/job-evaluation.ts";
 import type { MatrixValue } from "./planning/matrix.ts";
 import type { Finding } from "./planning/registry.ts";
 import { projectJob, tokenLocation } from "./projection.ts";
@@ -49,8 +50,8 @@ export const sourceLocation = (source: LanguageSource): SourceLocation =>
       ? undefined
       : { line: source.line, column: source.column },
   );
-const text = (projector: Projector, value: string): string | undefined => {
-  const redacted = projector.redactor.redactStringBounded(value, reportLimits.valueBytes);
+const text = (projector: Projector, value: string, maxBytes: number = reportLimits.valueBytes) => {
+  const redacted = projector.redactor.redactStringBounded(value, maxBytes);
   if (redacted === undefined) {
     projector.budget.truncated = true;
     return undefined;
@@ -80,6 +81,21 @@ const json = (projector: Projector, value: MatrixValue, depth = 1): MatrixValue 
     projected.push([safeKey, child]);
   }
   return Array.isArray(value) ? projected.map(([, item]) => item) : Object.fromEntries(projected);
+};
+
+// Unresolved context paths: at most 16 per field, each within 256 bytes once redacted.
+const referenceLimits = { count: 16, valueBytes: 256 } as const;
+const projectUnresolved = (projector: Projector, unresolved: Unresolved) => {
+  const references: string[] = [];
+  for (const path of unresolved.references) {
+    if (references.length === referenceLimits.count) {
+      projector.budget.truncated = true;
+      break;
+    }
+    const safe = text(projector, path, referenceLimits.valueBytes);
+    if (safe !== undefined) references.push(safe);
+  }
+  return { depends: unresolved.depends, ...(references.length === 0 ? {} : { references }) };
 };
 
 const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
@@ -172,7 +188,7 @@ export const projectJobIntent = Effect.fnUntraced(function* (
     needs: (job.needs ?? []).map((need) => safeText(need.value)),
     condition: {
       status: condition.status,
-      ...(condition.status === "runtime" ? { depends: condition.depends } : {}),
+      ...(condition.status === "runtime" ? projectUnresolved(projector, condition) : {}),
       ...(intent.conditionSource === undefined ? {} : { source: sourceLocation(intent.conditionSource) }),
     },
     strategy:
@@ -183,7 +199,7 @@ export const projectJobIntent = Effect.fnUntraced(function* (
             ...(strategy.maxParallel === undefined ? {} : { maxParallel: strategy.maxParallel }),
           }
         : strategy.status === "runtime"
-          ? { status: "runtime", depends: strategy.depends }
+          ? { status: "runtime", ...projectUnresolved(projector, strategy) }
           : { status: strategy.status },
     legCount: intended.length,
     legs,

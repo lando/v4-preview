@@ -66,7 +66,11 @@ it("names every context a deferred field waits on", async () => {
     depends: ["vars", "needs"],
   });
   expect(planned.get("both")?.legs[0]?.runsOn).toEqual({ status: "runtime", depends: ["vars", "needs"] });
-  expect(planned.get("fan")?.strategy).toEqual({ status: "runtime", depends: ["vars", "needs"] });
+  expect(planned.get("fan")?.strategy).toEqual({
+    status: "runtime",
+    depends: ["vars", "needs"],
+    references: ["vars.A", "needs.build.outputs.b"],
+  });
   const named = await jobs(
     on + job("build") + job("label", "    needs: build\n    name: ${{ needs.build.outputs.label }}\n"),
   );
@@ -125,8 +129,16 @@ it("reports a matrix that depends on runtime facts instead of guessing", async (
       ) +
       job("vars", "    strategy:\n      matrix:\n        os: ${{ fromJSON(vars.OSES) }}\n"),
   );
-  expect(planned.get("fan")?.strategy).toEqual({ status: "runtime", depends: ["needs"] });
-  expect(planned.get("vars")?.strategy).toEqual({ status: "runtime", depends: ["vars"] });
+  expect(planned.get("fan")?.strategy).toEqual({
+    status: "runtime",
+    depends: ["needs"],
+    references: ["needs.build.outputs.list"],
+  });
+  expect(planned.get("vars")?.strategy).toEqual({
+    status: "runtime",
+    depends: ["vars"],
+    references: ["vars.OSES"],
+  });
   const supplied = await jobs(
     on + job("vars", "    strategy:\n      matrix:\n        os: ${{ fromJSON(vars.OSES) }}\n"),
     {

@@ -63,6 +63,8 @@ const planOptionsReason = (issue: SchemaIssue.Issue): "invalid-event" | "invalid
 // ==== Report: three independent dimensions per workflow (inspection, trigger, analysis).
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Depends = Schema.Array(ContextRoot);
+/** Context paths a runtime decision may read whose values are unknown; evaluation may stop sooner. */
+const References = Schema.Array(Schema.String);
 export const TriggerReason = Schema.Literals([
   "event-matched",
   "event-not-declared",
@@ -114,11 +116,13 @@ export type AnalysisDiagnostic = typeof AnalysisDiagnostic.Type;
 export const JobCondition = Schema.Struct({
   status: Schema.Literals(["always", "never", "when-needs-succeed", "runtime"]),
   depends: Schema.optionalKey(Depends),
+  references: Schema.optionalKey(References),
   source: Schema.optionalKey(SourceLocation),
 });
 export const JobStrategy = Schema.Struct({
   status: Schema.Literals(["known", "runtime", "not-applicable", "not-expanded"]),
   depends: Schema.optionalKey(Depends),
+  references: Schema.optionalKey(References),
   failFast: Schema.optionalKey(Schema.Boolean),
   maxParallel: Schema.optionalKey(Count),
 });

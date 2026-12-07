@@ -20,8 +20,16 @@ const reasons: Record<Reason, string> = {
   "schedule-required": "schedule trigger needs the cron that fired",
   "filter-unsupported": "a filter cannot be evaluated locally",
 };
-const roots = (depends: readonly string[] | undefined) =>
-  depends === undefined || depends.length === 0 ? "runtime facts" : list(depends);
+// The unresolved paths, then any root no path names (such as `job-status`).
+const waitsOn = (unresolved: {
+  readonly depends?: readonly string[];
+  readonly references?: readonly string[];
+}): string => {
+  const references = unresolved.references ?? [];
+  const named = new Set(references.map((path) => /^[^.[]+/u.exec(path)?.[0].toLowerCase()));
+  const items = [...references, ...(unresolved.depends ?? []).filter((root) => !named.has(root))];
+  return items.length === 0 ? "runtime facts" : list(items);
+};
 
 const describeTarget = (event: WorkflowPlanReport["event"]): string => {
   switch (event.name) {
@@ -49,11 +57,11 @@ const describeRunner = (job: PlannedJob): string => {
     case "not-expanded":
       return "reusable workflow (not fetched)";
     case "runtime":
-      return `matrix depends on ${roots(job.strategy.depends)}`;
+      return "runtime matrix";
     case "known": {
       const runsOn = job.legs[0]?.runsOn;
       if (runsOn === undefined) return "no legs";
-      if (runsOn.status === "runtime") return `runner depends on ${roots(runsOn.depends)}`;
+      if (runsOn.status === "runtime") return "runtime runner";
       const group = runsOn.group === undefined ? [] : [`group ${safeText(runsOn.group)}`];
       return [...group, list(runsOn.labels)].filter((part) => part !== "").join(", ");
     }
@@ -71,7 +79,7 @@ const describeCondition = (job: PlannedJob): string => {
     case "when-needs-succeed":
       return `when ${shortList(job.needs)} ${job.needs.length === 1 ? "succeeds" : "succeed"}`;
     case "runtime":
-      return `runtime condition (${roots(job.condition.depends)})`;
+      return "runtime condition";
     default: {
       const exhaustive: never = job.condition.status;
       return exhaustive;
@@ -86,6 +94,14 @@ const describeLegs = (job: PlannedJob): string => {
     return "";
   const names = job.legs.map((leg) => (leg.name.status === "known" ? leg.name.value : "dynamic name"));
   return `${count(job.legCount, "leg")}${names.length === 0 ? "" : `: ${shortList(names)}`}`;
+};
+const describeUnresolved = (job: PlannedJob): string[] => {
+  const runsOn = job.legs[0]?.runsOn;
+  return [
+    ...(job.condition.status === "runtime" ? [`condition waits on ${waitsOn(job.condition)}`] : []),
+    ...(job.strategy.status === "runtime" ? [`matrix waits on ${waitsOn(job.strategy)}`] : []),
+    ...(runsOn?.status === "runtime" ? [`runner waits on ${waitsOn(runsOn)}`] : []),
+  ].flatMap((line) => wrap(line, "    "));
 };
 const describeFindings = (findings: PlannedWorkflow["findings"]): string[] =>
   findings.flatMap((finding) => [
@@ -131,6 +147,7 @@ const describeJobs = (workflow: PlannedWorkflow): string[] => {
     `  ${[safeText(job.id).padEnd(width), describeRunner(job), describeCondition(job), describeLegs(job)]
       .filter((part) => part !== "")
       .join("  ")}`,
+    ...describeUnresolved(job),
     ...describeFindings(job.findings),
   ]);
 };
