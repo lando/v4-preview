@@ -759,13 +759,13 @@ LANDO_SCENARIO_E2E_BINARY="$PWD/dist/lando" \
 bun test core/test/live/mcp-command-completion-live.integration.test.ts
 ```
 
-Require a positive passing test count. The journey covers final output with and
+Require a positive passing test count. The tests cover final output with and
 without progress subscriptions, exact exec arguments, process failure status,
 redaction, bounded output tails, and quiet log followers canceled through the
-protocol, stdin EOF, and SIGTERM. Missing prerequisites fail this explicitly
-requested run. Tests create and destroy only their uniquely named app; they do
-not run setup or reset the host. `LANDO_TEST_ARTIFACT_ROOT` also retains sanitized
-protocol and shutdown evidence for this journey.
+protocol or SIGTERM, or stopped with their result when stdin closes. Missing
+prerequisites fail this explicitly requested run. Tests create and destroy only
+their uniquely named app; they do not run setup or reset the host.
+`LANDO_TEST_ARTIFACT_ROOT` also retains sanitized protocol and shutdown evidence.
 
 `LANDO_TEST_PODMAN_SOCKET` rehearsal fallback: provider-port suites can target a
 different existing answering Podman socket with the override. This does not
@@ -1112,7 +1112,7 @@ bun run dev:guides docs/guides/plugins/authoring-new-plugin.mdx --once
 
 Bootstrap regenerates the compiled decoders. The preset does not run guide scenarios or replace PR checks. The lockfile change selects the `runtime` CI profile.
 
-Check for stale pins with `git grep -n -F '<previous-version>'`, substituting the previous Effect version. Review the release notes for RPC, MCP, Stream, Layer, TestClock, and Schema changes. The real-pipe tests and the MCP guide check the `-32600` reply for JSON that isn't a JSON-RPC message ([#2804](https://github.com/lando/v4-preview/issues/2804)). Check whether the release removes the need for the close guard tracked in [#1835](https://github.com/lando/v4-preview/issues/1835) ([Effect-TS/effect#11016](https://github.com/Effect-TS/effect/issues/11016)), and whether it fixes request-id decoding tracked in [#3018](https://github.com/lando/v4-preview/issues/3018) ([Effect-TS/effect#11724](https://github.com/Effect-TS/effect/issues/11724)): integer ids beyond 2^53 - 1 lose precision, and `null` or boolean ids are not rejected with `-32600`.
+Check for stale pins with `git grep -n -F '<previous-version>'`, substituting the previous Effect version. Review the release notes for RPC, MCP, Stream, Layer, TestClock, and Schema changes. The real-pipe tests and the MCP guide check the `-32600` reply for JSON that isn't a JSON-RPC message ([#2804](https://github.com/lando/v4-preview/issues/2804)). Check whether the release removes the need for the close guard tracked in [#1835](https://github.com/lando/v4-preview/issues/1835) ([Effect-TS/effect#11016](https://github.com/Effect-TS/effect/issues/11016)), and whether it fixes request-id decoding tracked in [#3018](https://github.com/lando/v4-preview/issues/3018) ([Effect-TS/effect#11724](https://github.com/Effect-TS/effect/issues/11724)): integer ids beyond 2^53 - 1 lose precision, and `null` or boolean ids are not rejected with `-32600`. The MCP stdio session passes `onStdinEnd: "drain"` to `McpServer.layerStdio` explicitly and treats the end of its guarded stdout sink as the end of the drain, because Effect reports no other completion for a built `layerStdio` drain ([Effect-TS/effect#11725](https://github.com/Effect-TS/effect/issues/11725)). Check whether the release adds that signal or changes how stdout ends after the last response; the EOF rows in `mcp/test/stdio-real-pipe.test.ts` and the MCP guide's immediate-EOF step fail if it does.
 
 ## Bun upgrade smoke checks
 

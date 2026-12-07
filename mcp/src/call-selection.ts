@@ -10,7 +10,7 @@ import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt
 import type { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-result";
 import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/errors";
-import { RuntimeCwd } from "@lando/sdk/services";
+import { CommandStop, type CommandStopShape, RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
 import type { McpAppGeneration, McpAppGenerationsShape, McpGenerationCommand } from "./apps";
@@ -40,6 +40,8 @@ export interface McpCallTarget {
   readonly advertised: ReadonlySet<string>;
   readonly scope: Scope.Scope;
   readonly prompt: Context.Service.Shape<typeof ConfirmationPrompt>;
+  /** Requested once the client closes stdin, so calls that run until stopped return their result. */
+  readonly stop: CommandStopShape;
   readonly output: ReturnType<typeof makeStreamFrameSink>;
   readonly published: (appPath: string, publication: McpToolPublication) => void;
 }
@@ -143,7 +145,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
     });
   const callContext = Context.add(generation.context, RuntimeCwd, call.cwd);
   const nested = makeNestedExecute(
-    Context.add(callContext, ConfirmationPrompt, call.prompt),
+    Context.add(Context.add(callContext, ConfirmationPrompt, call.prompt), CommandStop, call.stop),
     call.output,
     session.executor,
   );
