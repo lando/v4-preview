@@ -132,7 +132,11 @@ export const JobStrategy = Schema.Struct({
   maxParallel: Schema.optionalKey(Count),
   assumed: Assumed,
 });
-const Runtime = Schema.Struct({ status: Schema.Literal("runtime"), depends: Depends });
+const Runtime = Schema.Struct({
+  status: Schema.Literal("runtime"),
+  depends: Depends,
+  references: Schema.optionalKey(References),
+});
 export const PlannedLeg = Schema.Struct({
   name: Schema.Union([Schema.Struct({ status: Schema.Literal("known"), value: Schema.String }), Runtime]),
   matrix: Schema.Record(Schema.String, Schema.Json),

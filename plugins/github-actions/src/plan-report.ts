@@ -110,7 +110,7 @@ const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
     name:
       leg.name.kind === "known"
         ? { status: "known", value: textOrMarker(projector, leg.name.value) }
-        : { status: "runtime", depends: leg.name.depends },
+        : { status: "runtime", ...projectUnresolved(projector, leg.name) },
     matrix,
     ...(omitted.length === 0 ? {} : { omitted }),
     runsOn:
@@ -122,7 +122,7 @@ const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
               ? {}
               : { group: textOrMarker(projector, leg.runner.value.group) }),
           }
-        : { status: "runtime", depends: leg.runner.depends },
+        : { status: "runtime", ...projectUnresolved(projector, leg.runner) },
     ...(leg.timeoutMinutes.kind === "known" ? { timeoutMinutes: leg.timeoutMinutes.value } : {}),
     ...(leg.continueOnError.kind === "known" ? { continueOnError: leg.continueOnError.value } : {}),
     ...(leg.assumed === undefined ? {} : { assumed: leg.assumed }),

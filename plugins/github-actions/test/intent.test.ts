@@ -65,7 +65,11 @@ it("names every context a deferred field waits on", async () => {
     status: "runtime",
     depends: ["vars", "needs"],
   });
-  expect(planned.get("both")?.legs[0]?.runsOn).toEqual({ status: "runtime", depends: ["vars", "needs"] });
+  expect(planned.get("both")?.legs[0]?.runsOn).toEqual({
+    status: "runtime",
+    depends: ["vars", "needs"],
+    references: ["vars.RUNNER", "needs.build.outputs.runner"],
+  });
   expect(planned.get("fan")?.strategy).toEqual({
     status: "runtime",
     depends: ["vars", "needs"],
@@ -74,7 +78,11 @@ it("names every context a deferred field waits on", async () => {
   const named = await jobs(
     on + job("build") + job("label", "    needs: build\n    name: ${{ needs.build.outputs.label }}\n"),
   );
-  expect(named.get("label")?.legs[0]?.name).toEqual({ status: "runtime", depends: ["needs"] });
+  expect(named.get("label")?.legs[0]?.name).toEqual({
+    status: "runtime",
+    depends: ["needs"],
+    references: ["needs.build.outputs.label"],
+  });
 });
 
 it("does not expand a job whose condition is false, even with an invalid matrix", async () => {
@@ -156,8 +164,8 @@ it("reads runs-on as a label, a label list, or a runner group, and keeps legs wh
   expect(planned.get("many")?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["self-hosted", "linux"] });
   expect(planned.get("group")?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["x64"], group: "large" });
   expect(planned.get("dynamic")?.legs.map((leg) => leg.runsOn)).toEqual([
-    { status: "runtime", depends: ["vars"] },
-    { status: "runtime", depends: ["vars"] },
+    { status: "runtime", depends: ["vars"], references: ["vars.RUNNER"] },
+    { status: "runtime", depends: ["vars"], references: ["vars.RUNNER"] },
   ]);
 });
 
