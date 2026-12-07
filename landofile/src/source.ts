@@ -1,6 +1,5 @@
 import { dirname } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileParseError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { captureCompilationContext, sourceCarrier } from "./compilation.ts";
@@ -22,7 +21,7 @@ import {
   normalizeReferencedFiles,
 } from "./provenance.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
-import { type SourceFileSnapshot, readSourceFile } from "./source-file.ts";
+import { type SourceFileSnapshot, landofileSourceDigest, readSourceFile } from "./source-file.ts";
 import {
   buildTemplateEngineRegistry,
   detectTemplateDirective,
@@ -99,7 +98,7 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
   const { content, digest } =
     replacement === undefined
       ? yield* readFileContent(filePath)
-      : { content: replacement, digest: sha256Hex(replacement) };
+      : { content: replacement, digest: landofileSourceDigest(new TextEncoder().encode(replacement)) };
   const form = filePath.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const);
   const templateContext = inputs?.templates.context;
   const parsed = yield* form === "typescript"
@@ -162,7 +161,7 @@ export const prepareLandofileContent = Effect.fn("Landofile.prepareContent")(fun
     value,
     context,
     form: "yaml" as const,
-    digest: sha256Hex(content),
+    digest: landofileSourceDigest(new TextEncoder().encode(content)),
   });
 });
 

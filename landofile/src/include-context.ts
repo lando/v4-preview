@@ -31,6 +31,7 @@ import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { LandofileLoadScope } from "./pipeline/materialize.ts";
 import type { LandofileRuntimePorts } from "./ports.ts";
 import type { AuthoredDocument, AuthoredOrigin, LandofileProvenance } from "./provenance.ts";
+import type { LandofileSourceDigest } from "./source-file.ts";
 import type { VersionConstraintEntry } from "./version-constraint.ts";
 
 /** Test-seam transport overrides merged over `ports.sources`. */
@@ -140,7 +141,7 @@ export interface FragmentResult {
   readonly version?: string;
   readonly content: string;
   /** SHA-256 of the exact bytes `content` was decoded from. */
-  readonly digest: string;
+  readonly digest: LandofileSourceDigest;
   readonly filePath: string;
   readonly root: string;
   readonly userOwned: boolean;

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { Effect } from "effect";
 import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index.ts";
 import {
@@ -44,7 +44,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
             absolutePath: targetPath,
             mtimeMs: targetStats.mtimeMs,
             size: targetStats.size,
-            sha256: createHash("sha256").update(initialTarget).digest("hex"),
+            sha256: landofileSourceDigest(new TextEncoder().encode(initialTarget)),
           },
         ],
       });
