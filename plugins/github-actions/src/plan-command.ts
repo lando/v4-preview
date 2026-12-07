@@ -49,6 +49,12 @@ export const spec = {
       multiple: true,
       description: "Show only legs whose axis equals value (axis=value); needs --job.",
     },
+    assume: {
+      type: "string",
+      multiple: true,
+      description:
+        "What-if fact as path=value: needs.<job>.result, needs.<job>.outputs.<name>, or an allowed github field; repeatable.",
+    },
   },
   resultSchema: WorkflowPlanReport,
   run: Effect.fnUntraced(function* (input) {
@@ -72,6 +78,7 @@ export const spec = {
         eventPath: eventPath === undefined ? undefined : resolve(cwd, eventPath),
         job: text(flags.job),
         matrix: texts(flags.matrix),
+        assume: texts(flags.assume),
       }).filter(([, value]) => value !== undefined),
     );
     const module = yield* Effect.promise(() => import("./plan.ts"));
