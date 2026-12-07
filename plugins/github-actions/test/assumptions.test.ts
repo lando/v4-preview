@@ -1,6 +1,8 @@
 import { expect, it } from "bun:test";
 import { Effect } from "effect";
+import { parseWorkflowLanguage } from "../src/language/parse.ts";
 import { planWorkflows } from "../src/operations.ts";
+import { admitAssumptions, assumeJobs } from "../src/plan-assume.ts";
 import { renderPlan } from "../src/plan-render.ts";
 import type { PlanWorkflowsOptions, PlannedJob } from "../src/plan-schema.ts";
 import { repository } from "./fixtures.ts";
@@ -141,6 +143,10 @@ it.each([
   ["invalid-assume-flag", { assume: ["needs.build.outputs=x"] }],
   ["invalid-assume-flag", { assume: ["github.token=x"] }],
   ["invalid-assume-flag", { assume: ["vars.X=y"] }],
+  ["invalid-assume-flag", { assume: ["github.constructor=x"] }],
+  ["invalid-assume-flag", { assume: ["github.toString=x"] }],
+  ["invalid-assume-flag", { assume: ["github.__proto__={}"] }],
+  ["invalid-assume-flag", { assume: ["github.hasOwnProperty=x"] }],
   ["duplicate-assumption", { assume: ["needs.build.result=success", "NEEDS.build.Result=failure"] }],
   ["assume-not-applicable", { assume: ["github.head_ref=feature"] }],
   ["assume-undeclared", { assume: ["needs.missing.result=success"] }],
@@ -179,4 +185,16 @@ it("requires one workflow for job assumptions and agreement with the event paylo
     failure: { reason: "assume-conflict", assumption: "github.event.pull_request.draft" },
   });
   expect(await pr(["github.event.pull_request.draft=true"])).toMatchObject({ _tag: "Success" });
+});
+
+it("keeps an assumed output named like a prototype key as an own output", async () => {
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage("ci.yml", `on: push\njobs:\n${job("pick", "    outputs:\n      __proto__: x\n")}`),
+  );
+  const assumptions = await Effect.runPromise(
+    admitAssumptions(["needs.pick.outputs.__proto__=x"], { event: "push", workflow: true }),
+  );
+  const facts = await Effect.runPromise(assumeJobs(parsed, assumptions));
+  const values = facts.get("pick")?.outputs?.values ?? {};
+  expect(Object.getOwnPropertyDescriptor(values, "__proto__")?.value).toBe("x");
 });

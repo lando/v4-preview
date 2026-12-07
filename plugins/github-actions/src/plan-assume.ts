@@ -28,15 +28,15 @@ export type Assumption =
 // Non-sensitive run facts that conditions commonly test and that no simulated event
 // carries: who triggered the run, which repository runs it (fork guards), and the pull
 // request's draft, head branch, and fork state. Tokens and secrets are never assumable.
-const githubFacts: Readonly<Record<string, "any" | "pull_request">> = {
-  actor: "any",
-  triggering_actor: "any",
-  repository: "any",
-  repository_owner: "any",
-  head_ref: "pull_request",
-  "event.pull_request.draft": "pull_request",
-  "event.pull_request.head.repo.fork": "pull_request",
-};
+const githubFacts: ReadonlyMap<string, "any" | "pull_request"> = new Map([
+  ["actor", "any"],
+  ["triggering_actor", "any"],
+  ["repository", "any"],
+  ["repository_owner", "any"],
+  ["head_ref", "pull_request"],
+  ["event.pull_request.draft", "pull_request"],
+  ["event.pull_request.head.repo.fork", "pull_request"],
+]);
 const name = /^[A-Za-z_][A-Za-z0-9_-]*$/u;
 const fail = (reason: Parameters<typeof planError>[0], path: string) =>
   Effect.fail(planError(reason, { assumption: path }));
@@ -61,7 +61,7 @@ const parse = (
       return Effect.succeed({ kind: "output", path, job: keys[1], output: keys[3], value });
     return fail("invalid-assume-flag", path);
   }
-  const fact = root === "github" ? githubFacts[keys.slice(1).join(".").toLowerCase()] : undefined;
+  const fact = root === "github" ? githubFacts.get(keys.slice(1).join(".").toLowerCase()) : undefined;
   if (fact === undefined) return fail("invalid-assume-flag", path);
   if (fact === "pull_request" && context.event !== "pull_request") return fail("assume-not-applicable", path);
   return Effect.succeed({
@@ -142,7 +142,9 @@ export const assumeJobs = Effect.fnUntraced(function* (
       .map((job) => job.id.value)
       .find((candidate) => candidate.toLowerCase() === assumption.job.toLowerCase());
     if (id === undefined) return yield* fail("assume-undeclared", assumption.path);
-    const entry = jobs.get(id) ?? { outputs: {} };
+    // Output names are authored YAML keys, so they index an object without a prototype.
+    const outputs: Record<string, string> = Object.create(null);
+    const entry = jobs.get(id) ?? { outputs };
     jobs.set(id, entry);
     if (assumption.kind === "result") {
       entry.result = assumption.result;
