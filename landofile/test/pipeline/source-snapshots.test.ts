@@ -33,7 +33,7 @@ test("prepares the retained authored snapshot without rereading the changed sour
         document: acquired.value,
       },
     ]);
-    expect(String(acquired.digest)).toBe(sha256Hex(content));
+    expect(acquired.digest).toBe<string>(sha256Hex(content));
     expect(acquired.value).toMatchObject({ services: { web: { working_dir: "/original" } } });
   } finally {
     await rm(root, { recursive: true, force: true });
