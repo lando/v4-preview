@@ -7,11 +7,20 @@
  * Keep type-only edges conservatively: `import { type T }` can still load its
  * module, and an under-selected spot run is worse than an over-selected one.
  *
- * Known gaps, which full CI shards cover: an initializer or called function
- * with a side effect the statement scan cannot see, and a change in which
- * other modules a changed module loads (load order, newly imported side
- * effects, new import cycles). This scan assumes declaration initializers and
- * namespace bodies only produce their bindings.
+ * A module may run code on load when it has a top-level statement other than
+ * a declaration, import, or export, a bare `import "x"`, a class static block,
+ * or a decorator anywhere in a top-level class (on the class, a member, an
+ * accessor, or a parameter): decorators are registration hooks by convention.
+ *
+ * Initializer expressions are assumed to only produce their binding: `const`
+ * initializers, static field initializers, class heritage expressions such as
+ * `extends Schema.TaggedError<X>()("X", {...})`, computed member keys,
+ * `export default <expression>`, and namespace bodies. Treating calls there as
+ * effects would make nearly every Effect/Schema module whole-module.
+ *
+ * Known gaps, which full CI shards cover: a side effect in such an initializer
+ * expression, and a change in which other modules a changed module loads (load
+ * order, newly imported side effects, new import cycles).
  */
 import ts from "@typescript/typescript6";
 
@@ -59,14 +68,13 @@ const declaredNames = (statement: ts.Statement): readonly string[] => {
   return named && statement.name ? [statement.name.text] : [];
 };
 
+const containsDecorator = (node: ts.Node): boolean =>
+  ts.isDecorator(node) || (ts.forEachChild(node, containsDecorator) ?? false);
+
 const isEffectful = (statement: ts.Statement): boolean => {
   if (ts.isImportDeclaration(statement)) return statement.importClause === undefined;
   if (ts.isClassDeclaration(statement))
-    return [statement, ...statement.members].some(
-      (node) =>
-        ts.isClassStaticBlockDeclaration(node) ||
-        (ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0),
-    );
+    return statement.members.some(ts.isClassStaticBlockDeclaration) || containsDecorator(statement);
   if (ts.isExpressionStatement(statement)) return !ts.isStringLiteral(statement.expression);
   return !(
     ts.isExportDeclaration(statement) ||

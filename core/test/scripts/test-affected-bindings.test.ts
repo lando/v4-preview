@@ -132,12 +132,47 @@ test("a change behind the errors and schema barrels follows names through their 
   ]);
 });
 
-test("a changed module that may run code on load selects every test that loads it", async () => {
+const loadsWholeModule = eligible.filter(
+  (path) => !path.endsWith("/capabilities.test.ts") && !path.endsWith("/diagnostic.test.ts"),
+);
+
+test.each([
+  [
+    "a top-level statement",
+    "export class ConfigError extends Error {}\nReflect.set(globalThis, 'loaded', true);",
+  ],
+  ["a member decorator", "export class ConfigError extends Error {\n  @track method() {}\n}"],
+  ["an accessor decorator", "export class ConfigError extends Error {\n  @track get code() { return 1; }\n}"],
+  [
+    "a constructor parameter decorator",
+    "export class ConfigError extends Error {\n  constructor(@inject() readonly key: string) { super(); }\n}",
+  ],
+  [
+    "a method parameter decorator",
+    "export class ConfigError extends Error {\n  method(@inject() key: string) {}\n}",
+  ],
+])("a changed module with %s selects every test that loads it", async (_case, configError) => {
+  const root = await sdkRepo();
+  await put(root, "sdk/src/errors/config.ts", `${configError}\nexport const legacyConfig = 1;\n`);
+  const result = await selectAffectedTests({
+    root,
+    changed: ["sdk/src/errors/config.ts"],
+    eligible,
+    baseRef: "HEAD",
+  });
+  expect(result.selected).toEqual(loadsWholeModule);
+});
+
+test("a class whose heritage calls a factory keeps name precision", async () => {
   const root = await sdkRepo();
   await put(
     root,
     "sdk/src/errors/config.ts",
-    "export class ConfigError extends Error {}\nexport const legacyConfig = 1;\nReflect.set(globalThis, 'configLoaded', true);\n",
+    [
+      "const tagged = (tag: string) => () => class extends Error { readonly _tag = tag; };",
+      'export class ConfigError extends tagged("ConfigError")() {}',
+      "export const legacyConfig = 1;",
+    ].join("\n"),
   );
   const result = await selectAffectedTests({
     root,
@@ -145,11 +180,14 @@ test("a changed module that may run code on load selects every test that loads i
     eligible,
     baseRef: "HEAD",
   });
-  expect(result.selected).toEqual(
-    eligible.filter(
-      (path) => !path.endsWith("/capabilities.test.ts") && !path.endsWith("/diagnostic.test.ts"),
-    ),
-  );
+  expect(result.selected).toEqual([
+    "runtime/test/dynamic.test.ts",
+    "runtime/test/keymap.test.ts",
+    "runtime/test/legacy.test.ts",
+    "runtime/test/namespace.test.ts",
+    "runtime/test/side-effect.test.ts",
+    "runtime/test/type-only.test.ts",
+  ]);
 });
 
 test("without a base to compare export names, a change selects every test that loads the module", async () => {
