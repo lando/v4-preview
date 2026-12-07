@@ -279,6 +279,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/phpunit-env-shadow.ts"],
   },
   {
+    feature: "plugin-add-trust",
+    guide: "docs/guides/plugins/install-from-npm.mdx",
+    sources: ["core/src/cli/command-specs/meta/plugin/add.ts", "core/src/cli/commands/plugin-add-trust.ts"],
+  },
+  {
     feature: "post-start-url-scan",
     guide: "docs/guides/services/router-and-scanner.mdx",
     sources: [
