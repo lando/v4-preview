@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import type { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import {
@@ -194,6 +195,14 @@ export const readGitChanges = Effect.fn("GithubActions.readGitChanges")(function
   options: ReadGitChangesOptions,
 ): Effect.fn.Return<GitComparison, GithubActionsGitChangesError, ProcessRunner> {
   const runner = yield* ProcessRunner;
+  // A spawn into a missing cwd fails like a missing git binary; tell them apart first.
+  const isDirectory = yield* Effect.promise(() =>
+    stat(options.root).then(
+      (entry) => entry.isDirectory(),
+      () => false,
+    ),
+  );
+  if (!isDirectory) return yield* gitChangesError("not-a-work-tree");
   const env = yield* gitEnvironment();
   const git: Git = (args) => runner.run(request(options.root, env, args)).pipe(mapFailures(processFailure));
   const probe = yield* git(["rev-parse", "--is-inside-work-tree", "--is-shallow-repository"]);

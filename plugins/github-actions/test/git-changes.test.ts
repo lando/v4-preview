@@ -266,6 +266,15 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     expect(await failure(empty, "main")).toBe("head-unborn");
   });
 
+  it("refuses a root that is missing or not a directory as outside a work tree", async () => {
+    await using box = await sandbox();
+    const file = join(box.path, "file.txt");
+    await writeFile(file, "");
+
+    expect(await failure(join(box.path, "missing"), "main")).toBe("not-a-work-tree");
+    expect(await failure(file, "main")).toBe("not-a-work-tree");
+  });
+
   it("accepts 3,000 changed files and refuses 3,001", async () => {
     await using box = await sandbox();
     const files = (count: number) =>
