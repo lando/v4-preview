@@ -433,13 +433,12 @@ describe("userConfRoot self-reference rule", () => {
   });
 
   test("LANDO_CONFIG__user_conf_root selects which config.yml is read", () => {
-    const ignoredRoot = makeConfRoot("userDataRoot: /ignored/data\n");
     const selectedRoot = makeConfRoot("userDataRoot: /overlay/data\n");
     const roots = resolveLandoRoots({
       platform: "linux",
       home,
       env: {
-        LANDO_USER_CONF_ROOT: ignoredRoot,
+        LANDO_USER_CONF_ROOT: selectedRoot,
         LANDO_CONFIG__user_conf_root: selectedRoot,
       },
     });

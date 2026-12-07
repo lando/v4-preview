@@ -24,6 +24,18 @@ export const makeSourceStore = (input: SourceStoreOptions): SourceStore => {
       const root = yield* storeRoot();
       return yield* runGc(input, root, policy);
     }),
+    cacheReader: Effect.gen(function* () {
+      const root = yield* storeRoot();
+      // No lease pins these paths. The consumer must fail if a required cached file disappears.
+      const storage = makeStorage(input, root, { token: crypto.randomUUID(), createdAt: 0 });
+      const readOnly = { ...storage, open: storage.readSnapshot };
+      const archives = archiveAcquisition(input, readOnly);
+      return {
+        openGit: gitAcquisition(input, readOnly).openGit,
+        openArchive: archives.openArchive,
+        lookupNpm: npmAcquisition(input, readOnly, archives).lookupNpm,
+      };
+    }),
     session: Effect.gen(function* () {
       const createdAt = yield* Clock.currentTimeMillis;
       const lexicalRoot = yield* storeRoot();

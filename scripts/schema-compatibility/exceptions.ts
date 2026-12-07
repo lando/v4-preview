@@ -20,6 +20,9 @@ const parsePersistedState = (value: JsonValue, source: string): PersistedStateRe
 
 const ENTRY_KEYS = new Set(["fingerprint", "changeKind", "locations", "justification", "persistedState"]);
 
+const compareFingerprints = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
 const parseLocations = (
   value: JsonValue | undefined,
   source: string,
@@ -50,10 +53,7 @@ const parseLocations = (
   });
 };
 
-export const parseCompatibilityExceptions = (
-  text: string,
-  source: string,
-): ReadonlyArray<CompatibilityException> => {
+const parseEntries = (text: string, source: string) => {
   const value = parseJson(text, source);
   if (!Array.isArray(value)) throw new SchemaCompatibilityInputError(`${source} must contain an array.`);
   const seen = new Set<string>();
@@ -84,17 +84,45 @@ export const parseCompatibilityExceptions = (
         : Array.isArray(entry.persistedState)
           ? entry.persistedState.map((ref) => parsePersistedState(ref, source))
           : parsePersistedState(entry.persistedState, source);
-    return {
+    const exception: CompatibilityException = {
       fingerprint: entry.fingerprint,
       changeKind: entry.changeKind,
       locations,
       justification: entry.justification,
       ...(persistedState === undefined ? {} : { persistedState }),
     };
+    return { raw: entry, exception };
   });
+};
+
+export const parseCompatibilityExceptions = (
+  text: string,
+  source: string,
+): ReadonlyArray<CompatibilityException> => {
+  const exceptions = parseEntries(text, source).map(({ exception }) => exception);
+  let previous = "";
+  for (const { fingerprint } of exceptions) {
+    if (compareFingerprints(fingerprint, previous) < 0) {
+      throw new SchemaCompatibilityInputError(
+        `${source} is not sorted by fingerprint. Run bun run fix:compat-exceptions.`,
+      );
+    }
+    previous = fingerprint;
+  }
+  return exceptions;
 };
 
 export const loadCompatibilityExceptions = async (
   path: string,
 ): Promise<ReadonlyArray<CompatibilityException>> =>
   parseCompatibilityExceptions(await Bun.file(path).text(), path);
+
+if (import.meta.main) {
+  const path = "sdk/compatibility-exceptions.json";
+  const original = await Bun.file(path).text();
+  const entries = parseEntries(original, path);
+  entries.sort((left, right) => compareFingerprints(left.exception.fingerprint, right.exception.fingerprint));
+  const rows = entries.map(({ raw }) => raw);
+  const sorted = `${JSON.stringify(rows, null, 2)}\n`;
+  if (sorted !== original) await Bun.write(path, sorted);
+}

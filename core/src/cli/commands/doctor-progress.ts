@@ -12,6 +12,7 @@ export const DOCTOR_SECTION_LABELS = {
   provider: "Provider",
   "app-listeners": "App listeners",
   "database-credentials": "Database credentials",
+  "unused-volumes": "Unused volumes",
   "certificate-authority": "Certificate authority",
   "network-trust": "Network trust",
   subsystems: "Subsystems",

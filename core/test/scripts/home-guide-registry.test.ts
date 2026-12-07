@@ -53,6 +53,17 @@ test("rejects a feature declared twice", () => {
   ).toContain("registry.duplicate-feature");
 });
 
+test("names the feature row that belongs before its neighbor", () => {
+  const registry = validateHomeGuides({
+    entries: [entry("omega", ["src/o.ts"]), entry("alpha", ["src/a.ts"])],
+    guides: guideMap([["docs/guides/demo.mdx", parsed()]]),
+    files: ["src/a.ts", "src/o.ts"],
+  });
+  expect(registry.diagnostics).toEqual([
+    { code: "registry.feature-order", message: expect.stringMatching(/"alpha".*"omega"/) },
+  ]);
+});
+
 test("rejects absolute, escaping, and backslash sources", () => {
   const guides = guideMap([
     ["docs/guides/a.mdx", parsed()],
@@ -62,8 +73,8 @@ test("rejects absolute, escaping, and backslash sources", () => {
   const codes = codesFor(
     [
       entry("absolute", ["/etc/passwd"], "docs/guides/a.mdx"),
-      entry("escaping", ["src/../outside.ts"], "docs/guides/b.mdx"),
       entry("backslash", ["src\\win.ts"], "docs/guides/c.mdx"),
+      entry("escaping", ["src/../outside.ts"], "docs/guides/b.mdx"),
     ],
     guides,
     [],
@@ -151,8 +162,8 @@ test("attributes a deleted path no file list contains to every matching feature"
   ]);
   const registry = validateHomeGuides({
     entries: [
-      entry("nested-sources", ["src/**/x.ts"]),
       entry("flat-sources", ["src/*.ts"], "recipes/demo/README.mdx"),
+      entry("nested-sources", ["src/**/x.ts"]),
     ],
     guides,
     files: ["src/legacy/x.ts", "src/kept.ts"],

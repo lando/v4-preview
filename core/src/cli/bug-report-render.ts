@@ -29,7 +29,7 @@ export const renderPlainBugReport = (
   if (envelope.appId !== undefined) details.push(`appId: ${renderText(envelope.appId)}`);
   if (envelope.providerId !== undefined) details.push(`providerId: ${renderText(envelope.providerId)}`);
   for (const [key, value] of envelope.extra)
-    if (key !== "failures") details.push(`${renderText(key)}: ${renderText(value)}`);
+    if (key !== "failures" && value !== "") details.push(`${renderText(key)}: ${renderText(value)}`);
   if (options.usage !== true)
     details.push(`logsDir: ${renderText(envelope.logsDir)}`, `cacheDir: ${renderText(envelope.cacheDir)}`);
   return [...lines, ...details].join("\n");

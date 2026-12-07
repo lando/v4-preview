@@ -10,6 +10,7 @@ import type {
   InfoAppOptions,
   LandoRuntimeServices,
   LogsAppOptions,
+  PruneStorageOptions,
   PullAppOptions,
   PushAppOptions,
   RebuildAppOptions,
@@ -205,6 +206,9 @@ export const makeAppHandle = (
       },
     },
     storage: {
+      list: Effect.fn("App.storage.list")(() => ops.listAppStorage(target).pipe(provide)),
+      prune: (options?: PruneStorageOptions) =>
+        lifecycle.serialize(ops.pruneAppStorage(options, target).pipe(provide)),
       reset: Effect.fn("App.storage.reset")(function* (options: ResetStorageOptions) {
         const current = yield* lifecycle.current;
         if (current !== undefined)

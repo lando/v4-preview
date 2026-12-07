@@ -11,7 +11,14 @@ import {
   cyan as wrapCyan,
   dim as wrapDim,
 } from "./help-style";
-import { moreRows } from "./root-help-topics";
+import {
+  HELP_TOPICS,
+  type ManifestCommand,
+  aliasNamespaceOf,
+  isDeferred,
+  isFixedHelpTopic,
+  moreRows,
+} from "./root-help-topics";
 import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
 import type { ToolingAvailability } from "./tooling-route";
 
@@ -32,13 +39,6 @@ export type ColdHelpStyle = {
   readonly pluginNotice?: string;
   readonly pluginTopics?: readonly { readonly token: string; readonly summary: string }[];
 };
-
-export const HELP_TOPICS = ["app", "apps", "meta", "plugin", "global", "recipes", "scratch"] as const;
-export type HelpTopic = (typeof HELP_TOPICS)[number];
-
-const HELP_TOPIC_SET: ReadonlySet<string> = new Set(HELP_TOPICS);
-
-export const isHelpTopic = (token: string): token is HelpTopic => HELP_TOPIC_SET.has(token);
 
 export const COMMON_COMMAND_IDS = [
   "app:start",
@@ -72,10 +72,7 @@ const AUTHORING_ORDER = [
 const AUTHORING_IDS: ReadonlySet<string> = new Set(AUTHORING_ORDER);
 const AUTHORING_RANK = new Map<string, number>(AUTHORING_ORDER.map((id, index) => [id, index]));
 
-export { MORE_ROWS } from "./root-help-topics";
-
-type ManifestCommand =
-  (typeof COMMAND_REGISTRY_MANIFEST.commands)[keyof typeof COMMAND_REGISTRY_MANIFEST.commands];
+export { HELP_TOPICS, MORE_ROWS } from "./root-help-topics";
 
 type StyleFns = {
   readonly bold: (text: string) => string;
@@ -103,8 +100,6 @@ const resolveStyle = (options?: ColdHelpStyle): StyleFns => {
 };
 
 const isHidden = (entry: ManifestCommand): boolean => entry.hidden;
-const isDeferred = (entry: ManifestCommand): boolean =>
-  "deferred" in entry.spec && entry.spec.deferred !== undefined;
 const isCommon = (entry: ManifestCommand): boolean => COMMON_ID_SET.has(entry.spec.id);
 
 const toRow = (entry: ManifestCommand, aliasPolicy?: HelpAliasPolicy): ThisAppHelpRow => {
@@ -126,10 +121,18 @@ const catalogEntries = (): readonly ManifestCommand[] => Object.values(COMMAND_R
 
 const visibleEntries = (): readonly ManifestCommand[] => catalogEntries().filter((entry) => !isHidden(entry));
 
+const HELP_TOPIC_SET: ReadonlySet<string> = new Set(HELP_TOPICS);
+
+declare const helpTopicBrand: unique symbol;
+export type HelpTopic = string & { readonly [helpTopicBrand]: true };
+
+export const isHelpTopic = (token: string): token is HelpTopic => HELP_TOPIC_SET.has(token);
+
 export const visibleHelpRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpRow[] =>
   visibleEntries().map((entry) => toRow(entry, aliasPolicy));
 
-const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length));
+/** The name column, one wider than the longest name, so a summary starts at least two spaces after it. */
+const padWidth = (names: readonly string[]): number => Math.max(14, ...names.map((name) => name.length + 1));
 
 const formatExtras = (extras: ReadonlyArray<string>, style: StyleFns): string =>
   extras.length === 0 ? "" : ` ${style.dim(`(${extras.join(", ")})`)}`;
@@ -163,6 +166,7 @@ export const commonRows = (aliasPolicy?: HelpAliasPolicy): readonly ThisAppHelpR
 
 const topicEntries = (topic: HelpTopic): readonly ManifestCommand[] => {
   const entries = visibleEntries().filter((entry) => !isDeferred(entry));
+  if (!isFixedHelpTopic(topic)) return entries.filter((entry) => aliasNamespaceOf(entry) === topic);
   switch (topic) {
     case "app":
       return entries.filter((entry) => entry.spec.id.startsWith("app:") && !isCommon(entry));
@@ -280,7 +284,8 @@ export const renderColdTopicHelp = (topic: string, options?: ColdHelpStyle): str
   if (!isHelpTopic(topic)) return "";
   const style = resolveStyle(options);
   const rows = topicEntries(topic).map((entry) => toRow(entry, options?.aliasPolicy));
-  const lines = topicPageLines(topic, COMMAND_TOPICS[topic].description, rows, style);
+  const topics: Readonly<Record<string, { readonly description: string }>> = COMMAND_TOPICS;
+  const lines = topicPageLines(topic, topics[topic]?.description ?? "", rows, style);
   if (topic === "plugin") {
     lines.push("", style.bold("AUTHORING"), ...formatSection(authoringRows(options?.aliasPolicy), style));
   }
