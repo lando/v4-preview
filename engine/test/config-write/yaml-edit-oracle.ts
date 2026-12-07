@@ -118,13 +118,19 @@ export const expectationFor = (document: RenderedDocument, operation: Operation)
       };
     }
     case "append": {
-      const path = [...operation.list, childrenOf(document, operation.list).length];
+      const items = childrenOf(document, operation.list).length;
+      const path = [...operation.list, items];
+      const list = locate(document, operation.list);
       return {
         operation: "set",
         path,
         value: operation.value,
         expectedTree: edit(document.value, path, () => operation.value) ?? {},
-        span: insertionAfterLast(document, operation.list),
+        // An empty `[]` becomes a block list: its field line from the `:` on is rewritten.
+        span:
+          items === 0
+            ? { start: list.valueStart, end: list.end }
+            : insertionAfterLast(document, operation.list),
         replacedComments: none,
       };
     }

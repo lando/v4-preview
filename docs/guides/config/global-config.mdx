@@ -371,21 +371,27 @@ Inside a list of mappings, `[field=value]` selects the one entry whose `field` i
       <Verify command={`lando config get 'serviceDefaults.labels["team.owner"]' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"platform\"" } }} />
     </Step>
   </Scenario>
-  <Scenario id="config-edit-refusal" render={false} reason="A config.yml edit the editor cannot verify, or an entry selector that matches nothing, is refused with a reason code and the file left alone">
-    <Step name="refuse-unverifiable-edit">
+  <Scenario id="config-edit-refusal" render={false} reason="config.yml edits append to an empty list as block YAML, and edits the text editor cannot make or an entry selector that matches nothing are refused with a reason code and the file left alone">
+    <Step name="append-to-empty-list">
       <Run runtime="library" displayCode="lando config set 'notify.commands[+]' app:start --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
-const source = "notify:\n  commands: [] # keep\njobs:\n  - name: report\n";
+yield* Effect.promise(() => Bun.write(file, "notify:\n  commands: [] # keep\njobs:\n  - name: report\n"));
+const appended = yield* context.runCli("lando config set 'notify.commands[+]' app:start --format=json");
+expect(appended.exitCode, appended.stdout + appended.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("notify:\n  commands: # keep\n    - app:start\njobs:\n  - name: report\n");
+const unmatched = yield* context.runCli("lando config set 'jobs[name=nightly].every' 1h --format=json");
+expect(unmatched.exitCode, unmatched.stdout + unmatched.stderr).toBe(1);
+expect(JSON.parse(unmatched.stdout).error.issues).toMatchObject([{ reason: "no-match", path: ["jobs"] }]);`} />
+    </Step>
+    <Step name="refuse-tab-in-file">
+      <Run runtime="library" displayCode="lando config set router.httpPort 8081 --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
+const source = "router:\n  httpPort: 8080 # chosen\tby hand\n";
 yield* Effect.promise(() => Bun.write(file, source));
-const refused = yield* context.runCli("lando config set 'notify.commands[+]' app:start --format=json");
+const refused = yield* context.runCli("lando config set router.httpPort 8081 --format=json");
 expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
 const error = JSON.parse(refused.stdout).error;
 expect(error._tag).toBe("LandofileWriteValidationError");
-expect(error.issues).toMatchObject([{ reason: "round-trip-mismatch", path: ["notify", "commands"] }]);
-expect(error.issues[0].suggestion).toContain("lando config set 'notify.commands' \"<value>\" --type yaml");
+expect(error.issues).toMatchObject([{ reason: "tabs-or-document-marker", path: [] }]);
 expect(error.remediation).toContain("lando config edit");
-const unmatched = yield* context.runCli("lando config set 'jobs[name=nightly].every' 1h --format=json");
-expect(unmatched.exitCode, unmatched.stdout + unmatched.stderr).toBe(1);
-expect(JSON.parse(unmatched.stdout).error.issues).toMatchObject([{ reason: "no-match", path: ["jobs"] }]);
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);`} />
     </Step>
   </Scenario>

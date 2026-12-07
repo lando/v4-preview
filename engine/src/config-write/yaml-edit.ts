@@ -107,13 +107,15 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
       const emitted = fragment("value", item, 0, ending);
       if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
       const inline = emitted.success.slice("value:".length).trimStart();
-      if ((item === null || typeof item !== "object") && !inline.includes(ending)) {
-        const inner = entry.value.slice(1, -1).trimEnd();
+      const inner = entry.value.slice(1, -1).trimEnd();
+      if (inner.trim() !== "" && (item === null || typeof item !== "object") && !inline.includes(ending)) {
         const hasTrailingComma = inner.endsWith(",");
         const offset = entry.valueStart + 1 + inner.length - Number(hasTrailingComma);
-        return splice(offset, offset, inner === "" ? inline : `, ${inline}`);
+        return splice(offset, offset, `, ${inline}`);
       }
-      // The Landofile parser rejects populated flow mappings, so a structured entry turns the list into a block list.
+      // A populated flow list stays one when a scalar joins it. An empty `[]` takes the canonical block
+      // form, which every reader accepts (config.yml's reads only `[]`), and the Landofile parser rejects
+      // populated flow mappings, so a structured entry turns the list into a block list too.
       if (typeof segments.at(-1) === "number")
         return unsupported("flow-collection", "Flow collections on the edited path.", segments);
       const block = fragment("value", list, entry.line.indent, ending);

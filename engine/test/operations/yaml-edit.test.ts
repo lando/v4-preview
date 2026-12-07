@@ -331,7 +331,7 @@ const appends: typeof listItemEdits = [
   { source: "a:\n  - one", key: "a[+]", value: "two", expected: "a:\n  - one\n  - two" },
   { source: "a: [one] # keep\n", key: "a[+]", value: "two", expected: "a: [one, two] # keep\n" },
   { source: "a: [one,]\n", key: "a[+]", value: "two", expected: "a: [one, two,]\n" },
-  { source: "a: []\n", key: "a[+]", value: "two", expected: "a: [two]\n" },
+  { source: "a: []\n", key: "a[+]", value: "two", expected: "a:\n  - two\n" },
   { source: "b: 1\n", key: "a[+]", value: "two", expected: "b: 1\na:\n  - two\n" },
   {
     source: "jobs: [] # none\nb: 1\n",
@@ -395,6 +395,23 @@ for (const mode of ["landofile", "config"] as const) {
       "unset",
     );
     expect(result).toEqual(Result.succeed("env:\n  APP_ENV: dev # keep\n"));
+  });
+  test.each([
+    ["a: []\n", "a[+]", "a:\n  - two\n"],
+    ["a: [ ] # none\nb: 1\n", "a[+]", "a: # none\n  - two\nb: 1\n"],
+    ["x:\r\n  a: []\r\n  b: 1\r\n", "x.a[+]", "x:\r\n  a:\r\n    - two\r\n  b: 1\r\n"],
+    ["a: []", "a[0]", "a:\n  - two"],
+  ])(`appends to the empty flow list in %j as a block list (${mode})`, async (source, key, expected) => {
+    expect(await prepare(source, key, "set", "two")).toEqual(Result.succeed(expected));
+  });
+  test(`spells a verified suggestion with the document's own command (${mode})`, async () => {
+    const result = await prepare('a: "x" # c\n', "a.b", "set", 1, { a: "x" });
+    expect(Result.isFailure(result) && result.failure.issues[0]).toMatchObject({
+      reason: "scalar-parent",
+      path: ["a"],
+      suggestion: expect.stringContaining(`\`lando config set 'a' "<value>" --type yaml\``),
+    });
+    expect(Result.isFailure(result) && result.failure.remediation).toContain("`lando config edit`");
   });
   describe(`${mode} verified offset edits`, () => {
     if (mode === "landofile") {

@@ -504,7 +504,7 @@ services:
         run: "echo cleanup"
 ```
 
-An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings.
+An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings. Appending to an empty `[]` always writes a block list.
 
 `[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
 
@@ -1284,24 +1284,37 @@ for (const { source, includes } of sources) {
         <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: \"echo heartbeat\"\\n      - name: cleanup\\n" }} />
       </Step>
     </Hidden>
-    <Hidden reason="An emptied list takes appends inline, and an entry inside a one-line list is refused with a verified suggestion">
+    <Hidden reason="An emptied list takes appends as a block list">
       <Step name="append-to-an-emptied-list">
         <Run command="lando app:config unset 'services.web.routes[0]'" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[\\]\\n    schedule:\\n" }} />
         <Run command="lando app:config set 'services.web.routes[+]' api.lndo.site" />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n    schedule:\\n" }} />
-      </Step>
-      <Step name="refuse-flow-list-entry">
-        <Run command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} />
-        <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"flow-collection\"" } }} />
-        <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "lando app:config set 'services\\.web\\.routes' \\\\\"<value>\\\\\" --type yaml" } }} />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n    schedule:\\n" }} />
-      </Step>
-      <Step name="append-a-mapping-to-a-flow-list">
-        <Run command={`lando app:config set 'services.web.routes[+]' "{hostname: web.lndo.site, pathPrefix: /v2}" --type yaml`} />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - api\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n    schedule:\\n" }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - api\\.lndo\\.site\\n    schedule:\\n" }} />
       </Step>
     </Hidden>
     <Step name="cleanup-list-entries">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="flow-list-edits" render={false} reason="A one-line list takes text inline, refuses an entry edit with a verified suggestion, and becomes a block list for a mapping">
+    <Step name="scaffold-flow-list">
+      <UseFixture name="flow-list-edits" />
+    </Step>
+    <Step name="append-text-to-a-flow-list">
+      <Run command="lando app:config set 'services.web.routes[+]' ws.lndo.site" />
+      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site, ws\\.lndo\\.site\\] # one-line list\\n$" }} />
+    </Step>
+    <Step name="refuse-flow-list-entry">
+      <Run command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} />
+      <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"flow-collection\"" } }} />
+      <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "lando app:config set 'services\\.web\\.routes' \\\\\"<value>\\\\\" --type yaml" } }} />
+      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site, ws\\.lndo\\.site\\] # one-line list\\n$" }} />
+    </Step>
+    <Step name="append-a-mapping-to-a-flow-list">
+      <Run command={`lando app:config set 'services.web.routes[+]' "{hostname: web.lndo.site, pathPrefix: /v2}" --type yaml`} />
+      <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: # one-line list\\n      - api\\.lndo\\.site\\n      - ws\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n$" }} />
+    </Step>
+    <Step name="cleanup-flow-list">
       <Cleanup />
     </Step>
   </Scenario>

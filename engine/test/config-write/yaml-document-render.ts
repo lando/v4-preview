@@ -87,7 +87,7 @@ export const renderDocument = (document: DocumentModel): RenderedDocument => {
         fields(node, childIndent, path, undefined);
         return;
       case "list":
-        lines.push(head + inline(commented));
+        lines.push(head + (node.items.length === 0 ? `${separator}[]` : "") + inline(commented));
         items(node, childIndent, path);
         return;
       default:

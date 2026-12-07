@@ -23,6 +23,7 @@ export interface ListNode {
   readonly kind: "list";
   /** Extra spaces after each `-` marker. */
   readonly pad: 0 | 2;
+  /** No items renders the one-line `[]`. */
   readonly items: ReadonlyArray<Entry<ItemNode>>;
   readonly trailing: number;
 }
@@ -67,7 +68,7 @@ const mapNode = (field: Arbitrary.Arbitrary<Node>): Arbitrary.Arbitrary<MapNode>
 const listNode = (item: Arbitrary.Arbitrary<ItemNode>): Arbitrary.Arbitrary<ListNode> =>
   Arbitrary.all({
     pad: literal([0, 2]),
-    items: Arbitrary.array(entry(item), { minLength: 1, maxLength: 3 }),
+    items: Arbitrary.array(entry(item), { maxLength: 3 }),
     trailing: upTo(1),
   }).pipe(Arbitrary.map((list) => ({ kind: "list" as const, ...list })));
 
@@ -108,6 +109,7 @@ const walk = (node: Node): ReadonlyArray<Node> => {
  * a `|+` scalar keeps trailing blank lines and a final block scalar's line break depends on the file's last
  * newline, so `|+` only appears without blank lines and block scalars only in files that end with a newline.
  * A compact item's first field shares the marker line, so the item carries its leading trivia and comment.
+ * An empty `[]` list has no trailing comments.
  */
 function normalize(document: DocumentModel): DocumentModel {
   const all = [document.root, ...document.root.fields.flatMap((field) => walk(field.node))];
@@ -128,8 +130,11 @@ function normalize(document: DocumentModel): DocumentModel {
         return node satisfies never;
     }
   };
+  // Comments after `[]` would sit deeper than the field with nothing to belong to.
   const fixNode = (node: Node): Node =>
-    node.kind === "list" ? { ...node, items: node.items.map(fixEntry) } : fixItem(node);
+    node.kind === "list"
+      ? { ...node, items: node.items.map(fixEntry), trailing: node.items.length === 0 ? 0 : node.trailing }
+      : fixItem(node);
   const fixMap = (map: MapNode): MapNode => ({
     ...map,
     fields: map.fields.map((field) => ({ ...field, node: fixNode(field.node) })),
