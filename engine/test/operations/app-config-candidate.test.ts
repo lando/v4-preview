@@ -87,32 +87,15 @@ const run = <A, E>(effect: Effect.Effect<A, E, ConfigTestServices>) =>
     ),
   );
 
-test("nested config writes reuse the app lock while interactive edit refuses to open", async () => {
-  const outcome = await run(
+test("a config write nested in a held app lock reuses that lock", async () => {
+  const set = await run(
     withAppMutationLock(
       { id: "fixture", root: app, kind: "user" },
-      Effect.gen(function* () {
-        const set = yield* appConfigSet({ cwd: app, key: "x-nested", value: "yes" });
-        expect(set.changed).toBe(true);
-        return yield* Effect.result(
-          appConfigEdit({
-            cwd: app,
-            editorRunner: async () => {
-              throw new Error("The editor cannot open under an existing app lock.");
-            },
-          }),
-        );
-      }),
+      appConfigSet({ cwd: app, key: "x-nested", value: "written" }),
     ),
   );
-  expect(outcome).toMatchObject({
-    _tag: "Failure",
-    failure: {
-      _tag: "LandofileWriteValidationError",
-      message: "Cannot open the editor while holding the app mutation lock.",
-    },
-  });
-  expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(`${original}x-nested: yes\n`);
+  expect(set.changed).toBe(true);
+  expect(await Bun.file(join(app, ".lando.yml")).text()).toBe(`${original}x-nested: written\n`);
 });
 
 test.each(["set", "unset"] as const)("edit refuses a buffer made stale by app config %s", async (verb) => {

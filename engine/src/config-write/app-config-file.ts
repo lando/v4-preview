@@ -1,15 +1,15 @@
 import { join } from "node:path";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
-import {
-  ConfigError,
-  LandofileWriteValidationError,
-  NotImplementedError,
-  isErrnoCode,
-} from "@lando/sdk/errors";
+import { ConfigError, LandofileWriteValidationError, NotImplementedError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
-import { writeFileAtomicScoped } from "@lando/state-store/atomic";
-import { Effect, Semaphore } from "effect";
+import { Effect } from "effect";
 import { findDiscoveredLandofilePath } from "../services/landofile-live.ts";
+import {
+  type ConfigSnapshot,
+  configSnapshotsMatch,
+  publishIfUnchanged,
+  readConfigSnapshotBytes,
+} from "./publish.ts";
 
 export const appConfigFileAtRoot = Effect.fnUntraced(function* (appRoot: string, subcommand: string) {
   const typescript = join(appRoot, ".lando.ts");
@@ -42,17 +42,9 @@ export const resolveAppConfigFile = Effect.fn("AppConfig.resolveFile")(function*
   return yield* appConfigFileAtRoot(appRoot, subcommand);
 });
 
-const readAppConfigBytes = (file: string) =>
-  Bun.file(file)
-    .bytes()
-    .catch((cause: unknown) => {
-      if (isErrnoCode(cause, "ENOENT")) return undefined;
-      throw cause;
-    });
-
 export const readAppConfigSnapshot = (file: string) =>
   Effect.tryPromise({
-    try: () => readAppConfigBytes(file),
+    try: () => readConfigSnapshotBytes(file),
     catch: (cause) =>
       new ConfigError({
         message: `Failed to read ${file}`,
@@ -62,10 +54,7 @@ export const readAppConfigSnapshot = (file: string) =>
       }),
   });
 
-type AppConfigSnapshot = Uint8Array | undefined;
 type MutationVerb = "set" | "unset" | "edit";
-
-export const appConfigSnapshotText = (bytes: AppConfigSnapshot): string => new TextDecoder().decode(bytes);
 
 export const mutableAppConfigText = (file: string, content: string, subcommand: "set" | "unset") => {
   const directive = detectTemplateDirective(content);
@@ -79,11 +68,6 @@ export const mutableAppConfigText = (file: string, content: string, subcommand: 
         }),
       );
 };
-
-const snapshotsMatch = (expected: AppConfigSnapshot, current: AppConfigSnapshot) =>
-  expected === undefined
-    ? current === undefined
-    : current !== undefined && Buffer.compare(expected, current) === 0;
 
 const staleAppConfig = (file: string, verb: MutationVerb) =>
   new LandofileWriteValidationError({
@@ -99,61 +83,34 @@ const staleAppConfig = (file: string, verb: MutationVerb) =>
         : `Review the current file, then retry \`lando app:config ${verb}\`.`,
   });
 
-export const assertAppConfigSnapshot = (file: string, snapshot: AppConfigSnapshot, verb: MutationVerb) =>
+export const assertAppConfigSnapshot = (file: string, snapshot: ConfigSnapshot, verb: MutationVerb) =>
   readAppConfigSnapshot(file).pipe(
     Effect.flatMap((current) =>
-      snapshotsMatch(snapshot, current) ? Effect.void : Effect.fail(staleAppConfig(file, verb)),
+      configSnapshotsMatch(snapshot, current) ? Effect.void : Effect.fail(staleAppConfig(file, verb)),
     ),
   );
-
-// Nested sibling fibers can inherit the same app lock. Serialize publication
-// for each canonical Landofile, leaving validation and editor waits outside.
-const publicationGates = new Map<string, { readonly semaphore: Semaphore.Semaphore; users: number }>();
 
 export const writeAppConfigFile = (
   appRoot: string,
   file: string,
   content: string,
-  snapshot: AppConfigSnapshot,
+  snapshot: ConfigSnapshot,
   verb: MutationVerb,
 ) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const gate = publicationGates.get(file) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
-      gate.users++;
-      publicationGates.set(file, gate);
-      return gate;
-    }),
-    (gate) =>
-      gate.semaphore.withPermit(
-        appConfigFileAtRoot(appRoot, verb).pipe(
-          Effect.andThen(
-            writeFileAtomicScoped(file, content, {
-              // This check runs after staging and fsync. External writers can
-              // still change or create the target between the check and rename.
-              beforeCommit: async () => {
-                if (!snapshotsMatch(snapshot, await readAppConfigBytes(file)))
-                  throw staleAppConfig(file, verb);
-              },
-            }).pipe(
-              Effect.catch((cause) =>
-                Effect.fail(
-                  cause instanceof LandofileWriteValidationError
-                    ? cause
-                    : new ConfigError({
-                        message: `Failed to write ${file}`,
-                        path: file,
-                        cause,
-                        remediation: `Make ${file} and its parent directory writable, then retry.`,
-                      }),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    (gate) =>
-      Effect.sync(() => {
-        if (--gate.users === 0) publicationGates.delete(file);
+  appConfigFileAtRoot(appRoot, verb).pipe(
+    Effect.andThen(
+      publishIfUnchanged({
+        file,
+        content,
+        snapshot,
+        stale: () => staleAppConfig(file, verb),
+        writeFailure: (cause) =>
+          new ConfigError({
+            message: `Failed to write ${file}`,
+            path: file,
+            cause,
+            remediation: `Make ${file} and its parent directory writable, then retry.`,
+          }),
       }),
+    ),
   );

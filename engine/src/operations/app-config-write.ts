@@ -5,7 +5,6 @@ import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@la
 import { Effect, Predicate, Result, Schema } from "effect";
 import {
   appConfigFileAtRoot,
-  appConfigSnapshotText,
   assertAppConfigSnapshot,
   mutableAppConfigText,
   readAppConfigSnapshot,
@@ -13,6 +12,7 @@ import {
   writeAppConfigFile,
 } from "../config-write/app-config-file.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
+import { configSnapshotText } from "../config-write/publish.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import {
@@ -25,7 +25,7 @@ import {
   loadLandofileLayers,
   validateLandofileReplacement,
 } from "../services/landofile-live.ts";
-import { HeldAppLockKeys, appMutationLockKey, withAppMutationLock } from "./app-mutation-lock.ts";
+import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 
 export interface AppConfigWriteOptions {
@@ -52,23 +52,10 @@ const mutationIo = Effect.fnUntraced(function* (
   verb: "set" | "unset" | "edit",
 ) {
   const { inputPath } = yield* appConfigFileAtRoot(appRoot, verb);
-  if (
-    verb === "edit" &&
-    options.editorRunner !== undefined &&
-    (yield* HeldAppLockKeys).has(appMutationLockKey(appRoot, appRoot, "user"))
-  )
-    return yield* Effect.fail(
-      new LandofileWriteValidationError({
-        file: inputPath,
-        message: "Cannot open the editor while holding the app mutation lock.",
-        issues: [validationIssue([], "The app is already being mutated by this operation.")],
-        remediation: "Finish the current app mutation before running `lando app:config edit`.",
-      }),
-    );
   const snapshot = yield* assertConfigReadable(appRoot).pipe(
     Effect.andThen(readAppConfigSnapshot(inputPath)),
   );
-  const content = appConfigSnapshotText(snapshot);
+  const content = configSnapshotText(snapshot);
   const validateText = (content: string) =>
     validateLandofileReplacement({ appRoot, targetFile: inputPath, content }).pipe(
       Effect.map((): Result.Result<undefined, readonly ValidationIssue[]> => Result.succeed(undefined)),
