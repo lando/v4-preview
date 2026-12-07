@@ -239,6 +239,7 @@ Compare individual layers with `lando app:config --source raw --format=json`, or
 - `depends_on` matches by service, as a list of names or a condition map. Logs match by `id`, which defaults to the path basename.
 - Route filters match by `name`, otherwise by `type`. Named filters never match unnamed ones. Changing a matched filter's type replaces that entry.
 - Endpoints and ports match by exact, case-sensitive `name` only when every entry on both sides is named. Otherwise the list replaces.
+- Scheduled jobs match by `name`. See [Change a job in a local layer](../services/schedule.mdx#change-a-job-in-a-local-layer).
 - Every other list replaces, including scalar arrays, tooling `cmds`, event step lists, and opaque extension arrays. A step's `service` is where it runs, not a merge identity.
 
 Route identities with template expressions match by their literal text, including case. Untouched `both` entries stay authored; matching one of their schemes splits only that entry.
@@ -376,7 +377,7 @@ If Lando says it can't find a package, check that it's installed where the impor
 Where they go:
 
 - On a mapping key: `services.web: !reset`, `environment.DEBUG: !reset`, or a key inside a list item, such as `filters: !override []` inside a route object.
-- Not at the document root, not directly on a list item (`- !reset`), and not on a field that identifies a list entry: route `hostname`, `scheme`, and `pathPrefix`, dependency `service`, filter `name` and `type`, endpoint and port `name`, log `id` and `path`. To drop one entry from such a list, `!override` the whole list.
+- Not at the document root, not directly on a list item (`- !reset`), and not on a field that identifies a list entry: route `hostname`, `scheme`, and `pathPrefix`, dependency `service`, filter `name` and `type`, endpoint and port `name`, log `id` and `path`, scheduled job `name`. To drop one entry from such a list, `!override` the whole list.
 - Inside sequence entries only when the schema declares a keyed collection. Non-keyed sequences, such as tooling `cmds`, event steps, and mounts, do not accept directives inside their entries.
 - Not inside dependency-map entries or on security CA aliases (`cas`, `certificate-authority`, or `certificate-authorities`). CA directives use canonical `ca`.
 - `!reset` ignores a scalar or empty payload, so the Compose spelling `!reset []` works too. `!override` needs a value: a bare `!override` with nothing indented below it fails.

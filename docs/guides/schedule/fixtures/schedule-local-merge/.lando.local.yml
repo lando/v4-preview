@@ -1,0 +1,9 @@
+services:
+  appserver:
+    schedule:
+      - name: nightly
+        every: "@daily"
+        run: "echo nightly"
+      - name: report
+        run: ["node", "-e", "console.log(1)"]
+        user: node
