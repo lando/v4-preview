@@ -918,6 +918,16 @@ Artifact intent creates one artifact step per service. App scripts create ordere
 
 Within an artifact build, project-user image renumbering precedes service feature steps. Image data-tree ownership preparation (§6.2.3) follows those steps and precedes authored artifact scripts, so features can seed files before ownership is applied and authored scripts can use the prepared tree. The resulting order participates in the build key (§6.13.5).
 
+**Layers.** Every instruction a provider emits for an artifact build commits an image layer, and a new layer costs about the same whatever it contains: on the managed Linux runtime, 9 to 14 seconds on a full `node:22` base ([#3309](https://github.com/lando/v4-preview/issues/3309)). Lando-generated steps therefore emit as few layers as equivalence allows, under these rules:
+
+- A provider MAY combine contiguous declarative filesystem operations only when the destinations and metadata effects of the result equal those of the original operations. It never moves a copy across an intervening command.
+- A provider never copies a synthesized tree into `/` or into any existing directory whose metadata the original operations left alone. Copying a tree applies each entry's ownership and mode to a directory that already exists and replaces a symlink with a directory; only the copy destination itself keeps its ownership, its mode, and a symlink's target. Existing ancestors keep their permissions, ownership, and symlinks, so the provider copies once per destination root.
+- Executable commands merge only when the contributing feature authors them as one operation, with equivalent process isolation, failure propagation, argv interpretation, and effective user. A provider never concatenates `RUN` commands, including a plugin's.
+- Authored steps stay separate, and no merge changes the step order above.
+- Combining changes no build-key input: the key still covers the ordered logical steps (§6.13.5), and a refresh still bypasses recorded results without disabling the provider's layer cache.
+
+A directory build command (`ServiceBuildStepIntent.command` with `directories`) copies an empty context directory once into each declared directory that no other declared directory of that step lies under. That copy creates missing parents root-owned with mode `0755` and leaves an existing parent, and the directory a symlinked parent points to, unchanged, exactly as a separate copy into the parent would; `lando.boot` therefore costs two layers, not three. `redirect` log-source steps (§6.14.3) create each distinct parent directory once, before the first link into it.
+
 The `authored-` build-step ID prefix is reserved for steps lowered from the Landofile. Service features that claim this prefix MUST fail composition with `ServiceFeatureError` and remediation to rename the step.
 
 Ready predecessors are `complete` or `skip`. Interrupts propagate to in-flight provider work and settle its task events (§6.13.4); `service-running` is the synthetic running-state predecessor.
