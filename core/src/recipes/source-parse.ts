@@ -26,6 +26,13 @@ const sourceRemediation = (value: unknown): string | undefined => {
     hints.push(
       "Remove runs and fetchAllowlist. Recipe sources do not run commands or fetch URLs. Move automation to project templates.",
     );
+  if (
+    Array.isArray(value.files) &&
+    value.files.some((file) => Predicate.isObject(file) && ("template" in file || "engine" in file))
+  )
+    hints.push(
+      "Remove files[].template and files[].engine. To render a file, give its source a template suffix such as .tmpl for the Lando engine; other files copy byte for byte.",
+    );
   return hints.length === 0 ? undefined : hints.join(" ");
 };
 

@@ -27,6 +27,23 @@ test("retired author keys fail closed with template remediation", async () => {
   if (Result.isFailure(result)) expect(result.failure.remediation).toContain("templates");
 });
 
+test.each([
+  [{ src: "README.md", dest: "README.md", template: true }],
+  [{ src: "README.md", dest: "README.md", engine: "lando" }],
+])("retired file rendering keys name the template suffix that replaces them (%o)", async (file) => {
+  const value = {
+    id: "sample",
+    title: "Sample",
+    description: "Sample",
+    version: "1.0.0",
+    config: {},
+    files: [file],
+  };
+  const result = await Effect.runPromise(Effect.result(validateRecipeSourceObject("recipe.yml", value)));
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) expect(result.failure.remediation).toContain(".tmpl");
+});
+
 test("conditional messages retain order and are returned only after publication", async () => {
   const root = await mkdtemp(join(tmpdir(), "recipe-messages-"));
   roots.push(root);
