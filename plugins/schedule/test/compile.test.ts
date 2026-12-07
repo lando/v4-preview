@@ -1,18 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { AppFeatureContext, ClonedServiceRequest } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { scheduleCompileFeature } from "../src/app-feature.ts";
-import {
-  SCHEDULE_TIMEZONE_STEP_ID,
-  SUPERCRONIC_ARTIFACTS,
-  SUPERCRONIC_BIN,
-  SUPERCRONIC_CRONTAB,
-  SUPERCRONIC_CRONTAB_STEP_ID,
-  SUPERCRONIC_STEP_ID,
-} from "../src/supercronic.ts";
+import { parseScheduleServeArgv } from "../src/scheduler-argv.ts";
 
-const view = (name: string, config: AppFeatureContext["selected"][number]["normalizedConfig"]) => ({
+type ServiceView = AppFeatureContext["selected"][number];
+
+const APP_ROOT = "/srv/schedule-compile";
+
+const view = (name: string, config: ServiceView["normalizedConfig"]): ServiceView => ({
   serviceName: name,
   serviceType: "compose",
   base: "l337" as const,
@@ -21,11 +19,10 @@ const view = (name: string, config: AppFeatureContext["selected"][number]["norma
   normalizedConfig: config,
 });
 
-const apply = async (services: ReadonlyArray<AppFeatureContext["selected"][number]>) => {
-  const clones: ClonedServiceRequest[] = [];
-  const ctx: AppFeatureContext = {
+const context = (services: ReadonlyArray<ServiceView>, clones: ClonedServiceRequest[], appRoot = APP_ROOT) =>
+  ({
     featureId: scheduleCompileFeature.id,
-    appRoot: "/tmp/schedule-compile",
+    appRoot,
     config: {},
     selected: services,
     forEachSelected: () => undefined,
@@ -33,90 +30,123 @@ const apply = async (services: ReadonlyArray<AppFeatureContext["selected"][numbe
     addClonedService: (request) => {
       clones.push(request);
     },
-  };
-  await Effect.runPromise(scheduleCompileFeature.apply(ctx));
+  }) satisfies AppFeatureContext;
+
+const apply = async (services: ReadonlyArray<ServiceView>, appRoot = APP_ROOT) => {
+  const clones: ClonedServiceRequest[] = [];
+  await Effect.runPromise(scheduleCompileFeature.apply(context(services, clones, appRoot)));
   return clones;
 };
 
-const job = (name: string, every: string, run: string, user?: string) => ({
+const applyFailure = (services: ReadonlyArray<ServiceView>) =>
+  Effect.runPromise(Effect.flip(scheduleCompileFeature.apply(context(services, []))));
+
+const job = (name: string, every: string, run: string | ReadonlyArray<string>, user?: string) => ({
   name,
   every,
-  run,
+  run: typeof run === "string" ? run : ([...run] as [string, ...string[]]),
   ...(user === undefined ? {} : { user }),
 });
 
-const crontabScriptOf = async (
-  environment?: AppFeatureContext["selected"][number]["normalizedConfig"]["environment"],
-) => {
-  const clones = await apply([
+const table = (clone: ClonedServiceRequest | undefined) => parseScheduleServeArgv(clone?.command);
+
+const zoneOf = async (environment: ServiceView["normalizedConfig"]["environment"]) => {
+  const [clone] = await apply([
     view("web", {
-      image: "php:8.3",
+      image: "alpine:3.22",
       ...(environment === undefined ? {} : { environment }),
       schedule: [job("tick", "@hourly", "true")],
     }),
   ]);
-  const steps = clones[0]?.extraBuildSteps ?? [];
-  const crontab = steps.find((step) => step.id === SUPERCRONIC_CRONTAB_STEP_ID);
-  const timezone = steps.find((step) => step.id === SCHEDULE_TIMEZONE_STEP_ID);
-  return {
-    stepIds: steps.map((step) => step.id),
-    buildKeyInputs: crontab?.buildKeyInputs,
-    script: Array.isArray(crontab?.command) ? crontab.command.join("\n") : "",
-    timezoneScript: Array.isArray(timezone?.command) ? timezone.command.join("\n") : undefined,
-  };
+  return table(clone)?.zone;
 };
 
 describe("schedule compile feature", () => {
-  test("splits one parent into user sidecars with separate binary and crontab build steps", async () => {
-    const clones = await apply([
+  test("gives each user group one sidecar whose process is the scheduler, with no build steps", async () => {
+    // Given
+    const services = [
       view("web", {
         image: "php:8.3",
         user: "1001",
         environment: { TZ: "UTC", DB_HOST: "db" },
         schedule: [
           job("tick", "@every 1s", "true"),
-          job("other", "@every 5m", "touch /app/other", "1002"),
+          job("other", "@every 5m", ["touch", "/app/other"], "1002"),
           job("named", "@hourly", "echo named", "nobody"),
         ],
       }),
       view("db", { image: "mariadb:11", appMount: false }),
+    ];
+
+    // When
+    const clones = await apply(services);
+
+    // Then
+    expect(clones.map((clone) => [clone.name, clone.user])).toEqual([
+      ["web-schedule", undefined],
+      ["web-schedule-1002", "1002"],
+      ["web-schedule-nobody", "nobody"],
     ]);
-
-    expect(clones.map((clone) => clone.name)).toEqual([
-      "web-schedule",
-      "web-schedule-1002",
-      "web-schedule-nobody",
+    expect(clones.every((clone) => clone.from === "web" && clone.extraBuildSteps === undefined)).toBe(true);
+    expect(clones.map((clone) => clone.omitConfigKeys)).toEqual([["schedule"], ["schedule"], ["schedule"]]);
+    const [inherit] = clones;
+    expect(inherit?.command.slice(0, 2)).toEqual([
+      "/run/lando/helper/engines/lando-scheduler",
+      "schedule-serve",
     ]);
-    expect(clones.map((clone) => clone.user)).toEqual([undefined, "1002", "nobody"]);
-    expect("user" in (clones[0] ?? {})).toBe(false);
-
-    const inherit = clones[0];
-    expect(inherit?.from).toBe("web");
-    expect(inherit?.command[0]).toBe(SUPERCRONIC_BIN);
-    expect(inherit?.command.at(-1)).toBe(SUPERCRONIC_CRONTAB);
-    expect(inherit?.command, "a run must be skipped while the previous one is going").not.toContain(
-      "-overlapping",
-    );
-    expect(inherit?.omitConfigKeys).toEqual(["schedule"]);
-
-    const steps = inherit?.extraBuildSteps ?? [];
-    expect(steps.map((step) => step.id)).toEqual([SUPERCRONIC_STEP_ID, SUPERCRONIC_CRONTAB_STEP_ID]);
-    expect(steps.every((step) => step.phase === "build")).toBe(true);
-    expect(steps.every((step) => step.user === "root")).toBe(true);
-
-    const [binary, crontab] = steps;
-    expect(binary?.buildKeyInputs).toMatchObject({ supercronic: { version: expect.any(String) } });
-    expect(JSON.stringify(binary?.command)).toContain(SUPERCRONIC_ARTIFACTS.amd64.sha256);
-    expect(JSON.stringify(binary?.command)).not.toContain("setpriv");
-    expect(crontab?.buildKeyInputs).toEqual({
-      jobs: [{ name: "tick", schedule: "* * * * * * *", run: "true" }],
-      timezone: "UTC",
+    expect(table(inherit)).toEqual({
+      state: expect.stringMatching(/^\/tmp\/lando-schedule-[0-9a-f]{16}$/u),
+      zone: "UTC",
+      jobs: [{ name: "tick", schedule: "* * * * * *", run: "true", overlap: "skip" }],
     });
-    expect(JSON.stringify(crontab?.command)).not.toContain("@every");
-    expect(JSON.stringify(crontab?.command)).not.toContain("aptible/supercronic");
-    const crontabScript = Array.isArray(crontab?.command) ? crontab.command.join("\n") : "";
-    expect(crontabScript).toContain(`chmod 0644 ${SUPERCRONIC_CRONTAB}`);
-    expect(crontabScript).toContain(`'${SUPERCRONIC_BIN}' -test`);
+    expect(table(clones[1])?.jobs).toEqual([
+      { name: "other", schedule: "0 */5 * * * *", run: ["touch", "/app/other"], overlap: "skip" },
+    ]);
+  });
+
+  test("passes one --job argument per job, each a strict JSON object", async () => {
+    const [clone] = await apply([
+      view("web", {
+        image: "alpine:3.22",
+        schedule: [
+          { ...job("sync", " */5  *   * * * ", "true"), overlap: "allow" as const },
+          job("tick", "@hourly", ["php", "cron.php"]),
+        ],
+      }),
+    ]);
+    const argv: ReadonlyArray<string> = Array.isArray(clone?.command) ? clone.command : [];
+    const jobs = argv.flatMap((arg, index) => (argv[index - 1] === "--job" ? [arg] : []));
+    expect(jobs).toEqual([
+      '{"name":"sync","schedule":"0 */5 * * * *","run":"true","overlap":"allow"}',
+      '{"name":"tick","schedule":"0 0 * * * *","run":["php","cron.php"],"overlap":"skip"}',
+    ]);
+  });
+
+  test("asks for a shell only for a sidecar that runs a string run", async () => {
+    const clones = await apply([
+      view("web", {
+        image: "alpine:3.22",
+        schedule: [job("shell", "@hourly", "echo hi"), job("argv", "@hourly", ["true"], "1002")],
+      }),
+    ]);
+    expect(clones.map((clone) => [clone.name, clone.requiresShell])).toEqual([
+      ["web-schedule", true],
+      ["web-schedule-1002", undefined],
+    ]);
+    expect("requiresShell" in (clones[1] ?? {})).toBe(false);
+  });
+
+  test("keeps each sidecar's state directory apart across sidecars and apps", async () => {
+    const services = [
+      view("web", {
+        image: "alpine:3.22",
+        schedule: [job("a", "@hourly", "true"), job("b", "@hourly", "true", "1002")],
+      }),
+    ];
+    const here = (await apply(services)).map((clone) => table(clone)?.state);
+    const elsewhere = (await apply(services, "/srv/other-app")).map((clone) => table(clone)?.state);
+    expect(new Set([...here, ...elsewhere]).size).toBe(4);
+    expect(await apply(services).then((clones) => clones.map((clone) => table(clone)?.state))).toEqual(here);
   });
 
   test("an inherit group keeps the plain sidecar name when an explicit user group comes first", async () => {
@@ -136,74 +166,59 @@ describe("schedule compile feature", () => {
   });
 
   test.each([
-    ["an unset TZ", undefined],
-    ["TZ UTC", { TZ: "UTC" }],
-  ] as const)("%s pins UTC on the crontab and needs no timezone-data step", async (_label, environment) => {
-    const { buildKeyInputs, script, timezoneScript } = await crontabScriptOf(environment);
-    expect(buildKeyInputs).toEqual({
-      jobs: [{ name: "tick", schedule: "@hourly", run: "true" }],
-      timezone: "UTC",
-    });
-    expect(script).toContain("'CRON_TZ=UTC'");
-    expect(timezoneScript).toBeUndefined();
-  });
-
-  test.each(["America/Chicago", ":America/Chicago"] as const)(
-    "TZ %s pins the stripped zone and makes its data loadable before the job table is built",
-    async (tz) => {
-      const { buildKeyInputs, script, stepIds, timezoneScript } = await crontabScriptOf({ TZ: tz });
-      expect(buildKeyInputs).toEqual({
-        jobs: [{ name: "tick", schedule: "@hourly", run: "true" }],
-        timezone: "America/Chicago",
-      });
-      expect(script).toContain("'CRON_TZ=America/Chicago'");
-      expect(stepIds).toEqual([SUPERCRONIC_STEP_ID, SCHEDULE_TIMEZONE_STEP_ID, SUPERCRONIC_CRONTAB_STEP_ID]);
-      expect(timezoneScript).toContain("zone_file='/usr/share/zoneinfo/America/Chicago'");
-    },
-  );
-
-  test("a non-string TZ descriptor cannot be honored, so the job zone is UTC", async () => {
-    const { buildKeyInputs, script } = await crontabScriptOf({
-      TZ: { _tag: "SecretRef", reference: "TZ" },
-    });
-    expect(buildKeyInputs).toEqual({
-      jobs: [{ name: "tick", schedule: "@hourly", run: "true" }],
-      timezone: "UTC",
-    });
-    expect(script).toContain("'CRON_TZ=UTC'");
+    ["an unset TZ", undefined, "UTC"],
+    ["TZ UTC", { TZ: "UTC" }, "UTC"],
+    ["TZ America/Chicago", { TZ: "America/Chicago" }, "America/Chicago"],
+    ["TZ with the POSIX load prefix", { TZ: ":America/Chicago" }, "America/Chicago"],
+    ["a TZ alias the zone database keeps", { TZ: "US/Eastern" }, "US/Eastern"],
+    ["a non-string TZ descriptor", { TZ: { _tag: "SecretRef", reference: "TZ" } }, "UTC"],
+  ] as const)("%s gives the scheduler zone %s", async (_label, environment, zone) => {
+    expect(await zoneOf(environment)).toBe(zone);
   });
 
   test.each([
     "EST5EDT,M3.2.0,M11.1.0",
     "<+03>-3",
+    "america/chicago",
+    "Mars/Olympus_Mons",
     "Europe/Berlin; touch /tmp/pwned",
-    "$(touch /tmp/pwned)",
-  ] as const)("the POSIX or unsafe TZ %s is refused before it can reach a path", async (tz) => {
-    const { buildKeyInputs, script } = await crontabScriptOf({ TZ: tz });
-    expect(buildKeyInputs).toEqual({
-      jobs: [{ name: "tick", schedule: "@hourly", run: "true" }],
-      timezone: tz,
-    });
-    expect(script).toContain("web");
-    expect(script).toContain(tz);
-    expect(script).toContain("exit 1");
-    expect(
-      script
-        .split("'")
-        .filter((_, index) => index % 2 === 0)
-        .join(""),
-    ).not.toContain(tz);
-    expect(script).not.toContain("zoneinfo");
-    expect(script).not.toContain("CRON_TZ=");
-  });
-
-  test("does not pre-check image shells; the planner owns the unsupported-image error", async () => {
-    const clones = await apply([
+  ])("refuses TZ %s at planning, at the service's TZ", async (tz) => {
+    // Given / When
+    const error = await applyFailure([
       view("web", {
-        image: "gcr.io/distroless/static",
+        image: "alpine:3.22",
+        environment: { TZ: tz },
         schedule: [job("tick", "@hourly", "true")],
       }),
     ]);
-    expect(clones.map((clone) => clone.name)).toEqual(["web-schedule"]);
+
+    // Then
+    expect(error).toBeInstanceOf(ServiceFeatureError);
+    expect(error).toMatchObject({
+      feature: "schedule.compile",
+      message: expect.stringContaining(`TZ=${tz}`),
+      issues: [{ path: ["environment", "TZ"] }],
+      remediation: expect.stringContaining("America/Chicago"),
+    });
+  });
+
+  test("refuses a job too large for one scheduler argument, at its run", async () => {
+    const error = await applyFailure([
+      view("web", {
+        image: "alpine:3.22",
+        schedule: [job("small", "@hourly", "true"), job("huge", "@hourly", `echo ${"x".repeat(100_000)}`)],
+      }),
+    ]);
+    expect(error).toBeInstanceOf(ServiceFeatureError);
+    expect(error).toMatchObject({ issues: [{ path: ["schedule", 1, "run"] }] });
+  });
+
+  test("refuses a job table too large for the sidecar's process arguments", async () => {
+    const schedule = Array.from({ length: 11 }, (_, index) =>
+      job(`job${index}`, "@hourly", `echo ${"x".repeat(95_000)}`),
+    );
+    const error = await applyFailure([view("web", { image: "alpine:3.22", schedule })]);
+    expect(error).toBeInstanceOf(ServiceFeatureError);
+    expect(error).toMatchObject({ issues: [{ path: ["schedule"] }] });
   });
 });

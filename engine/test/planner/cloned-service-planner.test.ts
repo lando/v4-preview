@@ -135,6 +135,13 @@ const redirectLogServiceType: ServiceType = {
     }),
 };
 
+const distrolessServiceType: ServiceType = {
+  ...clonedServiceType,
+  id: "cloned-distroless",
+  name: "cloned-distroless",
+  artifacts: { "3.22": "gcr.io/distroless/static" },
+};
+
 /** Base lando seeds its bundled feature stack; this test supplies inert doubles for it. */
 const landoBaseFeatureStubs: ReadonlyArray<ServiceFeatureDefinition> = LANDO_BASE_DEFAULT_FEATURE_IDS.map(
   (id) => ({ id, priority: 100, apply: () => Effect.void }),
@@ -155,7 +162,12 @@ const pluginFor = (feature: AppFeatureDefinition) =>
       api: 4,
       entry: "index.js",
       contributes: {
-        serviceTypes: [clonedServiceType.id, homeServiceType.id, redirectLogServiceType.id],
+        serviceTypes: [
+          clonedServiceType.id,
+          homeServiceType.id,
+          redirectLogServiceType.id,
+          distrolessServiceType.id,
+        ],
         serviceFeatures: [...LANDO_BASE_DEFAULT_FEATURE_IDS, entrypointFeature.id],
         appFeatures: [feature.id],
       },
@@ -164,6 +176,7 @@ const pluginFor = (feature: AppFeatureDefinition) =>
       [clonedServiceType.id, clonedServiceType],
       [homeServiceType.id, homeServiceType],
       [redirectLogServiceType.id, redirectLogServiceType],
+      [distrolessServiceType.id, distrolessServiceType],
     ]),
     serviceFeatures: testServiceFeatures,
     appFeatures: new Map([[feature.id, feature]]),
@@ -185,7 +198,7 @@ const planWithClone = (
 const cloneRequest: ClonedServiceRequest = {
   from: "web",
   name: "web-schedule",
-  command: ["/usr/local/bin/supercronic", "/usr/local/etc/supercronic/crontab"],
+  command: ["/run/lando/helper/engines/lando-scheduler", "schedule-serve"],
 };
 
 const web = {
@@ -499,6 +512,29 @@ describe("cloned services in a planned app", () => {
       )
       .map((step) => step.id);
     expect(buildSteps(clone).map((step) => step.id)).toEqual([...inheritedIds, extraStep.id]);
+  });
+
+  test("refuses a clone that runs a shell command on a parent image without a shell", async () => {
+    // Given a parent built from distroless and a feature whose clone starts `sh`.
+    const document = { name: "clones", services: { web: { type: "cloned-distroless:3.22" } } };
+
+    // When
+    const shell = await Effect.runPromiseExit(
+      planWithClone(document, cloneFeature({ ...cloneRequest, requiresShell: true })),
+    );
+    const argv = await Effect.runPromise(planWithClone(document, cloneFeature(cloneRequest)));
+
+    // Then the shell clone fails planning, and the argv-only clone plans on the same parent.
+    const failure = shell._tag === "Failure" ? Cause.findErrorOption(shell.cause) : Option.none();
+    const cause = Option.isSome(failure) ? failure.value.cause : undefined;
+    expect(cause).toBeInstanceOf(AppFeatureCloneError);
+    expect(cause).toMatchObject({
+      reason: "unsupported-image",
+      service: "web-schedule",
+      image: "gcr.io/distroless/static",
+      message: expect.stringContaining("runs a shell command"),
+    });
+    expect(Object.keys(argv.services).sort()).toEqual(["web", "web-schedule"]);
   });
 
   test("rejects a clone whose derived internal name is already claimed", async () => {

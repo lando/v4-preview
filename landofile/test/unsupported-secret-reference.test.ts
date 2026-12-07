@@ -152,13 +152,13 @@ test.each([
     path: ["services", "app", "schedule", 0, "run"],
     extra: "",
     suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in a string run. A list run executes without a shell, so the program must read TOKEN from its environment. The job command is written into the scheduler image, so a secret must not be written in it.",
+      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in a string run. A list run executes without a shell, so the program must read TOKEN from its environment. The job command is recorded in the sidecar's container configuration, so a secret must not be written in it.",
   },
   {
     path: ["services", "app", "schedule", 0, "run", 1],
     extra: "",
     suggestion:
-      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in a string run. A list run executes without a shell, so the program must read TOKEN from its environment. The job command is written into the scheduler image, so a secret must not be written in it.",
+      "Set services.app.environment.TOKEN to the ${secret:...} reference and write $TOKEN in a string run. A list run executes without a shell, so the program must read TOKEN from its environment. The job command is recorded in the sidecar's container configuration, so a secret must not be written in it.",
   },
   {
     path: ["services", "app", "readiness", "command"],

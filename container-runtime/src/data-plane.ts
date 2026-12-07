@@ -96,6 +96,7 @@ import {
   ProviderCapabilityError,
   ProviderInternalError,
   ProviderUnavailableError,
+  SERVICE_COPY_CONTAINER_IDENTITY_CHANGED,
   ServiceCopyError,
   VolumeOperationError,
 } from "@lando/sdk/errors";
@@ -116,6 +117,7 @@ import type {
   EphemeralRunSpec,
   ExecChunk,
   ExecResult,
+  ExecTarget,
   ProviderArtifactRef,
   ProviderError,
   RuntimeProviderShape,
@@ -386,6 +388,49 @@ const requireServiceContainerName = (
         ),
       )
     : Effect.succeed(name);
+};
+
+const InspectedContainerId = Schema.fromJsonString(Schema.Struct({ Id: Schema.String }));
+
+/**
+ * The container a copy-out reads. Unbound, the service's container by name.
+ * Bound to `expectedContainerId`, that container by id, and only while the
+ * service's name still resolves to it: a removal or replacement fails the copy
+ * instead of reading another container's files.
+ */
+const copySourceContainer = (
+  options: ProviderDataPlaneOptions,
+  target: ExecTarget,
+  containerName: string,
+): Effect.Effect<string, ProviderError> => {
+  const expected = target.expectedContainerId;
+  if (expected === undefined) return Effect.succeed(containerName);
+  const failed = (message: string, details: unknown, cause?: unknown) =>
+    copyError(options, "copyFromService", message, details, cause, target.service);
+  const changed = (details: Readonly<Record<string, unknown>>) =>
+    failed(
+      "Lando didn't copy from the service because its container was removed or replaced after Lando inspected it.",
+      { ...details, reason: SERVICE_COPY_CONTAINER_IDENTITY_CHANGED, expectedContainerId: expected },
+    );
+  const uninspected = (status: number, cause?: unknown) =>
+    failed(
+      "Lando didn't copy from the service because the container engine could not inspect its container.",
+      { status },
+      cause,
+    );
+  return request(options, "copyFromService", {
+    method: "GET",
+    path: `/containers/${encodeURIComponent(containerName)}/json`,
+  }).pipe(
+    Effect.flatMap((response) => {
+      if (response.status === 404) return Effect.fail(changed({ status: response.status }));
+      if (response.status < 200 || response.status >= 300) return Effect.fail(uninspected(response.status));
+      return Schema.decodeUnknownEffect(InspectedContainerId)(response.body).pipe(
+        mapFailures((cause) => uninspected(response.status, cause)),
+      );
+    }),
+    Effect.flatMap(({ Id }) => (Id === expected ? Effect.succeed(Id) : Effect.fail(changed({})))),
+  );
 };
 
 interface EngineVolume {
@@ -2180,11 +2225,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     copyFromService: ((target, spec) =>
       Stream.unwrap(
         requireServiceContainerName(options, "copyFromService", target).pipe(
-          Effect.map((containerName) =>
+          Effect.flatMap((containerName) => copySourceContainer(options, target, containerName)),
+          Effect.map((container) =>
             extractFirstTarFile(
               stream(options, "copyFromService", {
                 method: "GET",
-                path: `/containers/${encodeURIComponent(containerName)}/archive?path=${encodeURIComponent(spec.sourcePath)}`,
+                path: `/containers/${encodeURIComponent(container)}/archive?path=${encodeURIComponent(spec.sourcePath)}`,
               }),
               (cause) =>
                 copyError(

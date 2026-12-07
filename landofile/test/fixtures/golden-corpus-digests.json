@@ -1721,6 +1721,14 @@
       }
     },
     {
+      "fixture": "docs/guides/schedule/fixtures/schedule-rejected-zone",
+      "digest": "9ca4d99aeedac331d630b042b7283c50f03755fec491609d4e130cfef20c515e"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-status",
+      "digest": "bbebf4ac0bfb2867f3f8933e9341e647f55b5635ce849754a67ef27cb5d6e346"
+    },
+    {
       "fixture": "docs/guides/scripting-with-json/fixtures/project-script",
       "digest": "9942ee3c3be445567566a7dd2c59733ed33fb9e1339411438ee165c383b74a47"
     },

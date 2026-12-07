@@ -1685,7 +1685,7 @@ Arguments:
 
 ## `lando schedule:list`
 
-List scheduled jobs and their next run times.
+List scheduled jobs with their next run, last run, and scheduler state.
 
 Provided by `@lando/schedule`.
 
@@ -1697,7 +1697,7 @@ Flags:
 
 ## `lando schedule:run`
 
-Run a scheduled job once, now, in the sidecar that schedules it.
+Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap.
 
 Provided by `@lando/schedule`.
 

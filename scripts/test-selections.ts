@@ -500,6 +500,7 @@ export const TEST_PRESETS = [
       "container-runtime/test/",
       "http-client/test/",
       "plugins/sql/test/",
+      "plugins/schedule/test/schedule-occurrences.test.ts",
       "core/test/cli/doctor-chaos.test.ts",
       "core/test/cli/doctor-database-credentials.test.ts",
       "core/test/cli/doctor-layer-build-characterization.test.ts",

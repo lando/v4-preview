@@ -172,7 +172,8 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: ["@lando/paths", "@lando/state-store"],
   },
   "@lando/schedule": {
-    dependencies: PLUGIN_RUNTIME_TARGETS,
+    // Run-output tails read from a sidecar are redacted with the runtime's redactor before display.
+    dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction"],
     devDependencies: PLUGIN_TEST_TARGETS,
   },
   "@lando/provider-docker": {
