@@ -2166,6 +2166,7 @@
       "authoredProbeTargetError",
       "authoringExpressionSlot",
       "bindSyncIgnores",
+      "canonicalBindAddress",
       "canonicalDotenvFilePath",
       "canonicalImageReference",
       "canonicalMountEntry",

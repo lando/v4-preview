@@ -1,10 +1,11 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import type {
-  AppPlan,
-  AppliedAppPlan,
-  InternalEndpoint,
-  PublishedEndpoint,
-  ServicePlan,
+import {
+  type AppPlan,
+  type AppliedAppPlan,
+  type InternalEndpoint,
+  type PublishedEndpoint,
+  type ServicePlan,
+  canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { serviceProcessLowering } from "./command-supervision.ts";
 import { containerMountIntent } from "./container-mounts.ts";
@@ -194,7 +195,7 @@ export const fingerprintPortBindings = (
   const parts: string[] = [];
   for (const [key, list] of Object.entries(bindings)) {
     for (const item of list) {
-      parts.push(`${key}@${item.HostIp ?? ""}:${item.HostPort ?? ""}`);
+      parts.push(`${key}@${canonicalBindAddress(item.HostIp ?? "")}:${item.HostPort ?? ""}`);
     }
   }
   return [...new Set(parts)].sort().join("|");

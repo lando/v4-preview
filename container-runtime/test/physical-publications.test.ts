@@ -13,6 +13,7 @@ import { createConfigFingerprint } from "../src/create-fingerprint.ts";
 import {
   containerHostConfigFragment,
   containerPortBindings,
+  fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
 } from "../src/plan.ts";
 import {
@@ -143,3 +144,57 @@ test.each(["NetworkSettings", "HostConfig"])(
     expect(hostPort).toBe(18080);
   },
 );
+
+const expandedLoopback = {
+  ...publication,
+  publication: { bindAddress: "0:0:0:0:0:0:0:1", hostPort: 18080 },
+} as const;
+const compressedLoopback = {
+  ...publication,
+  publication: { bindAddress: "::1", hostPort: 18080 },
+} as const;
+
+test("treats equivalent IPv6 spellings as one physical publication (#3059)", () => {
+  // Given aliases that bind the same address spelled two ways.
+  const desired = { ...service, endpoints: [expandedLoopback, { ...compressedLoopback, name: "alias" }] };
+  // When
+  const config = containerHostConfigFragment(plan, desired);
+  // Then
+  expect(config).toHaveProperty("PortBindings", { "8080/tcp": [{ HostIp: "::1", HostPort: "18080" }] });
+  expect(createConfigFingerprint(plan, { ...service, endpoints: [expandedLoopback] }, {})).toBe(
+    createConfigFingerprint(plan, { ...service, endpoints: [compressedLoopback] }, {}),
+  );
+});
+
+test("keeps different IPv6 addresses as distinct physical publications", () => {
+  // Given
+  const other = { ...publication, publication: { bindAddress: "::2", hostPort: 18080 } };
+  // When
+  const bindings = containerPortBindings([expandedLoopback, other]);
+  // Then
+  expect(bindings["8080/tcp"]).toEqual([
+    { HostIp: "::1", HostPort: "18080" },
+    { HostIp: "::2", HostPort: "18080" },
+  ]);
+});
+
+test("reuses an inspected IPv6 binding the runtime reports in another spelling (#3059)", () => {
+  // Given a runtime that reports the compressed spelling of an expanded plan address.
+  const inspected = { NetworkSettings: { Ports: { "8080/tcp": [{ HostIp: "::1", HostPort: "28080" }] } } };
+  // When
+  const hostPort = inspectHostPortForEndpoint(inspected, {
+    ...publication,
+    publication: { bindAddress: "0:0:0:0:0:0:0:1" },
+  });
+  // Then
+  expect(hostPort).toBe(28080);
+});
+
+test("matches planned and inspected publish fingerprints across IPv6 spellings", () => {
+  // Given
+  const inspected = {
+    HostConfig: { PortBindings: { "8080/tcp": [{ HostIp: "0:0::1", HostPort: "18080" }] } },
+  };
+  // When / Then
+  expect(fingerprintInspectPublishPorts(inspected)).toBe(fingerprintPlannedPublishPorts([expandedLoopback]));
+});
