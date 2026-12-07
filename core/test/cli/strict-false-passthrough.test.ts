@@ -28,23 +28,34 @@ const runSourceCli = async (args: ReadonlyArray<string>) => {
 
 describe("strict:false catalog passthrough", () => {
   test.each([
-    { argv: ["web", "-c", "echo hi"], separated: false },
-    { argv: ["web", "--", "-tool"], separated: true },
-    { argv: ["-s", "web", "--", "-tool"], separated: true },
-  ])("retains only the explicit exec separator in $argv", ({ argv, separated }) => {
+    { argv: ["web", "-c", "echo hi"], separatorAt: undefined },
+    { argv: ["web", "--", "ls"], separatorAt: 1 },
+    { argv: ["--", "ls"], separatorAt: 0 },
+    { argv: ["web", "--user", "root", "--", "id"], separatorAt: 1 },
+    { argv: ["-s", "web", "--", "-tool"], separatorAt: 0 },
+    { argv: ["web", "cat", "--", "-n"], separatorAt: undefined },
+  ])("locates only Lando's exec separator in $argv", ({ argv, separatorAt }) => {
     const input = compiledCommandInputFromArgv("app:exec", argv);
 
-    expect(input.argv.includes("--")).toBe(separated);
+    expect(input.separatorAt).toBe(separatorAt);
   });
 
   test.each([
     ["app:ssh", ["--", "sh", "-c", "echo hi"], ["sh", "-c", "echo hi"]],
     ["app:ssh", ["ls", "-la"], ["ls", "-la"]],
     ["app:ssh", ["sh", "-u"], ["sh", "-u"]],
+    ["app:exec", ["--", "ls"], ["ls"]],
+    ["app:exec", ["web", "--", "ls"], ["web", "ls"]],
     ["app:exec", ["--", "ls", "-la"], ["ls", "-la"]],
     ["app:exec", ["web", "--", "sh", "-c", "x"], ["web", "sh", "-c", "x"]],
     ["app:exec", ["web", "--user", "root", "--", "id"], ["web", "id"]],
-    ["app:ssh", ["ls", "--", "-la"], ["ls", "-la"]],
+    ["app:ssh", ["ls", "--", "-la"], ["ls", "--", "-la"]],
+    ["app:ssh", ["ls", "-h", "--", "-dir"], ["ls", "-h", "--", "-dir"]],
+    ["app:exec", ["web", "node", "-v", "--", "x"], ["web", "node", "-v", "--", "x"]],
+    ["app:exec", ["web", "cat", "--", "-n"], ["web", "cat", "--", "-n"]],
+    ["app:exec", ["web", "--", "--", "-n"], ["web", "--", "-n"]],
+    ["app:exec", ["-is", "web", "cat", "--", "-n"], ["cat", "--", "-n"]],
+    ["apps:scratch:run", ["rm", "--", "-r", "build"], ["rm", "--", "-r", "build"]],
     ["apps:scratch:run", ["--", "composer", "--version"], ["composer", "--version"]],
     [
       "apps:scratch:run",

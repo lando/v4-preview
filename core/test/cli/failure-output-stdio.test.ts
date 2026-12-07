@@ -16,6 +16,7 @@ test.each([
   { command: ["db:import", "-"], stream: "stdout" },
   { command: ["db:import", "--", "-"], stream: "stdout" },
   { command: ["app:logs", "--", "-"], stream: "stdout" },
+  { command: ["exec", "web", "printf", "--format=yaml", "--", "x"], stream: "stdout" },
   { command: ["external:dump", "--", "-"], stream: "stderr" },
   { command: ["external:dump", "-", "--format=json"], stream: "stderr", trailingFormat: true },
 ] as const)("routes leading selection errors for $command to $stream", async (row) => {
