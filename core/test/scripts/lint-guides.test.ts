@@ -565,6 +565,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "other",
+          serializedFiles: [],
         },
       ]),
     ).toEqual([
@@ -580,6 +581,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
       ]),
     ).toEqual([]);
@@ -593,6 +595,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
           symlinkPaths: ["docs/guides/fixture-demo/fixtures/demo/link"],
         },
       ]),
@@ -609,6 +612,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "symlink",
+          serializedFiles: [],
         },
       ]),
     ).toEqual([
@@ -624,12 +628,14 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
         {
           name: "orphan",
           sourcePath: "docs/guides/fixture-demo/fixtures/orphan",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
       ]),
     ).toEqual([
@@ -645,12 +651,14 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
         {
           name: "orphan.txt",
           sourcePath: "docs/guides/fixture-demo/fixtures/orphan.txt",
           scope: "local",
           kind: "other",
+          serializedFiles: [],
         },
       ]),
     ).toEqual([]);
@@ -737,6 +745,7 @@ describe("lint:guides", () => {
             sourcePath: "docs/guides/probe/fixtures/app",
             scope: "local",
             kind: "directory",
+            serializedFiles: [".lando.yml"],
           },
         ],
         diagnostics,
@@ -822,6 +831,54 @@ describe("lint:guides", () => {
     }
   });
 
+  test("reports a printed fixture with no file the docs serializer prints until it has one", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lint-guides-serialized-fixture-"));
+    try {
+      const guideRoot = "guides";
+      const fixtures = join(dir, guideRoot, "probe", "fixtures");
+      await mkdir(join(fixtures, "app"), { recursive: true });
+      await mkdir(join(fixtures, "test-only"), { recursive: true });
+      await writeFile(join(fixtures, "app", "index.php"), "<?php echo 'ok';\n");
+      await writeFile(join(fixtures, "test-only", "index.php"), "<?php echo 'ok';\n");
+      await writeFile(
+        join(dir, guideRoot, "probe.mdx"),
+        [
+          "---",
+          "id: probe",
+          "provider: test",
+          "diataxis: tutorial",
+          "---",
+          "",
+          "<Guide>",
+          '  <Scenario id="reader-path">',
+          '    <Step name="run">',
+          '      <UseFixture name="app" />',
+          '      <Run command="version" />',
+          "    </Step>",
+          "  </Scenario>",
+          '  <Scenario id="regression" render={false} reason="exercise a fixture readers never see">',
+          '    <Step name="run">',
+          '      <UseFixture name="test-only" />',
+          '      <Run command="version" />',
+          "    </Step>",
+          "  </Scenario>",
+          "</Guide>",
+          "",
+        ].join("\n"),
+      );
+      const lint = async () =>
+        (await lintGuides(dir, { guideRoot })).diagnostics.map(formatGuideLintDiagnostic);
+
+      expect(await lint()).toEqual([
+        'guides/probe.mdx:10:7: guide.fixture.unserializable: Fixture "app" at "guides/probe/fixtures/app" has none of the files the docs serializer prints (.lando.yml, recipe.yml, .lando.ts, .lando.stop, package.json). Add its Landofile, or an empty .lando.stop when the fixture has none.',
+      ]);
+      await writeFile(join(fixtures, "app", ".lando.stop"), "");
+      expect(await lint()).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("requires every <Run> to declare a display-vs-execute binding", async () => {
     const diagnostics = await lintFixture("run-binding-bad");
 
@@ -877,12 +934,14 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
         {
           name: "shared-extra",
           sourcePath: "docs/guides/fixtures/shared-extra",
           scope: "shared",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
       ]),
     ).toEqual([]);
