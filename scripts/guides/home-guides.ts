@@ -285,6 +285,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "project-agent-skills",
+    guide: "docs/guides/agent-native/project-skills.mdx",
+    sources: [
+      "core/src/cli/command-specs/app/agent/skills/*.ts",
+      "core/src/cli/commands/agent-skills.ts",
+      "engine/src/operations/agent-skills.ts",
+      "engine/src/operations/agent-skills-pack.ts",
+    ],
+  },
+  {
     feature: "rails-database-env",
     guide: "docs/guides/recipes/rails-testing.mdx",
     sources: ["engine/src/operations/rails-database-env.ts"],
@@ -618,15 +628,5 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "user-app-info",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: ["engine/src/operations/info.ts", "core/src/cli/commands/info-render.ts"],
-  },
-  {
-    feature: "project-agent-skills",
-    guide: "docs/guides/agent-native/project-skills.mdx",
-    sources: [
-      "core/src/cli/command-specs/app/agent/skills/*.ts",
-      "core/src/cli/commands/agent-skills.ts",
-      "engine/src/operations/agent-skills.ts",
-      "engine/src/operations/agent-skills-pack.ts",
-    ],
   },
 ];
