@@ -363,10 +363,41 @@ Leave out the key to list every top-level key, or name a mapping such as `router
 
 Use dots to descend into a mapping. If a key itself contains a dot, put it in JSON-quoted brackets and wrap the whole selector in shell single quotes, for example `lando config set 'serviceDefaults.labels["team.owner"]' platform`. The same selector works with `get`, `unset`, and `describe`. See [Select inside a document](../landofile/config-views.mdx#select-inside-a-document) for the syntax shared with `lando app:config` and `lando global:config`.
 
+Inside a list of mappings, `[field=value]` selects the one entry whose `field` is that text, the same way as in a Landofile; see [Select an entry by a field](../landofile/your-landofile.mdx#select-an-entry-by-a-field). With `--source raw`, it reads the entries written in `config.yml`.
+
   <Scenario id="quoted-label-selector" render={false} reason="Round-trip a quoted config.yml key">
     <Step name="write-and-read-label">
       <Run command={`lando config set 'serviceDefaults.labels["team.owner"]' platform --format=json`} />
       <Verify command={`lando config get 'serviceDefaults.labels["team.owner"]' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"platform\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="config-edit-refusal" render={false} reason="A config.yml edit the editor cannot verify, or an entry selector that matches nothing, is refused with a reason code and the file left alone">
+    <Step name="refuse-unverifiable-edit">
+      <Run runtime="library" displayCode="lando config set 'notify.commands[+]' app:start --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
+const source = "notify:\n  commands: [] # keep\njobs:\n  - name: report\n";
+yield* Effect.promise(() => Bun.write(file, source));
+const refused = yield* context.runCli("lando config set 'notify.commands[+]' app:start --format=json");
+expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+const error = JSON.parse(refused.stdout).error;
+expect(error._tag).toBe("LandofileWriteValidationError");
+expect(error.issues).toMatchObject([{ reason: "round-trip-mismatch", path: ["notify", "commands"] }]);
+expect(error.issues[0].suggestion).toContain("lando config set 'notify.commands' \"<value>\" --type yaml");
+expect(error.remediation).toContain("lando config edit");
+const unmatched = yield* context.runCli("lando config set 'jobs[name=nightly].every' 1h --format=json");
+expect(unmatched.exitCode, unmatched.stdout + unmatched.stderr).toBe(1);
+expect(JSON.parse(unmatched.stdout).error.issues).toMatchObject([{ reason: "no-match", path: ["jobs"] }]);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="raw-entry-selector" render={false} reason="A config.yml list entry is read by a field, and a field two entries share is refused">
+    <Step name="read-entry-by-field">
+      <Run runtime="library" displayCode="lando config get 'jobs[name=a].every' --source raw --format=json" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "host", "config", "config.yml"), "jobs:\n  - name: a\n    every: 1h\n  - name: b\n  - name: b\n"));
+const found = yield* context.runCli("lando config get 'jobs[name=a].every' --source raw --format=json");
+expect(found.exitCode, found.stdout + found.stderr).toBe(0);
+expect(JSON.parse(found.stdout).result.value).toBe("1h");
+const ambiguous = yield* context.runCli("lando config get 'jobs[name=b]' --source raw --format=json");
+expect(ambiguous.exitCode, ambiguous.stdout + ambiguous.stderr).toBe(1);
+expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"], reason: "ambiguous-selector" }]);`} />
     </Step>
   </Scenario>
 

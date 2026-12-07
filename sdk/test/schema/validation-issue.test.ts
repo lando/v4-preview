@@ -252,12 +252,55 @@ describe("validation issues", () => {
         { _tag: "Key", key: "+", bare: true },
       ],
     ],
+    [
+      "schedule[name=report].every",
+      [
+        { _tag: "Key", key: "schedule", bare: true },
+        { _tag: "Match", field: "name", value: "report" },
+        { _tag: "Key", key: "every", bare: true },
+      ],
+    ],
+    ["[hostname=api.lndo.site]", [{ _tag: "Match", field: "hostname", value: "api.lndo.site" }]],
+    ["[name=a=b c]", [{ _tag: "Match", field: "name", value: "a=b c" }]],
+    ["[x-id=[1]", [{ _tag: "Match", field: "x-id", value: "[1" }]],
+    [String.raw`["a.b\"c"=v]`, [{ _tag: "Match", field: 'a.b"c', value: "v" }]],
+    [String.raw`[name="x]\"y \u0041"]`, [{ _tag: "Match", field: "name", value: 'x]"y A' }]],
+    ['[name=""]', [{ _tag: "Match", field: "name", value: "" }]],
+    ['["name=x"]', [{ _tag: "Key", key: "name=x", bare: false }]],
+    [
+      "list[name=a][0][name=b]",
+      [
+        { _tag: "Key", key: "list", bare: true },
+        { _tag: "Match", field: "name", value: "a" },
+        { _tag: "Index", index: 0 },
+        { _tag: "Match", field: "name", value: "b" },
+      ],
+    ],
   ] as const)("reads the written segments of selector %j", (text, segments) => {
     expect(parseConfigSelector(text)).toEqual(segments);
   });
 
-  test.each(["list.[+]", "list[ + ]", "list[+1]", "list[+]x"])("rejects malformed selector %j", (text) =>
-    expect(parseConfigSelector(text)).toBeUndefined(),
+  test.each([
+    "list.[+]",
+    "list[ + ]",
+    "list[+1]",
+    "list[+]x",
+    "list.[name=a]",
+    "list[name=]",
+    "list[name= a]",
+    "list[name=a ]",
+    'list[name=a"b]',
+    "list[=a]",
+    "list[0name=a]",
+    "list[na.me=a]",
+    'list[name="a]',
+    String.raw`list[name="\q"]`,
+    "list[name=a]x",
+  ])("rejects malformed selector %j", (text) => expect(parseConfigSelector(text)).toBeUndefined());
+
+  test.each(["list[name=a]", "list[name=a].every", 'list["name"="a"]'])(
+    "gives %j no diagnostic path until a document resolves it",
+    (text) => expect(parseValidationIssuePath(text)).toBeUndefined(),
   );
 });
 

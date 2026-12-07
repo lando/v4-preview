@@ -395,7 +395,7 @@ lando app:config unset services.web.port
 lando app:config edit
 ```
 
-Selectors match get, describe, and lint: bare keys such as `services.web.port` and `tooling.2fa.cmd`, indexes such as `tooling.test.cmds[0]`, and JSON-quoted brackets for keys that need them. Paste a path that lint or describe prints straight into the command. Quote the whole selector in the shell when it contains brackets:
+Selectors match get, describe, and lint: bare keys such as `services.web.port` and `tooling.2fa.cmd`, indexes such as `tooling.test.cmds[0]`, and JSON-quoted brackets for keys that need them. Paste a path that lint or describe prints straight into the command. To pick a list entry by its name instead of its position, see [Select an entry by a field](#select-an-entry-by-a-field). Quote the whole selector in the shell when it contains brackets:
 
 ```sh
 lando app:config set 'services.web.environment["x.dotted"]' 1
@@ -507,6 +507,41 @@ services:
 An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings.
 
 `[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
+
+#### Select an entry by a field
+
+An index changes meaning when someone adds or removes an entry above it. When the entries carry a name, select by that field instead: `[field=value]` picks the one entry whose `field` is `value`.
+
+```sh
+lando app:config set 'services.web.schedule[name=nightly].every' "0 1 * * *"
+lando app:config set 'services.web.routes[hostname=web.lndo.site].pathPrefix' /api
+lando app:config get 'services.web.schedule[name=nightly]' --format=json
+```
+
+The first command changes only the `every` line of `nightly`, wherever that job sits in the list. The selector works with `get`, `view`, `set`, `unset`, and `describe` in `lando app:config`, `lando global:config`, and `lando config`. `describe` explains any entry of the list, so it doesn't read your app.
+
+What happens depends on how many entries match:
+
+| Entries with that value | `get` and `view` | `set` | `unset` |
+| --- | --- | --- | --- |
+| One | Reads it | Writes it | Removes the field or the entry |
+| None | Finds nothing | Fails with `reason: no-match` | Changes nothing (`changed: false`) |
+| More than one | Fails with `reason: ambiguous-selector` | Same | Same |
+
+Every failure is a `LandofileWriteValidationError` that leaves the file alone. An ambiguous selector's issue lists the matching indexes, so you can pick one with `[2]` or give the entries distinct names. `lando app:config view --source=raw` reads each layer on its own, so a name repeated within one layer fails there even when the merged list has it once.
+
+A selector never creates an entry. To add a job named `weekly`, append it with `[+]` and include `name: weekly` in the value. The `no-match` issue says the same. A selector also can't change the field it selects by: `set 'services.web.schedule[name=nightly].name' daily`, or replacing the entry with a mapping whose `name` differs, fails with `reason: selected-field-change`. Rename through the index instead, such as `services.web.schedule[1].name`.
+
+Only an entry that is a mapping with that field set to exactly that text matches. `[port=3000]` doesn't match `port: 3000`, because the number isn't text. An endpoint written as shorthand, such as `- ui=http:3000`, is a string with no `name` field, so `endpoints[name=ui]` doesn't find it in `.lando.yml`: use its index, or write it as a mapping with `name: ui`.
+
+When the value contains `]`, `"`, or leading or trailing spaces, quote it as a JSON string. A field name that isn't a plain identifier takes JSON quotes too:
+
+```sh
+lando app:config get 'services.web.schedule[name="nightly [eu]"]'
+lando app:config get 'x-items["display.name"=Report]'
+```
+
+`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. Diagnostics such as lint issues still print index paths like `services.web.schedule[1].every`.
 
 #### When Lando refuses an edit
 
@@ -1171,6 +1206,47 @@ for (const { source, includes } of sources) {
       <Run command={`lando app:config set 'services.web.schedule[+]' "{name: cleanup, every: 0 3 * * *, run: echo cleanup}" --type yaml`} />
       <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: echo heartbeat\\n      - name: nightly\\n        every: \"0 2 \\* \\* \\*\"\\n        run: \"echo nightly\"\\n      - name: cleanup\\n        every: \"0 3 \\* \\* \\*\"\\n        run: \"echo cleanup\"\\n$" }} />
     </Step>
+    <Step name="set-field-of-named-entry">
+      <Run command={`lando app:config set 'services.web.schedule[name=nightly].every' "0 1 * * *"`} />
+      <Verify file="list-item-edits/.lando.yml" expect={{ regex: "      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: echo heartbeat\\n      - name: nightly\\n        every: \"0 1 \\* \\* \\*\"\\n        run: \"echo nightly\"\\n      - name: cleanup\\n" }} />
+      <Run command="lando app:config get 'services.web.schedule[name=nightly]' --format=json" />
+      <Verify command="lando app:config get 'services.web.schedule[name=nightly]' --format=json" expect={{ stdout: { regex: "\"every\":\\s*\"0 1 \\* \\* \\*\"" } }} />
+    </Step>
+    <Hidden reason="Entry selectors by hostname, quoting, describe, no match, ambiguity, endpoint shorthand, and the selected-field refusal">
+      <Step name="select-route-by-hostname">
+        <Run command="lando app:config set 'services.web.routes[hostname=web.lndo.site].pathPrefix' /api" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "      - hostname: web\\.lndo\\.site\\n        pathPrefix: /api\\n        # API traffic only\\n    schedule:\\n" }} />
+        <Run command="lando app:config unset 'services.web.routes[hostname=web.lndo.site].pathPrefix'" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: web\\.lndo\\.site\\n        # API traffic only\\n    schedule:\\n" }} />
+      </Step>
+      <Step name="quoted-entry-selector-and-describe">
+        <Verify command={`lando app:config get 'services.web.schedule["name"="nightly"].run' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"echo nightly\"" } }} />
+        <Verify command="lando app:config describe 'services.web.schedule[name=nightly].every' --format=json" expect={{ stdout: { regex: "\"key\":\\s*\"services\\.web\\.schedule\\[name=nightly\\]\\.every\"" } }} />
+      </Step>
+      <Step name="refuse-unmatched-entry">
+        <Run command="lando app:config set 'services.web.schedule[name=weekly].every' '@daily' --format=json" expectExit={1} />
+        <Verify command="lando app:config set 'services.web.schedule[name=weekly].every' '@daily' --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"no-match\"[\\s\\S]*services\\.web\\.schedule\\[\\+\\]" } }} />
+        <Verify command="lando app:config unset 'services.web.schedule[name=weekly]' --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+        <Verify command="lando app:config get 'services.web.schedule[name=weekly]' --format=json" expect={{ stdout: { not: { regex: "\"value\"" } } }} />
+      </Step>
+      <Step name="refuse-selected-field-change">
+        <Run command="lando app:config set 'services.web.schedule[name=nightly].name' daily --format=json" expectExit={1} />
+        <Verify command="lando app:config set 'services.web.schedule[name=nightly].name' daily --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"selected-field-change\"[\\s\\S]*services\\.web\\.schedule\\[1\\]\\.name" } }} />
+        <Verify command={`lando app:config set 'services.web.schedule[name=nightly]' "{name: daily, every: '@daily', run: echo daily}" --type yaml --format=json`} expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"selected-field-change\"" } }} />
+      </Step>
+      <Step name="refuse-ambiguous-entry">
+        <Run command={`lando app:config set x-jobs "[{name: twin, every: 1m}, {name: twin, every: 2m}]" --type yaml`} />
+        <Verify command="lando app:config get 'x-jobs[name=twin]' --format=json" expectExit={1} expect={{ stdout: { regex: "x-jobs\\[0\\]`, `x-jobs\\[1\\][\\s\\S]*\"reason\":\\s*\"ambiguous-selector\"" } }} />
+        <Verify command="lando app:config unset 'x-jobs[name=twin]' --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"ambiguous-selector\"" } }} />
+        <Run command="lando app:config unset x-jobs" />
+      </Step>
+      <Step name="endpoint-shorthand-has-no-name-field">
+        <Run command={`lando app:config set services.web.endpoints "[ui=http:4000]" --type yaml`} />
+        <Verify command="lando app:config set 'services.web.endpoints[name=ui].port' 4001 --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"no-match\"" } }} />
+        <Run command="lando app:config unset services.web.endpoints" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ not: { regex: "endpoints|x-jobs" } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="Appending by index, refusing an index past the end, and refusing [+] outside a final set segment">
       <Step name="append-by-length-index">
         <Run command={`lando app:config set 'services.web.schedule[3]' "{name: weekly, every: 0 4 * * 0, run: echo weekly}" --type yaml --dry-run --format=json`} />

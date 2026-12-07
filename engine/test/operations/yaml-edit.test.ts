@@ -6,6 +6,12 @@ import { resolveSelector, setAtPath, unsetAtPath } from "../../src/config-write/
 import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
 import { authoredTreesEqual } from "../../src/config-write/yaml-verify";
 
+const resolvedPath = (tree: unknown, key: string) => {
+  const resolution = resolveSelector(tree, key);
+  if (resolution._tag !== "Resolved") throw new Error(`Invalid test selector: ${key}`);
+  return resolution.path;
+};
+
 const fixtures = [
   {
     source: "# leading\na: 1 # trailing\n# standalone\nb: 2\n",
@@ -338,8 +344,7 @@ for (const mode of ["landofile", "config"] as const) {
     suppliedTree?: Record<string, unknown>,
   ) => {
     const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
-    const path = resolveSelector(tree, key);
-    if (path === undefined) throw new Error(`Invalid test selector: ${key}`);
+    const path = resolvedPath(tree, key);
     const next = operation === "set" ? setAtPath(tree, path, value) : unsetAtPath(tree, path).next;
     return Effect.runPromise(
       Effect.result(
@@ -523,7 +528,7 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
       prepareConfigEdit({
         source,
         key,
-        path: resolveSelector(tree, key) ?? [],
+        path: resolvedPath(tree, key),
         tree,
         next: setAtPath(tree, key, 3),
         operation: "set",
@@ -644,7 +649,7 @@ test.each<{
       Effect.map((parsed) => (Predicate.isObject(parsed) ? parsed : {})),
     );
   const authored = tree ?? (await Effect.runPromise(parse(source)));
-  const editPath = resolveSelector(authored, key) ?? [];
+  const editPath = resolvedPath(authored, key);
   // When
   const result = await Effect.runPromise(
     Effect.result(

@@ -28,7 +28,7 @@ import {
 } from "./validation-union.ts";
 
 export {
-  type ConfigSelectorSegment,
+  ConfigSelectorSegment,
   formatValidationIssueLine,
   formatValidationIssuePath,
   parseConfigSelector,
