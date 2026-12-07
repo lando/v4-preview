@@ -139,6 +139,8 @@ export interface FragmentResult {
   readonly resolved?: string;
   readonly version?: string;
   readonly content: string;
+  /** SHA-256 of the exact bytes `content` was decoded from. */
+  readonly digest: string;
   readonly filePath: string;
   readonly root: string;
   readonly userOwned: boolean;

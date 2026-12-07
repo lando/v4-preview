@@ -13,7 +13,7 @@ import {
 } from "./include-context.ts";
 import { hasIncludeCycle } from "./include-graph.ts";
 import { assertUnderRoot, includeError } from "./include-guard.ts";
-import { readText } from "./include-local.ts";
+import { readFragment } from "./include-local.ts";
 import { lockValue } from "./include-lockfile.ts";
 import { reserveIncludeSelector, selectorLabel } from "./include-selector.ts";
 
@@ -95,7 +95,7 @@ const fragmentFromSnapshot = async (
     entry.source,
     "remote source",
   );
-  const content = await readText(filePath, entry.source);
+  const { content, digest } = await readFragment(filePath, entry.source);
   return {
     sourceId: layout.sourceId,
     inventoryId: layout.sourceId,
@@ -103,6 +103,7 @@ const fragmentFromSnapshot = async (
     resolved,
     ...(layout.version === undefined ? {} : { version: layout.version }),
     content,
+    digest,
     filePath,
     root: dirname(filePath),
     snapshotRoot: contentRoot,

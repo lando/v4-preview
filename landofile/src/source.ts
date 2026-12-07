@@ -22,6 +22,7 @@ import {
   normalizeReferencedFiles,
 } from "./provenance.ts";
 import { hostExpressionEnvironment } from "./recipe-expressions.ts";
+import { type SourceFileSnapshot, readSourceFile } from "./source-file.ts";
 import {
   buildTemplateEngineRegistry,
   detectTemplateDirective,
@@ -31,9 +32,9 @@ import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { loadLandofileTs } from "./ts-loader.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
-export const readFileContent = (filePath: string): Effect.Effect<string, LandofileParseError> =>
+export const readFileContent = (filePath: string): Effect.Effect<SourceFileSnapshot, LandofileParseError> =>
   Effect.tryPromise({
-    try: async () => Bun.file(filePath).text(),
+    try: () => readSourceFile(filePath),
     catch: (cause) =>
       new LandofileParseError({
         message: cause instanceof Error ? cause.message : `Failed to read ${filePath}`,
@@ -44,6 +45,9 @@ export const readFileContent = (filePath: string): Effect.Effect<string, Landofi
         cause,
       }),
   });
+
+/** Authored text travels with the digest of the bytes it came from (or of the caller's string). */
+type SourceText = SourceFileSnapshot | { readonly content?: undefined; readonly digest?: undefined };
 
 const parseLandofileSource = (
   source: LegacyFailureSource & Pick<LandofileLoadContext, "layer">,
@@ -91,7 +95,11 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
     compilationContext: context?.compilationContext ?? captureCompilationContext(appRoot, capturedEnv),
     environmentRecorder,
   };
-  const content = inputs?.sourceReplacement?.content ?? (yield* readFileContent(filePath));
+  const replacement = inputs?.sourceReplacement?.content;
+  const { content, digest } =
+    replacement === undefined
+      ? yield* readFileContent(filePath)
+      : { content: replacement, digest: sha256Hex(replacement) };
   const form = filePath.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const);
   const templateContext = inputs?.templates.context;
   const parsed = yield* form === "typescript"
@@ -120,7 +128,7 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
     value: parsed,
     content,
     form,
-    digest: sha256Hex(content),
+    digest,
     context: resolvedContext,
   };
 });
@@ -162,10 +170,9 @@ export const resolveLandofileSourceExpressions = Effect.fn("Landofile.resolveSou
   S extends {
     readonly file: string;
     readonly value: unknown;
-    readonly content?: string;
     readonly context: LandofileLoadContext;
     readonly provenance?: LandofileProvenance | undefined;
-  },
+  } & SourceText,
 >(source: S) {
   const { file, value, content, context } = source;
   const { value: _authored, ...rest } = source;
@@ -209,7 +216,7 @@ export const resolveLandofileSourceExpressions = Effect.fn("Landofile.resolveSou
             layer: context.layer,
             form: file.endsWith(".ts") ? ("typescript" as const) : ("yaml" as const),
             content,
-            digest: sha256Hex(content),
+            digest: source.digest,
             document: value,
           },
         ];
@@ -255,9 +262,8 @@ export const prepareLandofileValue = Effect.fnUntraced(function* <
   S extends {
     readonly file: string;
     readonly value: unknown;
-    readonly content?: string;
     readonly context: LandofileLoadContext;
-  },
+  } & SourceText,
 >(source: S) {
   const check = rejectUnsupportedToolingFeatures(source.file, source.value).pipe(
     Effect.flatMap((value) => rejectComposeKeys(source.file, value)),
