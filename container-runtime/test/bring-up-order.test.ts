@@ -1569,7 +1569,10 @@ test("a stopped unselected dependency on a scratch app prescribes the scratch re
   );
 
   // Then
-  expect(error).toMatchObject({ _tag: "ServiceStartError", details: { dependencyStopped: { service: "db" } } });
+  expect(error).toMatchObject({
+    _tag: "ServiceStartError",
+    details: { dependencyStopped: { service: "db" } },
+  });
   expect(error.remediation).toContain("lando scratch logs bring-up-order-app");
   expect(error.remediation).toContain("retry the scratch command");
   expect(error.remediation).not.toContain("`lando start");
