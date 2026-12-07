@@ -318,6 +318,7 @@ carrying `reason` and `remediation`. Repository problems such as an unreadable
 | `invalid-input-flag`, `duplicate-input`, `input-invalid` | An `--input` is not `name=value`, repeats a name, or does not fit the declared input named in `input`. |
 | `invalid-var-flag` | A `--var` is not `name=value` or repeats a name. |
 | `conflicting-changed-files` | Both `--changed-file` and `--no-changed-files`. |
+| `empty-changed-files` | A program passed `changedFiles: []`; a known-empty diff is `noChangedFiles: true`. |
 | `event-payload-unreadable`, `event-payload-invalid`, `event-payload-conflict` | The `--event-path` file is not a readable file of at most 256 KiB, is not a JSON object with GitHub's field types, or disagrees with a flag. |
 | `job-not-found` | No inspected workflow declares the `--job` ID. |
 | `matrix-requires-job`, `invalid-matrix-flag`, `matrix-no-match` | `--matrix` needs `--job`, must be `axis=value`, and must match at least one leg of a known matrix. |
@@ -621,6 +622,7 @@ const cases: ReadonlyArray<readonly [string, Parameters<typeof planWorkflows>[0]
   ["invalid-var-flag", { root, event: "push", ref: "main", vars: ["DEPLOY_RUNNER"] }],
   ["invalid-var-flag", { root, event: "push", ref: "main", vars: ["A=1", "A=2"] }],
   ["conflicting-changed-files", { root, event: "push", ref: "main", changedFiles: ["a"], noChangedFiles: true }],
+  ["empty-changed-files", { root, event: "push", ref: "main", changedFiles: [] }],
   ["event-payload-unreadable", { root, event: "push", eventPath: join(root, "missing.json") }],
   ["event-payload-unreadable", { root, event: "push", eventPath: join(root, ".github") }],
   ["event-payload-invalid", { root, event: "push", eventPath: join(root, ".lando.stop") }],

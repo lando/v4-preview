@@ -14,6 +14,7 @@ const reasons = [
   "input-invalid",
   "invalid-var-flag",
   "conflicting-changed-files",
+  "empty-changed-files",
   "event-payload-unreadable",
   "event-payload-invalid",
   "event-payload-conflict",
@@ -41,6 +42,8 @@ const remedies: Record<PlanErrorReason, string> = {
     "Supply this input with a value its declared type accepts (true or false, a number, or one of its choice options), or supply a required input that is missing. Undeclared inputs are rejected.",
   "invalid-var-flag": "Write each --var as name=value and pass each name once.",
   "conflicting-changed-files": "Pass either --changed-file paths or --no-changed-files, not both.",
+  "empty-changed-files":
+    "Pass at least one changed file, or set noChangedFiles (--no-changed-files) when the diff is empty.",
   "event-payload-unreadable": "Point --event-path at a readable regular file of at most 256 KiB.",
   "event-payload-invalid":
     "Make the --event-path file a UTF-8 JSON object whose ref, action, inputs, and schedule fields have the types GitHub sends.",

@@ -116,6 +116,7 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
       return yield* fail("flag-not-applicable", { flag: flagNames[option] });
   if (options.changedFiles !== undefined && options.noChangedFiles === true)
     return yield* fail("conflicting-changed-files");
+  if (options.changedFiles?.length === 0) return yield* fail("empty-changed-files");
   if ((event === "workflow_dispatch" || event === "workflow_call") && options.workflow === undefined)
     return yield* fail("workflow-required");
   const payload = options.eventPath === undefined ? undefined : yield* readPayload(options.eventPath);

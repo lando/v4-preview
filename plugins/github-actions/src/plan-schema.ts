@@ -29,7 +29,7 @@ export const PlanWorkflowsOptions = Schema.Struct({
   ref: Schema.optionalKey(Text),
   baseRef: Schema.optionalKey(Text),
   activity: Schema.optionalKey(Text),
-  /** Paths changed by the event. An empty list is not "known empty"; use `noChangedFiles`. */
+  /** Paths changed by the event; at least one. A known-empty diff is `noChangedFiles`. */
   changedFiles: Schema.optionalKey(Texts(3000)),
   noChangedFiles: Schema.optionalKey(Schema.Boolean),
   /** `name=value` pairs, coerced per the workflow's declared inputs. */
