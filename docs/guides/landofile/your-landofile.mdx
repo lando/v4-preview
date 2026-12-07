@@ -1219,12 +1219,14 @@ expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
 yield* Effect.promise(() => Bun.write(file, original));
 const edit = yield* context.runCli([...command, "--format=json"]);
 expect(edit.exitCode, edit.stdout + edit.stderr).toBe(0);
-expect(JSON.parse(edit.stdout)).toMatchObject({ ok: true, result: { merged: true, changed: true, dryRun: false } });
+const merged = JSON.parse(edit.stdout);
+expect(merged).toMatchObject({ ok: true, result: { merged: true, changed: true, dryRun: false } });
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(buffer + "x-external: kept\n");
 yield* Effect.promise(() => Bun.write(file, original));
 const human = yield* context.runCli(command);
 expect(human.exitCode, human.stdout + human.stderr).toBe(0);
-expect(human.stdout).toContain("Merged your edits with changes made to " + file + " while the editor was open.");
+// Name the file the way Lando resolved it; Windows can hand the test a short 8.3 path.
+expect(human.stdout).toContain("Merged your edits with changes made to " + merged.result.filePath + " while the editor was open.");
 }`} />
     </Step>
   </Scenario>
