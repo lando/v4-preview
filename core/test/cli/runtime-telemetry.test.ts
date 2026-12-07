@@ -83,6 +83,12 @@ describe("CLI runtime telemetry precedence", () => {
       expect(resolveEffectiveCliBootstrap("meta:version", "none")).toBe("none");
     });
   });
+  test("uncertain notify policy does not promote even meta:update", async () => {
+    await withEnv({}, async (dir) => {
+      await writeFile(join(dir, "config.yml"), "notify: [\n");
+      expect(resolveEffectiveCliBootstrap("meta:update", "minimal")).toBe("minimal");
+    });
+  });
   test("defaults CLI telemetry on when config and env are absent", async () => {
     await withEnv({}, async () => {
       await expect(readCliTelemetry()).resolves.toBe(true);
@@ -141,10 +147,10 @@ describe("CLI runtime telemetry precedence", () => {
     });
   });
 
-  test("malformed config.yml without an explicit telemetry env keeps the CLI default on", async () => {
+  test("malformed config.yml without an explicit telemetry env keeps CLI telemetry off", async () => {
     await withEnv({}, async (dir) => {
       await writeFile(join(dir, "config.yml"), "telemetry:\n  enabled: [\n");
-      expect(resolveCliTelemetryState()).toMatchObject({ enabled: true, source: "default" });
+      expect(resolveCliTelemetryState()).toMatchObject({ enabled: false, source: "config" });
       await expect(readCliTelemetry()).rejects.toMatchObject({
         _tag: "ConfigError",
         path: join(dir, "config.yml"),

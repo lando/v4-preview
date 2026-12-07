@@ -7,7 +7,7 @@
  * selected a mode. The config read is isolated here so the pure selection
  * logic stays IO-free.
  */
-import { configRecord, mergeGlobalConfigSources, readGlobalConfigSources } from "@lando/paths/config-sources";
+import { coldSettings, configRecord, readGlobalConfigSources } from "@lando/paths/config-sources";
 
 import type { GlobalConfig } from "@lando/sdk/schema";
 
@@ -32,13 +32,23 @@ export const applyDebugRendererFlip = (input: ApplyDebugRendererFlipInput): Rend
 export const readConfigCliGlobals = async (
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<ConfigCliGlobals> => {
-  const config = mergeGlobalConfigSources(
-    readGlobalConfigSources({ env, sources: { user: true, env: true } }),
-  ).tree;
-  const tracing = config.tracing;
-  const otlp = configRecord(tracing) ? tracing.otlp : undefined;
+  const setting = coldSettings(readGlobalConfigSources({ env, sources: { user: true, env: true } }));
+  const known = (path: readonly string[]): unknown => {
+    const result = setting(path);
+    return result._tag === "known" ? result.value : undefined;
+  };
+  const renderer = known(["renderer"]);
+  const logLevel = known(["logLevel"]);
+  const color = known(["color"]);
+  const otlp = known(["tracing", "otlp"]);
+  const validOtlp =
+    configRecord(otlp) &&
+    (otlp.endpoint === undefined || typeof otlp.endpoint === "string") &&
+    (otlp.headers === undefined ||
+      (configRecord(otlp.headers) &&
+        Object.values(otlp.headers).every((value) => typeof value === "string")));
   const headers =
-    configRecord(otlp) && configRecord(otlp.headers)
+    validOtlp && configRecord(otlp.headers)
       ? Object.fromEntries(
           Object.entries(otlp.headers).filter(
             (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -46,10 +56,10 @@ export const readConfigCliGlobals = async (
         )
       : undefined;
   return {
-    ...(typeof config.renderer === "string" ? { renderer: config.renderer } : {}),
-    ...(typeof config.logLevel === "string" ? { logLevel: config.logLevel } : {}),
-    ...(typeof config.color === "string" ? { color: config.color } : {}),
-    ...(configRecord(otlp)
+    ...(typeof renderer === "string" ? { renderer } : {}),
+    ...(typeof logLevel === "string" ? { logLevel } : {}),
+    ...(typeof color === "string" ? { color } : {}),
+    ...(validOtlp
       ? {
           tracing: {
             otlp: {

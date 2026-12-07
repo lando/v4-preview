@@ -102,7 +102,7 @@ integrations, installers, and test harness setup.
 Global config resolves once, while the runtime layer builds. The layers are the
 same as the CLI's, plus one for you: built-in defaults, then `config.yml`, then
 `config.d/*.yml`, then environment (`LANDO_CONFIG__*`, aliases, root vars), then
-the host `config` option. `config` accepts any `GlobalConfig` field, not only
+the host `config` option. Environment aliases must agree after parsing. Explicit host roots still select those roots, but full config validation rejects conflicting or invalid environment aliases. `config` accepts any `GlobalConfig` field, not only
 roots:
 
 ```ts
