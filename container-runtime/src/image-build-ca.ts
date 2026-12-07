@@ -202,6 +202,20 @@ const descriptorsForCopy = (steps: readonly PreparedBuildStep[]) =>
     ...(typeof step.command === "object" && "directories" in step.command ? step.command.directories : []),
   ]);
 
+/**
+ * One `COPY` of the empty context directory per declared directory that no other
+ * declared directory lies under. Every instruction commits a layer, and copying
+ * into a nested directory creates its missing parents exactly as copying into the
+ * parent would (root-owned `0755`), leaving an existing parent, or the directory a
+ * symlinked parent points to, untouched.
+ */
+export const directoryCopyInstructions = (command: ServiceBuildDirectoryCommand): ReadonlyArray<string> =>
+  [...new Set(command.directories)]
+    .filter(
+      (directory, _, all) => !all.some((other) => other !== directory && other.startsWith(`${directory}/`)),
+    )
+    .map((directory) => `COPY ${JSON.stringify([".lando-empty/", `${directory}/`])}`);
+
 export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string> =>
   [...new Set(step.caFiles.map(({ archiveName }) => archiveName))]
     .sort()

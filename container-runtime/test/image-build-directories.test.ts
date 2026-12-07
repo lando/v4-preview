@@ -52,9 +52,8 @@ const planFor = (
   extensions: {},
 });
 
-test("creates scaffold directories with COPY when the image has no executables", async () => {
-  // Given
-  const plan = planFor(["/etc/lando", "/etc/lando/env.d", "/etc/lando/certs"]);
+const directoryBuildArchive = async (directories: readonly string[]): Promise<Buffer> => {
+  const plan = planFor(directories);
   const archives: Buffer[] = [];
   const api = {
     request: (request: ContainerBuildHttpRequest) =>
@@ -67,7 +66,6 @@ test("creates scaffold directories with COPY when the image has no executables",
         return { status: 200, body: "" };
       }),
   };
-  // When
   await Effect.runPromise(
     buildContainerArtifact(
       {
@@ -81,21 +79,54 @@ test("creates scaffold directories with COPY when the image has no executables",
       { providerId, api, sourceEnv: {} },
     ),
   );
-  // Then
   expect(archives).toHaveLength(1);
-  const archive = archives[0];
-  expect(archive).toBeDefined();
-  if (archive === undefined) return;
+  const [archive] = archives;
+  if (archive === undefined) throw new Error("expected one build archive");
+  return archive;
+};
+
+const copyLines = (archive: Buffer): readonly string[] =>
+  archive
+    .toString()
+    .split("\n")
+    .filter((line) => line.startsWith("COPY "));
+
+test("creates scaffold directories with COPY when the image has no executables", async () => {
+  // Given
+  const directories = ["/etc/lando", "/etc/lando/env.d", "/etc/lando/certs"];
+  // When
+  const archive = await directoryBuildArchive(directories);
+  // Then: each COPY is a layer, and copying into a nested directory creates its
+  // missing parents the way copying into the parent itself would, so only the
+  // deepest directories get their own COPY.
+  expect(copyLines(archive)).toEqual([
+    'COPY [".lando-empty/","/etc/lando/env.d/"]',
+    'COPY [".lando-empty/","/etc/lando/certs/"]',
+  ]);
   const text = archive.toString();
-  expect(text).toContain('COPY [".lando-empty/","/etc/lando/"]');
-  expect(text).toContain('COPY [".lando-empty/","/etc/lando/env.d/"]');
-  expect(text).toContain('COPY [".lando-empty/","/etc/lando/certs/"]');
   expect(text).not.toContain("RUN ");
   expect(text).not.toContain("USER ");
   const directoryHeader = archive.indexOf(".lando-empty/", 1024);
   expect(directoryHeader).toBeGreaterThan(0);
   expect(archive[directoryHeader + 156]).toBe("5".charCodeAt(0));
 });
+
+test.each([
+  { directories: ["/srv/a", "/srv/ab"], copies: ["/srv/a/", "/srv/ab/"] },
+  { directories: ["/srv/a/b", "/srv/a"], copies: ["/srv/a/b/"] },
+  { directories: ["/srv/a", "/srv/a"], copies: ["/srv/a/"] },
+  { directories: ["/srv/a", "/opt/b", "/srv/a/c/d"], copies: ["/opt/b/", "/srv/a/c/d/"] },
+])(
+  "copies only directories no other declared directory lies under: $directories",
+  async ({ directories, copies }) => {
+    // When
+    const archive = await directoryBuildArchive(directories);
+    // Then
+    expect(copyLines(archive)).toEqual(
+      copies.map((destination) => `COPY ${JSON.stringify([".lando-empty/", destination])}`),
+    );
+  },
+);
 
 test.each(["relative", "/", "/etc/../tmp", "/etc/lando\nRUN evil"])(
   "rejects unsafe directory %j before any provider request",
