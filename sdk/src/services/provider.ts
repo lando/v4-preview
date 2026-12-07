@@ -492,11 +492,13 @@ export class RuntimeProviderRegistry extends Context.Service<
     /**
      * Applied plans, across every installed provider contribution, whose `identity.appRoot` exactly
      * equals `root`. Callers pass a canonical root. Filesystem-only: never constructs, initializes,
-     * or contacts a runtime. With `providerId`, only that provider's applied state is read.
+     * or contacts a runtime. With `providerId`, only that provider's applied state is read. With `appId`,
+     * only that app's plans are returned and providers read only that app's records; pass it only when
+     * no other app can be realized at `root`.
      */
     readonly appliedPlansFor: (
       root: AbsolutePath,
-      options?: { readonly providerId?: ProviderId; readonly observe?: true },
+      options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
     ) => Effect.Effect<
       ReadonlyArray<AppPlan>,
       ProviderUnavailableError | AppliedStateVersionError | NoProviderInstalledError
