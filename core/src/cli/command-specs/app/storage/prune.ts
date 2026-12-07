@@ -1,5 +1,6 @@
 import { previewStoragePrune, pruneAppStorage } from "@lando/engine/operations/storage-prune";
 import { RedactionService } from "@lando/redaction/service";
+import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { StoragePruneResult } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
 import { CliInvocation } from "../../../../runtime/invocation-context";
@@ -44,12 +45,13 @@ export const storagePruneSpec = {
   flags: {
     approve: Flags.string({
       description:
-        "Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable).",
+        "Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate.",
       multiple: true,
     }),
     yes: yesFlag("Skip confirmation. Lando takes no snapshot; export wanted data first."),
   },
   resultSchema: StoragePruneResult,
   run: runStoragePruneCommand,
+  completion: (result) => commandCompletionFromExitCode(result.unmatchedApprovals?.length ? 1 : 0),
   render: renderStoragePruneResult,
 } satisfies LandoCommandSpec<StoragePruneResult>;

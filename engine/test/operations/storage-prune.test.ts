@@ -191,6 +191,7 @@ test.each<{
 
     expect(result.removed.map(({ store }) => store)).toEqual([...removed]);
     expect(result.skipped).toEqual([...skipped]);
+    expect(result.unmatchedApprovals).toBeUndefined();
     expect((await f.generation(queueStore)) === undefined).toBe(removed.length > 0);
   },
 );
@@ -343,6 +344,7 @@ test("a volume replaced after preview and before the app lock is not approved", 
   expect(await Effect.runPromise(f.approve)).not.toEqual(approved);
 
   expect(await Effect.runPromise(f.prune({ approved }))).toMatchObject({
+    unmatchedApprovals: approved,
     removed: [],
     skipped: [{ store: queueStore, reason: "not-approved" }],
   });

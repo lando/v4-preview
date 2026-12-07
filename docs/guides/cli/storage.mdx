@@ -172,13 +172,16 @@ lando storage:prune --approve "$TOKEN" --format=json
 
 Repeat `--approve` for each volume you choose. Don't substitute a volume name. A changed volume or set of leftover containers needs fresh approval; list again and review it. A live data helper or new holder can still keep an approved volume in use. Unlike `--yes` alone, passing approval tokens never selects additional volumes.
 
-Read these three lists under `result`:
+If a token no longer matches a candidate, prune exits with code 1. Other approved volumes can still be deleted. Check `result.removed` before retrying, then rerun `lando storage:list` and review the current candidates.
+
+Read these lists under `result`:
 
 | Field | What it holds |
 | --- | --- |
 | `containersRemoved` | The removed-service containers prune deleted, each as `{ service, container }`. |
 | `removed` | The volumes it deleted. |
 | `skipped` | The unused volumes it kept, each with a `reason`. |
+| `unmatchedApprovals` | The tokens that matched no candidate. Omitted when all tokens matched or you supplied none. |
 
 | `reason` | Why the volume was kept |
 | --- | --- |
@@ -261,16 +264,27 @@ expect(JSON.parse(refused.stdout)).toMatchObject({
 });
 expect((yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result.unused).toEqual(leftover);
 // No \`lando start\` in between: prune removes the db container, then both volumes it held.
-const approvals = leftover.volumes.flatMap(({ approval }) => {
+const tokens = leftover.volumes.map(({ approval }) => {
   if (!approval) throw new TypeError("Expected approval for both unused db volumes.");
-  return ["--approve", approval];
+  return approval;
 });
+const approvals = tokens.flatMap(token => ["--approve", token]);
 const prune = yield* context.runCli(["storage:prune", ...approvals, "--format=json"]);
 expect(prune.exitCode).toBe(0);
 const { result } = yield* decode(prune.stdout);
 expect(result.containersRemoved).toEqual([{ service: "db", container: expect.any(String) }]);
 expect(result.removed.map(({ store }) => store).sort()).toEqual(dbVolumes);
 expect(result.skipped).toEqual([]);
+const stale = yield* context.runCli(["storage:prune", ...approvals, "--format=json"]);
+expect(stale.exitCode).toBe(1);
+expect((yield* decode(stale.stdout)).result).toMatchObject({
+  ...noop, unmatchedApprovals: tokens,
+});
+const human = yield* context.runCli(["storage:prune", ...approvals]);
+expect(human.exitCode).toBe(1);
+for (const token of tokens) {
+  expect(human.stdout.split("\\n").some(line => line.includes(token) && line.includes("lando storage:list"))).toBe(true);
+}
 const listed = (yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result;
 expect(listed.unused).toEqual({ observed: true, volumes: [] });
 expect(listed.stores.find(({ store }) => store.endsWith("--cache--redis-data"))?.presence).toBe("present");

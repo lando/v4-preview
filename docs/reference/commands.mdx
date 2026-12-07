@@ -635,7 +635,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--approve` | Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). |
+| `--approve` | Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate. |
 | `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
 
 ## `lando app:storage:reset`

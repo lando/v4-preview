@@ -55,11 +55,14 @@ test.each([true, false])("repeated --approve prunes only matching tokens without
           selected.approval,
           "--approve",
           "stale",
+          "--approve",
+          "stale",
           ...(yes ? ["--yes"] : []),
         ]);
         const result = yield* atApp(app, storagePruneSpec.run(input));
         expect(result.removed.map(({ store }) => store)).toEqual([selected.store]);
         expect(result.skipped).toMatchObject([{ reason: "not-approved" }]);
+        expect(result).toMatchObject({ unmatchedApprovals: ["stale"] });
       }),
     ),
   ),

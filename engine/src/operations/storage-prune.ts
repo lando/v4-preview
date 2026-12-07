@@ -147,11 +147,11 @@ const executePrune = Effect.fnUntraced(function* (input: {
     "prepare",
   );
   const { plan, provider, rows } = owner;
-  const approvals = input.approved === undefined ? undefined : new Set(input.approved);
+  const unmatched = input.approved === undefined ? undefined : new Set(input.approved);
   const skipped: PendingSkip[] = [];
   const candidates: Candidate[] = [];
   for (const { candidate, holders, listed } of rows) {
-    if (candidate !== undefined && (approvals === undefined || approvals.has(listed.approval)))
+    if (candidate !== undefined && (unmatched === undefined || unmatched.delete(listed.approval)))
       candidates.push(candidate);
     else skipped.push(keptRow(listed, holders));
   }
@@ -195,6 +195,7 @@ const executePrune = Effect.fnUntraced(function* (input: {
   );
   return {
     app: plan.name,
+    ...(unmatched !== undefined && unmatched.size > 0 ? { unmatchedApprovals: [...unmatched] } : {}),
     containersRemoved: [...removedContainers.values()].map(({ container, service }) => ({
       container,
       service,

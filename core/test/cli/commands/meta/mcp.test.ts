@@ -232,6 +232,16 @@ test("an explicitly allowed prune accepts a listed token without MCP elicitation
               },
             },
           });
+          const retry = yield* client.request("tools/call", {
+            name: pruneId,
+            arguments: { flags: { approve } },
+          });
+          expect(retry).toMatchObject({
+            result: {
+              isError: true,
+              structuredContent: { ok: false, result: { removed: [], unmatchedApprovals: approve } },
+            },
+          });
           expect((yield* client.messages).filter(({ method }) => method === "elicitation/create")).toEqual(
             [],
           );

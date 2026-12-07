@@ -65,10 +65,9 @@ export const renderStoragePruneResult = ({
   containersRemoved,
   removed,
   skipped,
+  unmatchedApprovals = [],
 }: StoragePruneResult): string => {
-  if (removed.length === 0 && skipped.length === 0 && containersRemoved.length === 0)
-    return "No unused volumes to prune.";
-  return [
+  const lines = [
     ...containersRemoved.map(
       ({ service, container }) =>
         `Removed: leftover container of removed service ${service} (${container.slice(0, 12)})`,
@@ -90,7 +89,10 @@ export const renderStoragePruneResult = ({
           return entry satisfies never;
       }
     }),
-  ]
-    .map(escapeDiagnosticText)
-    .join("\n");
+    ...unmatchedApprovals.map(
+      (token) =>
+        `Approval ${token} matched no volume; rerun \`lando storage:list\` to review current candidates.`,
+    ),
+  ];
+  return lines.length === 0 ? "No unused volumes to prune." : lines.map(escapeDiagnosticText).join("\n");
 };

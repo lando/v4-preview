@@ -315,6 +315,10 @@ const PruneVolumeFields = {
 
 export const StoragePruneResult = Schema.Struct({
   app: Schema.String.annotate({ description: "The app whose unused storage was considered." }),
+  unmatchedApprovals: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description:
+      "Distinct approval tokens that matched no candidate in the locked inventory, in input order. Omitted when none were unmatched.",
+  }),
   containersRemoved: Schema.Array(RemovedServiceContainer).annotate({
     description: "Removed-service containers deleted during this prune, each reported once.",
   }),
