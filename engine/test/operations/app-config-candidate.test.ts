@@ -192,10 +192,12 @@ test.each(["set", "unset", "create"] as const)(
       ensureConsistent: () => Effect.die("Candidate must not recover"),
       pending: () => Effect.succeed(null),
     });
-    const mutation =
-      verb === "unset"
-        ? appConfigUnset({ cwd: app, key: "x-ordinary" })
-        : appConfigSet({ cwd: app, key: "x-ordinary", value: "after", type: "string" });
+    const mutation = Effect.gen(function* () {
+      if (verb === "unset") {
+        return yield* appConfigUnset({ cwd: app, key: "x-ordinary" });
+      }
+      return yield* appConfigSet({ cwd: app, key: "x-ordinary", value: "after", type: "string" });
+    });
     const outcome = await run(
       mutation.pipe(Effect.provideService(ManagedFileTransactionGuard, guard), Effect.result),
     );
