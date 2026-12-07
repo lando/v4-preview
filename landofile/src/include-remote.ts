@@ -7,7 +7,12 @@ import { LOCK_REMEDIATION } from "./include-context.ts";
 import { includeError } from "./include-guard.ts";
 import { RESOLVED_FORMAT, readPinnedFragment } from "./include-pinned.ts";
 import { parseGitInclude, parseNpmInclude } from "./include-source.ts";
-import { mapSourceAcquisitionError, requiredSourceSession, runSource } from "./include-sources.ts";
+import {
+  mapSourceAcquisitionError,
+  requiredSourceCache,
+  requiredSourceSession,
+  runSource,
+} from "./include-sources.ts";
 
 export const fetchGit = async (
   entry: NormalizedInclude,
@@ -15,14 +20,15 @@ export const fetchGit = async (
   signal: AbortSignal,
 ): Promise<FragmentResult | undefined> => {
   const parsed = parseGitInclude(entry);
-  const session = await requiredSourceSession(ctx, signal);
+  const cache = await requiredSourceCache(ctx, signal);
   const fragment = await readPinnedFragment(entry, ctx, {
     sourceId: parsed.sourceId,
     version: parsed.ref,
     cacheKind: "git",
     fragmentRelPath: parsed.path,
-    openCached: (commit) => runSource(session.openGit(commit), signal),
+    openCached: (commit) => runSource(cache.openGit(commit), signal),
     acquire: async (resolved, options) => {
+      const session = await requiredSourceSession(ctx, signal);
       if (resolved !== undefined) {
         return Effect.runPromise(
           session.materializeGit({ url: parsed.cloneUrl, commit: resolved }).pipe(
@@ -74,14 +80,15 @@ export const fetchNpm = async (
   signal: AbortSignal,
 ): Promise<FragmentResult | undefined> => {
   const parsed = parseNpmInclude(entry);
-  const session = await requiredSourceSession(ctx, signal);
+  const cache = await requiredSourceCache(ctx, signal);
   const fragment = await readPinnedFragment(entry, ctx, {
     sourceId: parsed.sourceId,
     version: parsed.requestedVersion,
     cacheKind: "npm",
     fragmentRelPath: parsed.path,
-    openCached: (version) => runSource(session.lookupNpm({ name: parsed.packageName, version }), signal),
+    openCached: (version) => runSource(cache.lookupNpm({ name: parsed.packageName, version }), signal),
     acquire: async (resolved, options) => {
+      const session = await requiredSourceSession(ctx, signal);
       const selector = resolved ?? parsed.requestedVersion;
       const snapshot = await runSource(
         session.acquireNpm(

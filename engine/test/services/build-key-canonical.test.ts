@@ -45,7 +45,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: provider.id,
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],
@@ -57,12 +56,36 @@ const service: ServicePlan = {
 };
 const key = (input: ServicePlan) => Effect.runPromise(buildKeyForService(provider, input));
 
-test("hashes independently specified UTF-16 bytes for provider environment tuples", async () => {
+test("hashes independently specified UTF-16 bytes for provider environment tuples in app-step keys", () => {
   const input = { ...service, environment: { a: "a", B: "B", é: "accent", "2": "two", "10": "ten" } };
-  const fingerprint = await key(input);
+  const fingerprint = appBuildKeyForStep({ command: ["true"], service: input, stepId: "compile" });
   expect(fingerprint).toBe(
     sha256Hex(
-      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[],"environment":[["10","ten"],["2","two"],["B","B"],["a","a"],["é","accent"]],"mounts":[],"name":"web","type":"node"}}`,
+      `{"command":["true"],"landoVersion":${JSON.stringify(CORE_VERSION)},"service":{"environment":[["10","ten"],["2","two"],["B","B"],["a","a"],["é","accent"]],"mounts":[],"name":"web"},"stepId":"compile"}`,
+    ),
+  );
+});
+
+test("hashes only image inputs into the image key", async () => {
+  const input = {
+    ...service,
+    environment: { a: "a" },
+    command: ["serve"],
+    entrypoint: ["/entry"],
+    workingDirectory: PortablePath.make("/srv"),
+    mounts: [
+      {
+        type: "bind" as const,
+        source: "/host/a",
+        target: PortablePath.make("/app/a"),
+        readOnly: false,
+        realization: "passthrough" as const,
+      },
+    ],
+  };
+  expect(await key(input)).toBe(
+    sha256Hex(
+      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[],"name":"web","type":"node"}}`,
     ),
   );
 });
@@ -102,7 +125,7 @@ test("sorts build-arg tuples by UTF-16 and preserves literal secret-looking argu
     const fingerprint = await key(input);
     expect(fingerprint).toBe(
       sha256Hex(
-        `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"artifact":{"args":[["10","ten"],["2","two"],["B","\u0024{secret:TOKEN}"],["a","embedded \u0024{secret:TOKEN}"]],"contentDigest":${JSON.stringify(contentDigest)},"kind":"build"},"buildSteps":[],"configSources":[],"environment":[],"mounts":[],"name":"web","type":"node"}}`,
+        `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"artifact":{"args":[["10","ten"],["2","two"],["B","\u0024{secret:TOKEN}"],["a","embedded \u0024{secret:TOKEN}"]],"contentDigest":${JSON.stringify(contentDigest)},"kind":"build"},"buildSteps":[],"configSources":[],"name":"web","type":"node"}}`,
       ),
     );
   } finally {
@@ -110,13 +133,13 @@ test("sorts build-arg tuples by UTF-16 and preserves literal secret-looking argu
   }
 });
 
-test("preserves command order when artifact inputs have the same tokens", async () => {
-  const original = await key({ ...service, command: ["serve", "web"] });
-  const reordered = await key({ ...service, command: ["web", "serve"] });
+test("preserves command order when app-step inputs have the same tokens", () => {
+  const original = appBuildKeyForStep({ command: ["serve", "web"], service, stepId: "run" });
+  const reordered = appBuildKeyForStep({ command: ["web", "serve"], service, stepId: "run" });
   expect(reordered).not.toBe(original);
 });
 
-test("preserves mount order when artifact mounts have the same members", async () => {
+test("preserves mount order when app-step mounts have the same members", () => {
   const mounts = ["a", "B"].map((name) => ({
     type: "bind" as const,
     source: `/host/${name}`,
@@ -124,8 +147,10 @@ test("preserves mount order when artifact mounts have the same members", async (
     readOnly: false,
     realization: "passthrough" as const,
   }));
-  const original = await key({ ...service, mounts });
-  const reordered = await key({ ...service, mounts: [...mounts].reverse() });
+  const appKey = (input: ServicePlan) =>
+    appBuildKeyForStep({ command: ["true"], service: input, stepId: "run" });
+  const original = appKey({ ...service, mounts });
+  const reordered = appKey({ ...service, mounts: [...mounts].reverse() });
   expect(reordered).not.toBe(original);
 });
 
@@ -153,7 +178,7 @@ test("sorts config source keys by UTF-16 while retaining their content digests",
   });
   expect(fingerprint).toBe(
     sha256Hex(
-      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[{"digest":"second","key":"B"},{"digest":"first","key":"a"}],"environment":[],"mounts":[],"name":"web","type":"node"}}`,
+      `{"landoVersion":${JSON.stringify(CORE_VERSION)},"provider":{"id":"test","platform":"linux","version":"1.0.0"},"service":{"buildSteps":[],"configSources":[{"digest":"second","key":"B"},{"digest":"first","key":"a"}],"name":"web","type":"node"}}`,
     ),
   );
 });

@@ -11,10 +11,10 @@ Use `events:` to run a command or tooling task before or after an app lifecycle 
 
 ```yaml
 name: events-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 events:
   pre-start:
     - cmd: echo "Preparing the app"
@@ -91,6 +91,27 @@ recursion checks.
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="host-event-dedupe-uses-explicit-primary" render={false} reason="Regression for #2957: host and project steps dedupe against the same explicit primary in either declaration order.">
+    <Step name="inspect-host-step-status">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+const configFile = join(context.testDir, "host", "config", "config.yml");
+yield* Effect.promise(() => Bun.write(configFile, "hostEvents:\n  post-start:\n    - echo ready\n    - cmd: echo ready\n      service: web\n"));
+const file = join(context.testDir, ".lando.yml");
+const web = "  web:\n    type: compose\n    image: alpine";
+const app = "  app:\n    type: compose\n    image: alpine";
+const events = "events:\n  post-start:\n    - cmd: echo ready\n      service: app\n";
+for (const services of [[web, app], [app, web]]) {
+  yield* Effect.promise(() => Bun.write(file, ["name: event-primary", "primary: app", "services:", ...services, events].join("\n")));
+  const config = yield* context.runCli("lando app:config --format=json");
+  expect(config.exitCode, config.stdout).toBe(0);
+  expect(JSON.parse(config.stdout).result.hostEvents).toMatchObject([
+    { event: "post-start", index: 0, status: "deduped" },
+    { event: "post-start", index: 1, status: "active" },
+  ]);
+}
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Available events
@@ -139,7 +160,7 @@ hostEvents:
       service: web
 ```
 
-Steps accept a string, `{cmd, service?}`, or `{command}`. A string or omitted `service` uses the app's primary; `service: ":host"` runs on the host. Other fields are rejected. Host events support pre/post `start`, `stop`, `restart`, `rebuild`, and `destroy`, not init or tooling events.
+Steps accept a string, `{cmd, service?}`, or `{command}`. A plain string or a `cmd` without `service` uses the app's [primary service](./your-landofile.mdx#choose-the-default-service). Use `service: ":host"` to run on the host. Other fields are rejected. Host events support pre/post `start`, `stop`, `restart`, `rebuild`, and `destroy`, not init or tooling events.
 
 Container steps are allowed except in `pre-start`, `post-stop`, and `post-destroy`. Use `:host` or `{command}` there. A `command` step names a Lando command without flags or args; lifecycle commands such as `start`, `app:start`, and `poweroff` are rejected to prevent re-entry. Quote the whole YAML value when a shell command contains quotes or `#`, for example `cmd: 'echo "ready # now"'`. A `:host` step here uses the same [Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) as one in a Landofile: write `$NAME` to read a variable. Lando never expands `${NAME}` in `config.yml`, in host or container steps, so write `$NAME` for the step's shell or `{{ env.NAME }}` for your host's value when Lando plans the app. `lando config validate` reports a step that uses `${NAME}`, `>&2`, an escaped `$${NAME}`, or another form Bun Shell can't run. Other commands keep working, but `lando start` for any app stops before it changes anything until you fix the step, and `lando doctor` reports it.
 
@@ -149,4 +170,4 @@ Missing or stopped services skip the host step with an info notice, including cr
 
 Only `:host` children of host events receive `LANDO_HOST_EVENT=1`. A nested `lando` that sees it skips host events with a notice; project events still run.
 
-Run `lando config validate` after editing. `lando config --format=json` shows the key; `lando app config --format=json` reports each host step as `active`, `skipped` (with a reason), or `deduped` from the resolved Landofile. This status does not inspect running containers. `lando app config explain` stays a canonical-file recipe report, not an effective event view.
+Run `lando config validate` after editing. `lando config --format=json` shows the key; `lando app config --format=json` reports each host step as `active`, `skipped` (with a reason), or `deduped` from the resolved Landofile. This status does not inspect running containers. If the app's `primary:` names an unknown service or still needs expression evaluation, the report leaves out host steps whose status depends on that default. Run `lando app:config:lint` to check the declared name. `lando app config explain` stays a canonical-file recipe report, not an effective event view.

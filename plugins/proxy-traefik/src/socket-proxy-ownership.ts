@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { Effect } from "effect";
@@ -15,7 +16,13 @@ export interface HostPathAccess {
   readonly exists: (path: string) => Effect.Effect<boolean>;
   readonly readText: (path: string) => Effect.Effect<string, unknown>;
   readonly realpath?: (path: string) => Effect.Effect<string, unknown>;
+  readonly unsafeArtifact?: (path: string) => Effect.Effect<boolean>;
 }
+
+export const unsafeSocketProxyArtifact = (path: string): Effect.Effect<boolean> =>
+  Effect.tryPromise(() => lstat(path)).pipe(
+    Effect.match({ onSuccess: (stat) => !stat.isFile(), onFailure: () => false }),
+  );
 
 const canonicalSocketProxyRoot = (access: HostPathAccess): Effect.Effect<string> =>
   access.realpath === undefined
@@ -27,6 +34,10 @@ const canonicalSocketProxyRoot = (access: HostPathAccess): Effect.Effect<string>
 export const inspectSocketProxy = Effect.fnUntraced(function* (access: HostPathAccess) {
   const currentRoot = yield* canonicalSocketProxyRoot(access);
   const paths = [...SOCKET_PROXY_UNIT_PATHS, POLKIT_RULE_PATH];
+  const unsafeArtifact = access.unsafeArtifact;
+  if (unsafeArtifact !== undefined && (yield* Effect.findFirst(paths, unsafeArtifact))._tag === "Some") {
+    return { ownership: { kind: "foreign", reason: "mixed" } as const, digests: {}, currentRoot };
+  }
   const contents = yield* Effect.forEach(paths, (path) =>
     access
       .exists(path)

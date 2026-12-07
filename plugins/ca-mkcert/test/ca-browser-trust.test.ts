@@ -34,7 +34,7 @@ const withBrowserDatabase = async (
     const systemBundle = join(harness.root, "system.pem");
     await mkdir(nssdb, { recursive: true });
     await mkdir(bin, { recursive: true });
-    for (const tool of ["certutil", "certutil.exe"]) {
+    for (const tool of ["certutil", "certutil.exe", "powershell.exe"]) {
       await writeFile(join(bin, tool), "");
       await chmod(join(bin, tool), 0o755);
     }
@@ -50,11 +50,17 @@ const withBrowserDatabase = async (
           ...mkcert.service,
           // Windows never holds the root; wslpath converts the path.
           run: (input) =>
-            input.cmd.endsWith("certutil.exe")
-              ? Effect.succeed({ exitCode: 17, stdout: "", stderr: "" })
-              : input.cmd === "wslpath"
-                ? Effect.succeed({ exitCode: 0, stdout: "C:\\rootCA.pem\n", stderr: "" })
-                : mkcert.service.run(input),
+            input.cmd.endsWith("powershell.exe")
+              ? Effect.succeed({
+                  exitCode: 0,
+                  stdout: input.args.includes("-Thumbprint") ? "missing\n" : "desktop\n",
+                  stderr: "",
+                })
+              : input.cmd.endsWith("certutil.exe")
+                ? Effect.succeed({ exitCode: 17, stdout: "", stderr: "" })
+                : input.cmd === "wslpath"
+                  ? Effect.succeed({ exitCode: 0, stdout: "C:\\rootCA.pem\n", stderr: "" })
+                  : mkcert.service.run(input),
         },
       },
     );
@@ -67,6 +73,7 @@ const withBrowserDatabase = async (
         windowsTrustPaths: {
           interop: [join(harness.root, "WSLInterop")],
           certutil: join(harness.root, "none.exe"),
+          powershell: join(harness.root, "no-powershell.exe"),
         },
       },
     );

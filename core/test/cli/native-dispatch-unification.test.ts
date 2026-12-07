@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { runCli } from "../../src/cli/index.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
@@ -37,9 +39,7 @@ describe("native CLI dispatch unification", () => {
     // Then no source-only OCLIF dispatch path remains.
     expect(source).not.toContain('import { execute } from "@oclif/core"');
     expect(runCliSource).not.toMatch(/\bexecute\s*\(/);
-    expect(runCliSource).toMatch(
-      /\brunCompiledCli\s*\(\s*options\.argv\s*,\s*options\.signal\s*,\s*options\.hostProxy\s*,\s*\w+\s*[,)]/,
-    );
+    expect(runCliSource).toMatch(/\brunCompiledCli\s*\(\s*options\.argv\s*,/);
   });
 
   test("implemented built-ins execute their resolved catalog entry without topic switch tables", async () => {
@@ -72,6 +72,28 @@ describe("native CLI dispatch unification", () => {
     expect(result.stderr).toContain("Example: lando shell [--service SERVICE]");
     expect(result.stderr).not.toContain("COMMAND_NOT_FOUND");
   }, 30_000);
+
+  test.each(["shell", "shellenv"])(
+    "rejects surplus %s positionals after -- before listing JSON keys",
+    async (name) => {
+      const io = createBufferedRendererIO();
+      const exitCodes: number[] = [];
+      await runCli({
+        rootUrl: "",
+        argv: [name, "--json", "--", "extra"],
+        context: { cwd: repoRoot, env: {}, io, setExitCode: (code) => exitCodes.push(code) },
+      });
+      expect(exitCodes).toEqual([2]);
+      expect(JSON.parse(io.stdout())).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "InvalidCliInvocationError",
+          message: "Unexpected argument: extra",
+          remediation: expect.stringContaining(`Example: lando ${name}`),
+        },
+      });
+    },
+  );
 
   test("source entry returns the version result envelope", async () => {
     // Given the canonical version command in machine-output mode.

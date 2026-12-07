@@ -4,8 +4,9 @@ Lando builds containerized local development environments without requiring Dock
 Define your services, development tools, local URLs, and HTTPS certificates in
 a `.lando.yml` file, then start the environment with `lando start`.
 
-This repository is Lando 4, the rewrite of [Lando](https://lando.dev) as a Bun and
-TypeScript monorepo. Release status and install limits are recorded in
+This is the Lando 4 preview repository, where [alpha and beta releases](https://github.com/lando/v4-preview/releases) ship.
+It will merge into [lando/core](https://github.com/lando/core), and plugins will move to their own repositories.
+Release status and install limits are recorded in
 [Alpha install and bug reports](./docs/alpha-install-and-bug-reports.md).
 
 ## Install
@@ -118,7 +119,7 @@ to use a prebuilt binary.
 
 ## Get help and report bugs
 
-Search [existing issues](https://github.com/AaronFeledy/core4/issues) before filing
+Search [existing issues](https://github.com/lando/v4-preview/issues) before filing
 a new one. Include the command, its output, your platform and provider, and
 `lando doctor` results. The [bug report checklist](./docs/alpha-install-and-bug-reports.md#bug-report-checklist)
 lists useful diagnostics. Remove secrets and credentials before sharing logs.

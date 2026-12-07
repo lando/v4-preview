@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import type { StateStoreShape } from "@lando/sdk/services";
-import type { SourceSession } from "@lando/source-acquisition";
+import { type SourceSession, makeSourceStore } from "@lando/source-acquisition";
 import { Effect } from "effect";
 import {
   type ResolveContext,
@@ -39,7 +39,7 @@ export interface ResolveLandofileLayersOptions
 }
 
 const resolveIncludes: (
-  options: Omit<ResolveLandofileLayersOptions, "stateStore" | "lockfilePath">,
+  options: ResolveLandofileLayersOptions,
   session: IncludeResolutionSession,
   sourceSession: SourceSession | undefined,
 ) => Effect.Effect<ResolvedTree, ResolveIncludesError> = Effect.fnUntraced(
@@ -91,10 +91,21 @@ const resolveIncludes: (
       lockAvailable: pins.available,
       stagedLocks: session.selectedPins,
       walk: { selectors: session.selectors, issues: new Map(), complete: true },
-      noNetwork: session.readOnly,
+      networkPolicy: session.readOnly ? "read-only" : "online",
       loadPolicy: options.loadPolicy ?? DEFAULT_LANDOFILE_LOAD_POLICY,
       ...(options.ports === undefined ? {} : { ports: options.ports }),
       ...(sourceSession === undefined ? {} : { sourceSession }),
+      ...(session.readOnly && options.stateStore !== undefined
+        ? {
+            readOnlyCache: makeSourceStore({
+              stateStore: options.stateStore,
+              transports: {
+                ...options.ports?.sources,
+                ...(options.deps?.npmRegistry === undefined ? {} : { npmRegistry: options.deps.npmRegistry }),
+              },
+            }).cacheReader,
+          }
+        : {}),
       ...(options.onRelaxedRead === undefined ? {} : { onRelaxedRead: options.onRelaxedRead }),
     };
     const resolved = yield* resolveTree(landofile, ctx, {
@@ -118,7 +129,7 @@ export const resolveLandofileIncludeLayers = Effect.fnUntraced(function* (
   options: ResolveLandofileLayersOptions,
   session: IncludeResolutionSession,
 ) {
-  if (!hasResolvableIncludes(includeAcquisitionView(options.landofile.value)))
+  if (session.readOnly || !hasResolvableIncludes(includeAcquisitionView(options.landofile.value)))
     return yield* resolveIncludes(options, session, undefined);
   const cacheRoot = yield* resolveCacheRoot(options.cacheRoot, options.ports);
   return yield* withIncludeSourceSession(

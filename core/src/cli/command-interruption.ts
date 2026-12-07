@@ -1,9 +1,8 @@
 import {
   type FailureOutcome,
-  failureContextHasStorageWork,
   failureOutcomeFromCause,
   normalizeDefect,
-  storageResetStartRemediation,
+  storageWorkRecovery,
 } from "@lando/sdk/command-result";
 import { Cause, Schema } from "effect";
 
@@ -46,10 +45,9 @@ export const commandFailureOutcome = (cause: Cause.Cause<unknown>, signal?: Abor
     ...failure,
     error: new CommandInterruptedError({
       message: "Command interrupted.",
-      // Do not rerun `storage:reset` after it changed or may have changed storage.
-      remediation: failureContextHasStorageWork(failure.failureContext)
-        ? storageResetStartRemediation
-        : "Run the command again when ready.",
+      // Storage work names its own recovery: a reset recovers through `lando start`, a prune by rerunning.
+      remediation:
+        storageWorkRecovery(failure.failureContext)?.remediation ?? "Run the command again when ready.",
       ...(received === undefined ? {} : { signal: received }),
     }),
   };

@@ -20,7 +20,6 @@ existing tooling:
 services:
   node:
     type: "node:22"
-    primary: false
     endpoints: []
 tooling:
   npm:
@@ -68,7 +67,6 @@ these paths, and the verification path, if your webroot or app mount differs.
     <Step name="confirm-config">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"primary\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"endpoints\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"node\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"dir\":\\s*\"/app/web/themes/contrib/bootstrap5\"" } }} />
@@ -89,8 +87,8 @@ these paths, and the verification path, if your webroot or app mount differs.
 ## Keep Node available for tooling
 
 `type: "node:22"` selects the moving Node 22 image channel, not an exact patch
-release. `primary: false` keeps Node from becoming the primary service;
-leave `primary: true` on the PHP `appserver`. `endpoints: []` removes Node's
+release. The recipe sets `primary: appserver`, so the PHP service stays
+the default for commands like `lando ssh`. `endpoints: []` removes Node's
 default internal HTTP endpoint. Do not add Node routes or published ports
 for a service that is only there to run npm.
 
@@ -252,7 +250,6 @@ services:
   node:
     type: node
     packageRoot: web/themes/contrib/bootstrap5
-    primary: false
     endpoints: []
 ```
 
@@ -299,7 +296,6 @@ services:
   node:
     type: "node:22"
     packageRoot: web/themes/contrib/bootstrap5
-    primary: false
     endpoints: []
 ```
 

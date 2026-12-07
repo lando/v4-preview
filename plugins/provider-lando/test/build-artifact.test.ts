@@ -26,7 +26,6 @@ const servicePlan: ServicePlan = {
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
   environment: {},
   mounts: [],

@@ -24,15 +24,17 @@ import {
   resolveEffectiveRouterBindAddress,
   resolvePublishedRouterBindAddress,
 } from "../router-bind-address.ts";
+import { TRAEFIK_IMAGE } from "./traefik-image.ts";
 
-/** Override per-install via the user `.lando.yml`. */
-export const TRAEFIK_IMAGE = "traefik:v3.3";
+export { TRAEFIK_IMAGE };
 
 /** In-container directory Traefik's file provider watches for dynamic routers. */
 export const TRAEFIK_DYNAMIC_CONFIG_DIR = "/etc/traefik/dynamic";
 
 export const TRAEFIK_STATIC_FLAGS: ReadonlyArray<string> = [
   "--log.level=INFO",
+  // Lando pins and updates the image; Traefik's own check only calls home and logs advice users cannot act on.
+  "--global.checkNewVersion=false",
   "--api.dashboard=true",
   "--api.insecure=true",
   // No forwardedHeaders trust: Traefik replaces client X-Forwarded-* with its own.
@@ -40,6 +42,12 @@ export const TRAEFIK_STATIC_FLAGS: ReadonlyArray<string> = [
   "--entrypoints.web.address=:80",
   "--entrypoints.websecure.address=:443",
   "--entrypoints.traefik.address=:8080",
+  // Forward header names as clients send them, so apps still receive their own headers.
+  // Traefik strips underscore forms of its X-Forwarded-* headers, and generated nginx and
+  // Apache drop other aliasing names, so none of them can stand in for the router's headers.
+  "--entrypoints.web.http.aliasHeadersStrategy=keep",
+  "--entrypoints.websecure.http.aliasHeadersStrategy=keep",
+  "--entrypoints.traefik.http.aliasHeadersStrategy=keep",
   "--ping=true",
   "--ping.entrypoint=traefik",
   `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,

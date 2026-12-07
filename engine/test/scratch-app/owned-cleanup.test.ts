@@ -52,7 +52,6 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
         name: ServiceName.make("web"),
         type: "compose",
         provider: ProviderId.make("lando"),
-        primary: true,
         artifact: { kind: "ref" as const, ref: "alpine:3.20" },
         environment: {},
         mounts: [],

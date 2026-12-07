@@ -304,7 +304,7 @@ describe("Traefik RouterService", () => {
     expect([...harness.files.keys()]).toContain(
       "/lando/global/proxy-traefik/dynamic/certs/default-example.test.crt",
     );
-    expect(harness.ensured).toEqual([]);
+    expect(harness.ensured).toEqual([["traefik", "traefik-diagnostics"]]);
   });
 
   test("apply reports selected external authorities and atomically replaces stale routes", async () => {
@@ -363,7 +363,7 @@ describe("Traefik RouterService", () => {
     expect("ports" in stopped).toBe(false);
   });
 
-  test("stop durably disables routing and clears configured apps", async () => {
+  test("stop durably disables routing and clears configured apps while Traefik is still running", async () => {
     const harness = makeHarness();
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
     await Effect.runPromise(harness.service.applyRoutes(routes, app));
@@ -641,7 +641,7 @@ describe("watcher diagnostics", () => {
     },
   );
 
-  test("removes a stale routing marker when the file watcher fails", async () => {
+  test("keeps the routing marker when the running router's file watcher fails", async () => {
     // Given
     const harness = makeHarness(undefined, { readTraefikLogs: readFailure });
     harness.files.set(markerPath, "http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
@@ -649,9 +649,9 @@ describe("watcher diagnostics", () => {
     const exit = await Effect.runPromiseExit(
       Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })),
     );
-    // Then: leaving it would let the router report running while the doctor check reports failure.
-    expect(harness.files.has(markerPath)).toBe(false);
-    expect(exit._tag).toBe("Failure");
+    // Then: doctor has a separate diagnostic; the marker still names the same pair.
+    expect(watcherFailure(exit).failureClass).toBe("inotify-limit");
+    expect(harness.files.get(markerPath)).toBe("http://127.0.0.1:8080\nhttps://127.0.0.1:8443");
   });
 
   test("clears prior evidence and enables routing when logs are healthy", async () => {

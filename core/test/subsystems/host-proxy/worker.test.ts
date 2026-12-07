@@ -77,7 +77,6 @@ const servicePlan = (name: string, target: string, eligible = true): ServicePlan
   name: ServiceName.make(name),
   type: "node",
   provider: ProviderId.make("lando"),
-  primary: name === "appserver",
   environment: {},
   mounts: [
     {

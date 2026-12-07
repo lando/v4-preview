@@ -20,7 +20,7 @@ You do not need this command to make your commands show up or update. Lando keep
 
 To check a plan, run `lando app:cache:refresh --format=json`. A successful result has `ok: true` and reports the app and the number of compiled commands, including unavailable tasks and scripts. `result.unavailableTasks` lists each unavailable tooling task with its message, remediation, bounded `issues`, and `omittedIssueCount`, sorted by task name. `result.services` lists every planned service. A registry image has `artifact.kind` `ref` and `artifact.ref`, the tag a later start or rebuild uses. A service Lando builds has `artifact.kind` `build`, and `contentHash` when the plan has one. The result omits build context, arguments, and inline source. After the app is running, `lando info --format=json` reports that same identity under `services[].artifact`. Refresh does not pull the image or start the service.
 
-A Landofile that does not plan fails with the real error, such as `LandofileParseError` or `LandofileValidationError`, as `error._tag`. A successful run prints refresh warnings: `LANDO_HOST_SHELL_SYNTAX` for a host task whose `cmd` or `vars.<name>.sh` is written in POSIX-only syntax, `LANDO_TOOLING_INVALID` for a task whose declaration contradicts itself (with `context.path` and `context.task` only; structured findings live on `result.unavailableTasks`), `LANDO_SCRIPT_INVALID` for a script with invalid metadata, and `LANDO_TOOLING_SHADOWED` for a task whose name a built-in command owns (see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names)). `lando app:config:lint` reports those too.
+A Landofile that does not plan fails with the real error, such as `LandofileParseError` or `LandofileValidationError`, as `error._tag`. A successful run prints refresh warnings: `LANDO_HOST_SHELL_SYNTAX` for a host task whose `cmd` or `vars.<name>.sh` is written in POSIX-only syntax, `LANDO_TOOLING_INVALID` for a task whose declaration contradicts itself (with `context.path` and `context.task` only; structured findings live on `result.unavailableTasks`), `LANDO_SCRIPT_INVALID` for a script with invalid metadata, and `LANDO_TOOLING_SHADOWED` for a task that loses its name or id to a built-in command, a reserved token, a plugin command, or a `commandAliases.custom` binding (see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names)). `lando app:config:lint` reports those too.
 
 ## Commands update themselves
 
@@ -37,9 +37,25 @@ The next command just works. A fast rebuild prints nothing. In a terminal, one t
 
 An environment-only correction also clears an unavailable task. For example, if a flag default reads `{{ env.DEPLOY_TARGET }}` and that value is outside the declared choices, set it to an allowed value and retry. Help and invocation both pick up the correction without editing the Landofile or refreshing manually. Lando stores a hash for this freshness check, not the environment values.
 
-Built-in commands such as `lando start` and `lando info` never trigger that rebuild, and neither do `lando` calls made from inside a container through the host proxy.
+Built-in commands such as `lando start` and `lando info` don't trigger that rebuild, and neither do `lando` calls made from inside a container through the host proxy.
 
-When the rebuild fails because of broken Landofile YAML, invalid config, an unsupported tooling key or scope, or an include Lando cannot fetch, the command you ran fails with that real error. Fix it and rerun; Lando does not cache the failure. `lando --help` still lists built-in and plugin commands and shows `This app's commands are unavailable:` with the error and its remediation.
+A `commandAliases` edit still takes effect on the next command. While the index is out of date, any name other than a canonical id or a name that always runs its built-in (such as `lando start`, see [Set tooling defaults and command aliases](../tooling/defaults-and-aliases.mdx#remap-a-command)), for example the built-in alias `lando version` or a `custom` shortcut you added, first reads the app's `commandAliases` from the Landofile and your global config, without fetching includes or planning, and then:
+
+- runs the built-in when the name points at one, with no rebuild
+- rebuilds the index and runs the task when you mapped the name to a task or script, and fails with the rebuild's own error if that rebuild fails
+- runs the other command when you mapped it to another built-in or a plugin command
+- fails as an unknown command when you disabled it
+
+Run these from the app directory on your host:
+
+```sh
+lando app:config set commandAliases.custom.version app:hello
+lando version
+```
+
+When the Landofile won't load and the app's last command index left that alias alone, your global `commandAliases` decides, and without one the built-in runs, so `lando version` still works on a broken app. `lando destroy` and the other fixed names never read the Landofile, so they work on a broken app whatever the policy said. If the app's own `commandAliases` had moved the alias, the command fails with `CommandAliasUnresolvedError` rather than guess where it goes now. The error carries the Landofile's own error, and its remediation names the canonical id, such as `lando meta:version`, that runs the built-in anyway.
+
+When the rebuild fails because of broken Landofile YAML, invalid config, an unsupported tooling key or scope, or an include Lando cannot fetch, the command you ran fails with that real error. Fix it and rerun; Lando does not cache the failure. Only a name no task could own still runs meanwhile: a built-in command, or a plugin command typed by its full id, such as `lando db:export`. A plugin's short alias, a colon name such as `db:backup`, or an `app:` id fails with the error, because one of your tasks could own it. `lando --help` still lists built-in and plugin commands and shows `This app's commands are unavailable:` with the error and its remediation.
 
 One malformed task does not fail refresh or block other commands. That covers a task that is valid YAML and schema but contradicts itself, such as two flags sharing an alias or a `wrapper: true` task with two commands. Explicit refresh records the task under `result.unavailableTasks`, warns with `LANDO_TOOLING_INVALID`, and still exits 0; an automatic command-index rebuild stays silent. A disabled task is refused before Lando reads its declaration, so a malformed disabled task produces no finding. [Fix an unavailable task](../tooling/flags-and-args.mdx#fix-an-unavailable-task) covers what the task's own calls and help report, and [Read tooling declaration findings](../landofile/config-lint.mdx#read-tooling-declaration-findings) lists every rule.
 
@@ -101,10 +117,10 @@ Read the authored Landofile first, then plan it and compile its commands.
 
 ```yaml
 name: cache-refresh-demo
+primary: app
 services:
   app:
     type: "node:lts"
-    primary: true
 tooling:
   hello:
     service: app
@@ -134,6 +150,103 @@ tooling:
     </Step>
     <Step name="cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="alias-edit-without-refresh" render>
+    <Step name="scaffold-aliases">
+      <UseFixture name="cache-refresh-demo" />
+      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+    </Step>
+    <Step name="remap-to-a-task">
+      <Run command="lando app:config set commandAliases.custom.version app:hello" />
+      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:hello\"" } }} />
+    </Step>
+    <Hidden reason="Another built-in or a disabled alias decides the stale alias without a refresh">
+      <Step name="remap-to-another-built-in">
+        <Run command="lando app:config set commandAliases.custom.version app:config" />
+        <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:config\"" } }} />
+      </Step>
+      <Step name="disable-without-refresh">
+        <Run command="lando app:config unset commandAliases.custom" />
+        <Run command={`lando app:config set commandAliases.disabled "[version]" --type yaml`} />
+        <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\"UnknownCommandError\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-aliases">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="broken-landofile-alias" render={false} reason="A built-in alias the last index remapped refuses while the Landofile won't load">
+    <Step name="refuse-a-remapped-alias">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const app = yield* context.fixtures.use("cache-refresh-demo");
+expect((yield* context.runCli("lando app:config set commandAliases.custom.version app:hello")).exitCode).toBe(0);
+expect((yield* context.runCli("lando version --format=json")).stdout).toMatch(/"command":\s*"app:hello"/);
+yield* Effect.promise(() => fs.appendFile(join(app, ".lando.yml"), "broken: [\\n"));
+const refused = yield* context.runCli("lando version --format=json");
+expect(refused.exitCode).toBe(1);
+expect(JSON.parse(refused.stdout).error).toMatchObject({
+  _tag: "CommandAliasUnresolvedError",
+  alias: "version",
+  commandId: "meta:version",
+  loadError: { _tag: "LandofileParseError" },
+});
+expect(JSON.parse(refused.stdout).error.remediation).toContain("lando meta:version");
+expect(JSON.parse(refused.stdout).error.message).toContain("this app's Landofile commandAliases");
+// The canonical id, and an alias the last index left alone, still run their built-ins.
+expect((yield* context.runCli("lando meta:version --format=json")).exitCode).toBe(0);
+expect((yield* context.runCli("lando list --format=json")).stdout).toMatch(/"command":\s*"apps:list"/);
+// A fixed alias never reads the Landofile, so a broken one can't stop it.
+expect((yield* context.runCli("lando destroy --help --format=json")).stdout).toMatch(/"canonicalId":\s*"app:destroy"/);
+`} displayCode="lando version --format=json" />
+    </Step>
+    <Step name="route-a-global-remap-past-a-broken-landofile">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+// A second app with no command index, whose Landofile is broken from the start.
+const app = yield* context.fixtures.use("cache-refresh-repaired-task");
+yield* Effect.promise(() => fs.appendFile(join(app, ".lando.yml"), "broken: [\\n"));
+const env = { LANDO_CONFIG__COMMAND_ALIASES: JSON.stringify({ custom: { version: "db:export" } }) };
+// The app never touched version, so the global binding decides: db:export's help, not a refusal.
+const help = yield* context.runCli("lando version --help --format=json", { env });
+expect(help.exitCode).toBe(0);
+expect(help.stdout).toMatch(/"canonicalId":\s*"db:export"/);
+// Help reports the binding that routed the token, never the target it replaced it with.
+for (const argv of ["lando version --help --format=json", "lando help version --format=json"])
+  expect(JSON.parse((yield* context.runCli(argv, { env })).stdout).result.target.resolution).toEqual({ typed: "version", kind: "custom", layer: "global", fixed: false });
+// Without the global binding, the built-in runs.
+expect((yield* context.runCli("lando version --format=json")).stdout).toMatch(/"command":\s*"meta:version"/);
+// A plugin's full id outranks every task name, so it still answers; a colon name a task could own doesn't.
+for (const argv of ["lando db:export --help --format=json", "lando help db:export --format=json"])
+  expect(JSON.parse((yield* context.runCli(argv)).stdout).result.target.canonicalId).toBe("db:export");
+for (const argv of ["lando db:backup --format=json", "lando db:backup --help --format=json", "lando help db:backup --format=json"])
+  expect(JSON.parse((yield* context.runCli(argv)).stdout).error._tag).toBe("LandofileParseError");
+`} displayCode="lando version --help --format=json" />
+    </Step>
+    <Step name="report-a-failed-rebuild-for-a-remapped-colon-alias">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+// The Landofile loads, so the alias reaches the task, but it does not plan, so the rebuild fails.
+const app = yield* context.fixtures.use("cache-refresh-invalid-task");
+yield* Effect.promise(() => fs.writeFile(join(app, ".lando.yml"), [
+  "name: cache-refresh-remapped-colon-alias",
+  "services:",
+  "  web:",
+  "    type: nope:1",
+  "commandAliases:",
+  "  custom:",
+  "    sources:gc: app:hello",
+  "tooling:",
+  "  hello:",
+  '    service: ":host"',
+  "    cmd: echo hello",
+  "",
+].join(String.fromCharCode(10))));
+const refused = yield* context.runCli("lando sources:gc --format=json");
+expect(refused.exitCode).toBe(1);
+expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileValidationError");
+`} displayCode="lando sources:gc --format=json" />
     </Step>
   </Scenario>
   <Scenario id="refresh-with-malformed-task" render>

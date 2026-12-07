@@ -42,6 +42,7 @@ test.each([1, 2, 3])("migrates v%s names without changing other persisted fields
         hostAliases: [{ hostname: "valid_alias", ip: "127.0.0.2" }],
         certs: { cn: "*.lndo.site", sans: ["*.lndo.site", "localhost", "::1"], caId: "historical" },
       },
+      worker: { ...web, name: "worker" },
     },
   });
   expect(planAppIdentity(result)).toEqual(planAppIdentity(plan));

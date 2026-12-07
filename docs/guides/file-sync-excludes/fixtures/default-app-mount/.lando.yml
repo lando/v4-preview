@@ -1,5 +1,5 @@
 name: default-app-mount-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true

@@ -1,8 +1,8 @@
 name: php-composer-packages-invalid
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
     composer:
       packages:
         drush: "^13.0"

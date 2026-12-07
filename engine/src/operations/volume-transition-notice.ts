@@ -161,7 +161,7 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
       yield* publishCommandWarnings([
         {
           code: "LANDO_DATA_VOLUME_NOT_CARRIED",
-          message: `${message}\nLando leaves ${old.store} untouched.${compatibility === undefined ? "" : ` ${compatibility}`}`,
+          message: `${message}\nLando leaves ${old.store} untouched. If your Landofile no longer declares it, lando storage:list shows it and lando storage:prune deletes it once nothing mounts it.${compatibility === undefined ? "" : ` ${compatibility}`}`,
           ...(remediation === undefined ? {} : { remediation }),
           context: { service: String(service.name), target: old.target, store: old.store },
         },

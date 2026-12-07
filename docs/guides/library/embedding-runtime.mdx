@@ -102,7 +102,7 @@ integrations, installers, and test harness setup.
 Global config resolves once, while the runtime layer builds. The layers are the
 same as the CLI's, plus one for you: built-in defaults, then `config.yml`, then
 `config.d/*.yml`, then environment (`LANDO_CONFIG__*`, aliases, root vars), then
-the host `config` option. `config` accepts any `GlobalConfig` field, not only
+the host `config` option. Environment aliases must agree after parsing. Explicit host roots still select those roots, but full config validation rejects conflicting or invalid environment aliases. `config` accepts any `GlobalConfig` field, not only
 roots:
 
 ```ts
@@ -170,8 +170,14 @@ await Effect.runPromise(
 runtime. A fork discovers the Landofile from the runtime's `cwd` by default.
 To [fork an app from another directory](../scratch/fork-existing-app.mdx#fork-an-app-from-another-directory),
 pass `source: { kind: "fork", path }`. Relative paths resolve against the
-runtime's `cwd`, not the process working directory. `mountCwd` still binds
-the runtime's `cwd` into the primary service.
+runtime's `cwd`, not the process working directory.
+
+`cwdMountTarget: "/cwd"` adds one bind at that container path in the primary
+service without changing isolation, so a fork keeps its copy by default.
+`isolate: "cwd"` shares the app mount and every relative mount instead of
+copying. The two fields are independent, so set either or both. Each mounts the
+runtime's `cwd`, not `source.path`. A target that is empty, relative, or `/`
+fails with `ScratchAppError` before Lando registers a scratch.
 
 ```ts
 import { Effect } from "effect";
@@ -183,7 +189,7 @@ const program = Effect.gen(function* () {
   const handle = yield* runtime.scratch({
     source: { kind: "fork" },
     detached: true,
-    mountCwd: { target: "/cwd" },
+    cwdMountTarget: "/cwd",
   });
   // runtime.run provides ScratchAppService, so later calls need no extra layer.
   yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(handle.id))));
@@ -240,7 +246,7 @@ const providerLayers = [
 yield* Effect.promise(() =>
   Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-app\nruntime: 4\nprovider: test\nservices:\n  cache:\n    type: redis\n    primary: true\n",
+    "name: embedded-app\nruntime: 4\nprovider: test\nprimary: cache\nservices:\n  cache:\n    type: redis\n",
   ),
 );
 const lifecycle = yield* LandoCore.openLandoRuntime({
@@ -350,16 +356,16 @@ const importMarker = join(context.testDir, "source-plugin-imported");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nservices:\n  web:\n    type: node:22\n    port: 8080\n    primary: true\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
   await Bun.write(
     join(otherDir, ".lando.yml"),
-    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: node:22\n    primary: true\n    home: false\n",
+    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
   );
   await Bun.write(
     join(recipeDir, "recipe.yml"),
-    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  router:\n    enabled: false\n  services:\n    cache:\n      type: redis\n      primary: true\n      home: false\n",
+    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  router:\n    enabled: false\n  primary: cache\n  services:\n    cache:\n      type: redis\n      home: false\n",
   );
   for (const app of [context.testDir, otherDir]) {
     const registry = join(app, ".lando", "plugins");
@@ -386,9 +392,14 @@ const options = {
 } as const;
 const [fork, explicitFork, recipe] = yield* Effect.scoped(Effect.gen(function* () {
   const runtime = yield* LandoCore.openLandoRuntime(options);
-  const forkInput = { source: { kind: "fork" }, detached: true, isolate: "none", mountCwd: { target: "/cwd" } } as const;
+  const forkInput = { source: { kind: "fork" }, detached: true, isolate: "cwd", cwdMountTarget: "/cwd" } as const;
   const destroy = (id: string) =>
     runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(id))));
+  for (const cwdMountTarget of ["", "relative", "/"]) {
+    const refused = yield* Effect.flip(runtime.scratch({ source: { kind: "fork" }, detached: true, cwdMountTarget }));
+    expect(refused).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  }
+  expect(yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.list())))).toEqual([]);
   const fork = yield* runtime.scratch(forkInput);
   expect(prepared).toBe(1);
   expect(setups).toBe(1);
@@ -407,7 +418,7 @@ const [fork, explicitFork, recipe] = yield* Effect.scoped(Effect.gen(function* (
   const explicitFork = yield* runtime.scratch({
     source: { kind: "fork", path: "../../other" },
     detached: true,
-    mountCwd: { target: "/cwd" },
+    cwdMountTarget: "/cwd",
   });
   expect(explicitFork.id).toMatch(/^scratch-other-app-/);
   yield* destroy(explicitFork.id);
@@ -417,7 +428,7 @@ const [fork, explicitFork, recipe] = yield* Effect.scoped(Effect.gen(function* (
     detached: true,
     yes: true,
     nonInteractive: true,
-    mountCwd: { target: "/cwd" },
+    cwdMountTarget: "/cwd",
   });
   yield* destroy(recipe.id);
   expect(acquisitions).toBe(1);
@@ -437,6 +448,12 @@ expect(String(appliedPlans.get(fork.id)?.root)).toBe(join(realpathSync.native(jo
 expect(appliedPlans.get(fork.id)?.requires?.globalServices).toEqual(["traefik"]);
 expect(canonical(cwdBindSource(fork.id))).toBe(canonical(nested));
 expect(canonical(cwdBindSource(explicitFork.id))).toBe(canonical(nested));
+const bindSources = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.mounts)
+    .flatMap((mount) => (mount.type === "bind" && mount.target !== "/cwd" ? [mount.source] : []));
+expect(bindSources(explicitFork.id)).toContain(String(appliedPlans.get(explicitFork.id)?.root));
+expect(bindSources(fork.id)).not.toContain(String(appliedPlans.get(fork.id)?.root));
 expect(canonical(cwdBindSource(recipe.id))).toBe(canonical(nested));
 
 const scratchLayer = LandoCore.makeLandoRuntime({ ...options, bootstrap: "scratch" });
@@ -444,7 +461,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   const scratchOption = yield* Effect.serviceOption(ScratchAppService);
   if (scratchOption._tag === "None") return yield* Effect.die("Scratch bootstrap did not provide ScratchAppService");
   const scratch = scratchOption.value;
-  const handle = yield* scratch.acquire({ source: { kind: "fork" }, detached: true, isolate: "none" });
+  const handle = yield* scratch.acquire({ source: { kind: "fork" }, detached: true, isolate: "cwd" });
   expect(prepared).toBe(3);
   expect(setups).toBe(3);
   expect(String(published.at(-1)?.id)).toBe(handle.id);
@@ -471,7 +488,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   // The selected source is canonical, but the retained caller cwd keeps its original spelling.
   expect(failure.message).toContain(" at " + canonical(otherDir) + " from " + nested + ":");
   yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando", "plugins", "registry.json"), "{}"));
-  const stale = yield* Effect.flip(runtime.scratch({ source: { kind: "fork", path: "." }, detached: true, mountCwd: {} }));
+  const stale = yield* Effect.flip(runtime.scratch({ source: { kind: "fork", path: "." }, detached: true, isolate: "cwd" }));
   expect(stale).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
   expect(capabilitiesCalls).toBe(before);
   expect(yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.list())))).toEqual([]);
@@ -487,7 +504,7 @@ yield* Effect.scoped(Effect.gen(function* () {
 }));
 expect(yield* Effect.promise(() => Bun.file(importMarker).exists())).toBe(false);`}
         displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src" });
-const handle = yield* runtime.scratch({ source: { kind: "fork" }, detached: true, mountCwd: { target: "/cwd" } });`}
+const handle = yield* runtime.scratch({ source: { kind: "fork" }, detached: true, cwdMountTarget: "/cwd" });`}
       />
     </Step>
   </Scenario>

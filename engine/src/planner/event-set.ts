@@ -20,7 +20,6 @@ import { routerEnabledFrom } from "../config/router-config.ts";
 import { hostProviderIdFrom } from "../providers/host-provider.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { resolveUserAppDefaults } from "./app-defaults.ts";
-import { planServicePrimary } from "./effective-events.ts";
 import { resolveEffectiveTooling } from "./effective-tooling.ts";
 import { requireServiceProjection } from "./endpoint-availability.ts";
 import { projectEndpoints } from "./endpoint-projection.ts";
@@ -28,8 +27,8 @@ import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
 import { effectiveInvocationSites } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
-import { primaryServiceName } from "./primary-service.ts";
-import { validateResolvedLandofile } from "./resolved-validation.ts";
+import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
+import { attributePlannerIssue, validateResolvedLandofile } from "./resolved-validation.ts";
 import { applyRouteDemandedCertificates } from "./route-certificate-defaults.ts";
 import { type PlanningUnavailableSite, resolveServiceSeeds } from "./service-seeds.ts";
 import { contributionId, resolveHostFacts } from "./service-types.ts";
@@ -163,6 +162,21 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* (
   landofile = scoped.success.document;
   const { pendingSites } = scoped.success;
   const blockedPaths = blocked.map((site) => site.path);
+  const excludedPrimaryTargets = yield* ExcludedGlobalPrimaryTargets;
+  const primaryElection = electPrimaryService({
+    services: Object.keys(landofile.services ?? {}),
+    explicit:
+      landofile.primary !== undefined && excludedPrimaryTargets.includes(landofile.primary)
+        ? undefined
+        : landofile.primary,
+    uncertainPaths: [
+      ...pendingSites.map(({ path }) => path),
+      ...blockedPaths,
+      ...unavailableSites.map(({ path }) => path),
+    ],
+  });
+  const primaryIssues =
+    primaryElection.status === "invalid" ? [attributePlannerIssue(provenance, primaryElection.issue)] : [];
   const validated = validateResolvedLandofile({
     landofile,
     provenance,
@@ -188,6 +202,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* (
     provenance,
     appSlug,
     services: effectiveSeeds.services,
+    primaryService: primaryElection.primary,
     unavailable: seeds.unavailable,
     landofile,
     manifests,
@@ -200,9 +215,10 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* (
     gpgForward: resolveGpgAgentIntent({ landofile, globalConfig }).forward,
     routes: validated.routes,
   });
-  const issues = [...seeds.issues, ...validated.issues, ...projection.issues];
+  const issues = [...seeds.issues, ...primaryIssues, ...validated.issues, ...projection.issues];
   const resolution = {
     ...effectiveSeeds,
+    primaryElection,
     endpointProjection: projection,
     compiled: ServiceScopedLandofile.make({
       stage: "service-scoped",
@@ -236,14 +252,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* (
     toolingResolution: resolveEffectiveTooling({
       landofile,
       provenance,
-      primary: primaryServiceName(
-        Object.fromEntries(
-          effectiveSeeds.services.map(({ name, resolution }) => [
-            name,
-            { primary: planServicePrimary(name, resolution.normalizedConfig.primary) },
-          ]),
-        ),
-      ),
+      primary: primaryElection.primary,
       services: effectiveSeeds.services.map((entry) => ({
         name: entry.name,
         serviceTypeId: entry.serviceType.id,

@@ -3179,7 +3179,7 @@ describe("BunDataMover.layer hostPath -> hostPath directory transfers", () => {
 
       expect(exit._tag).toBe("Success");
       if (exit._tag === "Success") {
-        expect(exit.value.accelerated).toBe(true);
+        expect(exit.value.sizeBytes).toBe(26);
         expect(exit.value.digest).toBeUndefined();
       }
       expect(await readFile(join(target, "marker.txt"), "utf8")).toBe("source-content");

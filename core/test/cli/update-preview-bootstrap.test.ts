@@ -7,12 +7,13 @@ import { Effect } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input";
 import { resolveCompiledCommandRuntime } from "../../src/cli/compiled-runtime";
-import { setActiveCommandInvocation } from "../../src/cli/compiled-session";
+import { clearActiveCommandInvocation, setActiveCommandInvocation } from "../../src/cli/compiled-session";
 import { makeLandoRuntime } from "../../src/runtime/layer";
 
 const roots: string[] = [];
 const priorEnv = { ...process.env };
 afterEach(async () => {
+  clearActiveCommandInvocation();
   for (const key of [
     "LANDO_USER_DATA_ROOT",
     "LANDO_USER_CONF_ROOT",

@@ -116,7 +116,7 @@ describe("runtime license live checker", () => {
   test("checks license bytes and falls back to ranged GET when HEAD is unsupported", async () => {
     const calls: string[] = [];
     const violations = await checkRuntimeBundleLicenses({
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       sources: document(),
       live: true,
       sleep: noSleep,
@@ -135,7 +135,7 @@ describe("runtime license live checker", () => {
     const entry = component();
     const missing = kind === "source" ? entry.license.source : entry.license.texts[0]?.url;
     const result = await checkRuntimeBundleLicenses({
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       sources: document(entry),
       live: true,
       sleep: noSleep,
@@ -148,7 +148,7 @@ describe("runtime license live checker", () => {
   test("reports checksum mismatch and retries transient failures", async () => {
     let calls = 0;
     const result = await checkRuntimeBundleLicenses({
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       sources: document(),
       live: true,
       sleep: noSleep,
@@ -166,7 +166,7 @@ describe("runtime license live checker", () => {
   test("offline mode reports metadata errors without fetching", async () => {
     expect(
       await checkRuntimeBundleLicenses({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         sources: {},
         fetchImpl: async () => {
           throw new Error("network forbidden");
@@ -175,7 +175,7 @@ describe("runtime license live checker", () => {
     ).toHaveLength(1);
     expect(
       await checkRuntimeBundleLicenses({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         sources: document(),
         fetchImpl: async () => {
           throw new Error("network forbidden");
@@ -189,7 +189,7 @@ describe("runtime license live checker", () => {
       const entry = { ...component(), sourceBuild: "podman-linux-native" };
       const calls: string[] = [];
       const result = await checkRuntimeBundleLicenses({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         sources: document(entry),
         live: true,
         publishedRuntimeVersion,
@@ -199,7 +199,7 @@ describe("runtime license live checker", () => {
         },
       });
       expect(result).toEqual([]);
-      expect(calls.some((url) => url.includes("AaronFeledy/core4/tree/runtime-v9.9.9/scripts"))).toBe(
+      expect(calls.some((url) => url.includes("lando/v4-preview/tree/runtime-v9.9.9/scripts"))).toBe(
         publishedRuntimeVersion === "9.9.9",
       );
     },
@@ -237,15 +237,15 @@ describe("runtime license live checker", () => {
       runtimeBundleRecipeUrls(
         netavark([patch("one.patch"), patch("two.patch")]),
         "9.9.9",
-        "AaronFeledy/core4",
+        "lando/v4-preview",
       ),
     ).toEqual([
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts",
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts/patches/one.patch",
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts/patches/two.patch",
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts",
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts/patches/one.patch",
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts/patches/two.patch",
     ]);
-    expect(runtimeBundleRecipeUrls(netavark([]), "9.9.9", "AaronFeledy/core4")).toEqual([
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts",
+    expect(runtimeBundleRecipeUrls(netavark([]), "9.9.9", "lando/v4-preview")).toEqual([
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts",
     ]);
   });
   test("rejects source patches on a component that is not source-built", () => {
@@ -269,7 +269,7 @@ describe("bundled license payload", () => {
           hostKey,
           sources,
           outDir: dir,
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           fetchArtifact: async () => licenseBytes,
         };
         const first = await assembleBundle(options);
@@ -298,7 +298,7 @@ describe("bundled license payload", () => {
     try {
       await expect(
         assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "darwin-arm64",
           sources: parseRuntimeBundleSources(document()),
           outDir: dir,
@@ -341,7 +341,7 @@ describe("bundled license payload", () => {
       await stageRuntimeBundleLicenses({
         components: [catatonit],
         runtimeVersion: "9.9.9",
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         stageDir: dir,
         fetchArtifact: async () => bytes,
       });

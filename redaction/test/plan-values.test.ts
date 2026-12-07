@@ -18,12 +18,12 @@ const planWith = (
     slug: "proof",
     root: "/tmp/proof",
     provider: "test",
+    primaryService: "db",
     services: {
       db: {
         name: "db",
         type: "test",
         provider: "test",
-        primary: true,
         environment,
         ...(dotenv === undefined ? {} : { dotenv }),
         mounts: [],

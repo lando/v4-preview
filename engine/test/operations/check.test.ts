@@ -17,7 +17,6 @@ import { appliedPlanRecord, byTag, makeHarness, plan, web } from "./start-progre
 const api: ServicePlan = {
   ...web,
   name: ServiceName.make("api"),
-  primary: false,
   endpoints: [
     { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 4000 } },
   ],

@@ -1,4 +1,4 @@
-import { eligibleBindingPath } from "@lando/landofile/secret-reference";
+import { eligibleBindingPath } from "@lando/sdk/landofile";
 import { parseValidationIssuePath } from "@lando/sdk/schema";
 
 export const parseSecretBindingField = (field: string) => {

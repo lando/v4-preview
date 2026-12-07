@@ -24,7 +24,7 @@ test("an invalid preserved hostname fails scratch planning before runtime prepar
         Effect.flatMap(ScratchAppService, (scratch) =>
           scratch.acquire({
             source: { kind: "fork" },
-            isolate: "none",
+            isolate: "cwd",
             detached: true,
             hostnames: [hostname],
           }),
@@ -58,7 +58,7 @@ test.each([
         Effect.flatMap(ScratchAppService, (scratch) =>
           scratch.acquire({
             source: { kind: "fork" },
-            isolate: "none",
+            isolate: "cwd",
             detached: true,
             name: "a".repeat(25),
           }),

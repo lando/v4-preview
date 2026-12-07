@@ -176,6 +176,14 @@ export interface HostMaintenanceContribution {
   }) => Effect.Effect<HostTeardownResult, never>;
   readonly uninstall?: {
     readonly plan: (input: HostUninstallInput) => Effect.Effect<ReadonlyArray<HostUninstallStep>, never>;
+    /** Read-only paths purge must not remove or traverse recursively. */
+    readonly protectedPaths?: (
+      input: HostUninstallInput,
+    ) => Effect.Effect<
+      | { readonly _tag: "paths"; readonly paths: readonly string[] }
+      | { readonly _tag: "unresolved"; readonly message: string; readonly remediation: string },
+      never
+    >;
     readonly execute: (
       input: HostUninstallInput & {
         readonly step: HostUninstallStep;
@@ -235,6 +243,8 @@ export interface PluginDoctorCheckInput {
   readonly userDataRoot: string | undefined;
   readonly binDir: string | undefined;
   readonly stateDir: string | undefined;
+  /** Whether installation policy allows a host router port helper. Defaults to true. */
+  readonly routerPortHelper?: boolean;
   /** Present only when doctor runs inside a loadable app. */
   readonly app?: DoctorAppIdentity | undefined;
   readonly resources?: DoctorResourceInspector | undefined;

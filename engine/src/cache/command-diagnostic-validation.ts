@@ -1,3 +1,4 @@
+import type { ValidationIssueSource } from "@lando/sdk/schema";
 import type { CommandLoadError } from "./command-index.ts";
 
 export const cacheMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -17,27 +18,39 @@ const path = (value: unknown): boolean =>
   value.every((part) => typeof part === "string" || (typeof part === "number" && Number.isFinite(part)));
 const optionalText = (value: Readonly<Record<string, unknown>>, key: string) =>
   !Object.hasOwn(value, key) || typeof value[key] === "string";
+const file = { required: ["file"], optional: [] } as const;
+const bare = { required: [], optional: [] } as const;
+// Text fields each source arm carries besides `layer` and `path`; the type keeps every arm listed.
+const SOURCE_TEXT_FIELDS = new Map<
+  string,
+  { readonly required: readonly string[]; readonly optional: readonly string[] }
+>(
+  Object.entries({
+    base: file,
+    dist: file,
+    upstream: file,
+    canonical: file,
+    local: file,
+    user: file,
+    "config-file": file,
+    "config-drop-in": file,
+    script: file,
+    "project-file": file,
+    recipe: { required: ["recipe"], optional: ["file"] },
+    env: { required: ["variable"], optional: [] },
+    host: bare,
+    default: bare,
+  } satisfies Record<ValidationIssueSource["layer"], unknown>),
+);
 const source = (value: unknown): boolean => {
-  if (!cacheMapping(value) || !path(value.path)) return false;
-  switch (value.layer) {
-    case "base":
-    case "dist":
-    case "upstream":
-    case "canonical":
-    case "local":
-    case "user":
-    case "config-file":
-    case "config-drop-in":
-    case "script":
-      return exactCacheKeys(value, ["layer", "path", "file"]) && typeof value.file === "string";
-    case "env":
-      return exactCacheKeys(value, ["layer", "path", "variable"]) && typeof value.variable === "string";
-    case "host":
-    case "default":
-      return exactCacheKeys(value, ["layer", "path"]);
-    default:
-      return false;
-  }
+  if (!cacheMapping(value) || !path(value.path) || typeof value.layer !== "string") return false;
+  const fields = SOURCE_TEXT_FIELDS.get(value.layer);
+  return (
+    fields !== undefined &&
+    exactCacheKeys(value, ["layer", "path", ...fields.required, ...fields.optional]) &&
+    fields.required.every((key) => typeof value[key] === "string") &&
+    fields.optional.every((key) => optionalText(value, key))
+  );
 };
 const location = (value: unknown): boolean =>
   cacheMapping(value) &&
@@ -46,7 +59,19 @@ const location = (value: unknown): boolean =>
   (!Object.hasOwn(value, "source") || source(value.source));
 const issue = (value: unknown): boolean =>
   cacheMapping(value) &&
-  exactCacheKeys(value, ["path", "source", "message", "suggestion", "rule", "kind", "reason", "related"]) &&
+  exactCacheKeys(value, [
+    "path",
+    "source",
+    "message",
+    "suggestion",
+    "rule",
+    "kind",
+    "reason",
+    "related",
+    "line",
+  ]) &&
+  (!Object.hasOwn(value, "line") ||
+    (typeof value.line === "number" && Number.isSafeInteger(value.line) && value.line > 0)) &&
   path(value.path) &&
   typeof value.message === "string" &&
   ["suggestion", "reason"].every((key) => optionalText(value, key)) &&

@@ -118,9 +118,6 @@ for (const [label, content, code] of [
   ["unknown keys", "PRIVATE_SENTINEL: PRIVATE_VALUE\non: push\njobs: {}", "workflow-unknown-key"],
   ["deep YAML", `on: push\nenv: ${"[".repeat(70)}0${"]".repeat(70)}\njobs: {}`, "yaml-depth"],
   ["large YAML", `on: push\nenv: [${"a,".repeat(50_001)}]\njobs: {}`, "yaml-nodes"],
-  ["alias", "on: &a push\nname: *a\njobs: {}", "yaml-alias"],
-  ["circular alias", "on: push\nenv: &a [*a]\njobs: {}", "yaml-alias"],
-  ["reused alias", "on: push\nenv: &a {a: b}\nx: [*a,*a,*a]\njobs: {}", "yaml-alias"],
 ] as const) {
   it(`reports a safe bounded diagnostic when parsing ${label}`, async () => {
     const result = await Effect.runPromise(inspectWorkflow(".github/workflows/ci.yml", content));
@@ -130,6 +127,68 @@ for (const [label, content, code] of [
     expect(result.diagnostics[0]?.remediation.length).toBeGreaterThan(0);
   });
 }
+
+it("projects value aliases for runner labels and mapping steps", async () => {
+  const result = await Effect.runPromise(
+    inspectWorkflow(
+      "ci.yml",
+      "on: push\njobs:\n  first:\n    runs-on: &runner ubuntu-latest\n    steps:\n      - &step {run: echo PRIVATE_SCRIPT}\n  second:\n    runs-on: *runner\n    steps:\n      - *step\n",
+    ),
+  );
+  expect(result.status).toBe("inspected");
+  expect(
+    result.jobs.map((job) => [job.id, job.runnerLabels, job.steps.map((step) => step.category)]),
+  ).toEqual([
+    ["first", ["ubuntu-latest"], ["script"]],
+    ["second", ["ubuntu-latest"], ["script"]],
+  ]);
+  expect(JSON.stringify(result)).not.toContain("PRIVATE_SCRIPT");
+});
+
+it.each([
+  ["unknown", "on: push\nname: *PRIVATE_MISSING\njobs: {}", "yaml-alias-unresolved", 2, 7],
+  ["circular", "on: push\nenv: &a [*a]\njobs: {}", "yaml-alias-cycle", 2, 10],
+  ["key", "on: &trigger push\n*trigger : value\njobs: {}", "yaml-alias-key", 2, 1],
+  [
+    "occurrence limit",
+    `name: &name demo\non: push\nenv:\n${Array.from({ length: 1001 }, (_, i) => `  key${i}: *name`).join("\n")}\njobs: {}\n`,
+    "yaml-expansion-limit",
+    1004,
+    12,
+  ],
+  [
+    "nested expansion",
+    `name: &value ${"x".repeat(2000)}\non: push\nenv: &outer\n${Array.from({ length: 400 }, (_, i) => `  key${i}: *value`).join("\n")}\njobs: *outer\n`,
+    "yaml-expansion-limit",
+    404,
+    7,
+  ],
+] as const)(
+  "reports the %s alias failure at its original source",
+  async (_label, content, code, line, column) => {
+    const result = await Effect.runPromise(inspectWorkflow("ci.yml", content));
+    expect(result.status).toBe("failed");
+    expect(result.diagnostics.map(({ code, source }) => ({ code, source }))).toEqual([
+      { code, source: { workflow: "ci.yml", line, column } },
+    ]);
+    expect(JSON.stringify(result.diagnostics)).not.toContain("PRIVATE_MISSING");
+  },
+);
+
+it("locates block expression diagnostics at their headers without moving the next field", async () => {
+  const result = await Effect.runPromise(
+    inspectWorkflow(
+      "ci.yml",
+      "name: |-\n  ${{ 42 }}\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: >\n          echo ${{ INVALID(\n        imaginary: value\n",
+    ),
+  );
+  expect(result.status).toBe("failed");
+  expect(result.diagnostics.map(({ source }) => [source.line, source.column])).toEqual([
+    [1, 7],
+    [8, 14],
+    [10, 9],
+  ]);
+});
 
 it("keeps alias-looking text opaque inside multiline scripts", async () => {
   const result = await Effect.runPromise(

@@ -47,5 +47,8 @@ export const NotifyConfig = Schema.Struct({
           "Additional canonical command ids beyond the default notify family (global notify.commands; max 128).",
       }),
     ),
+}).annotate({
+  description:
+    "Global desktop-notification preferences: enablement, minimum qualifying duration and additional command identifiers. Actual delivery depends on renderer support.",
 });
 export type NotifyConfig = typeof NotifyConfig.Type;

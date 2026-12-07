@@ -57,7 +57,6 @@ const makeServicePlan = (name: string, provider: string) => ({
   name,
   type: "lando.app",
   provider,
-  primary: name === "web",
   artifact: { kind: "ref", ref: "nginx:alpine" },
   environment: {},
   mounts: [],

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceStartError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
 import {
   type AppId,
   type AppPlan,
@@ -36,6 +36,7 @@ const makeRetentionDouble = (): {
   const containers = new Map<string, { id: string; running: boolean; app: AppId; service: ServiceName }>();
   let generation = 0;
   const failStartFor = new Set<string>();
+  const refusedStarts = new Set<string>();
   let abortAfterStarts = 0;
   let abortController: AbortController | undefined;
   let successfulStarts = 0;
@@ -46,8 +47,10 @@ const makeRetentionDouble = (): {
   const hooks: ProviderStartRetentionHooks = {
     setFailStartFor: (names) => {
       failStartFor.clear();
+      refusedStarts.clear();
       for (const name of names) failStartFor.add(name);
     },
+    didRefuseStartFor: (name) => refusedStarts.has(name),
     setAbortAfterStarts: (count, controller) => {
       abortAfterStarts = count;
       abortController = controller;
@@ -128,6 +131,7 @@ const makeRetentionDouble = (): {
         containers.set(name, record);
       }
       if (failStartFor.has(name)) {
+        refusedStarts.add(name);
         return yield* Effect.fail(
           new ServiceStartError({
             providerId: "test",
@@ -184,6 +188,37 @@ describe("runProviderStartRetentionContract", () => {
   test("passes against a retaining in-memory provider double", async () => {
     const { provider, hooks } = makeRetentionDouble();
     await Effect.runPromise(runProviderStartRetentionContract(provider, hooks));
+  });
+
+  test.each([
+    new ProviderUnavailableError({
+      providerId: testProviderId,
+      operation: "ensureReady",
+      message: "runtime socket unavailable before start",
+      remediation: "Start the runtime.",
+    }),
+    new ServiceStartError({
+      providerId: testProviderId,
+      operation: "bringUp.start",
+      service: "web",
+      message: "web start was rejected before contacting the runtime",
+      remediation: "Inspect the service configuration.",
+    }),
+  ])("reports %s when apply never reaches the injected start refusal", async (error) => {
+    const { provider, hooks } = makeRetentionDouble();
+    const earlyFailure = { ...provider, apply: () => Effect.fail(error) };
+
+    const result = await Effect.runPromise(
+      Effect.result(runProviderStartRetentionContract(earlyFailure, hooks)),
+    );
+
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ContractFailure",
+        message: expect.stringContaining(`${error._tag}: ${error.message}`),
+      },
+    });
   });
 
   test("rejects a double that drops containers after start failure", async () => {

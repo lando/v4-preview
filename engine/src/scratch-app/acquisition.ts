@@ -7,6 +7,7 @@ import { compensateFailure } from "../lifecycle/failure-compensation.ts";
 import { HeldAppLockKeys } from "../operations/app-mutation-lock.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { makeScratchReaper } from "./destroy.ts";
+import { ScratchForkPolicyChanged } from "./fork-policy.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import type { ScratchRegistry, ScratchRegistryEntry } from "./registry.ts";
 
@@ -56,21 +57,25 @@ export const withScratchAcquisition = <A, E, R>(
           Effect.tapError((error) =>
             Effect.sync(() => {
               // This top-level refusal has no scratch identity to hand back to the caller.
-              if (error instanceof LandofileVersionConstraintError) retain = false;
+              if (
+                error instanceof LandofileVersionConstraintError ||
+                (error instanceof ScratchAppError && error.cause instanceof ScratchForkPolicyChanged)
+              )
+                retain = false;
             }),
           ),
           mapFailures((error) => {
             if (!(error instanceof ScratchAppError)) return error;
             const readiness = error.cause instanceof ServiceNotReadyError ? error.cause : undefined;
-            if (readiness === undefined && !keepOnFailure) return error;
+            if (readiness === undefined && !retain) return error;
             return new ScratchAppError({
               operation: error.operation,
               message: readiness === undefined ? error.message : `${error.message} ${readiness.message}`,
               remediation:
-                readiness !== undefined && !keepOnFailure
+                readiness !== undefined && !retain
                   ? "Correct the source Landofile and retry scratch acquisition. Use --keep-on-failure to retain a failing instance for inspection."
                   : error.remediation,
-              ...(keepOnFailure ? { scratchId: id } : {}),
+              ...(retain ? { scratchId: id } : {}),
               cause: error.cause,
             });
           }),

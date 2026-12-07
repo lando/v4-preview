@@ -6,6 +6,7 @@
  * but not trusted for TLS was distrusted on purpose and is never overridden. Every run is as the
  * invoking user; nothing is elevated and no database is created.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessResult, ProcessRunner } from "@lando/sdk/services";
@@ -15,23 +16,16 @@ import type { HostEnv } from "./homebrew-trust.ts";
 import { PEM_BLOCK, parseCertificate, pemsContainRoot } from "./host-trust.ts";
 import { failureDetail } from "./mkcert-command.ts";
 import { type NssDatabase, discoverNssDatabases } from "./nss-databases.ts";
+import {
+  installNssCertutil,
+  nssInstallLimit,
+  nssPackage,
+  toolMissingRemediation,
+} from "./nss-tool-change.ts";
 import { INSTALL_TRUST_REMEDIATION, PROBE_TIMEOUT_MS } from "./system-trust.ts";
 
 /** Each candidate costs one certutil run; a database full of cached intermediates must stay cheap. */
 const MAX_CANDIDATES = 20;
-
-const PACKAGES: ReadonlyArray<readonly [manager: string, install: string]> = [
-  ["apt", "sudo apt install libnss3-tools"],
-  ["dnf", "sudo dnf install nss-tools"],
-  ["yum", "sudo yum install nss-tools"],
-  ["zypper", "sudo zypper install mozilla-nss-tools"],
-  ["pacman", "sudo pacman -S nss"],
-];
-
-const toolMissingRemediation = (path: string): string => {
-  const known = PACKAGES.find(([manager]) => Bun.which(manager, { PATH: path }) !== null);
-  return `${known === undefined ? "Install NSS's certutil" : `Run \`${known[1]}\``}, then run \`lando setup\`.`;
-};
 
 interface TrustEntry {
   readonly nickname: string;
@@ -72,9 +66,10 @@ export interface NssTrustOptions {
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
   readonly env: HostEnv;
   readonly platform: string;
+  readonly exists?: ((path: string) => boolean) | undefined;
 }
 
-export const makeNssTrust = ({ processRunner, env, platform }: NssTrustOptions) => {
+export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync }: NssTrustOptions) => {
   const row = (database: NssDatabase, state: Omit<TrustStoreStatus, "id" | "name" | "location">) => ({
     status: { id: "nss", name: database.name, location: database.dir, ...state } satisfies TrustStoreStatus,
     database,
@@ -165,13 +160,19 @@ export const makeNssTrust = ({ processRunner, env, platform }: NssTrustOptions) 
   const findCertutil = () => Bun.which("certutil", { PATH: env.PATH ?? "" });
 
   return {
+    planToolInstall: Effect.fn("Nss.planToolInstall")(function* () {
+      if (findCertutil() !== null || (yield* located).length === 0) return [];
+      if ((yield* nssInstallLimit(exists)) !== undefined) return [];
+      const candidate = nssPackage(exists);
+      return candidate === undefined ? [] : [installNssCertutil(candidate, findCertutil)];
+    }),
     /** One row per browser database. Reads only. */
     inspect: Effect.fn("Nss.inspect")(function* (root: string) {
       const databases = yield* located;
       if (databases.length === 0) return [];
       const binary = findCertutil();
       if (binary === null) {
-        const remediation = toolMissingRemediation(env.PATH ?? "");
+        const remediation = toolMissingRemediation(env.PATH ?? "", yield* nssInstallLimit(exists));
         return databases.map((database) =>
           row(database, {
             state: "unknown",

@@ -1,8 +1,8 @@
 name: app-lifecycle-keep
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     build:
       app:
         - echo run >> /app/build-runs.log

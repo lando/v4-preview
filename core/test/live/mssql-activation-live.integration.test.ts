@@ -138,6 +138,7 @@ const writeLandofile = (
   const compose = { type: "compose", image, appMount: false };
   const landofile = emitLandofileYaml({
     name,
+    primary: "client",
     services: {
       db: {
         type: "mssql",
@@ -155,7 +156,6 @@ const writeLandofile = (
       }),
       client: {
         ...compose,
-        primary: true,
         depends_on:
           "jobExit" in settings
             ? { job: { condition: "service_completed_successfully" } }

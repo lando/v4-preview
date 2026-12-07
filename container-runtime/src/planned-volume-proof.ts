@@ -5,7 +5,7 @@
 import { type AppPlan, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 
 import { type AdoptionReceipt, decideDataRootOwnership } from "./data-root-ownership.ts";
-import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
+import { AGENT_SESSION_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { type VolumeFilterMap, volumeMatchesFilters } from "./podman/volume-prune.ts";
 import {
   STORAGE_SCOPE_LABEL,
@@ -40,6 +40,17 @@ export const plannedVolumeMatcher = (
   const owned = ownedByPlan(plan, receipts);
   return (name: string, labels: Readonly<Record<string, string>>): boolean =>
     owned(name, labels) && filters.some((filter) => volumeMatchesFilters(labels, filter));
+};
+
+/** An owned data volume no longer declared in the reconciled plan, not an agent relay. */
+export const unusedAppVolumeMatcher = (plan: AppPlan, receipts: readonly AdoptionReceipt[]) => {
+  const ownedData = plannedVolumeMatcher(plan, [planVolumeFilters(plan, ["data"])], receipts);
+  const stores = new Set<string>(plan.stores.map(({ name }) => name));
+  return (name: string, labels: Readonly<Record<string, string>>): boolean =>
+    labels[STORE_LABEL] === name &&
+    !stores.has(name) &&
+    !Object.hasOwn(labels, AGENT_SESSION_LABEL) &&
+    ownedData(name, labels);
 };
 
 /** Derive the expected class from the store, never from the observed labels. */

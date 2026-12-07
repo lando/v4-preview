@@ -40,7 +40,6 @@ const planFor = (id: string, proxy?: string): AppPlan => {
         name: serviceName,
         type: "node",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: "node:22-alpine" },
         command: ["node", "server.js"],
         environment: proxy === undefined ? {} : { HTTPS_PROXY: proxy },

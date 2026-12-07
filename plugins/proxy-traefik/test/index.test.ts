@@ -6,6 +6,7 @@ import { ServiceConfig } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import { TRAEFIK_DIAGNOSTICS_COMMAND } from "../src/global-services/diagnostics.ts";
+import { TRAEFIK_IMAGE } from "../src/global-services/traefik.ts";
 import { PLUGIN_NAME, globalServices, manifest, routerServices } from "../src/index.ts";
 
 describe("@lando/proxy-traefik plugin exports", () => {
@@ -59,7 +60,7 @@ describe("@lando/proxy-traefik plugin exports", () => {
         await Effect.runPromise(traefikEffect),
       );
       expect(config.type).toBe("compose");
-      expect(config.image).toBe("traefik:v3.3");
+      expect(config.image).toBe(TRAEFIK_IMAGE);
 
       const diagnosticsEffect = globalServices.get("traefik-diagnostics");
       expect(diagnosticsEffect).toBeDefined();

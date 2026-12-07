@@ -33,7 +33,6 @@ export const FRAMEWORK_PRESETS: Readonly<Record<SupportedPythonFramework, Langua
     daemon: "Django",
     variables: ["PORT"],
     when: "framework: django",
-    env: new Map([["DJANGO_SETTINGS_MODULE", "config.settings"]]),
   },
   fastapi: {
     port: 8000,
@@ -48,7 +47,6 @@ export const FRAMEWORK_PRESETS: Readonly<Record<SupportedPythonFramework, Langua
     variables: ["PORT", "FLASK_RUN_PORT"],
     hostDefaults: { FLASK_RUN_HOST: "0.0.0.0" },
     when: "framework: flask",
-    env: new Map([["FLASK_APP", "app"]]),
   },
   none: { port: 8000, daemon: "Python", variables: ["PORT"], when: "framework omitted or none" },
 };

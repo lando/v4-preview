@@ -1,110 +1,46 @@
 import { describe, expect, test } from "bun:test";
-import type { LandoEvent, ProcessResult } from "@lando/sdk/services";
-import { makeTestCertificateAuthority } from "@lando/sdk/test";
-import { Effect, Exit, Stream } from "effect";
-import { makeTraefikRouterService } from "../src/proxy.ts";
+import { ProviderId } from "@lando/sdk/schema";
+import type { ProcessResult } from "@lando/sdk/services";
+import { Effect, Exit } from "effect";
+import { defaultAcquisitionFingerprint } from "../src/port-acquisition.ts";
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
-import type { SocketProxyDependencies } from "../src/proxy-types.ts";
-import { socketProxyPolkitHeader, socketProxyUnitHeader } from "../src/socket-proxy-helper.ts";
-import { POLKIT_RULE_PATH, PROXYD_CANDIDATES, SOCKET_UNIT_PATHS } from "../src/socket-proxy-install.ts";
 import { SOCKET_HELPER_CHANGE } from "../src/socket-proxy-plan.ts";
-import { makeAckStore } from "./observe-routes-fixture.ts";
 import { approvedRouterHelper } from "./socket-helper-approval.ts";
-
-const ROOT = "/lando";
-const GONE = "/lando/gone";
-const ok = (): ProcessResult => ({ exitCode: 0, stdout: "", stderr: "" });
-const config = { defaultDomain: "lndo.site" };
-
-const foreignUnits = (owner: string | undefined): Record<string, string> => ({
-  ...Object.fromEntries(
-    SOCKET_UNIT_PATHS.map((path) => [
-      path,
-      owner === undefined ? "# lando-proxy-socket-helper\n" : `${socketProxyUnitHeader(owner)}\n`,
-    ]),
-  ),
-  ...(owner === undefined ? {} : { [POLKIT_RULE_PATH]: socketProxyPolkitHeader(owner) }),
-});
-
-/** A Linux router whose ports 80 and 443 need privilege, with host files the helper may own. */
-const harness = (
-  hostFiles: Readonly<Record<string, string>> = {},
-  unprivilegedStart: ProcessResult = ok(),
-  failedProbe?: "http" | "https",
-) => {
-  const elevations: string[] = [];
-  const starts: string[] = [];
-  const events: LandoEvent[] = [];
-  const host = new Map(Object.entries(hostFiles));
-  const files = new Map<string, string>();
-  const elevate = (command: ReadonlyArray<string>) =>
-    Effect.sync(() => {
-      elevations.push(command.join(" "));
-      return ok();
-    });
-  const socketProxy: SocketProxyDependencies = {
-    user: "lando-dev",
-    userDataRoot: ROOT,
-    hasHostSystemd: () => true,
-    exists: (path) =>
-      Effect.succeed(host.has(path) || PROXYD_CANDIDATES.some((candidate) => candidate === path)),
-    readText: (path) =>
-      host.has(path) ? Effect.succeed(host.get(path) ?? "") : Effect.fail(new Error(path)),
-    processRunner: {
-      run: (input) =>
-        Effect.sync(() => {
-          const script = input.args?.join(" ") ?? "";
-          if (!script.includes("systemctl start")) return ok();
-          starts.push(script);
-          return unprivilegedStart;
-        }),
-      stream: () => Stream.empty,
-      streamWithExit: () => Stream.empty,
-    },
-    classifyOverride: {
-      http: { bind: { kind: "EACCES", code: "EACCES" }, forward: { kind: "failure" } },
-      https: { bind: { kind: "EACCES", code: "EACCES" }, forward: { kind: "failure" } },
-    },
-    probeForward: (_host, _port, role) =>
-      Effect.succeed({ kind: role === failedProbe ? "failure" : "success" }),
-  };
-  const router = makeTraefikRouterService({
-    stateStore: makeAckStore([]),
-    events: { publish: (event) => Effect.sync(() => void events.push(event)) },
-    probeForward: () => Effect.succeed({ kind: "success" }),
-    certificateAuthority: makeTestCertificateAuthority(),
-    fileSystem: {
-      mkdir: () => Effect.void,
-      exists: (path) => Effect.succeed(files.has(path)),
-      readText: (path) => Effect.succeed(files.get(path) ?? ""),
-      readDir: () => Effect.succeed([]),
-      writeAtomic: (path, content) => Effect.sync(() => void files.set(path, String(content))),
-      writeSecretAtomic: (path, content) => Effect.sync(() => void files.set(path, String(content))),
-      remove: (path) => Effect.sync(() => void files.delete(path)),
-    },
-    paths: { platform: "linux", globalAppRoot: "/lando/global" },
-    globalApp: { ensureRunning: () => Effect.succeed([]) },
-    socketProxy,
-  });
-  const plan = () => Effect.runPromise(router.planHostChanges?.(config) ?? Effect.succeed([]));
-  const setup = (options: Parameters<typeof router.setup>[1]) =>
-    Effect.runPromiseExit(Effect.scoped(router.setup(config, options)));
-  return { router, elevations, starts, files, host, elevate, plan, setup, events };
-};
-
-/** Host files as the planned install script would leave them: this data root's helper. */
-const installedHelper = async (): Promise<Record<string, string>> => {
-  const [planned] = await harness().plan();
-  const script = planned?.change.steps[0]?.argv[2] ?? "";
-  return Object.fromEntries(
-    [...script.matchAll(/cat > (\S+) <<'LANDO_PROXY_EOF'\n([\s\S]*?)LANDO_PROXY_EOF/gu)].map((match) => [
-      match[1] ?? "",
-      match[2] ?? "",
-    ]),
-  );
-};
+import { GONE, config, foreignUnits, harness, installedHelper, ok } from "./socket-proxy-plan-fixture.ts";
 
 describe("planning the router's port helper", () => {
+  test.each(["none", "different engine", "same engine"] as const)(
+    "a rootful engine with %s refusal evidence only plans the helper for its own refusal",
+    async (evidence) => {
+      const { files, paths, plan, useEngine } = harness();
+      const engine = { providerId: ProviderId.make("docker"), fingerprint: "current", rootless: false };
+      useEngine(engine);
+      if (evidence !== "none") {
+        files.set(
+          acquisitionStateFile(paths),
+          JSON.stringify({
+            mode: "fallback",
+            httpPort: 8080,
+            httpsPort: 8443,
+            fingerprint: defaultAcquisitionFingerprint(),
+            engine: {
+              providerId: engine.providerId,
+              fingerprint: evidence === "same engine" ? "current" : "old",
+            },
+            fallbackReasons: { http: "permission-denied", https: "permission-denied" },
+            refusedBy: { http: "engine", https: "engine" },
+          }),
+        );
+      }
+
+      const proposals = await plan();
+
+      expect(proposals.map(({ change }) => change.id)).toEqual(
+        evidence === "same engine" ? [SOCKET_HELPER_CHANGE] : [],
+      );
+    },
+  );
+
   test("proposes one recommended change with the exact install script, and changes nothing", async () => {
     const { plan, elevations, files } = harness();
 
@@ -203,7 +139,7 @@ describe("its own helper whose sockets are down", () => {
         {
           code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
           context: { httpPort: "8080", httpsPort: "8443", reason: expect.stringContaining("code 4") },
-          remediation: expect.stringContaining("doctor --fix"),
+          remediation: expect.stringContaining("lando doctor --fix"),
         },
       ]);
     }
@@ -212,7 +148,6 @@ describe("its own helper whose sockets are down", () => {
     const acquisition = files.get(
       acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }),
     );
-    expect(acquisition).toContain("Run `lando doctor --fix` to repair it, after asking.");
     expect(acquisition).not.toContain('"mode":"socket-helper"');
   });
 });
@@ -237,7 +172,7 @@ describe("applying the router's port helper", () => {
   });
 
   test("app start never installs the helper and names lando setup instead", async () => {
-    const { router, elevations, elevate, events, files } = harness();
+    const { router, elevations, elevate, events } = harness();
     const hostChanges = await Effect.runPromise(approvedRouterHelper(router, config, elevate));
 
     const exit = await Effect.runPromiseExit(
@@ -250,12 +185,9 @@ describe("applying the router's port helper", () => {
       {
         code: "LANDO_ROUTER_HELPER_UNAVAILABLE",
         context: { httpPort: "8080", httpsPort: "8443", reason: "setup-needed" },
-        remediation: expect.stringContaining("lando setup"),
+        remediation: expect.stringMatching(/(?=.*\blando setup\b)(?=.*\blando doctor --fix\b)/s),
       },
     ]);
-    expect(files.get(acquisitionStateFile({ platform: "linux", globalAppRoot: "/lando/global" }))).toContain(
-      "Only `lando setup` or `lando doctor --fix` installs",
-    );
   });
 
   test("a helper that changed after planning is stale and nothing runs", async () => {

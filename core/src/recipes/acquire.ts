@@ -1,12 +1,12 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { RecipeManifestValidationError, RecipeSourceError } from "@lando/sdk/errors";
+import { RecipeSourceError } from "@lando/sdk/errors";
 import { compileRecipeSource } from "@lando/sdk/recipes";
-import { validationIssue } from "@lando/sdk/schema";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { Cause, Effect, Exit } from "effect";
 import type { InitAppOptions } from "../cli/commands/init";
 import { parseInitSourceFlags } from "../cli/commands/init-source";
 import type { InteractionPrompter } from "../interaction/prompter";
+import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { resolveGitRecipeSource } from "./git-source";
 import type { FlattenRecipeContext } from "./manifest/flatten";
 import { resolveNpmRecipeSource } from "./npm-source";
@@ -39,19 +39,9 @@ export const parseResolvedRecipe = async (
             ? `@lando/recipe-${questionnaireSource.id}`
             : (questionnaireSource.package ?? "local"),
         assets: [],
-        configLayers: resolution.configLayers,
+        configLayers: resolution.configLayers.map(({ value }) => value),
       }),
-    ).pipe(
-      mapFailures(
-        (error) =>
-          new RecipeManifestValidationError({
-            source: resolution.source.id,
-            message: error.message,
-            issues: [validationIssue(error.path, error.message)],
-            remediation: error.remediation,
-          }),
-      ),
-    ),
+    ).pipe(mapFailures((error) => compileDiagnostic(resolution, error))),
   );
   return { resolved, resolution, questionnaire };
 };

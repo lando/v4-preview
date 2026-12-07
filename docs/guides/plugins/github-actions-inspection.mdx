@@ -37,10 +37,10 @@ Lando supplies the SDK and Effect. After that, the installed `lando` runs the
 plugin without a separate Bun installation. Keep the artifact in place while
 the link exists, and rebuild it after changing the plugin's source.
 
-Link the plugin directory, replacing `/path/to/core4` with your clone:
+Link the plugin directory, replacing `/path/to/v4-preview` with your clone:
 
 ```sh
-lando meta:plugin:link /path/to/core4/plugins/github-actions/dist
+lando meta:plugin:link /path/to/v4-preview/plugins/github-actions/dist
 ```
 
 Check that the plugin's commands are now registered:
@@ -131,6 +131,9 @@ the per-file errors and the summary to decide what to fix. Reports omit scripts,
 environment values, input values, and raw parser messages. They include workflow
 names, job IDs, runner labels, and paths; review that metadata before sharing.
 
+Use YAML aliases to reuse values from the same workflow within the limits
+below. Write mapping keys directly.
+
 The same report in a directory with no `.github/workflows/` folder says
 `No workflow files found in .github/workflows` and suggests `--root <directory>`
 if you started outside the repository, still with exit `0`.
@@ -213,7 +216,10 @@ The codes are:
 | `code` | What happened |
 | --- | --- |
 | `yaml-syntax` | The file is not valid YAML. The position is the first error. |
-| `yaml-alias` | The file uses a YAML anchor alias (`*name`). Aliases are rejected in this first inspection profile; replace them with explicit values. |
+| `yaml-alias-key` | An alias is used as a mapping key, not a value. |
+| `yaml-alias-unresolved` | An alias has no matching preceding anchor in the same file. |
+| `yaml-alias-cycle` | Following an alias leads back to the same value. |
+| `yaml-expansion-limit` | The alias count or expanded scalar size exceeds the inspection budget. |
 | `yaml-depth` | YAML nesting deeper than 64 levels. |
 | `yaml-nodes` | More than 50,000 YAML nodes, counting mapping pairs. |
 | `workflow-invalid` | Valid YAML, but not a valid GitHub Actions workflow at that position. Up to 50 are reported per file; `diagnosticsTruncated` is `true` past that. |
@@ -241,6 +247,8 @@ CPU or memory isolation for hostile files:
 | Bytes per inspection | 8 MiB |
 | YAML nesting depth | 64 |
 | YAML nodes per file | 50,000 |
+| YAML alias occurrences per file, including repeated expansions | 1,000 |
+| YAML scalar source bytes per file, counting every expanded occurrence | 1 MiB |
 | Diagnostics per file | 50 |
 
 Files past the per-inspection budget stay `uninspected` and `complete` turns
@@ -343,23 +351,46 @@ console.log(report.summary.discovered); // 0`}
     </Step>
   </Scenario>
 
-  <Scenario id="yaml-aliases-rejected" render={false} reason="Regression: anchor aliases are a located yaml-alias diagnostic, not a crash">
+  <Scenario id="yaml-value-aliases" render={false} reason="Exercise alias projection in source mode. Compiled coverage links the split artifact because source linking fails (#1858, #3098).">
     <Step name="inspect-aliased-workflow">
       <UseFixture name="yaml-aliases" />
       <Run
         runtime="library"
         code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
 const report = yield* listWorkflows({ root: join(context.testDir, "yaml-aliases") });
-expect(report.summary).toEqual({ discovered: 1, inspected: 0, failed: 1, uninspected: 0 });
+expect(report.summary).toEqual({ discovered: 1, inspected: 1, failed: 0, uninspected: 0 });
 const [release] = report.workflows;
-expect(release?.status).toBe("failed");
-expect(release?.jobs).toEqual([]);
-expect(release?.diagnostics.map((item) => item.code)).toEqual(["yaml-alias"]);
-expect(release?.diagnostics.map((item) => item.source)).toEqual([{ workflow: ".github/workflows/release.yml", line: 12, column: 14 }]);
-expect(JSON.stringify(report)).not.toContain("&runner");`}
+expect(release?.status).toBe("inspected");
+expect(release?.triggers).toEqual(["push"]);
+expect(release?.jobs.map(({ id, runnerLabels }) => [id, runnerLabels])).toEqual([
+  ["build", ["ubuntu-latest"]],
+  ["publish", ["ubuntu-latest"]],
+]);
+expect(release?.diagnostics).toEqual([]);
+expect(JSON.stringify(report)).not.toContain("echo build");`}
         displayCode={`const report = await Effect.runPromise(listWorkflows({ root: "/path/to/your/repo" }));
-const alias = report.workflows.flatMap((w) => w.diagnostics).find((d) => d.code === "yaml-alias");
-console.log(alias?.source, alias?.remediation);`}
+console.log(report.workflows.flatMap((workflow) => workflow.jobs.map((job) => job.runnerLabels)));`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="yaml-alias-diagnostics" render={false} reason="Exercise located findings in source mode. Compiled coverage links the split artifact because source linking fails (#1858, #3098).">
+    <Step name="inspect-alias-failures">
+      <Run
+        runtime="library"
+        displayCode="lando github-actions:list --format=json"
+        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const workflows = join(context.testDir, ".github", "workflows");
+yield* Effect.promise(() => Bun.write(join(workflows, "missing.yml"), "on: push\nname: *missing\njobs: {}\n"));
+const aliases = Array.from({ length: 1001 }, (_, i) => "  key" + i + ": *name");
+yield* Effect.promise(() => Bun.write(join(workflows, "over-limit.yml"), ["name: &name demo", "on: push", "env:", ...aliases, "jobs: {}", ""].join("\n")));
+const report = yield* listWorkflows({ root: context.testDir });
+expect(report.complete).toBe(true);
+expect(report.summary).toEqual({ discovered: 2, inspected: 0, failed: 2, uninspected: 0 });
+expect(report.workflows.flatMap((row) => row.diagnostics.map(({ code, source }) => ({ code, source })))).toEqual([
+  { code: "yaml-alias-unresolved", source: { workflow: ".github/workflows/missing.yml", line: 2, column: 7 } },
+  { code: "yaml-expansion-limit", source: { workflow: ".github/workflows/over-limit.yml", line: 1004, column: 12 } },
+]);`}
       />
     </Step>
   </Scenario>

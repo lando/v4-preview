@@ -98,7 +98,7 @@ const fixture = () => {
 };
 
 for (const observed of ["stopped", "unknown", "failure"] as const) {
-  test(`startup revalidation invalidates a previously running marker when the router is ${observed}`, async () => {
+  test(`startup revalidation removes the marker only after observing stopped (observation: ${observed})`, async () => {
     const harness = fixture();
     expect((await Effect.runPromise(harness.service.status)).state).toBe("running");
     if (observed === "failure") harness.failObservation();
@@ -107,7 +107,9 @@ for (const observed of ["stopped", "unknown", "failure"] as const) {
     await Effect.runPromise(harness.service.revalidateStartup);
 
     expect(harness.calls()).toEqual({ probes: 0, logs: 0 });
-    expect(harness.files.has(marker)).toBe(false);
+    expect(harness.files.get(marker)).toBe(
+      observed === "stopped" ? undefined : "http://127.0.0.1:8080\nhttps://127.0.0.1:8443",
+    );
     expect(harness.files.get(watcher)).toBe("previous watcher failure");
     expect(harness.files.get(fallback)).toBe("retained fallback configuration");
     expect((await Effect.runPromise(harness.service.status)).state).toBe("stopped");

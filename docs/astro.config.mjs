@@ -16,12 +16,12 @@ import { sidebar } from "./src/sidebar.ts";
 
 const REFERENCE_MDX_PATTERN = /\/docs\/reference\/.*\.mdx$/;
 
-const base = "/core4/";
+const base = "/v4-preview/";
 let site;
 const links = await createSourceLinkInventory(fileURLToPath(new URL("../", import.meta.url)), base);
 
 export default defineConfig({
-  site: "https://aaronfeledy.github.io",
+  site: "https://lando.github.io",
   base,
   markdown: {
     processor: unified({
@@ -51,7 +51,7 @@ export default defineConfig({
       title: "Lando",
       logo: { src: "./src/assets/lando-logo.svg" },
       // Starlight prefixes `base` onto `favicon` but not onto raw head hrefs.
-      head: [{ tag: "link", attrs: { rel: "icon", href: "/core4/favicon.ico", sizes: "32x32" } }],
+      head: [{ tag: "link", attrs: { rel: "icon", href: `${base}favicon.ico`, sizes: "32x32" } }],
       sidebar: [...sidebar],
     }),
     AutoImport({

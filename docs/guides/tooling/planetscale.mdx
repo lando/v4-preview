@@ -11,10 +11,10 @@ Run a local MySQL service as your day-to-day stand-in, inject `DATABASE_URL` int
 
 ```yaml
 name: planetscale-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     env_file:
       - .env
   db:

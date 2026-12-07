@@ -13,7 +13,7 @@ import { DateTime, Effect } from "effect";
 import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
 import { renderCompose } from "../src/podman/compose.ts";
 import { compileServiceProbe } from "../src/service-probe.ts";
-import { runServiceStartSchedule } from "../src/service-start-schedule.ts";
+import { type ScheduledStart, runServiceStartSchedule } from "../src/service-start-schedule.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
@@ -32,7 +32,6 @@ const service: ServicePlan = {
   name: ServiceName.make("db"),
   type: "mongodb",
   provider: ProviderId.make("test"),
-  primary: false,
   artifact: { kind: "ref", ref: "mongo:7" },
   environment: {},
   mounts: [],
@@ -136,11 +135,17 @@ test.each([0, 1])("gates dependents on strong readiness with exit=%s, not cheap 
     runServiceStartSchedule(
       { ...plan, services: { [db.name]: db, [api.name]: api } },
       {
-        startService: (value) =>
-          Effect.sync(() => {
-            started.push(value.name);
-            return { changed: true };
-          }),
+        startService: (value, admit) =>
+          Effect.flatMap(
+            admit,
+            (admission): Effect.Effect<ScheduledStart> =>
+              admission._tag === "Blocked"
+                ? Effect.succeed({ changed: false, gateBlocked: true as const })
+                : Effect.sync(() => {
+                    started.push(value.name);
+                    return { changed: true };
+                  }),
+          ),
         execHealthcheck: (value, probe) =>
           Effect.sync(() => {
             observed.push([...(compileServiceProbe(probe, plan, value) ?? [])]);

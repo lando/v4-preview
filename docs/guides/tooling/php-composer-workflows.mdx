@@ -13,10 +13,10 @@ In a PHP project with `composer.json`, add the command under `services.appserver
 
 ```yaml
 name: php-composer-workflows-demo
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
     build:
       app:
         - "composer install --no-interaction --no-progress --no-dev"
@@ -120,6 +120,30 @@ services:
 Exact pin `2.7.7` is valid on PHP 8.1 through 8.4 and fails at plan time on PHP 8.5+.
 
 Unknown versions fail at plan time with remediation. Changing `composer:` changes the image build key, so the next `lando start` rebuilds that artifact layer.
+
+### Where Composer comes from
+
+Lando downloads the pinned Composer release on your host, not inside the image build. The download goes through Lando's own HTTP client, so it uses the proxy and certificate authorities you configured for Lando. Behind a corporate proxy, set those up once as described in [Trust a corporate CA and proxy](../config/corporate-network-trust.mdx).
+
+Stock PHP services get two other pinned files the same way: WP-CLI when the service sets `framework: wordpress`, and the Xdebug source when it [enables Xdebug](./xdebug-phpstorm.mdx).
+
+Lando checks each file against the SHA-256 it pins for that release before it stores anything. Verified files stay in Lando's source cache under your user cache root at `sources/file/<sha256>/`, shared by every app and PHP version that pins the same file. The network is contacted once per pinned file per machine:
+
+| Situation | Needs the network for Composer? |
+| --- | --- |
+| First image build with a pinned release | Yes |
+| Rebuild with that release already cached | No |
+| Start an app whose image is already built | No |
+| `lando composer install` | Yes, for your dependencies |
+
+Lando hashes a cached file again each time a build uses it, and downloads it again if it no longer matches. The build then copies the verified file into the image at `/usr/local/bin/composer` (`/usr/local/bin/wp` for WP-CLI) or compiles it, for Xdebug.
+
+During `lando start`, the download gets one attempt and fails if no data arrives for 60 seconds. Either failure stops the build with `ArtifactBuildError`:
+
+- **The file didn't match the pinned SHA-256.** Lando discards it and stores nothing, so the next start downloads it again. If it keeps failing, the upstream file changed or a proxy altered it.
+- **The download failed.** Check your network, proxy, and CA settings. Each pinned file needs host network access once if it isn't cached.
+
+[`lando sources:gc --prune`](../cli/sources-gc.mdx) can remove a cached file once it has gone unused. The next image build that needs it downloads it again.
 
 <Guide>
   <Scenario id="project-dependency-install" render>

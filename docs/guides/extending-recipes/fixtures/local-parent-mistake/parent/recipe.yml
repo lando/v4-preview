@@ -1,0 +1,16 @@
+id: parent
+title: Parent
+description: Local parent whose variant reads an undeclared option.
+version: 0.1.0
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+variants:
+  - when: options.missing
+    config:
+      services:
+        web:
+          image: busybox:1.36

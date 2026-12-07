@@ -165,7 +165,10 @@ test.each(forbiddenRouteSites.map(([value, path, example]) => ({ value, path, ex
     }),
 );
 
-test.each(["info", "service"])("names the unsupported %s scope", (scope) =>
+test.each([
+  ["info", 'Expression scope "info" is not available at this field.'],
+  ["service", "Unsupported `service` scope read."],
+])("names the unsupported %s scope and points at public route facts", (scope, message) =>
   withApp(async (appRoot) => {
     const result = await Effect.runPromise(
       resolveValue(appRoot, { services: { web: { environment: { URL: `{{ ${scope}.routes }}` } } } }).pipe(
@@ -174,7 +177,15 @@ test.each(["info", "service"])("names the unsupported %s scope", (scope) =>
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "LandofileValidationError", message: expect.stringContaining(`\`${scope}\``) },
+      failure: {
+        _tag: "LandofileValidationError",
+        issues: [
+          {
+            message: expect.stringContaining(message),
+            suggestion: expect.stringContaining(scope === "info" ? "services.<name>.<fact>" : "service.port"),
+          },
+        ],
+      },
     });
   }),
 );

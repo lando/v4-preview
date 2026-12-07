@@ -163,6 +163,7 @@ test("invalid presentation config cannot block doctor or config repair", async (
   const env = {
     LANDO_CONFIG__RENDERER: "invalid",
     LANDO_CONFIG__LOG_LEVEL: "invalid",
+    LANDO_CONFIG__COLOR: "invalid",
     LANDO_DOCTOR_SECTION_BUDGET_MS: "1000",
   };
   try {
@@ -178,7 +179,7 @@ test("invalid presentation config cannot block doctor or config repair", async (
     );
     expect(
       globalConfig?.details?.issues?.map((issue: { readonly path: readonly string[] }) => issue.path),
-    ).toEqual(expect.arrayContaining([["renderer"], ["logLevel"], ["router", "httpPort"]]));
+    ).toEqual(expect.arrayContaining([["renderer"], ["logLevel"], ["color"], ["router", "httpPort"]]));
     expect(
       report.checks.some((check: { readonly section: string }) => check.section === "filesystem-watch"),
     ).toBe(true);
@@ -281,9 +282,16 @@ test.each(["text", "json"] as const)(
       } else {
         const warnings = JSON.parse(result.stdout).warnings;
         expect(warnings).toEqual([expect.objectContaining({ code: "LANDO_CONFIG_PREEXISTING_ISSUES" })]);
-        expect(warnings[0].message.match(/defaultProvidreId:/g)).toHaveLength(1);
-        expect(warnings[0].message.match(/tracing\.otlp\.headers:/g)).toHaveLength(1);
-        expect(warnings[0].message).toContain("lando config unset");
+        expect(warnings[0].issues).toHaveLength(2);
+        expect(warnings[0].issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: ["defaultProvidreId"],
+              suggestion: expect.stringContaining("lando config unset"),
+            }),
+            expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
+          ]),
+        );
         expect(result.stderr).not.toContain("Pre-existing issues remain");
       }
     } finally {

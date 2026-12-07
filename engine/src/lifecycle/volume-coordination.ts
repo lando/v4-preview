@@ -1,4 +1,4 @@
-import { failureOutcomeFromCause, mapFailures } from "@lando/sdk/command-result";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import {
   type AppPlan,
@@ -25,6 +25,7 @@ import {
 import { Clock, Context, Effect, Exit } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { inUseHolders } from "./volume-delete-refusal.ts";
 import { retireDeletedVolumeInitialization } from "./volume-initialization.ts";
 import {
   type LocatedPlanVolume,
@@ -187,7 +188,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         provider.id,
         target,
         "must be held exclusively before deletion or rebinding.",
-        "Run the storage reset inside the lifecycle volume coordination that holds the physical-volume lock.",
+        "Run the deletion inside the lifecycle volume coordination that holds the physical-volume lock.",
       );
     return binding;
   });
@@ -250,12 +251,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         yield* input.onAttempt?.(volume.ref) ?? Effect.void;
         const deletion = yield* Effect.exit(restore(provider.removeVolume(volume.ref, volume.generation)));
         if (Exit.isFailure(deletion)) {
-          const primary = failureOutcomeFromCause(deletion.cause);
-          if (
-            primary.kind === "typed" &&
-            primary.error instanceof VolumeOperationError &&
-            primary.error.inUseBy !== undefined
-          ) {
+          if (inUseHolders(deletion.cause) !== undefined) {
             yield* input.onInUse?.(volume.ref) ?? Effect.void;
           }
           return yield* Effect.failCause(deletion.cause);
@@ -270,7 +266,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         provider.id,
         volume.ref,
         "is still present after its delete returned.",
-        "Inspect the volume; another process may have recreated it, so no service was started on it.",
+        "Inspect the volume; another process may have recreated it.",
       );
     bindings = rebindVolume(bindings, volume.binding, volume.ref, absent);
   }

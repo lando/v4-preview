@@ -11,8 +11,10 @@ import { Effect } from "effect";
 import { isExcludedFromUserAppDefaults } from "../../src/planner/app-defaults.ts";
 import { GlobalConfigSnapshot, layer } from "../../src/services/config.ts";
 
-const loadGlobalConfigSync = () =>
-  Effect.runSync(Effect.flatMap(ConfigService, (service) => service.load).pipe(Effect.provide(layer)));
+const loadConfigFailure = () =>
+  Effect.runSync(
+    Effect.flatMap(ConfigService, (service) => service.load).pipe(Effect.provide(layer), Effect.flip),
+  );
 
 const previous = new Map<string, string>();
 
@@ -52,7 +54,14 @@ describe("config.yml hostEvents load", () => {
     await withConfRoot(
       (dir) => writeFile(join(dir, "config.yml"), "hostEvents:\n  pre-start:\n    - echo container\n"),
       () => {
-        expect(() => loadGlobalConfigSync()).toThrow(/config\.yml hostEvents\.pre-start\[0\]/);
+        expect(loadConfigFailure()).toMatchObject({
+          issues: [
+            {
+              path: ["hostEvents", "pre-start", 0],
+              message: expect.stringMatching(/config\.yml hostEvents\.pre-start\[0\]/),
+            },
+          ],
+        });
       },
     );
   });
@@ -65,7 +74,13 @@ describe("config.yml hostEvents load", () => {
           'hostEvents:\n  pre-start:\n    - cmd: echo host\n      service: ":host"\n      task: nope\n',
         ),
       () => {
-        expect(() => loadGlobalConfigSync()).toThrow(/config\.yml hostEvents\.pre-start\[0\] rejects "task"/);
+        expect(loadConfigFailure().issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringMatching(/config\.yml hostEvents\.pre-start\[0\] rejects "task"/),
+            }),
+          ]),
+        );
       },
     );
   });
@@ -78,7 +93,13 @@ describe("config.yml hostEvents load", () => {
           'hostEvents:\n  pre-strat:\n    - cmd: echo host\n      service: ":host"\n',
         ),
       () => {
-        expect(() => loadGlobalConfigSync()).toThrow(/config\.yml hostEvents\.pre-strat rejects "pre-strat"/);
+        expect(loadConfigFailure().issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringMatching(/config\.yml hostEvents\.pre-strat rejects "pre-strat"/),
+            }),
+          ]),
+        );
       },
     );
     await withConfRoot(
@@ -88,7 +109,13 @@ describe("config.yml hostEvents load", () => {
           'hostEvents:\n  post-start:\n    - cmd: echo host\n      service: ":host"\n      env: nope\n',
         ),
       () => {
-        expect(() => loadGlobalConfigSync()).toThrow(/config\.yml hostEvents\.post-start\[0\] rejects "env"/);
+        expect(loadConfigFailure().issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.stringMatching(/config\.yml hostEvents\.post-start\[0\] rejects "env"/),
+            }),
+          ]),
+        );
       },
     );
   });
@@ -101,7 +128,11 @@ describe("config.yml hostEvents load", () => {
           'hostEvents:\n  pre-start:\n    - cmd: echo "a #b"\n      service: ":host"\n',
         ),
       () => {
-        expect(() => loadGlobalConfigSync()).toThrow(/Quote the whole value/);
+        expect(loadConfigFailure().issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ message: expect.stringContaining("Quote the whole value") }),
+          ]),
+        );
       },
     );
   });

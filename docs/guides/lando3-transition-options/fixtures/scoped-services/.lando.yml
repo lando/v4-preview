@@ -1,10 +1,10 @@
 name: scoped-services
 router:
   enabled: false
+primary: frontend
 services:
   frontend:
     type: "node:22"
-    primary: true
   database:
     type: postgres
   api:

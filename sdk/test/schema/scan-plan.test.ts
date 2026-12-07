@@ -24,7 +24,6 @@ describe("ScanPlan", () => {
       name: "web",
       type: "test",
       provider: "docker",
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],

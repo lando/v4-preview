@@ -6,7 +6,7 @@ import { Option, Schema } from "effect";
 import { routeBackendUrl, routeMiddlewareConfig } from "./route-provider-config.ts";
 import { routeNamespace, routeRule } from "./routing.ts";
 
-// Traefik v3.3 pkg/api/handler.go and pkg/config/runtime/runtime_http.go.
+// Traefik v3.8 pkg/api/handler.go and pkg/config/runtime/runtime_http.go.
 // Decode only the HTTP graph. Never retain or report raw configuration/errors.
 const RawData = Schema.Struct({
   routers: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),

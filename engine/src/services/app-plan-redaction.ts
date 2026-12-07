@@ -1,12 +1,13 @@
 import {
+  authoredPublicCredentialValues,
   authoredSourceDocument,
   committedSensitiveLiterals,
   sensitiveLandofileOccurrences,
 } from "@lando/landofile/authored-literal";
 import { type LandofileProvenance, provenanceOf } from "@lando/landofile/provenance";
-import { RedactionService, collectPublicCredentialValues } from "@lando/redaction/service";
-import { isLandofileOverride, isLandofileReset, isPlainRecord } from "@lando/sdk/landofile";
-import type { LoadScopedLandofile, ValidationIssuePath } from "@lando/sdk/schema";
+import { RedactionService } from "@lando/redaction/service";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import { isPublicDefaultCredential, isUsableExactRedactionValue } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 
@@ -30,38 +31,7 @@ export const collectAuthoredRedactionTokens = (
   document: unknown,
   provenance: LandofileProvenance | undefined,
 ): LandofileRedactionValues => {
-  const publicValues = new Set<string>();
-  const discover = (node: unknown, path: ValidationIssuePath): void => {
-    if (isLandofileReset(node)) return;
-    if (isLandofileOverride(node)) {
-      discover(node.value, path);
-      return;
-    }
-    if (Array.isArray(node)) {
-      if (path.length !== 3 || path[0] !== "services" || path[2] !== "environment") return;
-      const env = Object.fromEntries(
-        node.flatMap((entry) => {
-          if (typeof entry !== "string") return [];
-          const equals = entry.indexOf("=");
-          return equals < 0 ? [] : [[entry.slice(0, equals), entry.slice(equals + 1)]];
-        }),
-      );
-      for (const value of collectPublicCredentialValues(env)) publicValues.add(value);
-      return;
-    }
-    if (!isPlainRecord(node)) return;
-    if (path.length === 2 && path[0] === "services") {
-      const authoredCreds = isLandofileOverride(node.creds) ? node.creds.value : node.creds;
-      const creds = isPlainRecord(authoredCreds) ? authoredCreds : undefined;
-      for (const value of collectPublicCredentialValues(undefined, creds)) publicValues.add(value);
-    }
-    if (path.length === 3 && path[0] === "services" && path[2] === "environment") {
-      for (const value of collectPublicCredentialValues(node)) publicValues.add(value);
-    }
-    for (const [key, value] of Object.entries(node)) discover(value, [...path, key]);
-  };
-  discover(document, []);
-
+  const publicValues = authoredPublicCredentialValues(document);
   const committed = isPlainRecord(document)
     ? committedSensitiveLiterals(document, provenance)
     : new Set<string>();

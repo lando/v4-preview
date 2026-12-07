@@ -101,14 +101,14 @@ describe("Standard Schema views", () => {
   test.each([
     ["plain text", "maybe"],
     ["native override", override("maybe")],
-  ])("normalizes a wrong-type boolean supplied as %s", async (_name, primary) => {
+  ])("normalizes a wrong-type boolean supplied as %s", async (_name, allowOverride) => {
     // Given a wrong-type value at a boolean authoring site.
-    const input = { services: { api: { primary } } };
+    const input = { services: { api: { allowOverride } } };
     // When a Standard Schema consumer validates it.
     const result = await LandofileStandardSchema["~standard"].validate(input);
     // Then the issue describes the contract, not authoring alternatives or wrapper paths.
     expect(result).toEqual({
-      issues: [{ path: ["services", "api", "primary"], message: "Expected boolean" }],
+      issues: [{ path: ["services", "api", "allowOverride"], message: "Expected boolean" }],
     });
   });
 

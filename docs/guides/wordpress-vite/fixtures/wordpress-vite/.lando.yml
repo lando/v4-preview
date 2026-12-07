@@ -1,8 +1,8 @@
 name: wordpress-vite
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: wordpress
     port: 80
     environment:
@@ -17,7 +17,6 @@ services:
   node:
     type: "node:22"
     port: 5173
-    primary: false
     environment:
       DEV_SERVER_ORIGIN: "{{ service.origin }}"
       DEV_SERVER_HOST: "{{ service.hostname }}"

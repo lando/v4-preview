@@ -23,6 +23,12 @@ export interface AuthenticatedArchiveTransport extends ArchiveTransport {
   ) => Promise<Uint8Array>;
 }
 
+// The temp file's name is what download failures report ("Couldn't download composer.phar from …").
+const downloadFilename = (url: string): string => {
+  const segment = new URL(url).pathname.split("/").pop() ?? "";
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(segment) ? segment : "archive";
+};
+
 export const makeArchiveTransport = (
   retainedDownloader?: typeof Downloader.Service,
   requestContext: Context.Context<never> = Context.empty(),
@@ -31,6 +37,7 @@ export const makeArchiveTransport = (
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
+          const filename = downloadFilename(url);
           const directory = yield* Effect.acquireRelease(
             Effect.promise(() => mkdtemp(join(tmpdir(), "lando-archive-fetch-"))),
             (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
@@ -42,9 +49,9 @@ export const makeArchiveTransport = (
               ? {}
               : { headers: [{ name: "authorization", value: options.authorization }] }),
             ...(options?.redactionTokens === undefined ? {} : { redactionTokens: options.redactionTokens }),
-            destination: { kind: "file", directory, filename: "archive" },
+            destination: { kind: "file", directory, filename },
           });
-          const bytes = yield* Effect.promise(() => readFile(result.path ?? join(directory, "archive")));
+          const bytes = yield* Effect.promise(() => readFile(result.path ?? join(directory, filename)));
           return new Uint8Array(bytes);
         }).pipe(
           Effect.provide(

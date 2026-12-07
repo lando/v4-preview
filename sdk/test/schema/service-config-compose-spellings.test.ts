@@ -78,8 +78,9 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
 
   describe("labels", () => {
     test("map form canonicalizes", () => {
-      expect(decodeService({ labels: { "com.example.tier": "web" } }).labels).toEqual({
+      expect(decodeService({ labels: { "com.example.tier": "web", ratio: 1e-7 } }).labels).toEqual({
         "com.example.tier": "web",
+        ratio: "0.0000001",
       });
     });
 

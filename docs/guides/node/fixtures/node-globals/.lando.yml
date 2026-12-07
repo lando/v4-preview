@@ -1,7 +1,7 @@
 name: node-globals
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     globals:
       gulp-cli: "latest"

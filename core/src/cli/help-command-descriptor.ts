@@ -1,7 +1,7 @@
 import { ToolingCompileError } from "@lando/sdk/errors";
 import { ToolingInputDeclaration, ToolingRunSummary, ValidationIssue } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { PluginCommandDiagnostic } from "./plugin-command-catalog";
+import { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import type { ToolingAvailability } from "./tooling-route";
 
 export const toolingHelpFields = (availability: ToolingAvailability) => {
@@ -47,6 +47,9 @@ export const HelpCommandInput = Schema.Struct({
       }),
       aliases: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
         description: "Alternate long flag spellings.",
+      }),
+      attachedValue: Schema.optionalKey(Schema.Struct({ remediation: Schema.String })).annotate({
+        description: "When present, the flag takes a nonempty value in the same token after =.",
       }),
       sensitive: Schema.optionalKey(Schema.Boolean).annotate({
         description: "Sensitivity marker shown in help when declared.",
@@ -101,6 +104,9 @@ const builtInDescriptor = Schema.Struct({
   ...fields,
   source: Schema.Literal("built-in"),
   input: Schema.optionalKey(HelpCommandInput),
+  examples: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Example invocations declared by the command.",
+  }),
 });
 
 const toolingDescriptor = Schema.Struct({
@@ -110,6 +116,10 @@ const toolingDescriptor = Schema.Struct({
   input: Schema.optionalKey(ToolingInputDeclaration),
   runs: Schema.optionalKey(ToolingRunSummary).annotate({
     description: "Bounded summary of what this task runs.",
+  }),
+  shadowedBy: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Command id that answers this task's canonical id instead. No spelling reaches the task, and typeable is its unreachable canonical id.",
   }),
 });
 
@@ -140,9 +150,32 @@ export const HelpLandoFlags = Schema.Struct({
   description: "Placement of Lando's own flags for one help target.",
 });
 
-/** A help target: the catalog row plus the required flag-placement field. */
+export const HelpTokenResolution = Schema.Struct({
+  // Not `token`: the secret scanner masks any field whose name contains it.
+  typed: Schema.String.annotate({ description: "The command token as typed." }),
+  kind: Schema.Literals(["canonical", "alias", "custom", "name", "flag"]).annotate({
+    description:
+      "How the token reached the target: its canonical id, a declared alias, a commandAliases.custom binding, a tooling task's own name, or a built-in's flag spelling.",
+  }),
+  layer: Schema.optionalKey(Schema.Literals(["app", "global"])).annotate({
+    description:
+      "For a custom binding, the config layer that made it: the app's Landofile or the global config.",
+  }),
+  fixed: Schema.Boolean.annotate({
+    description:
+      "True when no commandAliases setting can move the token: a reserved name such as scratch, or the short name of an app: built-in such as start.",
+  }),
+}).annotate({
+  identifier: "HelpTokenResolution",
+  description: "What the typed token runs and why, from the same resolver dispatch uses.",
+});
+export type HelpTokenResolution = typeof HelpTokenResolution.Type;
+
+const targetFields = { landoFlags: HelpLandoFlags, resolution: HelpTokenResolution };
+
+/** A help target: the catalog row plus the required flag-placement and token-resolution fields. */
 export const HelpCommandTargetDescriptor = Schema.Union([
-  Schema.Struct({ ...builtInDescriptor.fields, landoFlags: HelpLandoFlags }),
-  Schema.Struct({ ...toolingDescriptor.fields, landoFlags: HelpLandoFlags }),
-  Schema.Struct({ ...pluginDescriptor.fields, landoFlags: HelpLandoFlags }),
+  Schema.Struct({ ...builtInDescriptor.fields, ...targetFields }),
+  Schema.Struct({ ...toolingDescriptor.fields, ...targetFields }),
+  Schema.Struct({ ...pluginDescriptor.fields, ...targetFields }),
 ]);

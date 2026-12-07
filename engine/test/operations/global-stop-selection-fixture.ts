@@ -40,7 +40,6 @@ const service = (name: string) => ({
   name: ServiceName.make(name),
   type: "lando",
   provider: ProviderId.make("lando"),
-  primary: false,
   artifact: { kind: "ref" as const, ref: "test:latest" },
   environment: {},
   mounts: [],

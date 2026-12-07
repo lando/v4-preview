@@ -1,11 +1,12 @@
 import { win32 } from "node:path";
 import { Schema } from "effect";
+import { withAclDeadline } from "./private-file-worker-deadline.ts";
 
 const POWERSHELL_RELATIVE_PATH = ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"] as const;
 const PWSH_RELATIVE_PATH = ["PowerShell", "7", "pwsh.exe"] as const;
 const MAX_RESPONSE_BYTES = 4_096;
-// Fail fast on a hung worker. Windows ARM uses native pwsh so a cold start
-// stays inside this window; emulated Windows PowerShell 5.1 does not.
+// A new PowerShell process may need to load the security module before replying.
+const DEFAULT_COLD_START_TIMEOUT_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 const windowsPowerShellWorkerEnv = (
@@ -111,6 +112,7 @@ export interface PrivateFileAccessWorkerOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly spawn: PrivateFileAccessSpawn;
   readonly timeoutMs?: number;
+  readonly coldStartTimeoutMs?: number;
   readonly powershellPath?: string;
 }
 
@@ -144,6 +146,8 @@ const readLine = async (reader: ByteReader, state: { buffer: string }): Promise<
 };
 
 export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOptions) => {
+  const operationTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const coldStartTimeoutMs = options.coldStartTimeoutMs ?? options.timeoutMs ?? DEFAULT_COLD_START_TIMEOUT_MS;
   let processHandle: PrivateFileAccessProcess | undefined;
   let reader: ByteReader | undefined;
   let stderrDrained: Promise<void> | undefined;
@@ -152,23 +156,6 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
   let queue = Promise.resolve();
   let closed = false;
 
-  const bounded = async <A>(work: Promise<A>): Promise<A> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        work,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new TypeError("Private file ACL worker timed out.")),
-            options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
   const closeProcess = async (): Promise<void> => {
     const current = processHandle;
     processHandle = undefined;
@@ -176,7 +163,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     lineState.buffer = "";
     if (current === undefined) return;
     if (current.exitCode === null) current.kill();
-    await bounded(Promise.all([current.exited, stderrDrained]));
+    await withAclDeadline(() => Promise.all([current.exited, stderrDrained]), operationTimeoutMs);
     stderrDrained = undefined;
   };
 
@@ -217,22 +204,24 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
 
   const execute = async (operation: WorkerOperation, path: string): Promise<void> => {
     if (closed) throw new TypeError("Private file ACL worker is closed.");
-    const child = processHandle?.exitCode === null ? processHandle : start();
-    const stdout = reader;
-    if (stdout === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
+    const running = processHandle?.exitCode === null ? processHandle : undefined;
     sequence += 1;
     const id = String(sequence);
     try {
       const pathBase64 = Buffer.from(path, "utf16le").toString("base64");
-      const result = await bounded(
-        (async () => {
+      const result = await withAclDeadline(
+        async () => {
+          const child = running ?? start();
+          const stdout = reader;
+          if (stdout === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
           await child.stdin.write(`${JSON.stringify({ id, operation, pathBase64 })}\n`);
           await child.stdin.flush();
           return Promise.race([
             readLine(stdout, lineState).then((line) => ({ kind: "response" as const, line })),
             child.exited.then((exitCode) => ({ kind: "exit" as const, exitCode })),
           ]);
-        })(),
+        },
+        running === undefined ? coldStartTimeoutMs : operationTimeoutMs,
       );
       if (result.kind === "exit")
         throw new TypeError(`Private file ACL worker exited with ${result.exitCode}.`);

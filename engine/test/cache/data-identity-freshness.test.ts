@@ -9,6 +9,7 @@ import { Effect, Layer } from "effect";
 import { deriveAppPlanCacheKey } from "../../src/cache/app-plan.ts";
 import { resolveAppCommandCacheSource } from "../../src/cache/command-index-source.ts";
 import {
+  readAppCommandCache,
   readAppCommandCacheForCwdDetailed,
   writeAppCommandCacheStrict,
 } from "../../src/cache/command-index-writer.ts";
@@ -38,7 +39,7 @@ test("tooling source reports upgrade guidance for newer app data identity", asyn
   }
 });
 
-test.each(["default", "paths", "roots", "state-store"] as const)(
+test.each(["default", "paths", "roots", "env", "state-store"] as const)(
   "tooling follows %s identity records when created or cleared",
   async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "lando-data-tooling-"));
@@ -51,33 +52,46 @@ test.each(["default", "paths", "roots", "state-store"] as const)(
     });
     // "roots" mirrors a CLI invocation: compilation gets the invocation's store, cold reads get only its roots.
     const options =
-      mode === "roots" ? { cwd: root, cacheRoot, roots: injected.roots } : { cwd: root, cacheRoot };
+      mode === "roots"
+        ? { cwd: root, cacheRoot, roots: injected.roots }
+        : mode === "env"
+          ? {
+              cwd: root,
+              env: {
+                ...process.env,
+                LANDO_USER_DATA_ROOT: injected.roots.userDataRoot,
+                LANDO_USER_CACHE_ROOT: cacheRoot,
+              },
+            }
+          : { cwd: root, cacheRoot };
     const paths = Layer.succeed(PathsService, injected);
     const store =
       mode === "state-store"
         ? makeTestStateStore().layer
-        : mode === "roots"
+        : mode === "roots" || mode === "env"
           ? DiskStateStore.layerAt(injected.roots)
           : DiskStateStore.layer.pipe(Layer.provide(mode === "paths" ? paths : Layer.empty));
     const reader = mode === "state-store" ? store : mode === "paths" ? paths : Layer.empty;
     const writer = mode === "roots" ? store : reader;
     try {
       await writeFile(join(root, ".lando.yml"), "name: renamed\nruntime: 4\n");
+      const writeOptions = { ...options, landofile: { name: "renamed" }, entries: [] };
       const write = () =>
-        Effect.runPromise(
-          writeAppCommandCacheStrict({ ...options, landofile: { name: "renamed" }, entries: [] }).pipe(
-            Effect.provide(writer),
-          ),
-        );
+        Effect.runPromise(writeAppCommandCacheStrict(writeOptions).pipe(Effect.provide(writer)));
+      const readWritten = () =>
+        Effect.runPromise(readAppCommandCache(writeOptions).pipe(Effect.provide(writer)));
       const read = () =>
         Effect.runPromise(readAppCommandCacheForCwdDetailed(options).pipe(Effect.provide(reader)));
       await write();
       expect((await read()).status).toBe("fresh");
+      expect(await readWritten()).not.toBeNull();
 
       await Effect.runPromise(recordAppDataIdentity(identity, "original").pipe(Effect.provide(store)));
       expect(await read()).toMatchObject({ status: "stale", staleReason: "source" });
+      expect(await readWritten()).toBeNull();
       await write();
       expect((await read()).status).toBe("fresh");
+      expect(await readWritten()).not.toBeNull();
 
       await Effect.runPromise(clearAppDataIdentity(identity).pipe(Effect.provide(store)));
       expect(await read()).toMatchObject({ status: "stale", staleReason: "source" });

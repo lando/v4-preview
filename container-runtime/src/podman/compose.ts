@@ -274,7 +274,7 @@ const writeVolumeList = (
 
 const writeScalarMap = (lines: string[], indent: string, entries: Readonly<Record<string, string>>) => {
   for (const [key, value] of Object.entries(entries).sort(([left], [right]) => left.localeCompare(right))) {
-    lines.push(`${indent}${yamlMappingKeyText(key)}: ${quoteYamlScalar(value)}`);
+    lines.push(`${indent}${yamlMappingKeyText(key, indent)}: ${quoteYamlScalar(value)}`);
   }
 };
 
@@ -289,7 +289,7 @@ export const renderCompose = (plan: AppPlan, ctx: ProviderErrorContext): string 
   const lines: string[] = [`version: ${quoteYamlScalar(document.version)}`, "services:"];
 
   for (const [serviceName, service] of Object.entries(document.services)) {
-    lines.push(`  ${yamlMappingKeyText(serviceName)}:`, `    image: ${quoteYamlScalar(service.image)}`);
+    lines.push(`  ${yamlMappingKeyText(serviceName, "  ")}:`, `    image: ${quoteYamlScalar(service.image)}`);
     const plannedService = Object.values(plan.services).find((candidate) => candidate.name === serviceName);
     if (plannedService !== undefined) lines.push(...composeHealthcheck(plan, plannedService));
     if (plannedService?.init !== undefined) lines.push(`    init: ${plannedService.init ? "true" : "false"}`);
@@ -330,7 +330,7 @@ export const renderCompose = (plan: AppPlan, ctx: ProviderErrorContext): string 
         left.localeCompare(right),
       )) {
         lines.push(
-          `      ${yamlMappingKeyText(depService)}:`,
+          `      ${yamlMappingKeyText(depService, "      ")}:`,
           `        condition: ${quoteYamlScalar(entry.condition)}`,
         );
       }
@@ -339,7 +339,7 @@ export const renderCompose = (plan: AppPlan, ctx: ProviderErrorContext): string 
     if (service.networks !== undefined) {
       lines.push("    networks:");
       for (const [networkName, network] of Object.entries(service.networks)) {
-        lines.push(`      ${yamlMappingKeyText(networkName)}:`);
+        lines.push(`      ${yamlMappingKeyText(networkName, "      ")}:`);
         if (network.aliases !== undefined && network.aliases.length > 0) {
           lines.push("        aliases:");
           writeScalarList(lines, "          ", network.aliases);
@@ -355,7 +355,7 @@ export const renderCompose = (plan: AppPlan, ctx: ProviderErrorContext): string 
 
   lines.push("networks:");
   for (const [networkName, network] of Object.entries(document.networks)) {
-    lines.push(`  ${yamlMappingKeyText(networkName)}:`);
+    lines.push(`  ${yamlMappingKeyText(networkName, "  ")}:`);
     if (network.driver !== undefined) {
       lines.push(`    driver: ${quoteYamlScalar(network.driver)}`);
     }
@@ -370,7 +370,7 @@ export const renderCompose = (plan: AppPlan, ctx: ProviderErrorContext): string 
   if (document.volumes !== undefined) {
     lines.push("volumes:");
     for (const [volumeName, volume] of Object.entries(document.volumes)) {
-      lines.push(`  ${yamlMappingKeyText(volumeName)}:`);
+      lines.push(`  ${yamlMappingKeyText(volumeName, "  ")}:`);
       if (volume.driver !== undefined) {
         lines.push(`    driver: ${quoteYamlScalar(volume.driver)}`);
       }

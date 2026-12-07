@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { AppId, type AppPlan, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -37,7 +37,7 @@ test.each(["start", "info", "logs", "stop", "destroy"] as const)(
   async (operation) => {
     const applied = [plan, scratch];
     const evidenceProviders = [
-      { ...TestRuntimeProvider, id: "lando", appliedPlans: Effect.succeed(applied) },
+      { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed(applied) },
     ];
     let mutations = 0;
     const harness = makeHarness({
@@ -102,7 +102,7 @@ test.each(["start", "info", "logs", "stop", "destroy"] as const)(
 test("scratch teardown evidence selects only its own colocated applied plan", async () => {
   const other = { ...scratch, id: AppId.make("scratch-other") };
   const providers = [
-    { ...TestRuntimeProvider, id: "lando", appliedPlans: Effect.succeed([plan, scratch, other]) },
+    { ...makeTestRuntimeProvider(), id: "lando", appliedPlans: Effect.succeed([plan, scratch, other]) },
   ];
   const evidence = await Effect.runPromise(
     resolveTeardownEvidence(plan.root, providers, {
@@ -116,10 +116,9 @@ test("scratch teardown evidence selects only its own colocated applied plan", as
 test("scratch-only evidence is not observed or torn down as a user app", async () => {
   const providers = [
     {
-      ...TestRuntimeProvider,
+      ...makeTestRuntimeProvider(),
       id: "lando",
       appliedPlans: Effect.succeed([scratch]),
-      list: () => Effect.succeed([]),
     },
   ];
   expect(await Effect.runPromise(resolveAppliedPlanEvidence(plan.root, providers))).toBeUndefined();
@@ -129,7 +128,7 @@ test("scratch-only evidence is not observed or torn down as a user app", async (
 test("user cleanup evidence excludes colocated scratch inventory and orphan resources", async () => {
   const providers = [
     {
-      ...TestRuntimeProvider,
+      ...makeTestRuntimeProvider(),
       id: "lando",
       appliedPlans: Effect.succeed([scratch]),
       isAvailable: Effect.succeed(true),

@@ -28,6 +28,7 @@ export interface NativeLockHandle {
 }
 
 export class UnsafeSentinelError extends Error {}
+export class NativeLockError extends Error {}
 
 /** False when the file was unlinked after its path resolved (a POSIX holder releasing), so the caller retries. */
 export const checkSentinel = (stat: ReturnType<typeof lstatSync>): boolean => {
@@ -106,7 +107,7 @@ export const posix = ({ dlopen, read }: Pick<Ffi, "dlopen" | "read">, darwin: bo
         const error = errno();
         if (error === (darwin ? 35 : 11)) return "contended";
         if (error === 4) return "interrupted";
-        throw new Error(`flock failed (errno ${error})`);
+        throw new NativeLockError(`flock failed (errno ${error})`);
       },
       unlock: () => {
         if (flock(fd, 8) !== 0) throw new Error(`flock unlock failed (errno ${errno()})`);
@@ -133,7 +134,7 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
     const name = Buffer.from(`${toNamespacedPath(path)}\0`, "utf16le");
     const handle = symbols.CreateFileW(ptr(name), 0xc0000000, 3, null, 4, 0x00200000, 0n);
     const status = symbols.GetLastError();
-    if (handle === 0xffff_ffff_ffff_ffffn) throw new Error(`CreateFileW failed (Win32 ${status})`);
+    if (handle === 0xffff_ffff_ffff_ffffn) throw new NativeLockError(`CreateFileW failed (Win32 ${status})`);
     const close = () => {
       if (symbols.CloseHandle(handle) === 0)
         throw new Error(`CloseHandle failed (Win32 ${symbols.GetLastError()})`);
@@ -141,7 +142,7 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
     try {
       const info = Buffer.alloc(52);
       if (symbols.GetFileInformationByHandle(handle, ptr(info)) === 0)
-        throw new Error(`GetFileInformationByHandle failed (Win32 ${symbols.GetLastError()})`);
+        throw new NativeLockError(`GetFileInformationByHandle failed (Win32 ${symbols.GetLastError()})`);
       if ((info.readUInt32LE(0) & 0x400) !== 0) throw new UnsafeSentinelError("a reparse point");
       if (info.readUInt32LE(40) !== 1) throw new UnsafeSentinelError("hard-linked to another file");
       checkSentinel(lstatSync(path));
@@ -169,7 +170,7 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
           return "acquired";
         const error = symbols.GetLastError();
         if (error === 33) return "contended"; // ERROR_LOCK_VIOLATION
-        throw new Error(`LockFileEx failed (Win32 ${error})`);
+        throw new NativeLockError(`LockFileEx failed (Win32 ${error})`);
       },
       unlock: () => {
         if (symbols.UnlockFileEx(handle, 0, 1, 0, ptr(overlapped)) === 0)

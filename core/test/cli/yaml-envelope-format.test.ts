@@ -6,8 +6,8 @@ import { EventService, StreamFrameSink } from "@lando/sdk/services";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
+import { preCommandOutputMode } from "../../src/cli/failure-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { preCommandOutputMode } from "../../src/cli/spec/command-boundary.ts";
 import { connections } from "./connection-fixtures";
 
 const infoResult = {

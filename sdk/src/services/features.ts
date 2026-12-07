@@ -95,15 +95,21 @@ const BuildAcquisitionFile = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/u),
 );
 
-export const ServiceBuildAcquisition = Schema.Struct({
+const BuildAcquisitionContextName = Schema.String.check(
+  Schema.isMaxLength(60),
+  Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/u),
+);
+const BuildAcquisitionImagePath = Schema.String.check(
+  Schema.isMaxLength(256),
+  Schema.isPattern(/^\/(?:[A-Za-z0-9_-][A-Za-z0-9._+-]*)(?:\/[A-Za-z0-9_-][A-Za-z0-9._+-]*)*$/u),
+);
+
+const NpmBuildAcquisition = Schema.Struct({
   kind: Schema.Literal("npm"),
   name: Schema.String.check(Schema.isPattern(/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u)),
   version: Schema.String,
-  contextName: Schema.String.check(Schema.isMaxLength(60), Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/u)),
-  destination: Schema.String.check(
-    Schema.isMaxLength(256),
-    Schema.isPattern(/^\/(?:[A-Za-z0-9_-][A-Za-z0-9._+-]*)(?:\/[A-Za-z0-9_-][A-Za-z0-9._+-]*)*$/u),
-  ),
+  contextName: BuildAcquisitionContextName,
+  destination: BuildAcquisitionImagePath,
   integrity: Schema.optionalKey(
     Schema.Union(
       (
@@ -123,6 +129,18 @@ export const ServiceBuildAcquisition = Schema.Struct({
     ),
   ),
 });
+
+/** One pinned file fetched on the host, verified by its SHA-256, and copied to `path` in the image. */
+const FileBuildAcquisition = Schema.Struct({
+  kind: Schema.Literal("file"),
+  url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s]+$/u)),
+  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  contextName: BuildAcquisitionContextName,
+  path: BuildAcquisitionImagePath,
+  executable: Schema.Boolean,
+});
+
+export const ServiceBuildAcquisition = Schema.Union([NpmBuildAcquisition, FileBuildAcquisition]);
 export type ServiceBuildAcquisition = typeof ServiceBuildAcquisition.Type;
 
 export interface ServiceBuildStepIntent {

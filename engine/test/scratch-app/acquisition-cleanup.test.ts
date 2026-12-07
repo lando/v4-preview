@@ -3,13 +3,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { EventError, LandofileValidationError, ScratchAppError } from "@lando/sdk/errors";
-import { ScratchAppService } from "@lando/sdk/services";
+import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { withStartupFixture } from "./startup-fixture.ts";
 
 const acquire = (keepOnFailure = false) =>
   Effect.flatMap(ScratchAppService, (scratch) =>
-    scratch.acquire({ source: { kind: "fork" }, isolate: "none", detached: false, keepOnFailure }),
+    scratch.acquire({ source: { kind: "fork" }, isolate: "cwd", detached: false, keepOnFailure }),
   );
 
 const planningFailure = new LandofileValidationError({
@@ -17,6 +17,35 @@ const planningFailure = new LandofileValidationError({
   message: "Invalid route plan",
   remediation: "Correct the route configuration.",
   issues: [],
+});
+
+test.each([
+  { isolate: "none" },
+  { isolate: null },
+  { isolate: 1 },
+  { cwdMountTarget: "" },
+  { cwdMountTarget: "relative" },
+  { cwdMountTarget: null },
+  { cwdMountTarget: 1 },
+  { cwdMountTarget: { target: "/work" } },
+  { mountCwd: { target: "/work" } },
+])("SDK acquire rejects malformed options %j before registering a scratch", async (options) => {
+  const input: ScratchAcquireInput = { source: { kind: "fork" }, detached: true, isolate: "cwd" };
+  const widened = Object.assign(input, options);
+  await withStartupFixture({}, async ({ layer, entries }) => {
+    const result = await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (scratch) => scratch.acquire(widened)).pipe(
+        Effect.scoped,
+        Effect.result,
+        Effect.provide(layer),
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ScratchAppError", operation: "acquire" },
+    });
+    expect(entries.size).toBe(0);
+  });
 });
 
 test("interruption during scratch planning reaps the registered instance", async () => {

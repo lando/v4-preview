@@ -46,6 +46,7 @@ const renderRun = (
     return [
       `    lastRun = yield* context.runCli(${command}, {`,
       `      answers: ${JSON.stringify(props.answers ?? {})},`,
+      ...(props.env === undefined ? [] : [`      env: ${JSON.stringify(props.env)},`]),
       "    });",
       "    lastEvents = lastRun.events;",
       `    expect(lastRun.exitCode, \`stdout:\\n\${lastRun.stdout}\\nstderr:\\n\${lastRun.stderr}\`).toBe(${props.expectExit ?? 0});`,
@@ -71,7 +72,7 @@ const renderVerify = (
     ].join("\n");
   if (props.command !== undefined)
     return [
-      `    const verifyRun = yield* context.runCli(${command});`,
+      `    const verifyRun = yield* context.runCli(${command}${props.env === undefined ? "" : `, { env: ${JSON.stringify(props.env)} }`});`,
       "    lastEvents = verifyRun.events;",
       `    expect(verifyRun.exitCode, \`stdout:\\n\${verifyRun.stdout}\\nstderr:\\n\${verifyRun.stderr}\`).toBe(${props.expectExit ?? 0});`,
       ...(expected === undefined

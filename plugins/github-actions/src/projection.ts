@@ -3,10 +3,11 @@ import { isActionStep, isJob, isRunStep } from "@actions/workflow-parser/model/t
 import type { WorkflowJob } from "@actions/workflow-parser/model/workflow-template";
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 import { location, safeText } from "./diagnostics.ts";
+import { yamlTokenPosition } from "./language/yaml-reader.ts";
 import type { InspectionJob, InspectionStep, SourceLocation } from "./schema.ts";
 
 export const tokenLocation = (name: string, token?: TemplateToken): SourceLocation =>
-  location(name, token?.range?.start);
+  location(name, yamlTokenPosition(token));
 
 export const assessRunner = (
   token?: TemplateToken,

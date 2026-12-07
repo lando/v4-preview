@@ -18,6 +18,11 @@ import { CI_PLATFORMS, type CiPlatform, isWindowsCiPlatform, releaseBinaryFileNa
 import { resolveCompiledBinaryVersion } from "./compiled-binary-version.ts";
 import { prepareNpmDevPackages, releasePackageNames } from "./prepare-npm-dev-packages.ts";
 import { releaseProvenancePathForArtifact } from "./release-provenance.ts";
+import {
+  RELEASE_CERTIFICATE_IDENTITY_REGEXP,
+  RELEASE_REPOSITORY,
+  RELEASE_WORKFLOW_PATH,
+} from "./release-repository.ts";
 
 export type ArtifactTarget = "all" | "binary" | "library";
 export type ReleaseArtifactFamily = "binary" | "library" | "binary+library";
@@ -366,8 +371,6 @@ const macosNotarizationCommands = (
 };
 
 const DEFAULT_WINDOWS_TIMESTAMP_URL = "http://timestamp.digicert.com";
-const DEFAULT_COSIGN_CERTIFICATE_IDENTITY_REGEXP =
-  "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$";
 const COSIGN_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 
 const envValue = (env: ReleaseEnvironment, name: string): string | undefined => {
@@ -382,8 +385,7 @@ const requiredEnv = (env: ReleaseEnvironment, name: string): string => {
 };
 
 const cosignCertificateIdentityRegexp = (env: ReleaseEnvironment): string =>
-  envValue(env, "LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP") ??
-  DEFAULT_COSIGN_CERTIFICATE_IDENTITY_REGEXP;
+  envValue(env, "LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP") ?? RELEASE_CERTIFICATE_IDENTITY_REGEXP;
 
 const spawnCommands = async (
   runner: ReleaseRunner,
@@ -957,10 +959,10 @@ const releaseProvenanceScript = (context: ReleaseStageContext): string => {
     "--commit-sha",
     envValue(context.env, "GITHUB_SHA") ?? "",
     "--repository",
-    envValue(context.env, "GITHUB_REPOSITORY") ?? "AaronFeledy/core4",
+    envValue(context.env, "GITHUB_REPOSITORY") ?? RELEASE_REPOSITORY,
     "--workflow-ref",
     envValue(context.env, "GITHUB_WORKFLOW_REF") ??
-      `AaronFeledy/core4/.github/workflows/release.yml@${envValue(context.env, "GITHUB_REF") ?? ""}`,
+      `${RELEASE_REPOSITORY}/${RELEASE_WORKFLOW_PATH}@${envValue(context.env, "GITHUB_REF") ?? ""}`,
     ...releaseSbomArtifacts(context, version).flatMap((artifact) => ["--artifact", artifact]),
   ];
   return args.map(shellQuote).join(" ");

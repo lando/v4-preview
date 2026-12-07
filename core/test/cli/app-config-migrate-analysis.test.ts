@@ -51,10 +51,11 @@ describe("service rename reference rewrite", () => {
     new: "services.db",
   };
 
-  test("rewrites a managed route service field with the new name", () => {
+  test("rewrites managed primary, route, and event service references with the new name", () => {
     // Given
     const database = { type: "{{ recipe.database }}" };
     const document = {
+      primary: "database",
       services: { appserver: { depends_on: ["database"] }, database },
       routes: { "http://db.lndo.site": { service: "database" } },
       events: { "post-start": [{ service: "database" }] },
@@ -64,6 +65,7 @@ describe("service rename reference rewrite", () => {
       document,
       renderedOld: document,
       renderedNew: {
+        primary: "db",
         services: { appserver: { depends_on: ["db"] }, db: database },
         routes: { "http://db.lndo.site": { service: "db" } },
         events: { "post-start": [{ service: "db" }] },
@@ -74,6 +76,7 @@ describe("service rename reference rewrite", () => {
     expect(renamed.kind).toBe("applied");
     if (renamed.kind !== "applied") throw new Error("Expected the rename to apply.");
     expect(renamed.document).toMatchObject({
+      primary: "db",
       routes: { "http://db.lndo.site": { service: "db" } },
       events: { "post-start": [{ service: "db" }] },
       services: { appserver: { depends_on: ["db"] } },

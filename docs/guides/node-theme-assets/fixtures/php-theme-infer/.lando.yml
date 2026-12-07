@@ -1,8 +1,8 @@
 name: drupal-theme-infer
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: drupal
     webroot: web
     composer: "2"
@@ -11,7 +11,6 @@ services:
   node:
     type: node
     packageRoot: web/themes/contrib/bootstrap5
-    primary: false
     endpoints: []
 tooling:
   npm:

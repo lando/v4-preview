@@ -1,8 +1,8 @@
 name: dotenv-quoting
+primary: web
 services:
   web:
     type: "php:8.4"
-    primary: true
     dotenv:
       values:
         PLAIN: plain-value_1

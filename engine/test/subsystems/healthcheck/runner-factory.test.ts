@@ -110,7 +110,6 @@ describe("makeHealthcheckRunner", () => {
           name: service,
           type: "mongodb",
           provider: "test",
-          primary: false,
           environment: {},
           mounts: [],
           routes: [],

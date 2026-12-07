@@ -5,6 +5,7 @@ import {
   annotateFailureContext,
   annotateFailureRole,
   internalErrorRemediation,
+  storagePruneRetryRemediation,
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
 import { Cause, Effect, Layer, Schema } from "effect";
@@ -211,6 +212,19 @@ test("an interruption after storage work advises lando start instead of repeatin
   expect((plain.error as CommandInterruptedError).remediation).toBe("Run the command again when ready.");
 });
 
+test("an interruption after prune deleted a volume advises rerunning prune", () => {
+  // Given an interrupted prune that deleted one volume and dispatched the delete of another.
+  const cause = annotateFailureContext(Cause.interrupt(), {
+    storagePruned: ["old-data"],
+    storagePruneUnconfirmed: ["older-data"],
+  });
+  // When the interruption is projected for output.
+  const projected = commandFailureOutcome(cause, new AbortController().signal);
+  // Then its advice is prune's own recovery, not the reset's.
+  expect(projected.error).toBeInstanceOf(CommandInterruptedError);
+  expect((projected.error as CommandInterruptedError).remediation).toBe(storagePruneRetryRemediation);
+});
+
 test.each([
   { storageDeleted: ["db-data"] },
   { storageDeleteUnconfirmed: ["db-data"] },
@@ -241,7 +255,7 @@ test.each([
   if (Object.values(context).some((stores) => stores.length > 0)) {
     expect(error.remediation).toContain(storageResetStartRemediation);
     expect(error.remediation).toContain("`lando start --debug --trace`");
-    expect(error.remediation).toContain("https://github.com/AaronFeledy/core4/issues");
+    expect(error.remediation).toContain("https://github.com/lando/v4-preview/issues");
     expect(error.remediation).not.toContain("Rerun the command");
   } else {
     expect(error.remediation).toBe(internalErrorRemediation);

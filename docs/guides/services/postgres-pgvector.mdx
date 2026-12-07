@@ -15,13 +15,13 @@ Save this as `.lando.yml`. Keep the Postgres tooling, generated creds, and healt
 
 ```yaml
 name: pgvector-demo
+primary: app
 services:
   db:
     type: postgres:18
     image: pgvector/pgvector:pg18
   app:
     type: "python:3.12"
-    primary: true
     environment:
       DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ services.db.creds.password }}@db:5432/{{ services.db.creds.database }}"
 tooling:

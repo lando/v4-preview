@@ -1,7 +1,7 @@
 import { RendererSelectionError } from "@lando/sdk/errors";
 import { RENDERER_MODES } from "@lando/sdk/schema";
 
-import { scanLandoFlags } from "./lando-flags";
+import { type LandoFlagMatch, scanLandoFlags } from "./lando-flags";
 import {
   deferredRendererFlagError,
   deferredRendererModeError,
@@ -33,6 +33,9 @@ const validate = (value: string, source: "flag" | "env" | "config"): RendererMod
   });
 };
 
+const readRendererMode = (value: string): RendererMode | undefined =>
+  isRendererMode(value) && !isDeferredRendererMode(value) ? value : undefined;
+
 export interface ExtractRendererFlagResult {
   readonly mode?: RendererMode;
   readonly remainingArgv: ReadonlyArray<string>;
@@ -40,14 +43,11 @@ export interface ExtractRendererFlagResult {
 
 export const extractRendererFlag = (argv: ReadonlyArray<string>): ExtractRendererFlagResult => {
   const deferred = findDeferredRendererFlag(argv);
-  if (deferred !== undefined) {
-    throw deferredRendererFlagError(deferred);
-  }
+  if (deferred !== undefined) throw deferredRendererFlagError(deferred);
   let mode: RendererMode | undefined;
   const remaining = scanLandoFlags(argv, {
-    "--renderer": (match) => {
-      const value = match.value;
-      if (value === undefined || (match.attached && value === "")) {
+    "--renderer": ({ value, attached }) => {
+      if (value === undefined || (attached && value === "")) {
         throw new RendererSelectionError({
           message: `--renderer requires a value (one of: ${ALLOWED_VALUES_DISPLAY}).`,
           value: "",
@@ -74,32 +74,47 @@ export interface ResolveRendererModeResult {
   readonly source: "flag" | "env" | "config" | "default";
 }
 
-export const resolveRendererMode = (options: ResolveRendererModeOptions = {}): ResolveRendererModeResult => {
-  const argv = options.argv ?? [];
-  const flagResult = extractRendererFlag(argv);
+const selectRendererMode = (
+  flagResult: ExtractRendererFlagResult,
+  options: ResolveRendererModeOptions,
+  read: (value: string, source: "env" | "config") => RendererMode | undefined,
+): ResolveRendererModeResult => {
   if (flagResult.mode !== undefined) {
     return { mode: flagResult.mode, remainingArgv: flagResult.remainingArgv, source: "flag" };
   }
   const envValue = options.env?.[RENDERER_ENV_VAR];
   if (envValue !== undefined && envValue !== "") {
-    return {
-      mode: validate(envValue, "env"),
-      remainingArgv: flagResult.remainingArgv,
-      source: "env",
-    };
+    const mode = read(envValue, "env");
+    if (mode !== undefined) return { mode, remainingArgv: flagResult.remainingArgv, source: "env" };
   }
   const configValue = options.configValue;
   if (configValue !== undefined && isRendererMode(configValue)) {
-    return {
-      mode: validate(configValue, "config"),
-      remainingArgv: flagResult.remainingArgv,
-      source: "config",
-    };
+    const mode = read(configValue, "config");
+    if (mode !== undefined) return { mode, remainingArgv: flagResult.remainingArgv, source: "config" };
   }
   return {
     mode: options.defaultMode ?? DEFAULT_RENDERER_MODE,
     remainingArgv: flagResult.remainingArgv,
     source: "default",
+  };
+};
+
+export const resolveRendererMode = (options: ResolveRendererModeOptions = {}): ResolveRendererModeResult =>
+  selectRendererMode(extractRendererFlag(options.argv ?? []), options, validate);
+
+/** A lenient renderer selection participates in the diagnostic's shared flag scan. */
+export const failureRendererSelection = (options: Omit<ResolveRendererModeOptions, "argv">) => {
+  let mode: RendererMode | undefined;
+  return {
+    read: ({ value }: LandoFlagMatch) => {
+      if (value !== undefined) mode = readRendererMode(value) ?? mode;
+    },
+    resolve: (): RendererMode =>
+      selectRendererMode(
+        { ...(mode === undefined ? {} : { mode }), remainingArgv: [] },
+        options,
+        readRendererMode,
+      ).mode,
   };
 };
 

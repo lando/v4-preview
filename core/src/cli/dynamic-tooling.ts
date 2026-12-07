@@ -18,6 +18,7 @@ import {
   ToolingCompileError,
   ToolingExecError,
 } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type ToolingInputDeclaration, ToolingResult } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
@@ -34,7 +35,6 @@ import {
   runWithProcessAbortSignal,
   setActiveCommandId,
 } from "./compiled-runtime";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import {
   attachToolingHostIo,
   resolveCliToolingHostIo,
@@ -71,7 +71,7 @@ const withKeyboardHandoff = <A, E, R>(
 
 /** Live sinks only for human formats; envelope formats collect into the result document. */
 const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
-  isMachineResultFormat(activeResultFormat) ? {} : { streamingMode: "live" };
+  isMachineResultFormat(activeResultFormat()) ? {} : { streamingMode: "live" };
 
 const assertNever = (value: never): never => value;
 
@@ -97,7 +97,7 @@ export const runDynamicTooling = async (
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
   const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(
     context,
-    !isMachineResultFormat(activeResultFormat) && activeRendererMode !== "json",
+    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
     attachToolingHostIo,
   );
   const interactive = hostIo.tty === true;
@@ -156,7 +156,7 @@ const runDynamicBunShellTooling = async (
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
   const mode = resolveCliToolingStdinMode(
     context,
-    !isMachineResultFormat(activeResultFormat) && activeRendererMode !== "json",
+    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
     toolingHostStdin,
   );
   // A script that reads a route fact needs the applied plan and router, so only it boots the app
@@ -241,8 +241,8 @@ export const renderAliasResolutionFailure = async (
     ...(context === undefined ? {} : { context }),
     commandId,
     error,
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
   });
 };
 
@@ -283,8 +283,8 @@ export const routeResolvedTooling = async (
           ...(context === undefined ? {} : { context }),
           commandId: route.commandId,
           error: route.error,
-          rendererMode: activeRendererMode,
-          resultFormat: activeResultFormat,
+          rendererMode: activeRendererMode(),
+          resultFormat: activeResultFormat(),
         });
       } else await runDynamicToolingFailure(route.name, toolingRouteError(route), context);
       return true;

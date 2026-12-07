@@ -164,7 +164,6 @@
     "lando drush cache:rebuild",
     "lando drush site:install standard --db-url=mysql://lando:lando@database/drupal-demo '--site-name=Drupal Demo' --account-name=admin --account-mail=admin@example.com -y",
     "lando drush site:install standard --db-url=pgsql://lando:drupal-local@database:5432/drupal-demo '--site-name=Drupal Demo' --account-name=admin --account-mail=admin@example.com -y",
-    "lando drush status",
     "lando drush status --format=json",
     "lando drush updatedb -y",
     "lando drush user:login --no-browser",
@@ -365,7 +364,6 @@
     "lando composer require symfony/orm-pack",
     "lando console --version",
     "lando console about",
-    "lando create-project symfony/skeleton",
     "lando psql",
     "lando redis-cli ping"
   ],

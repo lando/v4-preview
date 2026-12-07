@@ -84,6 +84,13 @@ export const buildWorkflowPerformancePlan = (
         ["stop", "start"],
       ),
       lane(
+        "noop-start",
+        "start",
+        startSamples,
+        ["setup", "init", "pre-pull", "prepare-running-app"],
+        ["start"],
+      ),
+      lane(
         "unchanged-rebuild",
         "start",
         startSamples,

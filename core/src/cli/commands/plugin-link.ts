@@ -10,7 +10,7 @@ import { type LandoCommandError, NotImplementedError, PluginManifestError } from
 import type { ConfigService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { resolvePluginsRoot } from "./plugin-roots";
+import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
 export class PluginLinkConflictError extends Schema.TaggedError<PluginLinkConflictError>()(
   "PluginLinkConflictError",
@@ -112,9 +112,7 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
       });
     },
   });
-  yield* invalidateAppToolingCaches({
-    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-  });
+  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot) });
   return { pluginName: manifest.name, linkedPath, registryEntry };
 });
 

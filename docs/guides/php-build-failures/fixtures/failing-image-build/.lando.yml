@@ -1,7 +1,7 @@
 name: bt-failbuild
+primary: app
 services:
   app:
     type: compose
-    primary: true
     build:
       context: .

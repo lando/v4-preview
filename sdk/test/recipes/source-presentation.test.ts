@@ -36,11 +36,14 @@ test.each(["when", "validate", "default"])(
 );
 
 test.each([
-  { kind: "string", pattern: "[" },
-  { kind: "string", minLength: 3, maxLength: 2 },
-  { kind: "number", min: 3, max: 2 },
-  { kind: "array", items: { kind: "string" }, minItems: 3, maxItems: 2 },
-])("rejects malformed descriptors before prompting %#", (type) => {
+  [{ kind: "string", pattern: "[" }, "String pattern must be a valid regular expression."],
+  [{ kind: "string", minLength: 3, maxLength: 2 }, "String length bounds must be nonnegative and ordered."],
+  [{ kind: "number", min: 3, max: 2 }, "Number maximum must not be less than its minimum."],
+  [
+    { kind: "array", items: { kind: "string" }, minItems: 3, maxItems: 2 },
+    "Array item bounds must be nonnegative and ordered.",
+  ],
+])("rejects malformed descriptors before prompting %#", (type, message) => {
   // Given
   const input = { ...source, options: { value: { type, prompt: { message: "Value" } } } };
   // When
@@ -48,6 +51,9 @@ test.each([
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { reason: "option-descriptor", path: ["options", "value", "type"] },
+    failure: {
+      reason: "option-descriptor",
+      issues: [{ path: ["options", "value", "type"], message }],
+    },
   });
 });

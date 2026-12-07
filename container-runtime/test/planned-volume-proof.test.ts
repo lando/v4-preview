@@ -11,13 +11,14 @@ import { DateTime } from "effect";
 
 import type { AdoptionReceipt } from "../src/data-root-ownership.ts";
 import {
+  AGENT_SESSION_LABEL,
   APP_LABEL,
   STORAGE_SCOPE_LABEL,
   STORE_LABEL,
   VOLUME_INSTANCE_LABEL,
   VOLUME_OWNER_LABEL,
 } from "../src/labels.ts";
-import { plannedStoreVolumeMatcher } from "../src/planned-volume-proof.ts";
+import { plannedStoreVolumeMatcher, unusedAppVolumeMatcher } from "../src/planned-volume-proof.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
 
 const appRoot = AbsolutePath.make("/srv/apps/proof");
@@ -103,4 +104,19 @@ test("planned store proof accepts a missing data-root label covered by an adopti
   expect(plannedStoreVolumeMatcher(plan, store, [adoptionReceipt])(store.name, withoutDataRoot(labels))).toBe(
     true,
   );
+});
+
+test("unused-volume proof accepts only owned data no longer in the plan", () => {
+  const declared = { ...store, name: "still-planned" };
+  const matcher = unusedAppVolumeMatcher({ ...plan, stores: [declared] }, []);
+  const candidates = [
+    [store.name, labels],
+    [declared.name, volumeCreationLabels(plan, declared)],
+    ...deviationCases
+      .filter(({ name }) => name !== "another scope label")
+      .map(({ labels: candidate }) => [store.name, candidate] as const),
+    [store.name, { ...labels, [AGENT_SESSION_LABEL]: "" }],
+    ["some-other-native-name", labels],
+  ] as const;
+  expect(candidates.filter(([name, owned]) => matcher(name, owned))).toEqual([[store.name, labels]]);
 });

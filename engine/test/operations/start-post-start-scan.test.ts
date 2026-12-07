@@ -13,7 +13,7 @@ test.each([{ selected: false }, { selected: true }])(
     const scanner = makeTestUrlScanner();
     const sibling = ServiceName.make("sibling");
     const desired = selected
-      ? { ...plan, services: { ...plan.services, [sibling]: { ...web, name: sibling, primary: false } } }
+      ? { ...plan, services: { ...plan.services, [sibling]: { ...web, name: sibling } } }
       : plan;
     const harness = makeHarness({ plannedApp: desired });
     const result = await Effect.runPromise(

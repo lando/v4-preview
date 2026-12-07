@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/core/services";
-import { TestRuntimeProvider } from "@lando/core/testing";
 import { ensureHostProxyContainerDirectory } from "@lando/engine/subsystems/host-proxy/run-directory";
 import {
   HOST_PROXY_WORKER_PROTOCOL_VERSION,
@@ -15,7 +14,7 @@ import {
 import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
 import { ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, GlobalConfig, ProviderId } from "@lando/sdk/schema";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { type Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { doctor } from "../../src/cli/commands/doctor.ts";
@@ -29,6 +28,7 @@ import { DoctorReportSchema, collectDoctorReport } from "../../src/cli/commands/
 import { independentSection } from "../../src/cli/commands/doctor-sections";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
+const testProvider = makeTestRuntimeProvider();
 const roots: string[] = [];
 const servers: Server[] = [];
 const writeWorkerRecord = (
@@ -43,7 +43,7 @@ const writeWorkerRecord = (
     app,
     paths,
     {
-      providerId: String(TestRuntimeProvider.id),
+      providerId: String(testProvider.id),
       sessionId: "doctor-session",
       token: "doctor-bearer",
       configDigest: "doctor-config",
@@ -71,7 +71,7 @@ const tempRoot = async (prefix = "lando-doctor-host-proxy-"): Promise<string> =>
   return root;
 };
 
-const buildRegistry = (provider: typeof TestRuntimeProvider) =>
+const buildRegistry = (provider: typeof testProvider) =>
   makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
     capabilities: Effect.succeed(provider.capabilities),
@@ -93,20 +93,14 @@ const buildConfigService = (userDataRoot: string): Context.Service.Shape<typeof 
 
 const runDoctor = (
   userDataRoot: string,
-  provider: typeof TestRuntimeProvider = TestRuntimeProvider,
+  provider: typeof testProvider = testProvider,
   env?: Readonly<Record<string, string | undefined>>,
 ) =>
   Effect.runPromise(
     doctor(env === undefined ? {} : { env }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.succeed(
-            RuntimeProviderRegistry,
-            buildRegistry({
-              ...provider,
-              list: (filter) => (filter.app === undefined ? Effect.succeed([]) : provider.list(filter)),
-            }),
-          ),
+          Layer.succeed(RuntimeProviderRegistry, buildRegistry(provider)),
           Layer.succeed(ConfigService, ConfigService.of(buildConfigService(userDataRoot))),
           Layer.succeed(PathsService, makeLandoPaths({ userDataRoot, platform: "linux", env: {} })),
         ),
@@ -428,7 +422,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
       // When: options omit userDataRoot so only PathsService can isolate the scan
       const { checks } = await Effect.runPromise(
         hostProxyTransportDoctorChecks({
-          provider: TestRuntimeProvider,
+          provider: testProvider,
         }).pipe(
           Effect.provide(HostProxyDoctorFileSystem.layer),
           Effect.provide(
@@ -461,7 +455,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     await writeFile(hostProxyRunRoot, "not-a-directory\n");
 
     // When
-    const result = await runDoctor(userDataRoot, TestRuntimeProvider, { LANDO_TEST_TOKEN: secret });
+    const result = await runDoctor(userDataRoot, testProvider, { LANDO_TEST_TOKEN: secret });
 
     // Then
     const check = result.checks.find((candidate) => candidate.name === "host-proxy-state");
@@ -504,7 +498,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: endpoint,
           shimPath: join(root, "lando.exe"),
@@ -517,10 +511,10 @@ describe("meta:doctor host-proxy transport reachability", () => {
       ),
     );
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       platform: "win32" as const,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -574,7 +568,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl,
@@ -590,10 +584,10 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     let execCalls = 0;
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       platform: "win32" as const,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -643,7 +637,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
 
     // When
-    const result = await runDoctor(root, TestRuntimeProvider, { LANDO_TEST_TOKEN: secret });
+    const result = await runDoctor(root, testProvider, { LANDO_TEST_TOKEN: secret });
 
     // Then
     const json = JSON.stringify(result);
@@ -684,7 +678,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl,
@@ -700,18 +694,18 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     const calls: Array<{ readonly target: unknown; readonly command: unknown }> = [];
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       platform: "win32" as const,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
         },
       },
       exec: (
-        target: Parameters<typeof TestRuntimeProvider.exec>[0],
-        command: Parameters<typeof TestRuntimeProvider.exec>[1],
+        target: Parameters<typeof testProvider.exec>[0],
+        command: Parameters<typeof testProvider.exec>[1],
       ) => {
         calls.push({ target, command });
         if (target.service === "a-stopped")
@@ -793,7 +787,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     await writeFile(join(runDir, "worker.json"), "{not-json\n");
 
     // When
-    const result = await runDoctor(root, TestRuntimeProvider, { LANDO_TEST_TOKEN: secret });
+    const result = await runDoctor(root, testProvider, { LANDO_TEST_TOKEN: secret });
 
     // Then
     const check = result.checks.find((candidate) => candidate.name === "host-proxy-state");
@@ -842,7 +836,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl,
@@ -858,18 +852,18 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     const commands: unknown[] = [];
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       tcpHostGateway: "host.containers.internal",
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
         },
       },
       exec: (
-        _target: Parameters<typeof TestRuntimeProvider.exec>[0],
-        command: Parameters<typeof TestRuntimeProvider.exec>[1],
+        _target: Parameters<typeof testProvider.exec>[0],
+        command: Parameters<typeof testProvider.exec>[1],
       ) => {
         commands.push(command.command);
         return Effect.succeed({
@@ -936,7 +930,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "unix-socket",
           url: `http://127.0.0.1:${address.port}`,
           socketPath: guestSocket,
@@ -952,10 +946,10 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     const commands: unknown[] = [];
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       exec: (
-        _target: Parameters<typeof TestRuntimeProvider.exec>[0],
-        command: Parameters<typeof TestRuntimeProvider.exec>[1],
+        _target: Parameters<typeof testProvider.exec>[0],
+        command: Parameters<typeof testProvider.exec>[1],
       ) => {
         commands.push(command);
         return Effect.succeed({
@@ -1004,7 +998,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "unix-socket",
           url: "http://127.0.0.1:1",
           probeServices: ["appserver"],
@@ -1018,7 +1012,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
       ),
     );
 
-    const result = await runDoctor(root, TestRuntimeProvider);
+    const result = await runDoctor(root);
 
     expect(result.checks.find((candidate) => candidate.name === "host-proxy-transport")).toMatchObject({
       status: "warn",
@@ -1061,10 +1055,10 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     let execCalls = 0;
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       tcpHostGateway: "host.containers.internal",
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -1108,9 +1102,9 @@ describe("meta:doctor host-proxy transport reachability", () => {
       })}\n`,
     );
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -1140,7 +1134,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: "http://127.0.0.1:1",
           containerUrl: "http://host.containers.internal:32123",
@@ -1155,9 +1149,9 @@ describe("meta:doctor host-proxy transport reachability", () => {
       ),
     );
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -1188,7 +1182,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     // When
     const { checks } = await Effect.runPromise(
       hostProxyTransportDoctorChecks({
-        provider: TestRuntimeProvider,
+        provider: testProvider,
         limits: { maxWorkers: 2, maxProbeServices: 8, budgetMs: 1_000 },
       }).pipe(Effect.provide(hostProxyDoctorLayer(root))),
     );
@@ -1215,7 +1209,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     // When
     const { checks } = await Effect.runPromise(
       hostProxyTransportDoctorChecks({
-        provider: TestRuntimeProvider,
+        provider: testProvider,
         limits: { maxWorkers: 1, maxProbeServices: 8, budgetMs: 1_000 },
       }).pipe(Effect.provide(hostProxyDoctorLayer(root))),
     );
@@ -1263,7 +1257,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl: "http://host.containers.internal:32123",
@@ -1279,15 +1273,15 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     const calls: string[] = [];
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
         },
       },
-      exec: (target: Parameters<typeof TestRuntimeProvider.exec>[0]) => {
+      exec: (target: Parameters<typeof testProvider.exec>[0]) => {
         calls.push(String(target.service));
         return Effect.succeed({ exitCode: 1, stdout: "not-an-envelope", stderr: "failed" });
       },
@@ -1339,7 +1333,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl: "http://host.containers.internal:32123",
@@ -1355,21 +1349,21 @@ describe("meta:doctor host-proxy transport reachability", () => {
     );
     const calls: string[] = [];
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
         },
       },
-      exec: (target: Parameters<typeof TestRuntimeProvider.exec>[0]) => {
+      exec: (target: Parameters<typeof testProvider.exec>[0]) => {
         calls.push(String(target.service));
         if (target.service === "stopped")
           return Effect.succeed({ exitCode: 1, stdout: "", stderr: "service is stopped" });
         return Effect.fail(
           new ServiceExecError({
-            providerId: TestRuntimeProvider.id,
+            providerId: testProvider.id,
             operation: "exec",
             service: target.service,
             message: "service is unavailable",
@@ -1443,7 +1437,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl: "http://host.containers.internal:32123",
@@ -1458,9 +1452,9 @@ describe("meta:doctor host-proxy transport reachability", () => {
       ),
     );
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -1517,7 +1511,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         {
           appId: app.id,
           appRoot: app.root,
-          providerId: String(TestRuntimeProvider.id),
+          providerId: String(testProvider.id),
           transport: "tcp-host-gateway",
           url: `http://127.0.0.1:${address.port}`,
           containerUrl: "http://host.containers.internal:32123",
@@ -1532,10 +1526,10 @@ describe("meta:doctor host-proxy transport reachability", () => {
       ),
     );
     const provider = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       tcpHostGateway: "host.containers.internal",
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostProxy: {
           containerTargets: [{ os: "linux" as const, arch: "x64" as const }],
           tcpHostGateway: "host.containers.internal",
@@ -1594,7 +1588,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(
           hostProxyTransportDoctorChecks({
-            provider: TestRuntimeProvider,
+            provider: testProvider,
             limits: { maxWorkers: 32, maxProbeServices: 8, budgetMs: 25 },
           }),
         );

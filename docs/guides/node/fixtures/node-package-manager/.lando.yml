@@ -1,6 +1,6 @@
 name: node-package-manager
+primary: app
 services:
   app:
     type: node:lts
-    primary: true
     user: node

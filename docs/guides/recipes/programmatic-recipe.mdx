@@ -48,7 +48,7 @@ Run `lando start`, then `lando exec tools -- busybox --help`.
 
 `config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so the recipe declares no `name` option. `files` is optional; a `template: true` file gets only `{{ app.name }}` replaced, and a static file is copied byte for byte. Lando digests each file at init time.
 
-`defineRecipe` is an identity helper that pins the export to `Recipe` or `RecipeFactory`. Import it from `@lando/sdk/schema`, not the `@lando/sdk` root. Lando provides `@lando/sdk` (root and public subpaths except `test` and `docs/components`) and `effect` when it loads the file, so the recipe directory needs no `node_modules` for those imports; any other package must be installed in a `node_modules` reachable from the file.
+`defineRecipe` is an identity helper that pins the export to `Recipe` or `RecipeFactory`. Import it from `@lando/sdk/schema`, not the `@lando/sdk` root. Lando provides `@lando/sdk` (root and public subpaths except `test` and `docs/components`) and `effect` when it loads the file, so the recipe directory needs no `node_modules` for those imports. Lando doesn't install anything else. An import of another package resolves from a `node_modules` directory the importing file can reach, through the entry points that package publishes, `exports` in its `package.json` included.
 
 ## Validate before you init
 

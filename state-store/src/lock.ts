@@ -15,11 +15,8 @@ import type { PrivateFileAccess } from "./private-file-access.ts";
 
 export { LockHolder, type LockHolderContext } from "./lock-holder.ts";
 export { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
-export {
-  lockTimeout,
-  lockWaitBudget,
-  resolveOperationLockTimeoutMs,
-} from "./lock-wait.ts";
+export { lockTimeout, lockWaitBudget, resolveOperationLockTimeoutMs } from "./lock-wait.ts";
+export { NativeLockError, UnsafeSentinelError } from "./native-lock.ts";
 
 export const ADVISORY_LOCK_SUFFIX = ".lck";
 const enter = makeLockReentryGuard();

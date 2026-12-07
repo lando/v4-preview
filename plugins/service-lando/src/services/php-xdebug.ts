@@ -4,6 +4,7 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { PhpVia, SupportedPhpVersion } from "./default-images.ts";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 import pins from "./php-xdebug-pins.json" with { type: "json" };
 
 type PhpXdebugRelease = {
@@ -82,18 +83,17 @@ export const phpXdebugBuildStep = (
 ): ServiceBuildStepIntent => {
   const { mode } = xdebug;
   const { version, sha256, url } = XDEBUG_RELEASE_BY_PHP_VERSION[phpVersion];
-  const release = { version, sha256, url };
-  const sourceDir = `/tmp/xdebug-${release.version}`;
+  const sourceDir = `/tmp/xdebug-${version}`;
+  const tarball = `/tmp/lando-xdebug-${version}.tgz`;
   const command = [
     "set -eux",
     "apt-get update",
     "apt-get install -y --no-install-recommends $PHPIZE_DEPS",
-    `php -r '$url = "${release.url}"; $target = "/tmp/xdebug.tgz"; if (copy($url, $target) !== true) { exit(1); } $actual = hash_file("sha256", $target); if ($actual === false || !hash_equals("${release.sha256}", $actual)) { fwrite(STDERR, "Xdebug checksum mismatch\\n"); exit(1); }'`,
-    "tar -xzf /tmp/xdebug.tgz -C /tmp",
+    `tar -xzf ${tarball} -C /tmp`,
     `( cd ${sourceDir} && phpize && ./configure --enable-xdebug && make -j"$(nproc)" && make install )`,
     "docker-php-ext-enable xdebug",
     `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${PHP_XDEBUG_INI}`,
-    `rm -rf /tmp/xdebug.tgz ${sourceDir}`,
+    `rm -rf ${tarball} ${sourceDir}`,
     "apt-get purge -y $PHPIZE_DEPS",
     "rm -rf /var/lib/apt/lists/*",
   ].join(" && ");
@@ -105,8 +105,11 @@ export const phpXdebugBuildStep = (
     user: "root",
     dependsOn: ["service-lando.php:prerequisites"],
     buildKeyInputs: {
-      xdebug: { ...release, phpVersion, mode },
+      xdebug: { version, sha256, phpVersion, mode },
     },
+    acquisitions: [
+      phpPinnedFileAcquisition({ tool: "xdebug", version, url, sha256, path: tarball, executable: false }),
+    ],
   };
 };
 
@@ -135,13 +138,18 @@ export const phpXdebugTooling = (
     "set -eu",
     `ini="${PHP_XDEBUG_INI}"`,
     `mode="${mode}"`,
+    "service=$1",
+    "shift",
     "cmd=${1:-status}",
     "write_ini() {",
     `  printf "xdebug.mode=%s\nxdebug.client_host=%s\nxdebug.client_port=%s\n" "$1" "${PHP_XDEBUG_CLIENT_HOST}" "${String(PHP_XDEBUG_PORT)}" > "$ini"`,
     "}",
     `reload() { ${reload}; }`,
     "status() {",
-    `  php -r '$version = phpversion("xdebug"); if ($version === false) { echo "Xdebug not installed. Install the extension in your image.\\n"; exit(1); } $m = xdebug_info("mode"); if (!is_array($m) || count($m) === 0) { echo "Xdebug $version disabled\\n"; } else { echo "Xdebug $version enabled (" . implode(",", $m) . ")\\n"; }'`,
+    "  status_exit=0",
+    `  php -r '$version = phpversion("xdebug"); if ($version === false) { echo "Xdebug not installed. Install the extension in your image.\\n"; exit(1); } $m = xdebug_info("mode"); if (!is_array($m) || count($m) === 0) { echo "Xdebug $version disabled\\n"; } else { echo "Xdebug $version enabled (" . implode(",", $m) . ")\\n"; }' || status_exit=$?`,
+    '  if [ "$cmd" = status ]; then printf "Service: %s\\n" "$service"; fi',
+    '  [ "$status_exit" = 0 ] || return "$status_exit"',
     `  host=$(php -r 'echo ini_get("xdebug.client_host");')`,
     `  port=$(php -r 'echo ini_get("xdebug.client_port");')`,
     '  resolved=$(getent -s files hosts -- "$host" 2>/dev/null | awk \'!seen[$1]++ { print $1 }\' | paste -sd" " - || true)',
@@ -163,18 +171,21 @@ export const phpXdebugTooling = (
     '  on) write_ini "$mode"; reload; status ;;',
     "  off) write_ini off; reload; status ;;",
     '  status) status; if [ "$#" -gt 0 ]; then listener; fi ;;',
-    '  *) echo "Use lando xdebug on, lando xdebug off, or lando xdebug status."; exit 1 ;;',
+    '  *) echo "Use lando $0 on, lando $0 off, or lando $0 status."; exit 1 ;;',
     "esac",
   ].join("\n");
 
+  const task = (name: string, description: string): ToolingTaskShape => ({
+    description,
+    service: serviceName,
+    // Admin task: it rewrites the PHP configuration and reloads the server,
+    // so it keeps root even when user commands default to the project user.
+    user: "root",
+    cmd: ["sh", "-c", script, name, serviceName],
+  });
+  const serviceTask = `xdebug:${serviceName}`;
   return {
-    xdebug: {
-      description: "Turn Xdebug on or off, or show its current status.",
-      service: serviceName,
-      // Admin task: it rewrites the PHP configuration and reloads the server,
-      // so it keeps root even when user commands default to the project user.
-      user: "root",
-      cmd: ["sh", "-c", script, "xdebug"],
-    },
+    xdebug: task("xdebug", "Turn Xdebug on or off, or show its current status."),
+    [serviceTask]: task(serviceTask, `Turn Xdebug on or off in ${serviceName}, or show its current status.`),
   };
 };

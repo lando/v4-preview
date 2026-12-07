@@ -123,7 +123,6 @@ const fixtureAt = async (root: string, modules: string, services: ReadonlyArray<
         name: ServiceName.make("web"),
         type: "lando",
         provider: ProviderId.make("docker"),
-        primary: true,
         artifact: { kind: "ref", ref: "fixture:1" },
         environment: {},
         mounts: [],
@@ -785,7 +784,7 @@ test("bound scratch SDK admission reenters the caller guard and excludes disable
             withGlobalMutation(
               scratch.acquire({
                 source: { kind: "fork" },
-                isolate: "none",
+                isolate: "cwd",
                 detached: true,
                 keepOnFailure: true,
               }),
@@ -827,7 +826,7 @@ test("bound scratch SDK refuses disabled globals before direct provider activati
           const scratch = yield* ScratchAppService;
           yield* withGlobalMutation(setEnabled(false));
           return yield* scratch
-            .acquire({ source: { kind: "fork" }, isolate: "none", detached: true, keepOnFailure: true })
+            .acquire({ source: { kind: "fork" }, isolate: "cwd", detached: true, keepOnFailure: true })
             .pipe(Effect.result);
         }),
       ).pipe(Effect.provide(layer), Effect.timeout("4 seconds")),

@@ -3,9 +3,9 @@ import { SchemaIssue } from "effect";
 import { isLandofileOverride } from "../landofile/merge-directives.ts";
 import { isPlainRecord } from "../landofile/record.ts";
 import {
-  PLAIN_TEXT_SLOT_REJECTION,
   authoringExpectation,
   authoringSource,
+  isAuthoringAlternativeRejection,
   isExpressionSlot,
   throughSemanticSite,
 } from "./authoring-issue-metadata.ts";
@@ -64,9 +64,8 @@ export const directiveIssue = (issue: SchemaIssue.Issue): boolean =>
 
 export const authoringNonCandidate = (wrapped: SchemaIssue.Issue): boolean => {
   const issue = throughSemanticSite(wrapped);
+  if (isAuthoringAlternativeRejection(issue)) return true;
   switch (issue._tag) {
-    case "InvalidValue":
-      return issue.annotations?.[PLAIN_TEXT_SLOT_REJECTION] === true;
     case "InvalidType":
       return isExpressionSlot(issue.ast);
     case "Encoding":

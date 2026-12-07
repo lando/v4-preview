@@ -36,6 +36,7 @@ export const LANDO_FLAGS = [
   { spelling: "-j", arity: "none", role: "selection", output: true },
   { spelling: "--jq", arity: "value", role: "selection", output: true, footer: "--jq" },
   { spelling: "--renderer", arity: "value", role: "selection", footer: "--renderer" },
+  { spelling: "--color", arity: "value", role: "selection", footer: "--color" },
   { spelling: "--verbose", arity: "none", role: "selection", footer: "--verbose", diagnostic: true },
   { spelling: "--log-level", arity: "value", role: "selection", footer: "--log-level", diagnostic: true },
   { spelling: "--debug", arity: "none", role: "selection", footer: "--debug", diagnostic: true },
@@ -140,6 +141,12 @@ const isWeakKey = (value: unknown): value is object =>
 export const failedLandoFlag = (error: unknown): LandoFlagMatch | undefined =>
   isWeakKey(error) ? failedMatches.get(error) : undefined;
 
+/** Associate a rejected selection with its exact occurrence for ownership guidance. */
+export const throwLandoFlagError = (error: unknown, match: LandoFlagMatch): never => {
+  if (isWeakKey(error)) failedMatches.set(error, match);
+  throw error;
+};
+
 /**
  * Walk `argv` up to the first `--`. Each token that matches a table flag with a
  * handler is passed to the handler and dropped (with its consumed value); every
@@ -169,8 +176,7 @@ export const scanLandoFlags = (
     try {
       handler(match);
     } catch (error) {
-      if (isWeakKey(error)) failedMatches.set(error, match);
-      throw error;
+      throwLandoFlagError(error, match);
     }
     index += match.consumed;
   }

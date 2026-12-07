@@ -21,10 +21,10 @@ Save this as `.lando.yml` in your project directory:
 
 ```yaml
 name: mageos
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     webroot: pub
     allowOverride: true
     build:

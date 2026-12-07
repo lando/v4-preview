@@ -4,10 +4,10 @@
   "version": "0.0.0",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "sdk"
   },
   "type": "module",
@@ -88,6 +88,7 @@
   },
   "devDependencies": {
     "@types/semver": "^7.8.0",
-    "ajv": "^8.20.0"
+    "ajv": "^8.20.0",
+    "yaml": "2.9.1"
   }
 }

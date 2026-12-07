@@ -1,4 +1,5 @@
 import { canonicalImageReference } from "@lando/sdk/schema";
+import { TRAEFIK_IMAGE } from "../plugins/proxy-traefik/src/global-services/traefik-image.ts";
 import { serviceTypes } from "../plugins/service-lando/src/index.ts";
 import { MAILPIT_IMAGE } from "../plugins/service-lando/src/mailpit-constants.ts";
 import { DEFAULT_IMAGE as APACHE_IMAGE } from "../plugins/service-lando/src/services/apache.ts";
@@ -23,6 +24,7 @@ export const stockArtifactReferences = (): readonly string[] => {
     MAILHOG_IMAGE,
     MAILPIT_IMAGE,
     MEMCACHED_IMAGE,
+    TRAEFIK_IMAGE,
     VALKEY_IMAGE,
     // The standalone nginx service and static:nginx currently share this stock image.
     ...Object.values(STATIC_SERVER_IMAGES),

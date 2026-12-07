@@ -174,6 +174,27 @@ test("unscoped info retains desired-only services in the policy comparison", asy
   expect(info.fileSync?.pendingChange).toBe(true);
 });
 
+const api = ServiceName.make("api");
+const database = ServiceName.make("database");
+const frontend = ServiceName.make("frontend");
+const electedApi: AppPlan = { ...policyPlan(false), primaryService: api };
+const { primaryService: _elected, ...unelected } = electedApi;
+
+const primaryCases: ReadonlyArray<readonly [string, AppPlan]> = [
+  [
+    "a selected start recorded only another service",
+    { ...unelected, services: { [database]: { ...web, name: database } } },
+  ],
+  ["the applied record elected another service", { ...electedApi, primaryService: frontend }],
+];
+
+for (const [label, applied] of primaryCases) {
+  test(`info marks the desired primary when ${label}`, async () => {
+    const { info } = await runSelectedInfo(electedApi, applied, []);
+    expect(info.services.filter(({ primary }) => primary).map(({ service }) => service)).toEqual(["api"]);
+  });
+}
+
 for (const malformedSide of ["planned", "applied"] as const) {
   test(`selected info retains unknown ${malformedSide} evidence from an unselected service`, async () => {
     // Given missing session coverage outside the selection, and a different valid policy.

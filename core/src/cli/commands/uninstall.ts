@@ -5,7 +5,7 @@ import {
 } from "@lando/container-runtime/purge-placement";
 import type { UninstallResult, UninstallStepStatus } from "@lando/engine/operations/uninstall";
 import { type SummaryDocument, type SummaryTone, formatSummary } from "@lando/renderer/summary";
-import { type RenderContext, summaryPaintOptions } from "../renderer-boundary";
+import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
 
 const statusLabel = (status: UninstallStepStatus): string => {
   switch (status) {
@@ -181,7 +181,7 @@ export const renderUninstallResult = (
   },
 ): string => {
   if (result.refused || result.failed) setExitCode(1);
-  return ctx?.mode === "lando" && ctx.isTTY === true
+  return isDecoratedContext(ctx)
     ? formatSummary(buildUninstallSummary(result), summaryPaintOptions(ctx))
     : formatUninstallResult(result);
 };

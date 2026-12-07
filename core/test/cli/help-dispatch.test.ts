@@ -28,6 +28,30 @@ const runCli = async (argv: ReadonlyArray<string>) => {
 };
 
 describe("help dispatcher special", () => {
+  test("scratch machine help advertises the attached-only bind and supported isolation modes", async () => {
+    const result = await runCli(["help", "apps:scratch:start", "--format=json"]);
+
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      result: {
+        target: {
+          examples: ["lando scratch --fork --isolate=cwd", "lando scratch --fork --mount-cwd=/workspace"],
+          input: {
+            flags: expect.arrayContaining([
+              expect.objectContaining({
+                name: "mount-cwd",
+                type: "string",
+                required: false,
+                attachedValue: { remediation: expect.stringContaining("--mount-cwd=<path>") },
+              }),
+              expect.objectContaining({ name: "isolate", options: ["full", "baked", "cwd"] }),
+            ]),
+          },
+        },
+      },
+    });
+  });
+
   test("Given no command, when help is requested, then root help renders without UnknownCommandError", async () => {
     // Given / When
     const result = await runCli(["help"]);

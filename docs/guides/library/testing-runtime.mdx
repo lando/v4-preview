@@ -115,6 +115,25 @@ console.log(provider.id); // "host-fake"`}
       />
     </Step>
   </Scenario>
+  <Scenario id="scratch-double-default-isolation" render={false} reason="The scratch double applies production isolation defaults and shares the working directory only on request">
+    <Step name="acquire-with-defaults">
+      <Run
+        runtime="library"
+        code={`const { ScratchAppService } = yield* Effect.promise(() => import("@lando/core/services"));
+const runtime = LandoTesting.makeTestRuntime({ bootstrap: "scratch" });
+const modes = yield* Effect.gen(function* () {
+  const scratch = yield* ScratchAppService;
+  const forkDefault = yield* scratch.acquire({ source: { kind: "fork" }, name: "fork-default", detached: true });
+  const recipeDefault = yield* scratch.acquire({ source: { kind: "recipe", ref: "lamp" }, name: "recipe-default", detached: true });
+  const forkShared = yield* scratch.acquire({ source: { kind: "fork" }, name: "fork-shared", detached: true, isolate: "cwd" });
+  const modeById = new Map((yield* scratch.list()).map((summary) => [summary.id, summary.mode]));
+  return [forkDefault, recipeDefault, forkShared].map((handle) => modeById.get(handle.id));
+}).pipe(Effect.provide(runtime.layer));
+expect(modes).toEqual(["full", "baked", "cwd"]);`}
+        displayCode={`const runtime = makeTestRuntime({ bootstrap: "scratch" });`}
+      />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Deterministic runtime
@@ -134,7 +153,7 @@ The same runtime inputs produce repeatable recorded calls.
 
 `provideTestRuntime({ bootstrap: 'scratch' })` adds scratch app services.
 
-Library runtimes can acquire a scratch app up front; legacy isolate 'none' inputs are normalized to the canonical cwd mode before persistence.
+Library runtimes can acquire a scratch app up front. The scratch double applies the same defaults as production: a fork is `full`, a recipe is `baked`, and only an explicit `isolate: 'cwd'` shares the working directory.
 
 `provideTestRuntime({ bootstrap: 'app' })` adds the full app service set.
 

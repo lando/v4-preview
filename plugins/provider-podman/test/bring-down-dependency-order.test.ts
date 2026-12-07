@@ -22,7 +22,6 @@ const service = (name: string, dependsOn: readonly DependencyPlan[] = []) => ({
   name,
   type: "generic",
   provider: "podman",
-  primary: name === "web",
   artifact: { kind: "ref" as const, ref: "busybox:1.37" },
   environment: {},
   mounts: [],

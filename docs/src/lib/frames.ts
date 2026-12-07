@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 import { type PublicTranscriptViewFrame, assertHttpsSourceLinkBase } from "@lando/core/docs/render";
 
+import { REPOSITORY_URL } from "./repository.ts";
 import {
   MISSING_TRANSCRIPT_LABEL,
   type TranscriptFrameKey,
@@ -23,7 +24,7 @@ export type ComponentFrameResolution =
 
 type ComponentProps = Readonly<Record<string, unknown>>;
 
-export const DEFAULT_SOURCE_LINK_BASE = "https://github.com/AaronFeledy/core4/blob/main";
+export const DEFAULT_SOURCE_LINK_BASE = `${REPOSITORY_URL}/blob/main`;
 
 const envValue = (name: string): string | undefined => {
   const value = process.env[name];

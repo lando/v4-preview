@@ -16,7 +16,6 @@ import {
   layerMerge,
 } from "@lando/sdk/schema";
 import { Schema, SchemaTransformation } from "effect";
-import "./landofile-route-layer-regressions.test.ts";
 
 test("replaces event steps when a local layer repeats a service", () => {
   // Given inherited steps targeting different services.

@@ -13,7 +13,6 @@ const coordinationKey = (store: string) => JSON.stringify(["endpoint:test", stor
 const adminer = {
   ...web,
   name: ServiceName.make("adminer"),
-  primary: false,
   endpoints: [],
   routes: [],
 };

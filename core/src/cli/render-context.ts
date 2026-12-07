@@ -1,4 +1,6 @@
 import type { FormatSummaryOptions } from "@lando/renderer/summary";
+import { streamStyle } from "@lando/sdk/renderer";
+import type { ColorMode } from "@lando/sdk/schema";
 import type { ResultFormat } from "./format-flags";
 import type { RendererMode } from "./renderer-selection";
 
@@ -9,26 +11,25 @@ export interface RenderContext {
   readonly columns: number | undefined;
   readonly isTTY: boolean;
   readonly proxyDefaultDomain?: string;
-  readonly noColor: boolean;
+  readonly colorMode: ColorMode;
   /** Exact-value redactor for summary fields; apply before paint, never after. */
   readonly redact?: (text: string) => string;
 }
 
-/** Decorated grouped summaries apply only in the default `lando` renderer on a TTY. */
 export const isDecoratedContext = (ctx?: RenderContext): boolean =>
-  ctx?.mode === "lando" && ctx.isTTY === true;
+  ctx?.mode === "lando" && streamStyle(ctx.isTTY, ctx.colorMode).styled;
 
 /**
- * OSC 8 wraps existing labels only where decorated output already goes: the
- * default `lando` renderer on a TTY, with TERM not dumb and NO_COLOR unset.
- * `--renderer=plain` advertises `color: false`, so it stays escape-free.
+ * OSC 8 wraps existing labels only in the default `lando` renderer on a TTY
+ * whose color mode is not `never`. `--renderer=plain` advertises
+ * `color: false`, so it stays escape-free.
  */
 export const contextAllowsHyperlinks = (ctx?: RenderContext): boolean =>
-  ctx !== undefined && isDecoratedContext(ctx) && !ctx.noColor;
+  ctx?.mode === "lando" && ctx.isTTY && ctx.colorMode !== "never";
 
 /** Columns + before-paint redactor for {@link formatSummary}. */
 export const summaryPaintOptions = (ctx?: RenderContext): FormatSummaryOptions => ({
-  color: ctx?.noColor !== true,
+  color: ctx === undefined || streamStyle(ctx.isTTY, ctx.colorMode).color,
   hyperlinks: contextAllowsHyperlinks(ctx),
   ...(ctx?.columns === undefined ? {} : { columns: ctx.columns }),
   ...(ctx?.redact === undefined ? {} : { redact: ctx.redact }),

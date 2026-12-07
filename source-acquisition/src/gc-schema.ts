@@ -24,7 +24,7 @@ export const GcOutcome = Schema.Literals(["kept", "removed", "busy", "withheld",
 // GC rows are observations, never persisted lifecycle states. Eligibility
 // cannot authorize removal of an entry whose same observation protects it.
 export const GcEntry = Schema.Struct({
-  kind: Schema.Literals(["git", "archive"]),
+  kind: Schema.Literals(["git", "archive", "file"]),
   id: Schema.String,
   bytes: Schema.Number,
   lastUsedAt: Schema.String,

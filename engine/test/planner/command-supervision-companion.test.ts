@@ -72,7 +72,6 @@ test("a dependency-environment job is never supervised", () => {
     name: web,
     type: "node",
     provider: "lando" as never,
-    primary: true,
     artifact: { kind: "ref", ref: "node:22" },
     command: "node server.mjs",
     environment: {},

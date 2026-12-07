@@ -40,7 +40,7 @@ test("scratch acquisition readies the runtime before applying its plan", async (
     async (fixture) => {
       const handle = await Effect.runPromise(
         Effect.flatMap(ScratchAppService, (scratch) =>
-          scratch.acquire({ source: { kind: "fork" }, isolate: "none", detached: true }),
+          scratch.acquire({ source: { kind: "fork" }, isolate: "cwd", detached: true }),
         ).pipe(Effect.scoped, Effect.provide(fixture.layer)),
       );
       expect(fixture.entries.get(handle.id)?.status).toBe("running");

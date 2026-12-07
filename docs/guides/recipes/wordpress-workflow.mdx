@@ -22,7 +22,7 @@ The `app:config:set` line gives `appserver` a `WP_HOME` variable. `{{ services.a
 
 The recipe's `wp-install` and `wp-replace-url` tasks pass the same URL to WP-CLI, so you never type the site address. `lando wp-install` runs `wp core install --url=<site URL>` followed by the options you give it, and `lando wp-replace-url <old URL>` rewrites an imported database to the local address. Lando fills in the URL each time a task runs, from the routes the last `lando start` published, so both need a started app. See [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events).
 
-If something else owns 80 or 443, Lando picks the next free port (usually `:8080` / `:8443`) and `lando info` shows it. `WP_HOME` carries that port too:
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `WP_HOME` carries that port too:
 
 ```sh
 lando exec appserver -- printenv WP_HOME

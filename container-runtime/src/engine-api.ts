@@ -39,8 +39,8 @@ export interface EngineHttpRequest {
    * and `stdin`; unlike `stdin` it adds no upgrade headers and keeps the response framed and complete.
    */
   readonly upload?: AsyncIterable<Uint8Array>;
-  /** Called after successful stream response headers arrive, before body bytes are emitted. */
-  readonly onResponseHead?: () => void;
+  /** Called before body bytes are emitted. Socket transports supply the successful HTTP status. */
+  readonly onResponseHead?: (status?: number) => void;
 }
 
 export interface EngineHttpResponse {

@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, References } from "effect";
 import { makeProviderLayer } from "./provider-fixture.ts";
 
 const liveDesktopSocket = process.env.LANDO_TEST_PODMAN_DESKTOP_SOCKET;
@@ -28,7 +28,9 @@ liveDesktopTest(
       ),
     );
 
-    await Effect.runPromise(runProviderContract(provider));
+    await Effect.runPromise(
+      runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+    );
   },
   120_000,
 );

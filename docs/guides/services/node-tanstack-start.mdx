@@ -24,10 +24,10 @@ Save this as `.lando.yml`:
 
 ```yaml fixture="tanstack-start-demo/.lando.yml"
 name: tanstack-start-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
@@ -179,10 +179,10 @@ Replace `.lando.yml` with this version. It keeps the same database settings, sta
 
 ```yaml fixture="tanstack-start-demo/files/lando.serve.yml.txt"
 name: tanstack-start-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     command: [":node-install-run", "dev"]
     readiness:

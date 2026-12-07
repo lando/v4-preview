@@ -7,18 +7,22 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { LandofileLoadError, LandofileValidationError } from "@lando/sdk/errors";
 import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
-import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/compiled-help.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { commandView } from "../../src/cli/command-catalog.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
+import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/help-catalog.ts";
+import { redactHelpText } from "../../src/cli/help-redaction.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
 import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { toolingMetadataStatus } from "../../src/cli/tooling-cache-status.ts";
 import { readCliAppCommandCache } from "../../src/cli/tooling-command-cache.ts";
 import { type ToolingRoute, resolveToolingRoute, toolingRouteFailure } from "../../src/cli/tooling-router.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { SOURCE_CLI_DEADLINE_MS, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 test.each([
   {
@@ -93,62 +97,55 @@ test.each([
   }
 });
 
-test.each(["manifest edit", "new nested candidate", "oversize", "symlink"])(
-  "refreshes Node command discovery after %s",
-  async (change) => {
-    const cwd = await mkdtemp(join(tmpdir(), "lando-node-command-index-"));
-    const manifest = join(cwd, "package.json");
-    const env = {
-      ...process.env,
-      LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
-      LANDO_USER_DATA_ROOT: join(cwd, "data"),
-      LANDO_USER_CONF_ROOT: join(cwd, "conf"),
-    };
-    const help = async (name: string) => {
-      const child = Bun.spawn(
-        [process.execPath, join(import.meta.dirname, "../../bin/lando.ts"), "help", name, "--format=json"],
-        { cwd, env, stdout: "pipe", stderr: "pipe" },
-      );
-      const [stdout, stderr, exit] = await Promise.all([
-        child.stdout.text(),
-        child.stderr.text(),
-        child.exited,
-      ]);
-      return { stdout, stderr, exit };
-    };
-    try {
-      await mkdir(join(cwd, "web"));
-      await writeFile(
-        join(cwd, ".lando.yml"),
-        "name: node-index\nservices:\n  web:\n    type: node:22\n    packageRoot: web\n",
-      );
-      const old = '{"packageManager":"npm@10.10.0"} ';
-      const next = '{"packageManager":"pnpm@10.10.0"}';
-      await writeFile(manifest, old);
-      expect((await help("npm")).exit).toBe(0);
-      if (change === "manifest edit") await writeFile(manifest, next);
-      if (change === "new nested candidate") await writeFile(join(cwd, "web", "package.json"), next);
-      if (change === "oversize") await truncate(manifest, 2 ** 21);
-      if (change === "symlink") {
-        const target = join(cwd, "other.json");
-        await writeFile(target, old);
-        await rm(manifest);
-        await symlink(target, manifest, "file");
+for (const change of ["manifest edit", "new nested candidate", "oversize", "symlink"] as const) {
+  const managerChanges = change === "manifest edit" || change === "new nested candidate";
+  test(
+    `refreshes Node command discovery after ${change}`,
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "lando-node-command-index-"));
+      const manifest = join(cwd, "package.json");
+      const env = {
+        ...process.env,
+        LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
+        LANDO_USER_DATA_ROOT: join(cwd, "data"),
+        LANDO_USER_CONF_ROOT: join(cwd, "conf"),
+      };
+      const help = (name: string) =>
+        runSource({ root: cwd, env, deadlineMs: SOURCE_CLI_DEADLINE_MS }, ["help", name, "--format=json"]);
+      try {
+        await mkdir(join(cwd, "web"));
+        await writeFile(
+          join(cwd, ".lando.yml"),
+          "name: node-index\nservices:\n  web:\n    type: node:22\n    packageRoot: web\n",
+        );
+        const old = '{"packageManager":"npm@10.10.0"} ';
+        const next = '{"packageManager":"pnpm@10.10.0"}';
+        await writeFile(manifest, old);
+        expect((await help("npm")).exitCode).toBe(0);
+        if (change === "manifest edit") await writeFile(manifest, next);
+        if (change === "new nested candidate") await writeFile(join(cwd, "web", "package.json"), next);
+        if (change === "oversize") await truncate(manifest, 2 ** 21);
+        if (change === "symlink") {
+          const target = join(cwd, "other.json");
+          await writeFile(target, old);
+          await rm(manifest);
+          await symlink(target, manifest, "file");
+        }
+        if (managerChanges) {
+          expect((await help("pnpm")).exitCode).toBe(0);
+          expect((await help("npm")).stdout).toContain("UnknownCommandError");
+        } else {
+          const result = await help("npm");
+          expect(result.exitCode).not.toBe(0);
+          expect(result.stdout + result.stderr).toContain("LandofileValidationError");
+        }
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
       }
-      if (change === "manifest edit" || change === "new nested candidate") {
-        expect((await help("pnpm")).exit).toBe(0);
-        expect((await help("npm")).stdout).toContain("UnknownCommandError");
-      } else {
-        const result = await help("npm");
-        expect(result.exit).not.toBe(0);
-        expect(result.stdout + result.stderr).toContain("LandofileValidationError");
-      }
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  },
-  15_000,
-);
+    },
+    sourceCliTestTimeout(managerChanges ? 3 : 2),
+  );
+}
 
 const helpRequested = (route: ToolingRoute, argv: ReadonlyArray<string>): boolean => {
   switch (route._tag) {
@@ -198,6 +195,8 @@ test.each([
         _tag: "tooling",
         commandId: "app:empty",
         name: "empty",
+        names: { primary: "empty", extras: ["app:empty"] },
+        resolution: { typed: "empty", kind: "name", fixed: false },
         summary: "",
         hidden: false,
         availability: { _tag: "Ready", input, ...(wrapper ? { wrapper: true as const } : {}) },
@@ -325,9 +324,9 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const metadata = toolingMetadataStatus(receipt);
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
-    const catalog = buildHelpCatalog(cache, metadata);
-    const root = renderColdRootHelp(undefined, { style: false, toolingMetadata: metadata });
-    const all = renderColdAllHelp({ style: false, toolingMetadata: metadata });
+    const catalog = buildHelpCatalog(commandView(cache, undefined), metadata);
+    const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
+    const all = await redactHelpText(renderColdAllHelp({ style: false }), undefined, metadata);
     // Then
     expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
     expect(catalog.all.some((row) => row.canonicalId === "app:start")).toBe(true);
@@ -383,4 +382,44 @@ test.each(states)("direct help adapter reports the %s lookup failure", async (st
     },
     true,
   );
+});
+
+test("root help lists the issues of every failure in an aggregate Landofile load error", async () => {
+  // Given a rebuild that failed with two independent Landofile problems
+  const failure = (path: string, message: string) =>
+    new LandofileValidationError({
+      message: "Landofile has invalid values (1 issue).",
+      file: "/app/.lando.yml",
+      issues: [{ path: path.split("."), message }],
+      remediation: "Fix each listed value.",
+    });
+  const metadata = toolingMetadataStatus({
+    status: "rebuild-failed",
+    sourcePath: "/app/.lando.yml",
+    error: new LandofileLoadError({
+      message: "Landofile loading failed with 2 problems.",
+      file: "/app/.lando.yml",
+      remediation: "Fix each listed problem.",
+      failures: [
+        failure("services.web.init", "Expected true or false."),
+        failure("tooling.run.service", "Unknown service db."),
+      ],
+    }),
+  });
+  // When
+  const catalog = buildHelpCatalog(null, metadata);
+  const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
+  // Then both nested issues reach the text notice and the machine catalog
+  expect(Schema.is(HelpCatalogResult)(catalog)).toBe(true);
+  expect(catalog.toolingMetadata).toMatchObject({
+    error: {
+      _tag: "LandofileLoadError",
+      failures: [
+        { issues: [{ path: ["services", "web", "init"] }] },
+        { issues: [{ path: ["tooling", "run", "service"] }] },
+      ],
+    },
+  });
+  expect(root).toContain("services.web.init: Expected true or false.");
+  expect(root).toContain("tooling.run.service: Unknown service db.");
 });

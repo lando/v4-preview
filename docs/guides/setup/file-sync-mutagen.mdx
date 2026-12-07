@@ -43,10 +43,10 @@ Read `result.fileSync.applied` for the recorded mount policy, not proof that the
 Acceleration is automatic, not forced. To keep one service's app mount as a plain bind on a slow provider, set `accelerate: false` on its `appMount` block. `target` stays required:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     appMount:
       target: /app
       accelerate: false
@@ -103,10 +103,10 @@ For each service, `exclusions.kind` distinguishes transport filtering (`transpor
 Add patterns under the service's app mount:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     appMount:
       target: /app
       excludes:

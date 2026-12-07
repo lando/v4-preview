@@ -29,6 +29,7 @@ import type {
   ProxyStatus,
   RouteEvidence,
   RoutePlan,
+  RouterPortSelection,
   ScanFailureCause,
   ScanVerdict,
   ServiceName,
@@ -41,7 +42,12 @@ export class RouterService extends Context.Service<
   {
     readonly id: string;
     readonly capabilities: ProxyCapabilities;
-    /** Resolve and persist route publication ports before starting required global services. */
+    /**
+     * Read the recorded host-port selection without probing or mutating the router. Returns
+     * undefined when nothing is recorded. Routers that do not select host ports may omit it.
+     */
+    readonly portSelection?: Effect.Effect<RouterPortSelection | undefined, ProxyError>;
+    /** Resolve and persist host ports. May start the router to verify engine publication. */
     readonly prepare?: (
       config: ProxyConfig,
     ) => Effect.Effect<

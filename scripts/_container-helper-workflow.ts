@@ -14,8 +14,8 @@ export const CONTAINER_HELPER_JOB_ID = "container-helper";
 export const CONTAINER_HELPER_ARM64_JOB_ID = "container-helper-arm64";
 export const CONTAINER_HELPER_ARTIFACT = "container-helper";
 
-export const renderContainerHelperJob = (): string => `  ${CONTAINER_HELPER_JOB_ID}:
-    runs-on: ${LINUX_X64_TEST_RUNNER}
+export const renderContainerHelperJob = (condition?: string): string => `  ${CONTAINER_HELPER_JOB_ID}:
+${condition === undefined ? "" : `    if: \${{ ${condition} }}\n`}    runs-on: ${LINUX_X64_TEST_RUNNER}
     timeout-minutes: 20
     steps:
       - uses: ${pinnedAction("actions/checkout")}

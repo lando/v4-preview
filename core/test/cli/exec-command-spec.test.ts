@@ -24,12 +24,12 @@ const plan: CurrentExecutableAppPlan = {
   slug: "exec-command-spec",
   root: AbsolutePath.make("/test-runtime/app"),
   provider: providerId,
+  primaryService: serviceName,
   services: {
     [serviceName]: {
       name: serviceName,
       type: "node",
       provider: providerId,
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],

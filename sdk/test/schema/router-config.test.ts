@@ -120,14 +120,23 @@ describe("GlobalConfig.router", () => {
     expect(decoded.router).toBeUndefined();
   });
 
-  it("keeps an empty router object when router is present without keys", () => {
+  it("enables the port helper by default when the installation config contains a router", () => {
     // Given / When
     const decoded = decodeGlobal({ router: {} });
 
     // Then
-    expect(decoded.router).toBeDefined();
+    expect(decoded.router?.portHelper).toBe(true);
     expect(decoded.router?.httpPort).toBeUndefined();
     expect(decoded.router?.httpFallbacks).toBeUndefined();
+  });
+
+  it("decodes an explicit installation opt-out", () => {
+    expect(decodeGlobalStrict({ router: { portHelper: false } }).router?.portHelper).toBe(false);
+  });
+
+  it("rejects a non-boolean installation policy", () => {
+    const result = Schema.decodeUnknownResult(GlobalConfig)({ router: { portHelper: "false" } });
+    expect(Result.isFailure(result)).toBe(true);
   });
 
   it("decodes enabled when GlobalConfig sets it", () => {
@@ -156,6 +165,13 @@ describe("GlobalConfig.router", () => {
 });
 
 describe("LandofileShape.router", () => {
+  it("rejects installation port-helper policy in a Landofile", () => {
+    const result = Schema.decodeUnknownResult(LandofileShape, { onExcessProperty: "error" })({
+      name: "myapp",
+      router: { portHelper: false },
+    });
+    expect(Result.isFailure(result)).toBe(true);
+  });
   it.each(["lndo.123", "1.2.3.4"])(
     "rejects a global proxy defaultDomain in a Landofile: %s",
     (defaultDomain) => {

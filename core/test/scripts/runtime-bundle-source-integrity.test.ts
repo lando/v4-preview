@@ -31,7 +31,7 @@ test.each(["digest", "size"] as const)(
     const violations = await checkRuntimeBundleLicenses({
       sources: { ...sources, bundles: { "linux-x64": { components: [component] } } },
       live: true,
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       fetchImpl: async (url) => new Response(url === component.source.url ? sourceBytes : licenseBytes),
     });
     expect(violations).toHaveLength(1);

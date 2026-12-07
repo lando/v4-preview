@@ -34,6 +34,10 @@ version supports every PHP version. Choose a version supported by your project.
 ## Generated tooling
 
 - `lando drush …`: Drush from the site's `vendor/bin`, from any directory in the app.
+- `lando dr …`: Drupal core's `dr` CLI (Drupal 11.4 and newer) from the site's
+  `vendor/bin`, from any directory in the app. `lando drush` and `lando dr` pass
+  the current app URL by default as `DRUSH_OPTIONS_URI` and `DRUPAL_URI`. With
+  Drush 15, use `lando dr` for Drush commands.
 - `lando composer …`: Composer inside the appserver.
 - `lando phpcs …` / `lando phpcbf …`: PHP_CodeSniffer from the site's
   `vendor/bin`, through the `:drupal-local` launcher. First start installs
