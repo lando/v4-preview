@@ -528,7 +528,7 @@ What happens depends on how many entries match:
 | None | Finds nothing | Fails with `reason: no-match` | Changes nothing (`changed: false`) |
 | More than one | Fails with `reason: ambiguous-selector` | Same | Same |
 
-Every failure is a `LandofileWriteValidationError` that leaves the file alone. An ambiguous selector's issue lists the matching indexes, so you can pick one with `[2]` or give the entries distinct names. `lando app:config view --source=raw` reads each layer on its own, so a name repeated within one layer fails there even when the merged list has it once.
+Every failure is a `LandofileWriteValidationError` that leaves the file alone. Like any write, a `set` or `unset` through a selector must leave a valid Landofile, so removing a field the entry requires, such as a job's `every`, fails validation. An ambiguous selector's issue lists the matching indexes, so you can pick one with `[2]` or give the entries distinct names. `lando app:config view --source=raw` reads each layer on its own, so a name repeated within one layer fails there even when the merged list has it once.
 
 A selector never creates an entry. To add a job named `weekly`, append it with `[+]` and include `name: weekly` in the value. A selector also can't change the field it selects by: `set 'services.web.schedule[name=nightly].name' daily`, or replacing the entry with a mapping whose `name` differs, fails with `reason: selected-field-change`. Rename through the index instead, such as `services.web.schedule[1].name`.
 

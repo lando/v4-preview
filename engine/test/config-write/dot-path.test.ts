@@ -6,6 +6,7 @@ import {
   resolveConfigPath,
   resolveSetPath,
   resolveWriteTarget,
+  selectConfigValue,
 } from "../../src/config-write/selector.ts";
 
 test.each([
@@ -164,8 +165,15 @@ test("the write policy sees the list a final [+] appends to", () => {
   );
 });
 
-test("a read through [+] finds nothing", () => {
-  expect(getAtPath({ list: ["a"] }, "list[+]")).toBeUndefined();
+test.each([
+  [{ list: ["a"] }, "list[+]"],
+  [{ list: ["a"] }, "list[+].x"],
+  [{ map: { "0": "zero" } }, "map[+]"],
+  [{ scalar: "s" }, "scalar[+]"],
+  [{}, "absent[+]"],
+])("a read through [+] finds nothing in %j at %s", (tree, selector) => {
+  expect(getAtPath(tree, selector)).toBeUndefined();
+  expect(selectConfigValue(tree, selector, "/app/.lando.yml")).toEqual(Result.succeed(undefined));
 });
 
 const schedule = {
