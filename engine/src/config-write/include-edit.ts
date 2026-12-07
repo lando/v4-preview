@@ -14,7 +14,8 @@ import {
 import { Effect, Result, Schema } from "effect";
 import { prepareConfigEdit } from "./prepare-edit.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
-import { locateYamlEdit, scanYamlLines } from "./yaml-locate.ts";
+import { scanYamlLines } from "./yaml-lines.ts";
+import { locateYamlEdit } from "./yaml-locate.ts";
 
 const decodeIncludeList = Schema.decodeUnknownResult(Schema.Array(IncludeEntry));
 const configCommand = "lando app:config";

@@ -1,9 +1,9 @@
 import { type ValidationIssuePath, formatValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { appendedListPath, getAtPath } from "./dot-path";
+import type { UnsupportedEdit } from "./unsupported-edit";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
-import type { UnsupportedEdit } from "./yaml-locate";
 import { authoredTreesEqual, canonicalRewrite } from "./yaml-verify";
 
 const shellQuoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;

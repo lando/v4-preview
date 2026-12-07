@@ -2,15 +2,9 @@ import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
-import {
-  type LocatedEntry,
-  type UnsupportedEdit,
-  listItemsUnder,
-  locateYamlEdit,
-  scanYamlLines,
-  subtreeHasAnchor,
-  unsupported,
-} from "./yaml-locate";
+import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
+import { scanYamlLines } from "./yaml-lines";
+import { type LocatedEntry, listItemsUnder, locateYamlEdit, subtreeHasAnchor } from "./yaml-locate";
 
 export interface YamlEdit {
   readonly source: string;

@@ -3,7 +3,7 @@ import { parseLandofile } from "@lando/sdk/landofile";
 import { Arbitrary, Effect, Predicate, Result, Schema } from "effect";
 import { setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
 import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
-import type { UnsupportedEditReason } from "../../src/config-write/yaml-locate";
+import type { UnsupportedEditReason } from "../../src/config-write/unsupported-edit";
 import {
   type DocumentModel,
   type Entry,
