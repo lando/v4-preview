@@ -1,0 +1,257 @@
+import { expect, test } from "bun:test";
+import { parseLandofile } from "@lando/sdk/landofile";
+import { Arbitrary, Effect, Predicate, Result, Schema } from "effect";
+import { setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
+import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
+import type { UnsupportedEditReason } from "../../src/config-write/yaml-locate";
+import {
+  type DocumentModel,
+  type Entry,
+  type ItemNode,
+  type ListNode,
+  type MapNode,
+  type Node,
+  type Path,
+  type Scalar,
+  documentModel,
+} from "./yaml-document-model";
+import { type RenderedDocument, renderDocument } from "./yaml-document-render";
+import { type Operation, chooseOperation, expectationFor, operationChoice } from "./yaml-edit-oracle";
+
+// Fixed seeds keep every run on the same cases; a failure prints its shrunk input and replay token.
+const SEED = 2601;
+const RUNS = 400;
+
+const parse = (content: string) =>
+  parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
+    Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
+  );
+
+const show = (text: string) => JSON.stringify(text);
+
+const prepare = (input: {
+  readonly source: string;
+  readonly tree: Record<string, unknown>;
+  readonly path: Path;
+  readonly operation: "set" | "unset";
+  readonly value?: unknown;
+}) =>
+  prepareConfigEdit({
+    source: input.source,
+    key: "fixture",
+    path: input.path,
+    operation: input.operation,
+    tree: input.tree,
+    next:
+      input.operation === "set"
+        ? setAtPath(input.tree, input.path, input.value)
+        : unsetAtPath(input.tree, input.path).next,
+    parse,
+    file: "/fixture.yml",
+    configCommand: "lando app:config",
+  }).pipe(Effect.result);
+
+/** Parses rendered text and fails unless it means what the model says, so a generator bug cannot pass. */
+const parseRendered = (document: RenderedDocument) =>
+  parse(document.text).pipe(
+    Effect.mapError(
+      (error) => `the model rendered unparseable text ${show(document.text)}: ${error.message}`,
+    ),
+    Effect.filterOrFail(
+      (tree) => Bun.deepEquals(tree, document.value, true),
+      (tree) => `the model rendered ${show(document.text)}, which parses to ${JSON.stringify(tree)}`,
+    ),
+  );
+
+const commentCount = (text: string, id: number) =>
+  text.match(new RegExp(`# c${id}(?!\\d)`, "g"))?.length ?? 0;
+
+const supportedEdit = ({
+  document: model,
+  operation,
+}: {
+  readonly document: DocumentModel;
+  readonly operation: Operation;
+}) =>
+  Effect.gen(function* () {
+    const document = renderDocument(model);
+    const source = document.text;
+    const tree = yield* parseRendered(document);
+    const expected = expectationFor(document, operation);
+    const result = yield* prepare({ source, tree, ...expected });
+    if (Result.isFailure(result))
+      return yield* Effect.fail(`refused ${show(source)}: ${JSON.stringify(result.failure.issues)}`);
+    const output = result.success;
+    const context = `${show(source)} became ${show(output)}`;
+    const parsed = yield* parse(output).pipe(
+      Effect.mapError((error) => `${context}, which fails to parse: ${error.message}`),
+    );
+    if (!Bun.deepEquals(parsed, expected.expectedTree, true))
+      return yield* Effect.fail(
+        `${context}, which parses to ${JSON.stringify(parsed)}, not ${JSON.stringify(expected.expectedTree)}`,
+      );
+    const { start, end } = expected.span;
+    const before = source.slice(0, start);
+    const after = source.slice(end);
+    if (!output.startsWith(before) || !output.endsWith(after) || output.length < before.length + after.length)
+      return yield* Effect.fail(`${context}, changing bytes outside [${start}, ${end})`);
+    for (let id = 0; id < document.commentCount; id += 1) {
+      if (!expected.replacedComments.has(id) && commentCount(output, id) !== 1)
+        return yield* Effect.fail(`${context}, keeping # c${id} ${commentCount(output, id)} times`);
+    }
+    // A file without any line break has no line-ending style to keep.
+    const lineEndings = document.crlf ? /\r(?!\n)|(?<!\r)\n/ : /\r/;
+    if (/\n/.test(source) && lineEndings.test(output))
+      return yield* Effect.fail(`${context}, mixing line endings`);
+    // Removing an unterminated last entry after a blank line leaves that blank line as the file's last line.
+    const keptBlankLine = expected.operation === "unset" && end === source.length && /\n$/.test(before);
+    if (output !== "" && /\n$/.test(output) !== (document.finalNewline || keptBlankLine))
+      return yield* Effect.fail(`${context}, changing the final newline`);
+    return true;
+  });
+
+const edits = Arbitrary.all({ document: documentModel, choice: operationChoice }).pipe(
+  Arbitrary.map(({ document, choice }) => ({
+    document,
+    operation: chooseOperation(renderDocument(document), choice),
+  })),
+);
+
+test("a supported edit changes only its model-authorized bytes and keeps every other comment", async () => {
+  // Given documents and edits drawn from the model
+  // When each edit is prepared
+  const result = await Effect.runPromise(
+    Arbitrary.checkEffect(edits, supportedEdit, { seed: SEED, runs: RUNS }),
+  );
+  // Then it reparses to the model's tree with only the authorized span rewritten
+  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+});
+
+const scalar = (value: Scalar): Node => ({ kind: "scalar", value });
+const field = <N extends Node>(node: N, lead: ReadonlyArray<"blank" | "comment"> = []): Entry<N> => ({
+  lead,
+  comment: false,
+  node,
+});
+const mapping = (fields: ReadonlyArray<Entry<Node>>, trailing = 0): MapNode => ({
+  kind: "map",
+  fields,
+  trailing,
+});
+const list = (items: ReadonlyArray<Entry<ItemNode>>): ListNode => ({
+  kind: "list",
+  pad: 0,
+  items,
+  trailing: 0,
+});
+const lf = (root: MapNode): DocumentModel => ({ root, crlf: false, finalNewline: true });
+
+// Shrunk cases the properties found, checked by the same oracle without the generator.
+test.each<{ readonly name: string; readonly document: DocumentModel; readonly operation: Operation }>([
+  {
+    // k0:\n  k0: w2\n  # c0\n  +  added
+    name: "a field added after a nested mapping leaves that mapping's trailing comment inside it",
+    document: lf(mapping([field(mapping([field(scalar("w2"))], 1))])),
+    operation: { tag: "add-field", map: [], value: 7 },
+  },
+  {
+    // k0:\n  - k0: w1\n    # c0\n  +  k0[+]
+    name: "an entry appended after a list item leaves the item's trailing comment inside it",
+    document: lf(mapping([field(list([field(mapping([field(scalar("w1"))], 1))]))])),
+    operation: { tag: "append", list: ["k0"], value: 7 },
+  },
+  {
+    // k0:\n  - |\n    d1\n  - k0: 7\n    # c0\n    k1: 42\n  -  k0[1].k0
+    name: "a first field unset after a block scalar item keeps the next field's leading comment out of the scalar",
+    document: lf(
+      mapping([
+        field(
+          list([
+            field({ kind: "block", chomp: "|", lines: ["d1"] }),
+            field(mapping([field(scalar(7)), field(scalar(42), ["comment"])])),
+          ]),
+        ),
+      ]),
+    ),
+    operation: { tag: "unset-field", path: ["k0", 1, "k0"] },
+  },
+])("$name", async ({ document, operation }) => {
+  // Given a document and an edit from the model
+  // When the edit is prepared
+  const result = await Effect.runPromise(supportedEdit({ document, operation }).pipe(Effect.result));
+  // Then it meets every property of a supported edit
+  expect(Result.isFailure(result) ? result.failure : undefined).toBeUndefined();
+});
+
+/** Root-level fields that put syntax the editor must not splice on the edited path. */
+const UNSUPPORTED: Record<
+  string,
+  {
+    readonly lines: ReadonlyArray<string>;
+    /** The same content as the Landofile parser reads it, where it rejects `lines` outright. */
+    readonly parsedAs?: ReadonlyArray<string>;
+    readonly path: Path;
+    readonly reason: UnsupportedEditReason;
+  }
+> = {
+  "flow list": { lines: ["pz: [p1, p2]"], path: ["pz", 0], reason: "flow-collection" },
+  anchor: { lines: ["pz: &anc", "  q: w1"], path: ["pz", "q"], reason: "anchor-or-alias" },
+  alias: { lines: ["pa: &anc w1", "pz: *anc"], path: ["pz"], reason: "anchor-or-alias" },
+  tag: { lines: ["pz: !override", "  q: w1"], path: ["pz", "q"], reason: "tag-or-merge-key" },
+  tab: { lines: ["#\tpz"], parsedAs: ["# pz"], path: ["k0"], reason: "tabs-or-document-marker" },
+  "bare marker": {
+    lines: ["pz:", "  - ", "    q: w1"],
+    parsedAs: ["pz:", "  - q: w1"],
+    path: ["pz", 0, "q"],
+    reason: "bare-item-marker",
+  },
+  "bare marker without a space": {
+    lines: ["pz:", "  -", "    q: w1"],
+    parsedAs: ["pz:", "  - q: w1"],
+    path: ["pz", 0, "q"],
+    reason: "uncertain-syntax",
+  },
+};
+
+const unsupportedEdits = Arbitrary.all({
+  document: documentModel,
+  construct: Arbitrary.schema(Schema.Literals(Object.keys(UNSUPPORTED))),
+});
+
+const refusedEdit = ({
+  document: model,
+  construct,
+}: {
+  readonly document: DocumentModel;
+  readonly construct: string;
+}) =>
+  Effect.gen(function* () {
+    const document = renderDocument(model);
+    const unsupported = UNSUPPORTED[construct];
+    if (unsupported === undefined) return yield* Effect.fail(`no construct ${construct}`);
+    const { lines, parsedAs = lines, path, reason } = unsupported;
+    const ending = document.crlf ? "\r\n" : "\n";
+    const withLines = (added: ReadonlyArray<string>) =>
+      `${document.text}${document.finalNewline ? "" : ending}${added.join(ending)}${document.finalNewline ? ending : ""}`;
+    const source = withLines(lines);
+    const tree = yield* parse(withLines(parsedAs)).pipe(
+      Effect.mapError((error) => `${show(withLines(parsedAs))} fails to parse: ${error.message}`),
+    );
+    const result = yield* prepare({ source, tree, path, operation: "set", value: "w2" });
+    if (Result.isSuccess(result))
+      return yield* Effect.fail(`${show(source)} accepted the edit as ${show(result.success)}`);
+    const reasons = result.failure.issues.map((issue) => issue.reason);
+    if (reasons.length !== 1 || reasons[0] !== reason)
+      return yield* Effect.fail(`${show(source)} refused with ${JSON.stringify(reasons)}, not ${reason}`);
+    return true;
+  });
+
+test("an edit through unsupported syntax refuses with its reason code", async () => {
+  // Given documents carrying flow lists, anchors, aliases, tags, tabs, or bare item markers
+  // When an edit addresses them
+  const result = await Effect.runPromise(
+    Arbitrary.checkEffect(unsupportedEdits, refusedEdit, { seed: SEED, runs: RUNS / 4 }),
+  );
+  // Then the editor refuses with the construct's reason code
+  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+});
