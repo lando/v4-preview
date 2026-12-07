@@ -1669,6 +1669,13 @@
       "digest": "5d0db7f814bc733ac21ae9408e8582e07a77acc38933a0a80a49e38442e91e98"
     },
     {
+      "fixture": "docs/guides/schedule/fixtures/schedule-multiline-every",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/schedule/fixtures/schedule-rejected-every",
       "invalid": {
         "status": "invalid",

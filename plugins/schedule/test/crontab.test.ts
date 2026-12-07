@@ -69,6 +69,13 @@ describe("schedule crontab lines", () => {
     }
   });
 
+  test("cron fields are joined by single spaces whatever separated them in the Landofile", () => {
+    expect(everyToSupercronicSchedule(" 0  6 *   * 1-5 ")).toBe("0 6 * * 1-5");
+    expect(crontabLine({ every: "0  6 * *  1-5", name: "report" }, SUPERCRONIC_JOBS_DIRECTORY)).toBe(
+      "0 6 * * 1-5 sh /usr/local/etc/supercronic/jobs/report",
+    );
+  });
+
   test("a command with embedded newlines stays one crontab row per job", () => {
     const jobs = [
       { name: "nightly", every: "@daily", run: "cd /app\nphp artisan schedule:run" },

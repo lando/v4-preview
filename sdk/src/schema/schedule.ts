@@ -37,6 +37,13 @@ const CRON_FIELD_COUNT = 5;
 const cronExpressionMessage =
   'Expected a 5-field cron expression, a named schedule (@hourly, @daily, @weekly, @monthly, @yearly, @annually, @midnight), or @every with seconds or minutes that divide 60, or hours that divide 24, such as "1s", "5m", or "1h".';
 
+const lineBreakMessage =
+  "Write the schedule on one line with its fields separated by spaces. Line breaks, tabs, and other control characters are not allowed.";
+
+// Control characters (including tab, CR, LF, and NEL) and the Unicode line and
+// paragraph separators. Letters such as the µ and μ in µs and μs are unaffected.
+const CRON_LINE_BREAK = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
 const everyStepMessage =
   "@every compiles to crontab */N, which only means every N when seconds and minutes divide 60 and hours divide 24. Use a 5-field cron expression instead.";
 
@@ -92,6 +99,7 @@ const hasFiveCronFields = (value: string): boolean =>
   value.split(/\s+/u).filter((field) => field.length > 0).length === CRON_FIELD_COUNT;
 
 const cronExpressionCheck = (value: string): string | undefined => {
+  if (CRON_LINE_BREAK.test(value)) return lineBreakMessage;
   const trimmed = value.trim();
   if (Object.hasOwn(CRON_MACROS, trimmed)) return undefined;
   if (EVERY_PREFIX.test(trimmed)) {
