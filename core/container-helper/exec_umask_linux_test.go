@@ -6,9 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // Engines that leak umask 0000 into execs are the case compensation exists for, so it is the default.
@@ -29,6 +32,19 @@ func TestExecDirectProcess(t *testing.T) {
 		return
 	}
 	execTestInheritUmask()
+	if os.Getenv("LANDO_TEST_EXEC_DIRECT_BLOCK") == "1" {
+		// Block SIGINT and SIGWINCH on the thread that will call execve.
+		runtime.LockOSThread()
+		set := uint64(1<<(syscall.SIGINT-1) | 1<<(syscall.SIGWINCH-1))
+		if _, _, errno := syscall.RawSyscall6(syscall.SYS_RT_SIGPROCMASK, 0, uintptr(unsafe.Pointer(&set)), 0, 8, 0, 0); errno != 0 {
+			os.Exit(125)
+		}
+		status, err := os.ReadFile("/proc/thread-self/status")
+		if err != nil {
+			os.Exit(125)
+		}
+		os.Stderr.Write(status)
+	}
 	for i, arg := range os.Args {
 		if arg == "--" {
 			os.Exit(runExecDirect(os.Args[i+1:], helperIO{os.Stdin, os.Stdout, os.Stderr, nil}))
@@ -44,12 +60,17 @@ type execDirectResult struct {
 
 func execDirectRun(t *testing.T, helperArgs ...string) execDirectResult {
 	t.Helper()
+	return execDirectRunEnv(t, nil, helperArgs...)
+}
+
+func execDirectRunEnv(t *testing.T, env []string, helperArgs ...string) execDirectResult {
+	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(binary, append([]string{"-test.run=^TestExecDirectProcess$", "--"}, helperArgs...)...)
-	cmd.Env = append(os.Environ(), "LANDO_TEST_EXEC_DIRECT=1")
+	cmd.Env = append(append(os.Environ(), "LANDO_TEST_EXEC_DIRECT=1"), env...)
 	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
 	cmd.Stdout, cmd.Stderr = out, stderr
 	err = cmd.Run()
@@ -171,5 +192,28 @@ func TestApplyUmaskAndCommandArgsRejectsMalformedUmask(t *testing.T) {
 		if _, ok := applyUmaskAndCommandArgs(args); ok {
 			t.Fatalf("accepted %q", args)
 		}
+	}
+}
+
+func TestExecDirectStartsTheCommandWithNoBlockedSignals(t *testing.T) {
+	result := execDirectRunEnv(t, []string{"LANDO_TEST_EXEC_DIRECT_BLOCK=1"}, "--", "cat", "/proc/self/status")
+	if result.code != 0 {
+		t.Fatalf("exit=%d stderr=%q", result.code, result.stderr)
+	}
+	field := func(status, name string) string {
+		match := regexp.MustCompile(`(?m)^` + name + `:\s*([0-9a-f]+)$`).FindStringSubmatch(status)
+		if match == nil {
+			t.Fatalf("no %s in %q", name, status)
+		}
+		return match[1]
+	}
+	if blocked := field(result.stderr, "SigBlk"); blocked != "0000000008000002" {
+		t.Fatalf("fixture blocked %s before exec, want SIGINT and SIGWINCH", blocked)
+	}
+	if blocked := field(result.stdout, "SigBlk"); blocked != "0000000000000000" {
+		t.Fatalf("command SigBlk=%s, want none blocked", blocked)
+	}
+	if ignored, before := field(result.stdout, "SigIgn"), field(result.stderr, "SigIgn"); ignored != before {
+		t.Fatalf("command SigIgn=%s, helper had %s", ignored, before)
 	}
 }

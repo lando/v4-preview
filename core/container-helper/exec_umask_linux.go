@@ -1,8 +1,10 @@
 package main
 
 import (
+	"runtime"
 	"strconv"
 	"syscall"
+	"unsafe"
 )
 
 // Engines can hand an exec umask 0000 (world-writable files). The host passes the
@@ -42,7 +44,24 @@ func runExecDirect(args []string, streams helperIO) int {
 	}
 	path, err := execLookPath(argv[0])
 	if err == nil {
+		// execve keeps the calling thread's signal mask, and Go may run this goroutine
+		// on any thread: pin it and start the command with nothing blocked, as an
+		// engine-started exec does.
+		runtime.LockOSThread()
+		err = unblockThreadSignals()
+	}
+	if err == nil {
 		err = syscall.Exec(path, argv, syscall.Environ())
 	}
 	return execLaunchFailure(streams, argv[0], err)
+}
+
+func unblockThreadSignals() error {
+	const sigSetmask = 2
+	var empty uint64
+	_, _, errno := syscall.RawSyscall6(syscall.SYS_RT_SIGPROCMASK, sigSetmask, uintptr(unsafe.Pointer(&empty)), 0, unsafe.Sizeof(empty), 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
