@@ -163,13 +163,14 @@ export const blindManifestImports = (
   );
 
 /**
- * Whether a literal in `file` may name any workspace manifest: a bare
- * `package.json` joined onto a computed directory, a template tail, or a glob.
- * Only tests and repository scripts read workspace manifests this way;
- * production code reaches its own manifest through an import.
+ * Whether a literal in the module at repository-relative POSIX path `path` may
+ * name any workspace manifest: a bare `package.json` joined onto a computed
+ * directory, a template tail, or a glob. Only tests and repository scripts read
+ * workspace manifests this way; production code reaches its own manifest
+ * through an import.
  */
-export const namesAnyManifest = (file: string, value: string): boolean =>
-  /(?:^|\/)(?:test|scripts)\//u.test(file) &&
+export const namesAnyManifest = (path: string, value: string): boolean =>
+  /(?:^|\/)(?:test|scripts)\//u.test(path) &&
   (value === "package.json" ||
     value === "/package.json" ||
     (value.endsWith("/package.json") && value.includes("*")));

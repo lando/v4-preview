@@ -41,8 +41,8 @@ const git = async (root: string, ...args: string[]): Promise<string> => {
   return out;
 };
 
-const fixture = async (): Promise<string> => {
-  const root = await mkdtemp(join(tmpdir(), "test-affected-"));
+const fixture = async (parent = tmpdir()): Promise<string> => {
+  const root = await mkdtemp(join(parent, "test-affected-"));
   roots.push(root);
   await put(root, "package.json", JSON.stringify({ workspaces: ["pkg", "lib"] }));
   await put(
@@ -312,8 +312,8 @@ const commitBase = async (root: string): Promise<void> => {
   await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
 };
 
-const exportsFixture = async (): Promise<string> => {
-  const root = await fixture();
+const exportsFixture = async (parent?: string): Promise<string> => {
+  const root = await fixture(parent);
   const exports = { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./gone": "./src/gone.ts" };
   await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
   for (const name of ["feature", "other", "other-next", "gone"])
@@ -405,8 +405,8 @@ test("an exports-only manifest change skips data importers that read only other 
   ]);
 });
 
-const metadataFixture = async (): Promise<string> => {
-  const root = await exportsFixture();
+const metadataFixture = async (parent?: string): Promise<string> => {
+  const root = await exportsFixture(parent);
   await put(
     root,
     "lib/src/about.ts",
@@ -460,6 +460,29 @@ test("a metadata-only manifest change selects only modules that read the changed
     "pkg/test/manifest.test.ts",
   ]);
   expect(result.manifestFields).toEqual(new Map([["lib/package.json", ["description"]]]));
+});
+
+test("judges manifest scanners by their repository path, not the checkout's parent directories", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "test-affected-parent-"));
+  roots.push(parent);
+  await mkdir(join(parent, "test", "scripts"), { recursive: true });
+  const root = await metadataFixture(join(parent, "test", "scripts"));
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({ name: "@demo/lib", description: "new", exports: libExports, dependencies: {} }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: metadataEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.selected).toEqual([
+    "pkg/test/about.test.ts",
+    "pkg/test/every-manifest.test.ts",
+    "pkg/test/manifest.test.ts",
+  ]);
 });
 
 test("a manifest change to exports and metadata selects export importers and metadata readers", async () => {

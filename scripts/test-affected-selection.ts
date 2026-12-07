@@ -110,10 +110,11 @@ export const selectAffectedTests = async (options: {
       config.changedFields.get(importBase(file, specifier) ?? ""),
     );
     const literals = prior ? [] : scanLiterals(source).filter((literal) => !blindImports.has(literal.value));
+    const repoPath = norm(relative(root, file));
     for (const path of resourcePaths) {
       const manifest = config.manifestFields.has(path);
       const reads = ({ value }: { value: string }): boolean =>
-        referenceMatches(value, path, file, root) || (manifest && namesAnyManifest(file, norm(value)));
+        referenceMatches(value, path, file, root) || (manifest && namesAnyManifest(repoPath, norm(value)));
       if (literals.some(reads)) fixtureSources.set(path, [...(fixtureSources.get(path) ?? []), file]);
     }
     const targets: string[] = [];
