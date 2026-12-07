@@ -274,9 +274,9 @@ export const makeRuntimeProviderRegistry = (
         return {
           contribution: {
             ...contribution,
-            appliedStateInventory: (ctx) =>
+            appliedStateInventory: (ctx, scope?) =>
               contribution
-                .appliedStateInventory(ctx)
+                .appliedStateInventory(ctx, scope)
                 .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
             readAppliedPlanStrict: (ctx, appId) =>
               contribution
@@ -427,9 +427,10 @@ export const makeRuntimeProviderRegistry = (
         ),
         appliedPlansFor: Effect.fn("RuntimeProviderRegistry.appliedPlansFor")(function* (
           root: AbsolutePath,
-          options?: { readonly providerId?: ProviderId; readonly observe?: true },
+          options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
         ) {
           const providerId = options?.providerId;
+          const appId = options?.appId;
           const ids = providerId === undefined ? yield* providerIds : [providerId];
           const recordedSlots = yield* Effect.cached(journalSlots(root));
           const plans = yield* Effect.forEach(
@@ -437,10 +438,13 @@ export const makeRuntimeProviderRegistry = (
             Effect.fnUntraced(function* (id) {
               const { contribution, context } = yield* contributionFor(id);
               const inventory = yield* contribution
-                .appliedStateInventory(context)
+                .appliedStateInventory(context, appId === undefined ? undefined : { appId })
                 .pipe(Effect.provideService(PathsService, paths));
               const matching = inventory.plans.filter(
-                (plan) => plan.provider === id && plan.identity?.appRoot === root,
+                (plan) =>
+                  plan.provider === id &&
+                  plan.identity?.appRoot === root &&
+                  (appId === undefined || plan.id === appId),
               );
               if (options?.observe === true || inventory.unreadable.length === 0) return matching;
               const ownership = yield* contribution.resourceOwnership?.(context, root) ??
