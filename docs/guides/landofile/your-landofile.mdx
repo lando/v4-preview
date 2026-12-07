@@ -451,9 +451,13 @@ Lando validates a no-op the same way and writes nothing. A `set` whose value alr
 
 `set` and `unset` hold the app's lock while they read, validate, and write `.lando.yml`. Run two at once, or run one while `lando start` is working on the same app, and the second waits, then reads the file the first one left. Neither change is lost.
 
-`edit` doesn't hold that lock while your editor is open, so other writers and lifecycle commands aren't blocked while you type. When you save, Lando takes the lock and checks that `.lando.yml` still holds exactly the bytes it opened, or is still missing if there was no file. If another `lando app:config set` or a save from your IDE changed it in the meantime, the edit fails with `LandofileWriteValidationError` and the message `The app Landofile changed while the editor was open.` The file keeps the other change and Lando discards your buffer. Run `lando app:config edit` again and apply your changes to the current file.
+Programs other than Lando don't take that lock. If one saves `.lando.yml` while `set` or `unset` is validating, Lando notices before it writes, reads the file again, and applies your change on top of the save. If the file keeps changing through three tries, the command fails with `ConfigWriteConflictError` and leaves the file as the other program last wrote it; retry once nothing else is writing it.
 
-Every write gets one more check as it lands: Lando compares the file with what it read and refuses if they differ, and it never replaces a file that appeared where it expected none. A program that changes `.lando.yml` while `set` or `unset` validates makes the command fail with `The app Landofile changed during config set.` (or `unset`). Review the current file, then retry. One limit: a program that ignores Lando's lock can still replace an existing file in the instant between that last check and the write; any change made before that check is refused.
+`edit` doesn't hold the lock while your editor is open, so other writers and lifecycle commands aren't blocked while you type. When you save, Lando takes the lock and checks that `.lando.yml` still holds exactly the bytes it opened, or is still missing if there was no file. If another `lando app:config set` or a save from your IDE changed it in the meantime, the edit fails with `ConfigWriteConflictError` and the message `The app Landofile changed while the editor was open.` The file keeps the other change and your buffer isn't written. Run `lando app:config edit` again and apply your changes to the current file.
+
+Lando never writes through a symbolic link. If `.lando.yml` is a link, `set`, `unset`, and `edit` fail with `NotImplementedError` before they read it or open an editor, and the link and the file it points to stay as they are. Edit that file directly, or replace the link with a regular file.
+
+One limit remains: a program that ignores Lando's lock can still replace `.lando.yml` in the instant between Lando's last check and its write. Lando catches any change made before that check, and it never replaces a file that appeared where it expected none.
 
 `--dry-run` takes no lock and writes nothing. A dry-run `edit` still checks that the file is unchanged before it validates your buffer.
 
@@ -1060,9 +1064,9 @@ yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringif
 const edit = yield* context.runCli(["lando", "app:config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"]);
 expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
 expect(JSON.parse(edit.stdout)).toMatchObject({ ok: false, error: {
-  _tag: "LandofileWriteValidationError",
+  _tag: "ConfigWriteConflictError",
   message: "The app Landofile changed while the editor was open.",
-  remediation: "Reopen \`lando app:config edit\` and apply your changes to the current file.",
+  remediation: "Run \`lando app:config edit\` again and apply your changes to the current file.",
 } });
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
 const set = yield* context.runCli("lando app:config set services.web.image nginx --format=json");

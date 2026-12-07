@@ -252,6 +252,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "engine/src/operations/app-config-write.ts",
       "engine/src/config-write/app-config-file.ts",
+      "engine/src/config-write/mutation.ts",
       "engine/src/config-write/publish.ts",
     ],
   },

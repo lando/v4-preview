@@ -535,7 +535,7 @@ lando config edit
 
 A change that would leave `config.yml` as it is still validates and writes nothing: `set` to the value the file already holds reports `logLevel is already set to "debug" (text) (no change)`, `unset` of a key the file doesn't hold reports `(no change)`, and `edit` where you save the buffer untouched reports `no edits made to config (no change)`. JSON carries `"changed": false` in each case, dry run or not. Both compare against `config.yml` alone: a value that only a drop-in, env override, or default supplies is not a key in the file, so `set` to that value writes it and `unset` of it changes nothing and keeps the effective value.
 
-`set` and `unset` hold a lock on `config.yml` while they read, validate, and write, so two commands at once never lose a change. `edit` takes that lock only when you save. If `config.yml` changed while the editor was open, the edit fails with `LandofileWriteValidationError` and the message `The global config changed while the editor was open.`, the file keeps the other change, and Lando discards your buffer. Run `lando config edit` again and apply your changes to the current file. A file changed by another program while `set` or `unset` validates is refused the same way. [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file) covers the checks and their one limit.
+`set` and `unset` hold a lock on `config.yml` while they read, validate, and write, so two commands at once never lose a change, and they apply their change on top of a save another program makes meanwhile. `edit` takes that lock only when you save. If `config.yml` changed while the editor was open, the edit fails with `ConfigWriteConflictError` and the message `The global config changed while the editor was open.`, the file keeps the other change, and your buffer isn't written. Run `lando config edit` again and apply your changes to the current file. Lando never writes through a symbolic link: if `config.yml` is a link, for example one a dotfiles manager created, `set`, `unset`, and `edit` fail with `NotImplementedError` and leave the link alone, so edit the file it points to. [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file) covers the checks and their one limit.
 
 `--source raw` shows the parsed `config.yml` by itself, before drop-ins, env, and defaults. It works even when that file fails validation, which makes it the quickest way to see what you actually wrote:
 
@@ -880,9 +880,9 @@ yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringif
 const edit = yield* context.runCli(["lando", "config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"], { env });
 expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
 expect(JSON.parse(edit.stdout)).toMatchObject({ ok: false, error: {
-  _tag: "LandofileWriteValidationError",
+  _tag: "ConfigWriteConflictError",
   message: "The global config changed while the editor was open.",
-  remediation: "Reopen \`lando config edit\` and apply your changes to the current file.",
+  remediation: "Run \`lando config edit\` again and apply your changes to the current file.",
 } });
 expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
 const set = yield* context.runCli("lando config set logLevel debug --format=json", { env });
@@ -1091,7 +1091,7 @@ lando global:config edit --dry-run
 
 `set`, `unset`, and `edit` validate the candidate the same way `lando app:config` does, so [Set, unset, and edit from the CLI](../landofile/your-landofile.mdx#set-unset-and-edit-from-the-cli) applies to the global root. A dry run, a rejected candidate, and a no-op such as setting a key to the value `.lando.yml` already holds write neither `.lando.yml` nor a pin in `<userDataRoot>/global/.lando.lock.yml`; the no-op reports `(no change)` or `"changed": false`. An accepted write changes only `.lando.yml`, and the next ordinary load, for example `lando global:config`, publishes any new include pin once the effective config loads successfully. An unfinished multi-file write in that directory stops all three with `ManagedFileTransactionError`; run `lando global:config` to finish it, then retry.
 
-They also protect a change made by another writer the same way, as described in [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file): `set` and `unset` wait for other global changes, and `edit` refuses a save over a global `.lando.yml` that changed while the editor was open, with the message `The global Landofile changed while the editor was open.` Run `lando global:config edit` again to apply your changes to the current file. Unlike `lando app:config`, a `--dry-run` here also waits for other global changes before it validates.
+They protect a change made by another writer the same way, as described in [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file): `set` and `unset` wait for other global changes and apply their change on top of an outside save, and `edit` refuses a save over a global `.lando.yml` that changed while the editor was open, with `ConfigWriteConflictError` and the message `The global Landofile changed while the editor was open.` Run `lando global:config edit` again to apply your changes to the current file. A `--dry-run` takes no lock, so it never waits for other global changes.
 
 When `.lando.yml` is missing or empty, `edit` opens a buffer seeded with `name: global` and `runtime: 4`. Saving that buffer, edited or not, creates the file, because the seed is new content for a file that had none. Add `--dry-run` to validate the seed and your edits without creating anything.
 
