@@ -5,7 +5,8 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect } from "effect";
 import { makeInteractionPrompter } from "../interaction/prompter";
 import { retainedRecipeSourceStore } from "../recipes/runtime-sources";
-import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
+import { recipeTsConsent } from "../recipes/ts-consent";
+import type { CliInvocationContext } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { runSetup } from "./cli-adapters/app-lifecycle";
@@ -15,7 +16,6 @@ import type { CommandTokens } from "./command-tokens";
 import { initApp } from "./commands/init";
 import { makeInitWarning, renderInitCompletion } from "./commands/init-output.ts";
 import { initUsesMachineOutput, makeInitReview } from "./commands/init-review.ts";
-import { makeRecipeTsAuthorization } from "./commands/recipe-ts-authorization";
 import { compiledCommandInputFromArgv } from "./compiled-input";
 import { activeResultFormat, runCompiledCommand, runWithProcessAbortSignal } from "./compiled-runtime";
 
@@ -47,10 +47,12 @@ export const runNativeOnlyBuiltIn = async (
               const nonInteractive =
                 options.nonInteractive === true || initUsesMachineOutput(format, renderer.id);
               const interaction = yield* makeInteractionPrompter(signal);
-              const authorizeRecipeTs = yield* makeRecipeTsAuthorization({
+              // Init's nonInteractive also covers machine output, so init never prompts for a recipe.ts
+              // under a machine-readable --format the way inspection commands may.
+              const consent = yield* recipeTsConsent.fromCaller({
                 trust,
-                interactive:
-                  !nonInteractive && options.yes !== true && (yield* CliInvocation).io.stdinIsTTY === true,
+                yes: options.yes === true,
+                nonInteractive,
               });
               const onPrepared = yield* makeInitReview({
                 format,
@@ -77,7 +79,7 @@ export const runNativeOnlyBuiltIn = async (
                     }),
                 signal,
                 onWarn,
-                ...(authorizeRecipeTs === undefined ? {} : { authorizeRecipeTs }),
+                recipeTsConsent: consent,
                 events,
                 privateFileAccess,
               });

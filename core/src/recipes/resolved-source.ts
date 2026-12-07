@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { type FlattenRecipeContext, flattenRecipe } from "./manifest/flatten";
+import { type FlattenRecipeOptions, flattenRecipe } from "./manifest/flatten";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { ResolvedRecipe } from "./source";
 import { resolveRecipeDeclarationPath } from "./source-declaration-path";
@@ -7,7 +7,7 @@ import { recipeTransportEvidence } from "./source-support";
 
 export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
   resolved: ResolvedRecipe,
-  context: Partial<FlattenRecipeContext> = {},
+  context: FlattenRecipeOptions,
 ) {
   const parsed =
     resolved.authoredSource ??

@@ -1,35 +1,38 @@
 import { expect, test } from "bun:test";
-import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { recipeInspectionOptions } from "../../src/cli/commands/recipe-ts-authorization";
-import { CliInvocation } from "../../src/runtime/invocation-context";
 import { makeTestInteractionService } from "../../src/testing/interaction";
 
+// Inspection asks whenever the calling fiber can prompt: a machine --format no longer silences it.
 test.each([
-  ["text", "plain", true],
-  ["table", "plain", true],
-  ["text", "json", false],
-  ["json", "plain", false],
-  ["yaml", "plain", false],
-  ["ndjson", "plain", false],
-  [undefined, "plain", false],
-] as const)(
-  "recipe inspection uses the invocation's format (%s, %s)",
-  async (resultFormat, rendererMode, allowed) => {
-    const { service } = makeTestInteractionService();
-    const context = {
-      cwd: "/local",
-      env: {},
-      io: { ...createBufferedRendererIO(), stdinIsTTY: true },
-      setExitCode: () => undefined,
-    };
-    const options = await Effect.runPromise(
-      recipeInspectionOptions({ hostIo: "cli", resultFormat, rendererMode }).pipe(
-        Effect.provideService(CliInvocation, context),
-        Effect.provideService(InteractionService, { ...service, isInteractive: Effect.succeed(true) }),
-      ),
-    );
-    expect(options.authorizeRecipeTs !== undefined).toBe(allowed);
-  },
-);
+  ["native, interactive, text", { hostIo: "cli", resultFormat: "text", flags: {} }, true, { _tag: "ask" }],
+  ["native, interactive, json", { hostIo: "cli", resultFormat: "json", flags: {} }, true, { _tag: "ask" }],
+  ["native --trust", { hostIo: "cli", flags: { trust: true } }, false, { _tag: "granted" }],
+  [
+    "native --no-interactive",
+    { hostIo: "cli", flags: { "no-interactive": true } },
+    true,
+    { _tag: "refused", reason: "non-interactive" },
+  ],
+  [
+    "native, no terminal",
+    { hostIo: "cli", flags: {} },
+    false,
+    { _tag: "refused", reason: "non-interactive" },
+  ],
+  [
+    "MCP or event step with --trust",
+    { flags: { trust: true } },
+    true,
+    { _tag: "refused", reason: "caller-not-authorized" },
+  ],
+] as const)("recipe inspection consent: %s", async (_case, input, interactive, expected) => {
+  const { service } = makeTestInteractionService();
+  const options = await Effect.runPromise(
+    recipeInspectionOptions(input).pipe(
+      Effect.provideService(InteractionService, { ...service, isInteractive: Effect.succeed(interactive) }),
+    ),
+  );
+  expect(options.recipeTsConsent).toMatchObject(expected);
+});

@@ -16,7 +16,8 @@ import { Effect } from "effect";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
 import { validateRecipeSourceObject } from "./source-parse";
-import { type RecipeTsAuthorization, type RecipeTsError, loadRecipeTs } from "./ts-loader";
+import type { RecipeTsConsent } from "./ts-consent";
+import { type RecipeTsError, loadRecipeTs } from "./ts-loader";
 
 export interface ResolvedRecipe {
   readonly id: string;
@@ -34,7 +35,7 @@ export interface ResolvedRecipe {
 
 export interface ResolveRecipeOptions {
   readonly cwd: string;
-  readonly authorizeRecipeTs?: RecipeTsAuthorization;
+  readonly recipeTsConsent: RecipeTsConsent;
 }
 
 export type RecipeRefScheme = "builtin" | "local" | "git" | "github" | "npm" | "registry" | "unknown";
@@ -100,7 +101,7 @@ const resolveLocalTs = Effect.fnUntraced(function* (
   ref: string,
   expanded: string,
   tsPath: string,
-  authorize: RecipeTsAuthorization | undefined,
+  consent: RecipeTsConsent,
 ): Effect.fn.Return<
   ResolvedRecipe,
   | RecipeExtendsError
@@ -122,7 +123,7 @@ const resolveLocalTs = Effect.fnUntraced(function* (
     filePath: tsPath,
     recipeRoot: expanded,
     content,
-    ...(authorize === undefined ? {} : { authorize }),
+    consent,
   });
   const authoredSource = yield* validateRecipeSourceObject(tsPath, parsed);
   const dirBasename = basename(expanded);
@@ -183,7 +184,7 @@ const resolveLocal = Effect.fnUntraced(function* (
     );
   }
 
-  if (tsExists) return yield* resolveLocalTs(ref, expanded, tsPath, options.authorizeRecipeTs);
+  if (tsExists) return yield* resolveLocalTs(ref, expanded, tsPath, options.recipeTsConsent);
 
   if (!yamlExists) {
     return yield* Effect.fail(

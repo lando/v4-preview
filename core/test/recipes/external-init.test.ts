@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Effect } from "effect";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { makeArchiveTransportForBytes, withRecipeSources } from "../_support/recipe-source-session.ts";
 import { externalRecipeSource, externalRecipeYaml } from "./fixtures/external-source.ts";
@@ -72,7 +72,7 @@ test("local recipe.ts source initializes without a YAML source", async () => {
   await rm(join(recipe, "recipe.yml"));
   await Bun.write(join(recipe, "recipe.ts"), `export default ${JSON.stringify(manifest)};`);
   // When
-  const result = await initApp({ ...options, recipe, authorizeRecipeTs: () => Effect.succeed(true) });
+  const result = await initApp({ ...options, recipe, recipeTsConsent: recipeTsConsent.granted });
   // Then
   expect(result.appName).toBe("snapshot-app");
   expect(await Bun.file(join(result.directory, ".lando.yml")).text()).toContain("alpine:3.21");

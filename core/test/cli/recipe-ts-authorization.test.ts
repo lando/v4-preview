@@ -6,6 +6,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta/recipes/validate.ts";
+import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
 
 const roots: string[] = [];
@@ -69,43 +70,59 @@ const cliInput = (path: string, flags: Record<string, unknown>) => ({
   rendererMode: "plain",
 });
 
-test("a caller without a host terminal cannot trust a local recipe.ts, even with the trust flag", async () => {
+const refused = (path: string, reason: string) => ({
+  _tag: "RecipeTrustRequiredError",
+  reason,
+  path: join(path, "recipe.ts"),
+});
+
+test("an MCP caller cannot trust a local recipe.ts, even with the trust flag", async () => {
   const path = await recipeTs();
-  const failure = await validate({ args: { path }, flags: { trust: true }, resultFormat: "json" });
-  expect(failure).toMatchObject({
-    _tag: "InteractionRequiredError",
-    message:
-      "A local recipe.ts can only be trusted from a host terminal; this caller cannot grant that permission.",
-  });
+  const failure = await validate({ args: { path }, flags: { trust: true }, resultFormat: "json" }, true);
+  expect(failure).toMatchObject(refused(path, "caller-not-authorized"));
   expect(failure.remediation).toContain("host terminal");
+});
+
+test("a Landofile event step cannot trust a local recipe.ts, even with --trust at an interactive host", async () => {
+  const path = await recipeTs();
+  const input = await Effect.runPromise(
+    validateEventCommandInput(metaRecipesValidateSpec, {
+      flags: { trust: true },
+      args: { path },
+      raw: [],
+    }),
+  );
+  expect(await validate(input, true)).toMatchObject(refused(path, "caller-not-authorized"));
 });
 
 test("a declined terminal confirmation is reported as declined", async () => {
   const path = await recipeTs();
   const failure = await validate(cliInput(path, {}), false);
-  expect(failure).toMatchObject({
-    _tag: "InteractionRequiredError",
-    message: "Evaluation of the local recipe.ts was declined.",
-  });
-});
-
-test("a native invocation that cannot ask says to pass --trust or confirm at a prompt", async () => {
-  const path = await recipeTs();
-  const failure = await validate({ ...cliInput(path, {}), resultFormat: "json" });
-  expect(failure).toMatchObject({
-    _tag: "InteractionRequiredError",
-    message: "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
-  });
+  expect(failure).toMatchObject(refused(path, "declined"));
   expect(failure.remediation).toContain("--trust");
 });
 
-test("the native --trust flag and an accepted confirmation both evaluate the recipe", async () => {
+test.each([
+  ["--no-interactive", { "no-interactive": true }, true],
+  ["a non-interactive terminal", {}, undefined],
+] as const)(
+  "a native invocation under %s refuses with remediation to pass --trust",
+  async (_case, flags, answer) => {
+    const path = await recipeTs();
+    const failure = await validate(cliInput(path, flags), answer);
+    expect(failure).toMatchObject(refused(path, "non-interactive"));
+    expect(failure.remediation).toContain("--trust");
+  },
+);
+
+test("the native --trust flag and an accepted confirmation, also under --format=json, evaluate the recipe", async () => {
   const path = await recipeTs();
-  for (const [flags, answer] of [
-    [{ trust: true }, undefined],
-    [{}, true],
+  for (const [input, answer] of [
+    [cliInput(path, { trust: true }), undefined],
+    [cliInput(path, {}), true],
+    [{ ...cliInput(path, {}), resultFormat: "json", rendererMode: "json" }, true],
   ] as const) {
-    const result = await Effect.runPromise(inTerminal(cliInput(path, flags), answer));
+    const result = await Effect.runPromise(inTerminal(input, answer));
     expect(result).toMatchObject({ readiness: "ready", historyEligible: false });
   }
 });

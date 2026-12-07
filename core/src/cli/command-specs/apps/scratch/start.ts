@@ -1,6 +1,5 @@
 import { IsolateMode } from "@lando/sdk/schema";
-import { Effect } from "effect";
-import { cliRecipeTsGrant, recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
+import { recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
 import {
   type ScratchStartResult,
   ScratchStartResultSchema,
@@ -88,11 +87,6 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
       multiple: true,
     }),
   },
-  run: (input) => {
-    const options = scratchStartOptionsFromInput(input);
-    return Effect.flatMap(cliRecipeTsGrant(input, options), (recipeTs) =>
-      scratchStart(recipeTs === undefined ? options : { ...options, recipeTs }),
-    );
-  },
+  run: (input) => scratchStart(scratchStartOptionsFromInput(input)),
   render: (result) => renderScratchStartResult(result),
 };

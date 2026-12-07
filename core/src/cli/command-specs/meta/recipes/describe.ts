@@ -1,6 +1,6 @@
 import { NotImplementedError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { recipeInspectionOptions, recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
+import { recipeInspectionFlags, recipeInspectionOptions } from "../../../commands/recipe-ts-authorization";
 import {
   type RecipesDescribeResult,
   RecipesDescribeResultSchema,
@@ -24,7 +24,7 @@ export const metaRecipesDescribeSpec: LandoCommandSpec<RecipesDescribeResult> = 
   args: {
     ref: Args.string({ description: "Recipe ref: a bundled recipe id or a local path.", required: true }),
   },
-  flags: { trust: recipeTrustFlag() },
+  flags: recipeInspectionFlags(),
   run: (input) => {
     const ref = recipeRefFromInput(input);
     if (ref === "") {

@@ -1,9 +1,10 @@
 import type { ExecAppRuntimeOptions } from "@lando/engine/operations/exec";
-import type { ScratchAcquireInput } from "@lando/sdk/services";
+import { Predicate } from "effect";
 import { parseAnswerFlags } from "../prompts/answer-flags";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { extractSpecAbortSignal } from "../spec/command-spec";
 import { specArgsOf, specFlagsOf } from "../spec/input-coercion";
+import { cliRecipeTrustGrant } from "./recipe-ts-authorization";
 
 export interface ScratchRunOptions
   extends Pick<ExecAppRuntimeOptions, "stdinStream" | "tty" | "hostTerminal" | "terminalResize"> {
@@ -13,7 +14,9 @@ export interface ScratchRunOptions
   readonly mount: boolean;
   readonly answers: Record<string, string>;
   readonly keep: boolean;
-  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
+  readonly trustRecipeTs?: boolean;
+  /** An event dispatch without `--interactive` must not prompt, recipe.ts consent included. */
+  readonly nonInteractive?: boolean;
   readonly signal?: AbortSignal;
   readonly hostIo?: "cli";
   readonly machineFormat?: boolean;
@@ -40,6 +43,9 @@ export const scratchRunOptionsFromInput = (input: unknown): ScratchRunOptions =>
     mount: flags["no-mount"] !== true,
     answers: parseAnswerFlags(answerFlags),
     keep: flags.keep === true,
+    trustRecipeTs: cliRecipeTrustGrant(input),
+    nonInteractive:
+      Predicate.isObject(input) && "interaction" in input && input.interaction === "non-interactive",
     ...(signal === undefined ? {} : { signal }),
   };
 };

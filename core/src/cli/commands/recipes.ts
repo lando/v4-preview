@@ -12,7 +12,7 @@ import { resolveRecipeSource } from "../../recipes/resolved-source";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { resolveRecipeRef } from "../../recipes/source";
 import { mapSourceAcquisitionError } from "../../recipes/source-session";
-import type { RecipeTsAuthorization } from "../../recipes/ts-loader";
+import type { RecipeTsConsent } from "../../recipes/ts-consent";
 import { defaultAppNameFromCwd } from "./init-app-name";
 import { initOptionPrompts } from "./init-option-answers";
 import { loadRecipeEncoder } from "./init-preparation";
@@ -70,7 +70,7 @@ const inspectionRef = (ref: string, cwd: string, pathOnly: boolean): string => {
 export interface InspectRecipeOptions {
   readonly cwd: string;
   readonly registryUrl?: string;
-  readonly authorizeRecipeTs?: RecipeTsAuthorization;
+  readonly recipeTsConsent: RecipeTsConsent;
 }
 
 const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
@@ -82,7 +82,7 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
   const resolution = yield* resolveRecipeSource(resolved, {
     ...(options.sources === undefined ? {} : { sources: options.sources }),
     ...(options.registryUrl === undefined ? {} : { registryUrl: options.registryUrl }),
-    ...(options.authorizeRecipeTs === undefined ? {} : { authorizeRecipeTs: options.authorizeRecipeTs }),
+    recipeTsConsent: options.recipeTsConsent,
   });
   const compiled = yield* compileResolvedRecipe(resolution);
   const encoder = yield* Effect.promise(loadRecipeEncoder);

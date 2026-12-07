@@ -14,11 +14,11 @@ import { dirname } from "node:path";
 import { importAuthorModule, missingPackageRemediation } from "@lando/landofile/author-modules";
 import { resolveTsModuleResult, sandboxScan } from "@lando/landofile/ts-loader";
 import { mapFailures } from "@lando/sdk/command-result";
-import { InteractionRequiredError, RecipeManifestParseError, causeMessage } from "@lando/sdk/errors";
+import { RecipeManifestParseError, type RecipeTrustRequiredError, causeMessage } from "@lando/sdk/errors";
 import type { RecipeContext } from "@lando/sdk/schema";
-import type { InteractionError } from "@lando/sdk/services";
 import { Clock, Duration, Effect } from "effect";
 import { recipePathEscapes } from "./source-support";
+import { type RecipeTsConsent, requireRecipeTsConsent } from "./ts-consent";
 
 export const DEFAULT_RECIPE_TS_TIMEOUT_MS = 30_000;
 export const RECIPE_TS_TIMEOUT_ENV = "LANDO_RECIPE_TS_TIMEOUT_MS";
@@ -99,41 +99,14 @@ const evaluateImport = Effect.fnUntraced(function* (
   });
 });
 
-export type RecipeTsAuthorization = (path: string) => Effect.Effect<boolean, InteractionError>;
-export type RecipeTsError = RecipeManifestParseError | InteractionError;
-
-/** Recipe option names cannot contain a dot, so this prompt name never collides with one. */
-export const RECIPE_TS_TRUST_PROMPT = "recipe.ts";
-
-const TRUST_FAILURES = {
-  unauthorized: {
-    message: "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
-    remediation:
-      "Review the recipe and its imports, then pass --trust, or confirm at the prompt by running in a terminal without --yes, --no-interactive, or a machine --format.",
-  },
-  declined: {
-    message: "Evaluation of the local recipe.ts was declined.",
-    remediation:
-      "Review the recipe and its imports, then confirm or pass --trust to evaluate it, or publish the recipe as recipe.yml.",
-  },
-  "host-terminal-only": {
-    message:
-      "A local recipe.ts can only be trusted from a host terminal; this caller cannot grant that permission.",
-    remediation:
-      "Review the recipe and its imports, then run the command with --trust in a host terminal, or publish the recipe as recipe.yml.",
-  },
-} as const;
-
-/** The refusal for a recipe.ts that was not authorized, keyed by why permission is missing. */
-export const recipeTsTrustError = (reason: keyof typeof TRUST_FAILURES): InteractionRequiredError =>
-  new InteractionRequiredError({ ...TRUST_FAILURES[reason], promptName: RECIPE_TS_TRUST_PROMPT });
+export type RecipeTsError = RecipeManifestParseError | RecipeTrustRequiredError;
 
 export interface LoadRecipeTsOptions {
   readonly filePath: string;
   readonly recipeRoot: string;
   readonly content: string;
   readonly timeoutMs?: number;
-  readonly authorize?: RecipeTsAuthorization;
+  readonly consent: RecipeTsConsent;
 }
 
 export const loadRecipeTs = Effect.fnUntraced(function* (
@@ -154,7 +127,7 @@ export const loadRecipeTs = Effect.fnUntraced(function* (
         "Use a recipe.ts file stored inside the recipe directory.",
       ),
   });
-  yield* sandboxScan(filePath, options.recipeRoot, options.content).pipe(
+  const imports = yield* sandboxScan(filePath, options.recipeRoot, options.content).pipe(
     mapFailures((cause) =>
       cause._tag === "LandofileParseError"
         ? parseError(
@@ -171,8 +144,7 @@ export const loadRecipeTs = Effect.fnUntraced(function* (
           ),
     ),
   );
-  if (options.authorize === undefined) return yield* Effect.fail(recipeTsTrustError("unauthorized"));
-  if (!(yield* options.authorize(filePath))) return yield* Effect.fail(recipeTsTrustError("declined"));
+  yield* requireRecipeTsConsent(options.consent, { path: filePath, imports });
   yield* Effect.tryPromise({
     try: async () => {
       if ((await Bun.file(filePath).text()) !== options.content)

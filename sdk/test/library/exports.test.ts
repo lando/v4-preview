@@ -443,6 +443,7 @@ describe("@lando/sdk package exports", () => {
     expect(errors.ScratchAppNotFoundError).toBeDefined();
     expect(errors.ScratchAppIdInvalidError).toBeDefined();
     expect(errors.RecipeSourceError).toBeDefined();
+    expect(errors.RecipeTrustRequiredError).toBeDefined();
     expect(errors.InteractionRequiredError).toBeDefined();
     expect(errors.PromptValidationError).toBeDefined();
     expect(errors.InteractionCancelledError).toBeDefined();

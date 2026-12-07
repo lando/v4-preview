@@ -74,7 +74,7 @@ export const readLocalParent = Effect.fnUntraced(function* (
         filePath: path,
         recipeRoot: root,
         content,
-        ...(ctx.authorizeRecipeTs === undefined ? {} : { authorize: ctx.authorizeRecipeTs }),
+        consent: ctx.recipeTsConsent,
       })
     : yield* parseRecipeYaml({ source: path, content });
   return {

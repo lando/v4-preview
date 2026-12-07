@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import type { InitAppOptions } from "../../src/cli/commands/init-options.ts";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 import { initAppWithProcessRunner as initApp, ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const roots: string[] = [];
@@ -32,6 +33,7 @@ const fixture = async () => {
   };
   const options: InitAppOptions = {
     cwd: root,
+    recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
     recipe: "toolbox",
     full: false,
     destination: join(root, "output"),

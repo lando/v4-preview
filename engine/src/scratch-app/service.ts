@@ -34,6 +34,7 @@ import {
   EventService,
   FileSystem,
   GlobalAppService,
+  InteractionService,
   ManagedFileTransactionGuard,
   PathsService,
   ProcessRunner,
@@ -115,7 +116,12 @@ export interface ScratchInitAppInput {
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
+  readonly trustRecipeTs?: boolean;
+  /**
+   * The acquiring fiber's interaction service. Consent for a local recipe.ts is asked through it,
+   * never through a service the port captured earlier, so a non-interactive caller stays silent.
+   */
+  readonly interaction?: Context.Service.Shape<typeof InteractionService>;
 }
 
 export interface ScratchInitAppPortShape {
@@ -798,6 +804,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
+        const interaction = yield* Effect.serviceOption(InteractionService);
         yield* Effect.tryPromise({
           try: () =>
             initAppPort.initApp({
@@ -809,7 +816,8 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),
-              ...(input.recipeTs === undefined ? {} : { recipeTs: input.recipeTs }),
+              ...(input.trustRecipeTs === undefined ? {} : { trustRecipeTs: input.trustRecipeTs }),
+              ...(Option.isSome(interaction) ? { interaction: interaction.value } : {}),
             }),
           catch: (cause) => mapInitError(input, cause),
         });

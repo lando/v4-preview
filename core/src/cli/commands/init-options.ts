@@ -4,7 +4,7 @@ import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import type { InteractionPrompter } from "../../interaction/prompter";
 import type { RecipeInitReview } from "../../recipes/prepared-init-types";
 import type { RecipeRegistryClient } from "../../recipes/registry-source";
-import type { RecipeTsAuthorization } from "../../recipes/ts-loader";
+import type { RecipeTsConsent } from "../../recipes/ts-consent";
 
 export interface InitAppOptions {
   readonly signal?: AbortSignal;
@@ -39,7 +39,8 @@ export interface InitAppOptions {
     review: RecipeInitReview,
     context: { readonly interaction: InteractionPrompter; readonly signal?: AbortSignal },
   ) => Promise<void>;
-  readonly authorizeRecipeTs?: RecipeTsAuthorization;
+  /** Whether a local recipe.ts may run; build it with `recipeTsConsent`. */
+  readonly recipeTsConsent: RecipeTsConsent;
   readonly privateFileAccess: PrivateFileAccess;
   readonly onWarn?: (message: string) => void | Promise<void>;
   readonly events?: ProgressEmitter;

@@ -18,6 +18,22 @@ export class RecipeExtendsError extends Schema.TaggedError<RecipeExtendsError>()
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
 
+/**
+ * A local `recipe.ts` was not evaluated because nobody with authority consented:
+ * the user declined, the invocation could not ask, or the caller cannot grant
+ * host code execution at all (MCP, Landofile event steps). `path` is the
+ * canonical recipe.ts path.
+ */
+export class RecipeTrustRequiredError extends Schema.TaggedError<RecipeTrustRequiredError>()(
+  "RecipeTrustRequiredError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+    path: Schema.String,
+    reason: Schema.Literals(["declined", "non-interactive", "caller-not-authorized"]),
+  },
+) {}
+
 export class RecipeMissingPluginError extends Schema.TaggedError<RecipeMissingPluginError>()(
   "RecipeMissingPluginError",
   {

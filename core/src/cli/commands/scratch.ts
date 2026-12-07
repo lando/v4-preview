@@ -42,6 +42,7 @@ import { extractSpecAbortSignal } from "../spec/command-base";
 import { commandResultFormatAmong, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { patternRouteText } from "./connection-summary";
 import { renderLogsAppResult } from "./logs";
+import { cliRecipeTrustGrant } from "./recipe-ts-authorization";
 import { SCRATCH_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
 export interface ScratchStartOptions {
@@ -54,7 +55,7 @@ export interface ScratchStartOptions {
   readonly answersFile?: string;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
+  readonly trustRecipeTs?: boolean;
   readonly isolate?: IsolateMode;
   readonly cwdMountTarget?: string;
   readonly shareGlobalStorage?: boolean;
@@ -203,6 +204,7 @@ export const scratchStartOptionsFromInput = (input: unknown): ScratchStartOption
     answers,
     ...(typeof flags.answers === "string" ? { answersFile: flags.answers } : {}),
     yes: flags.yes === true,
+    trustRecipeTs: cliRecipeTrustGrant(input),
     nonInteractive:
       flags.interactive === true
         ? false
@@ -318,7 +320,7 @@ export const scratchStartWithSource = Effect.fn("Scratch.start")(function* (
     ...(Object.keys(answers).length === 0 ? {} : { answers }),
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
-    ...(options.recipeTs === undefined ? {} : { recipeTs: options.recipeTs }),
+    ...(options.trustRecipeTs === undefined ? {} : { trustRecipeTs: options.trustRecipeTs }),
     ...(options.isolate === undefined ? {} : { isolate: options.isolate }),
     ...(options.cwdMountTarget === undefined ? {} : { cwdMountTarget: options.cwdMountTarget }),
     ...(options.shareGlobalStorage === undefined ? {} : { shareGlobalStorage: options.shareGlobalStorage }),

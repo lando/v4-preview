@@ -23,7 +23,7 @@ import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
-import type { ScratchAcquireInput } from "@lando/sdk/services";
+import { InteractionService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
@@ -124,7 +124,7 @@ const withTempEnv = async <T>(
 const die = (operation: string) =>
   Effect.die(new Error(`scratch recipe test provider should not call ${operation}`));
 
-const makeScratchRecipeLayer = (appliedPlans: AppPlan[]) => {
+const makeScratchRecipeLayer = (appliedPlans: AppPlan[], layerInteraction?: TestInteraction) => {
   const provider: RuntimeProviderShape = RuntimeProvider.of({
     ...TestRuntimeProvider,
     id: String(providerId),
@@ -202,7 +202,15 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[]) => {
   return Layer.mergeAll(
     scratchDeps,
     ScratchAppServiceLayer.layerWith(landofileRuntimeInputs).pipe(Layer.provide(scratchDeps)),
-  ).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        PrivateFileAccessService.layer,
+        BunProcessRunner.layer,
+        layerInteraction === undefined ? Layer.empty : Layer.succeed(InteractionService, layerInteraction),
+      ),
+    ),
+  );
 };
 
 const fileExists = async (path: string): Promise<boolean> => {
@@ -375,22 +383,54 @@ const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") =
   );
 };
 
+type TestInteraction = typeof InteractionService.Service;
+
+// A terminal that records each question and answers it; `interactive: false` refuses to prompt.
+const terminal = (options: {
+  readonly interactive: boolean;
+  readonly answer: boolean;
+  readonly asked?: string[];
+}) =>
+  InteractionService.of({
+    id: "test",
+    isInteractive: Effect.succeed(options.interactive),
+    prompt: () => Effect.die("unexpected prompt"),
+    promptAll: () => Effect.die("unexpected promptAll"),
+    confirm: (spec) =>
+      Effect.sync(() => {
+        options.asked?.push(spec.message);
+        return options.answer;
+      }),
+    select: () => Effect.die("unexpected select"),
+    secret: () => Effect.die("unexpected secret"),
+  });
+
 const acquireLocal = (input: {
   readonly ref: string;
-  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
+  readonly trustRecipeTs?: boolean;
+  readonly nonInteractive?: boolean;
+  /** The acquiring fiber's interaction service. */
+  readonly interaction?: TestInteraction;
+  /** A service visible only while the scratch layers are built. */
+  readonly layerInteraction?: TestInteraction;
 }) => {
   const appliedPlans: AppPlan[] = [];
-  return Effect.flatMap(ScratchAppService, (service) =>
+  const acquire = Effect.flatMap(ScratchAppService, (service) =>
     Effect.scoped(
       service.acquire({
         source: { kind: "recipe", ref: input.ref },
         detached: true,
-        nonInteractive: true,
-        ...(input.recipeTs === undefined ? {} : { recipeTs: input.recipeTs }),
+        nonInteractive: input.nonInteractive ?? true,
+        ...(input.trustRecipeTs === undefined ? {} : { trustRecipeTs: input.trustRecipeTs }),
       }),
     ),
+  );
+  return (
+    input.interaction === undefined
+      ? acquire
+      : acquire.pipe(Effect.provideService(InteractionService, input.interaction))
   ).pipe(
-    Effect.provide(makeScratchRecipeLayer(appliedPlans)),
+    Effect.provide(makeScratchRecipeLayer(appliedPlans, input.layerInteraction)),
     Effect.result,
     Effect.map((outcome) => ({ outcome, appliedPlans })),
   );
@@ -409,23 +449,34 @@ describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
   });
 
   test.each([
-    ["unattended", "Loading a local recipe.ts requires permission to run its TypeScript on the host."],
+    ["--no-interactive", { nonInteractive: true }, "non-interactive"],
     [
-      undefined,
-      "A local recipe.ts can only be trusted from a host terminal; this caller cannot grant that permission.",
+      "a calling fiber that cannot prompt, even when the layer was built beside a terminal",
+      {
+        nonInteractive: false,
+        interaction: terminal({ interactive: false, answer: true }),
+        layerInteraction: terminal({ interactive: true, answer: true }),
+      },
+      "non-interactive",
+    ],
+    [
+      "a declined confirmation",
+      { nonInteractive: false, interaction: terminal({ interactive: true, answer: false }) },
+      "declined",
     ],
   ] as const)(
-    "refuses a local recipe.ts with %s authority and the trust remediation",
-    async (recipeTs, message) => {
+    "refuses a local recipe.ts after %s, with the trust remediation",
+    async (_case, options, reason) => {
       await withTempEnv(async ({ cwd, dataRoot }) => {
         await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
-        const { outcome } = await Effect.runPromise(
-          acquireLocal({ ref: "./tool-runner-ts", ...(recipeTs === undefined ? {} : { recipeTs }) }),
-        );
+        const { outcome } = await Effect.runPromise(acquireLocal({ ref: "./tool-runner-ts", ...options }));
         expect(outcome._tag).toBe("Failure");
         if (outcome._tag === "Failure") {
-          expect(outcome.failure._tag).toBe("ScratchAppError");
-          expect(outcome.failure.message).toBe(message);
+          expect(outcome.failure).toMatchObject({
+            _tag: "ScratchAppError",
+            operation: "materialize",
+            cause: { _tag: "RecipeTrustRequiredError", reason },
+          });
           expect(outcome.failure.remediation).toContain("--trust");
           expect(outcome.failure.remediation).not.toContain("--answer");
         }
@@ -436,11 +487,17 @@ describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
     },
   );
 
-  test("materializes a trusted local recipe.ts", async () => {
+  test.each([
+    ["an explicit grant", { trustRecipeTs: true }],
+    [
+      "an accepted confirmation in the calling fiber",
+      { nonInteractive: false, interaction: terminal({ interactive: true, answer: true }) },
+    ],
+  ] as const)("materializes a local recipe.ts after %s", async (_case, options) => {
     await withTempEnv(async ({ cwd }) => {
       await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
       const { outcome, appliedPlans } = await Effect.runPromise(
-        acquireLocal({ ref: "./tool-runner-ts", recipeTs: "trusted" }),
+        acquireLocal({ ref: "./tool-runner-ts", ...options }),
       );
       expect(outcome._tag).toBe("Success");
       const appliedPlan = appliedPlans.at(0);

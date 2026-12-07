@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecipePromptValidationError } from "@lando/sdk/errors";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const marker = "RAW_SECRET_CANARY_d894";
@@ -44,6 +45,7 @@ for (const transport of ["inline", "file"] as const) {
       if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
       // When
       const result = prepareInitApp({
+        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
         cwd: root,
         recipe,
         name: "secret-example",
@@ -93,6 +95,7 @@ test.each(["inline", "file", "interactive"])(
       if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
       // When
       const result = await prepareInitApp({
+        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
         cwd: root,
         recipe,
         name: "secret-example",
@@ -132,6 +135,7 @@ test("rejects raw input returned by an interactive host without exposing it", as
   try {
     const recipe = await writeRecipe(root);
     const error = await prepareInitApp({
+      recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
       cwd: root,
       recipe,
       name: "secret-example",

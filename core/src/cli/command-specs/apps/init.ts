@@ -11,7 +11,9 @@ import { yesFlag } from "../../spec/confirmation-flag";
 import { booleanFlag, specArgsOf, specFlagsOf, stringArrayFlag, stringFlag } from "../../spec/input-coercion";
 import { Args, Flags } from "../../spec/metadata";
 
-type InitCommandOptions = Omit<InitAppOptions, "privateFileAccess"> & { readonly trust: boolean };
+type InitCommandOptions = Omit<InitAppOptions, "privateFileAccess" | "recipeTsConsent"> & {
+  readonly trust: boolean;
+};
 
 /**
  * `lando apps:init` — interactive scaffolding for new Lando apps.

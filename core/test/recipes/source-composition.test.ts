@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { compileResolvedRecipe } from "../../src/recipes/compiled-source";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
 import { resolveRecipeRef } from "../../src/recipes/source";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 
 const withSources = async (run: (root: string) => Promise<void>, drops = false) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "recipe-composition-")));
@@ -90,8 +91,8 @@ messages:
 
 const resolveChild = (root: string) =>
   Effect.runPromise(
-    resolveRecipeRef("./child", { cwd: root, authorizeRecipeTs: () => Effect.succeed(true) }).pipe(
-      Effect.flatMap((r) => resolveRecipeSource(r, { authorizeRecipeTs: () => Effect.succeed(true) })),
+    resolveRecipeRef("./child", { cwd: root, recipeTsConsent: recipeTsConsent.granted }).pipe(
+      Effect.flatMap((r) => resolveRecipeSource(r, { recipeTsConsent: recipeTsConsent.granted })),
     ),
   );
 
@@ -311,7 +312,11 @@ test("reports the authored file source path after a composed replacement", async
       (await Bun.file(manifest).text()).replace("src: asset.bin", "src: missing.bin"),
     );
     const result = await Effect.runPromise(
-      Effect.result(resolveRecipeRef("./child", { cwd: root }).pipe(Effect.flatMap(resolveRecipeSource))),
+      Effect.result(
+        resolveRecipeRef("./child", { cwd: root, recipeTsConsent: recipeTsConsent.granted }).pipe(
+          Effect.flatMap((r) => resolveRecipeSource(r, { recipeTsConsent: recipeTsConsent.granted })),
+        ),
+      ),
     );
     expect(result).toMatchObject({
       _tag: "Failure",

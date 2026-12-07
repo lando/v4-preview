@@ -1,6 +1,6 @@
 import { NotImplementedError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { recipeInspectionOptions, recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
+import { recipeInspectionFlags, recipeInspectionOptions } from "../../../commands/recipe-ts-authorization";
 import {
   type RecipesValidateResult,
   RecipesValidateResultSchema,
@@ -27,7 +27,7 @@ export const metaRecipesValidateSpec: LandoCommandSpec<RecipesValidateResult> = 
       required: true,
     }),
   },
-  flags: { trust: recipeTrustFlag() },
+  flags: recipeInspectionFlags(),
   run: (input) => {
     const path = recipePathFromInput(input);
     if (path === "") {

@@ -383,7 +383,7 @@
       "producer:RecipeDecomposeResult[\"provenance\"][\"producer\"]"
     ],
     "RecipeManifestService": [
-      "parse:(source:string,content:string) => Effect.Effect<RecipeManifest,RecipeExtendsError|RecipeManifestNotFoundError|RecipeManifestParseError|RecipeManifestValidationError|RecipeSourceError|NotImplementedError|InteractionError>"
+      "parse:(source:string,content:string) => Effect.Effect<RecipeManifest,RecipeExtendsError|RecipeManifestNotFoundError|RecipeManifestParseError|RecipeManifestValidationError|RecipeSourceError|NotImplementedError|RecipeTrustRequiredError>"
     ],
     "RemoteSource": [
       "capabilities:RemoteCapabilities",
@@ -926,6 +926,7 @@
       "RecipeSecretDispositionError",
       "RecipeSnapshotError",
       "RecipeSourceError",
+      "RecipeTrustRequiredError",
       "RemoteAuthError",
       "RemoteDatasetUnsupportedError",
       "RemoteEnvNotFoundError",

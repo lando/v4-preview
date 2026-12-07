@@ -168,10 +168,10 @@ describe("apps:scratch:start --trust", () => {
       "--detach",
       "--trust",
     ]);
-    expect((await acquireInputFor(input))?.recipeTs).toBe("trusted");
+    expect((await acquireInputFor(input))?.trustRecipeTs).toBe(true);
   });
 
-  test("marks an invocation that cannot ask as unattended", async () => {
+  test("--yes suppresses the recipe.ts question without granting trust", async () => {
     const input = compiledCommandInputFromArgv("apps:scratch:start", [
       "--from",
       "./tool-runner-ts",
@@ -180,14 +180,14 @@ describe("apps:scratch:start --trust", () => {
     ]);
     const acquired = await acquireInputFor(input);
     expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
-    expect(acquired?.recipeTs).toBe("unattended");
+    expect(acquired).toMatchObject({ yes: true, trustRecipeTs: false });
   });
 
-  test("ignores a trust flag from a caller without host-terminal authority", async () => {
+  test("ignores a trust flag from an MCP or event-step caller without host-terminal authority", async () => {
     const acquired = await acquireInputFor({
       flags: { from: "./tool-runner-ts", detach: true, trust: true },
     });
     expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
-    expect(acquired?.recipeTs).toBeUndefined();
+    expect(acquired?.trustRecipeTs).toBe(false);
   });
 });

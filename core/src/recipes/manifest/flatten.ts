@@ -14,7 +14,8 @@ import type {
 import { localParentPath, parentNotFound, readLocalParent } from "../source-parent-local";
 import { validateRecipeSourceObject } from "../source-parse";
 import { recipePathEscapes } from "../source-support";
-import type { RecipeTsAuthorization, RecipeTsError } from "../ts-loader";
+import type { RecipeTsConsent } from "../ts-consent";
+import type { RecipeTsError } from "../ts-loader";
 import { composeRecipeSources } from "./merge";
 import type { RecipeDeclarationOrigin } from "./origins";
 import { readRemoteParent } from "./parent-source";
@@ -31,7 +32,7 @@ export interface FlattenRecipeContext {
   readonly signal?: AbortSignal;
   readonly registryUrl?: string;
   readonly allowRecipeTs?: boolean;
-  readonly authorizeRecipeTs?: RecipeTsAuthorization;
+  readonly recipeTsConsent: RecipeTsConsent;
   readonly jailRoot?: string;
   readonly evaluation?: "declarative" | "typescript";
   readonly content?: string;
@@ -164,7 +165,11 @@ const flattenRaw = Effect.fnUntraced(function* (
   return composeRecipeSources(ancestors.sources, declaration);
 });
 
-export const flattenRecipe = (source: string, parsed: unknown, ctx: Partial<FlattenRecipeContext> = {}) =>
+/** Caller-supplied flatten options; the recipe.ts consent policy is always required. */
+export type FlattenRecipeOptions = Partial<FlattenRecipeContext> &
+  Pick<FlattenRecipeContext, "recipeTsConsent">;
+
+export const flattenRecipe = (source: string, parsed: unknown, ctx: FlattenRecipeOptions) =>
   flattenRaw(source, parsed, {
     ...ctx,
     hops: ctx.hops ?? 0,

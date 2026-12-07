@@ -8,7 +8,7 @@ import { parseInitSourceFlags } from "../cli/commands/init-source";
 import type { InteractionPrompter } from "../interaction/prompter";
 import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { resolveGitRecipeSource } from "./git-source";
-import type { FlattenRecipeContext } from "./manifest/flatten";
+import type { FlattenRecipeOptions } from "./manifest/flatten";
 import { resolveNpmRecipeSource } from "./npm-source";
 import { resolveRegistryRecipeSource } from "./registry-source";
 import { resolveRecipeSource } from "./resolved-source";
@@ -29,10 +29,7 @@ const unwrap = async <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal): 
   throw new Error(Cause.pretty(exit.cause));
 };
 
-export const parseResolvedRecipe = async (
-  resolved: ResolvedRecipe,
-  context: Partial<FlattenRecipeContext> = {},
-) => {
+export const parseResolvedRecipe = async (resolved: ResolvedRecipe, context: FlattenRecipeOptions) => {
   const resolution = await unwrap(resolveRecipeSource(resolved, context), context.signal);
   const { files: _files, ...questionnaireSource } = resolution.source;
   const origin = resolution.sources.at(-1)?.origin;
@@ -78,7 +75,7 @@ export const acquireInitRecipe = async (
       ...(sources === undefined ? {} : { sources }),
       ...(options.registryUrl === undefined ? {} : { registryUrl: options.registryUrl }),
       ...(onWarn === undefined ? {} : { onWarn }),
-      ...(options.authorizeRecipeTs === undefined ? {} : { authorizeRecipeTs: options.authorizeRecipeTs }),
+      recipeTsConsent: options.recipeTsConsent,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   const path = flags.path === undefined ? {} : { path: flags.path };
@@ -145,9 +142,7 @@ export const acquireInitRecipe = async (
         await unwrap(
           resolveRecipeRef(recipeRef, {
             cwd: options.cwd,
-            ...(options.authorizeRecipeTs === undefined
-              ? {}
-              : { authorizeRecipeTs: options.authorizeRecipeTs }),
+            recipeTsConsent: options.recipeTsConsent,
           }),
           options.signal,
         ),

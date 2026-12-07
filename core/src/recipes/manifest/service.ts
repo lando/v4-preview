@@ -15,6 +15,7 @@ import { resolveRecipeSource } from "../resolved-source";
 import { retainedRecipeSourceStore } from "../runtime-sources";
 import { invalidRecipeMessage } from "../source-parse";
 import { mapSourceAcquisitionError } from "../source-session";
+import { recipeTsConsent } from "../ts-consent";
 
 export { RecipeManifestService } from "@lando/sdk/services";
 
@@ -146,7 +147,11 @@ const parseWithSources = Effect.fn("RecipeManifestService.parseWithSources")(fun
       manifestYaml: content,
       root: isAbsolute(source) ? dirname(source) : undefined,
     },
-    sources === undefined ? {} : { sources },
+    {
+      // The manifest service has no host terminal to consent through.
+      recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+      ...(sources === undefined ? {} : { sources }),
+    },
   );
   const { compileResolvedRecipeSource } = yield* Effect.promise(() => import("../compiled-source"));
   const manifest = yield* compileResolvedRecipeSource(resolution);

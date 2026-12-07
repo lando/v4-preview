@@ -159,7 +159,8 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         isolate: options.mount ? "cwd" : "baked",
         detached: false,
         ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
-        ...(options.recipeTs === undefined ? {} : { recipeTs: options.recipeTs }),
+        ...(options.trustRecipeTs === undefined ? {} : { trustRecipeTs: options.trustRecipeTs }),
+        ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
       });
       const service = yield* resolveRunService(options.service, plan);
       const provider = yield* registry.select(plan).pipe(
