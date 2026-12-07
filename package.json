@@ -56,6 +56,7 @@
     "test:unit:update-timings": "bun run scripts/update-test-timings.ts",
     "test:changed": "bun test --changed",
     "bench:tooling-hot-path": "bun run scripts/bench-tooling-hot-path.ts",
+    "bench:command-alias-routing": "bun run scripts/bench-command-alias-routing.ts",
     "bench:landofile-load": "bun run scripts/bench-landofile-load.ts",
     "bench:redaction": "bun run scripts/bench-redaction.ts",
     "bench:opentui-startup": "bun run scripts/bench-opentui-startup.ts",
