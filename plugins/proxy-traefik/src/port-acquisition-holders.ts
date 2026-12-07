@@ -13,15 +13,22 @@ import type { ListenTarget, ProcWalk } from "./proc-walk.ts";
  */
 export type HolderLookup = "occupied" | "any-failure";
 
-const identifyPortHolder = (
+const identifyPortHolder = Effect.fn("TraefikRouter.identifyPortHolder")(function* (
   walk: ProcWalk,
   target: ListenTarget,
-): Effect.Effect<OccupiedPortHolderFields | undefined> =>
-  Effect.promise(async () => {
+): Effect.fn.Return<OccupiedPortHolderFields | undefined> {
+  const fields = yield* Effect.promise(async () => {
     const found = await identifyAnyPortHolder(target, walk);
     if (found === undefined) return undefined;
     return fieldsFromPortHolder(found, await systemdUnitForPid(found.pid, walk));
   });
+  yield* Effect.annotateCurrentSpan({
+    port: target.port,
+    bindAddress: target.address,
+    outcome: fields === undefined ? "unidentified" : "identified",
+  });
+  return fields;
+});
 
 /** The holder of the listener that refused `attempt.bind`, when `lookup` names holders for that failure. */
 export const holderOfFailedBind = (

@@ -203,6 +203,10 @@ export const probeCandidates = Effect.fn("TraefikRouter.probeCandidates")(functi
       }),
     };
   }
+  yield* Effect.annotateCurrentSpan({
+    bindAddress: lists.bindAddress,
+    ports: httpPorts.length + httpsPorts.length,
+  });
   const probe = dependencies.probeBind ?? probeBind;
   const httpBinds = { ...(yield* probeTryList(lists.bindAddress, httpPorts, probe)) };
   const httpsBinds = { ...(yield* probeTryList(lists.bindAddress, httpsPorts, probe)) };
