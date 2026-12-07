@@ -2386,6 +2386,7 @@
       "CertificateAuthority",
       "CommandFramework",
       "CommandRegistry",
+      "CommandStop",
       "ConfigService",
       "ConfigTranslator",
       "ConfigTranslatorRegistry",
