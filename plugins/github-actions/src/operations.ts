@@ -10,6 +10,9 @@ import type {
   WorkflowPlanReport,
 } from "./schema.ts";
 
+export { type GitComparison, type ReadGitChangesOptions, readGitChanges } from "./git-changes.ts";
+export type { GithubActionsGitChangesError } from "./git-changes-error.ts";
+
 export const listWorkflows = (
   options: ListWorkflowsOptions,
 ): Effect.Effect<WorkflowInspection, GithubActionsWorkflowError> => listWorkflowsFromInput(options);

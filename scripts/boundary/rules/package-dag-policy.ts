@@ -165,6 +165,8 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     dependencies: ["@lando/sdk"],
     // The verified-source cache test proves quarantine against the real TestStateStore backend.
     devDependencies: ["@lando/state-store"],
+    // The git comparison suite drives host git through the engine's argv-precise ProcessRunner.
+    testTargets: ["@lando/sdk", "@lando/state-store", ...PLUGIN_TEST_TARGETS],
   },
   "@lando/sql": {
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover"],
