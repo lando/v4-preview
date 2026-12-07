@@ -4636,7 +4636,7 @@
     "justification": "Unreleased. The warning-code catalog gains LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an unreadable or unwritable credential retry record emits the new one."
   },
   {
-    "fingerprint": "sha256:8f9c83a6f72eaa414caca8458538fd3ee1b4e8982ee10c2f9f075fe22773826f",
+    "fingerprint": "sha256:cdbabc8e4073cd1f84b9f9041e67943f38c6986f6ba554d2b0cc1353a17bc1b8",
     "changeKind": "union-widened",
     "locations": [
       {
@@ -4843,7 +4843,7 @@
     "justification": "Unreleased. Config lint gains the warning-only rule env.committed-secret-literal for secret-named environment values written as literals in a committed Landofile file, so every surface that carries a ConfigLintRuleId gains one arm. Existing rule ids remain valid."
   },
   {
-    "fingerprint": "sha256:e12a1c7977104e583d37edd50f8b62bbdef950e7d77b3d5c500cd477e55ba9fb",
+    "fingerprint": "sha256:328ace7ade6be92dc3a8c0ef1a3954b56c1c0f4d2ea40ccddebc46d552a811a0",
     "changeKind": "unsupported-construct",
     "locations": [
       {
