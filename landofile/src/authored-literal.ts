@@ -1,6 +1,6 @@
 import { isLandofileOverride, isLandofileReset, isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { isSecretEnvName, isSecretStructuralName } from "@lando/sdk/secrets";
+import { collectPublicCredentialValues, isSecretEnvName, isSecretStructuralName } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import { type LandofileProvenance, type SourceDocument, emptyProvenance } from "./provenance.ts";
@@ -144,4 +144,40 @@ export const committedSensitiveLiterals = (
     if (literal === value || (typeof key === "number" && literal?.endsWith(`=${value}`))) values.add(value);
   }
   return values;
+};
+
+/** Database passwords published as their own credential's user or database name, anywhere in a Landofile. */
+export const authoredPublicCredentialValues = (document: unknown): ReadonlySet<string> => {
+  const publicValues = new Set<string>();
+  const discover = (node: unknown, path: ValidationIssuePath): void => {
+    if (isLandofileReset(node)) return;
+    if (isLandofileOverride(node)) {
+      discover(node.value, path);
+      return;
+    }
+    if (Array.isArray(node)) {
+      if (path.length !== 3 || path[0] !== "services" || path[2] !== "environment") return;
+      const env = Object.fromEntries(
+        node.flatMap((entry) => {
+          if (typeof entry !== "string") return [];
+          const equals = entry.indexOf("=");
+          return equals < 0 ? [] : [[entry.slice(0, equals), entry.slice(equals + 1)]];
+        }),
+      );
+      for (const value of collectPublicCredentialValues(env)) publicValues.add(value);
+      return;
+    }
+    if (!isPlainRecord(node)) return;
+    if (path.length === 2 && path[0] === "services") {
+      const authoredCreds = isLandofileOverride(node.creds) ? node.creds.value : node.creds;
+      const creds = isPlainRecord(authoredCreds) ? authoredCreds : undefined;
+      for (const value of collectPublicCredentialValues(undefined, creds)) publicValues.add(value);
+    }
+    if (path.length === 3 && path[0] === "services" && path[2] === "environment") {
+      for (const value of collectPublicCredentialValues(node)) publicValues.add(value);
+    }
+    for (const [key, value] of Object.entries(node)) discover(value, [...path, key]);
+  };
+  discover(document, []);
+  return publicValues;
 };

@@ -78,6 +78,7 @@
     "MINIO_DEFAULT_PASSWORD",
     "MSSQL_DEFAULT_PASSWORD",
     "PUBLIC_DEFAULT_CREDENTIALS",
+    "collectPublicCredentialValues",
     "isPublicDefaultCredential"
   ],
   "rendererNarrationIOMembers": [
@@ -1735,6 +1736,7 @@
       "LANDOFILE_EDITOR_SCHEMA_URL",
       "LANDOFILE_MERGE_DIRECTIVE",
       "LANDO_DATA_ROOT_LABEL",
+      "LANDO_DOCS_URL",
       "LANDO_HOST_EVENT_ENV",
       "LANDO_NETWORK_ROLE_LABEL",
       "LANDO_SHARED_CROSS_APP_NETWORK",
@@ -2353,6 +2355,7 @@
       "PUBLIC_DEFAULT_CREDENTIALS",
       "REDACTED",
       "REDACTION_PROFILES",
+      "collectPublicCredentialValues",
       "continueSecretValue",
       "createPayloadRedactor",
       "createRedactor",
@@ -2367,6 +2370,7 @@
       "isSignedQueryName",
       "isUsableExactRedactionValue",
       "maskOpenSecretConstruct",
+      "nameSegments",
       "parseSecretReference",
       "redactSecretField",
       "redactValueWith",
