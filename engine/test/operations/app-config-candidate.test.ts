@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -220,6 +220,35 @@ test("edit keeps the buffer when a clean line merge produces an invalid Landofil
   });
   expect(await Bun.file(file).text()).toBe(external);
 });
+
+// A read-only directory blocks the write only for a non-root POSIX user.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a merged edit that can't be written fails with the write error",
+  async () => {
+    const file = join(app, ".lando.yml");
+    const external = `${original}x-external: theirs\n`;
+    try {
+      const outcome = await run(
+        appConfigEdit({
+          cwd: app,
+          editorRunner: async ({ content }) => {
+            await writeFile(file, external);
+            await chmod(app, 0o555);
+            return { kind: "edited", content: `x-buffer: mine\n${content}` };
+          },
+        }).pipe(Effect.result),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ConfigError", message: `Failed to write ${file}` },
+      });
+    } finally {
+      await chmod(app, 0o755);
+    }
+    expect(await recoveredBuffers()).toEqual([]);
+    expect(await Bun.file(file).text()).toBe(external);
+  },
+);
 
 test("edit keeps an overlapping buffer in a recovery file and leaves the other change", async () => {
   const file = join(app, ".lando.yml");

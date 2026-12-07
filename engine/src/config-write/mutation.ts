@@ -271,13 +271,20 @@ export const editConfig = Effect.fnUntraced(function* <
           // A buffer that adds nothing to the current file was not merged into it.
           merged = merge.text !== attempt.text;
         }
-        const saved = run({ ...attempt, edited: nextEdited }).pipe(
-          Effect.map((outcome): Saved => ({ _tag: "saved", outcome: { ...outcome, merged } })),
-        );
+        // Only a failure before publication can come from the merged text; a write error stays one.
+        let publishing = false;
+        const saved = run({
+          ...attempt,
+          edited: nextEdited,
+          writeText: (file, content) =>
+            Effect.sync(() => {
+              publishing = true;
+            }).pipe(Effect.andThen(attempt.writeText(file, content))),
+        }).pipe(Effect.map((outcome): Saved => ({ _tag: "saved", outcome: { ...outcome, merged } })));
         return yield* merged
           ? saved.pipe(
               Effect.catch((error) =>
-                isInvalidMerge(error)
+                !publishing && isInvalidMerge(error)
                   ? refused({ kind: "invalid", reason: error.message })
                   : Effect.fail(error),
               ),
