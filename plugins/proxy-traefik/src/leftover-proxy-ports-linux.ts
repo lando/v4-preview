@@ -72,7 +72,7 @@ export const classifyRootlessportOrigin = (
  * not. When a holder is found, also capture /proc/<pid>/exe so a live forwarder
  * from another data root is never labeled leftover.
  */
-export const holderForSocketInodes = async (
+const holderForSocketInodes = async (
   inodes: ReadonlySet<string>,
   walk: ProcWalk = systemProcWalk,
   budgetMs: number = COMM_SCAN_BUDGET_MS,

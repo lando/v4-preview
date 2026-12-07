@@ -37,7 +37,5 @@ export const holderOfFailedBind = (
   attempt: ListenTarget & { readonly bind: BindOutcome },
 ): Effect.Effect<OccupiedPortHolderFields | undefined> => {
   const named = lookup === "occupied" ? attempt.bind.kind === "EADDRINUSE" : attempt.bind.kind !== "success";
-  return named
-    ? identifyPortHolder(walk, { address: attempt.address, port: attempt.port })
-    : Effect.succeed(undefined);
+  return named ? identifyPortHolder(walk, attempt) : Effect.succeed(undefined);
 };
