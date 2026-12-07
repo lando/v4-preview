@@ -35,6 +35,13 @@ const fixtures = [
     expected: "a: # inline\n  # child\n\n  b: 3\n",
   },
   { source: "a: 1\n# tail\n", key: "b", value: 2, expected: "a: 1\nb: 2\n# tail\n" },
+  // A comment indented under `a` belongs to it; one at the root's column belongs to what follows.
+  {
+    source: "a:\n  b: 1\n  # about a\n# tail\n",
+    key: "c",
+    value: 2,
+    expected: "a:\n  b: 1\n  # about a\nc: 2\n# tail\n",
+  },
   { source: "a: 1", key: "b.c.d", value: 2, expected: "a: 1\nb:\n  c:\n    d: 2" },
   { source: "", key: "a", value: 2, expected: "a: 2\n" },
   // An empty `{}` left by unsetting the last child becomes a block mapping again.
@@ -119,7 +126,7 @@ const listItemEdits: ReadonlyArray<{
   {
     source: jobs,
     key: "jobs[0].name",
-    expected: "jobs:\n    # between\n\n  - overlap: skip # second\n    # trailing\n  - name: two\n",
+    expected: "jobs:\n  # between\n\n  - overlap: skip # second\n    # trailing\n  - name: two\n",
   },
   {
     source: jobs,
@@ -213,6 +220,18 @@ const listItemEdits: ReadonlyArray<{
 
 // Item shapes only the Landofile reader accepts: nested fields, `{}` items, and block scalars.
 const nestedListItemEdits: typeof listItemEdits = [
+  // Comments moved above the marker sit at its column, not inside the previous item's block scalar.
+  {
+    source: "jobs:\n  - |\n    echo one\n  - name: two\n    # runs nightly\n    run: x\n",
+    key: "jobs[1].name",
+    expected: "jobs:\n  - |\n    echo one\n  # runs nightly\n  - run: x\n",
+  },
+  // Unsetting a field removes the comments indented under it, not the ones at its column.
+  {
+    source: "jobs:\n  - name: one\n    env:\n      X: 1\n      # about X\n    # trailing\n",
+    key: "jobs[0].env",
+    expected: "jobs:\n  - name: one\n    # trailing\n",
+  },
   {
     source: nestedJobs,
     key: "jobs[0].env.X",
@@ -228,7 +247,7 @@ const nestedListItemEdits: typeof listItemEdits = [
   {
     source: "jobs:\n  - env:\n      X: 1\n    # c\n    name: one\n",
     key: "jobs[0].env",
-    expected: "jobs:\n    # c\n  - name: one\n",
+    expected: "jobs:\n  # c\n  - name: one\n",
   },
   {
     source: "jobs:\n  - env:\n      X: 1\n    name: one\n",
@@ -269,6 +288,12 @@ const nestedListItemEdits: typeof listItemEdits = [
 
 // One new entry after a list's existing entries, in the list's own style.
 const appends: typeof listItemEdits = [
+  {
+    source: "jobs:\n  - name: one\n    # about one\n  # after the list\n",
+    key: "jobs[+]",
+    value: { name: "two" },
+    expected: "jobs:\n  - name: one\n    # about one\n  - name: two\n  # after the list\n",
+  },
   {
     source: "a:\n  - one\n  - two\n",
     key: "a[+]",
@@ -462,6 +487,8 @@ for (const mode of ["landofile", "config"] as const) {
       ["a:\n  - one\n  - two", "a[1]", "a:\n  - one"],
       ["a:\n  - one", "a[0]", "a: []"],
       ["# c\na: # keep\n  b: 1\nc: 2\n", "a.b", "# c\na: {} # keep\nc: 2\n"],
+      ["a:\n  b: 1\n  # about a\n# tail\nc: 2\n", "a", "# tail\nc: 2\n"],
+      ["a:\n  - one\n    # about one\n  # after the list\n", "a[0]", "a: []\n  # after the list\n"],
     ])("removes %s at %s without rewriting untouched text", async (source, key, expected) => {
       // Given: a block mapping or scalar list.
       // When

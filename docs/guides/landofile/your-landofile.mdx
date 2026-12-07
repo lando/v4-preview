@@ -1288,17 +1288,17 @@ for (const { source, includes } of sources) {
       <Step name="append-to-an-emptied-list">
         <Run command="lando app:config unset 'services.web.routes[0]'" />
         <Run command="lando app:config set 'services.web.routes[+]' api.lndo.site" />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n        # API traffic only\\n    schedule:\\n" }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n    schedule:\\n" }} />
       </Step>
       <Step name="refuse-flow-list-entry">
         <Run command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} />
         <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"flow-collection\"" } }} />
         <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "lando app:config set 'services\\.web\\.routes' \\\\\"<value>\\\\\" --type yaml" } }} />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n        # API traffic only\\n    schedule:\\n" }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n    schedule:\\n" }} />
       </Step>
       <Step name="append-a-mapping-to-a-flow-list">
         <Run command={`lando app:config set 'services.web.routes[+]' "{hostname: web.lndo.site, pathPrefix: /v2}" --type yaml`} />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - api\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n        # API traffic only\\n    schedule:\\n" }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - api\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n    schedule:\\n" }} />
       </Step>
     </Hidden>
     <Step name="cleanup-list-entries">

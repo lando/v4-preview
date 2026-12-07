@@ -5,6 +5,7 @@ import { getAtPath } from "./dot-path";
 import {
   type LocatedEntry,
   type UnsupportedEdit,
+  listItemsUnder,
   locateYamlEdit,
   scanYamlLines,
   subtreeHasAnchor,
@@ -127,10 +128,16 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
         "Expected a block list or a single-line flow list to append to.",
         segments,
       );
+    // After the last item and the comments it owns, before comments at the items' column.
+    const items = listItemsUnder(entry, segments);
+    if (Result.isFailure(items)) return Result.fail(items.failure);
     const emitted = itemFragment(item, firstItem.indent + marker.length);
     if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
     const [first = "", ...rest] = emitted.success;
-    return insertLine(entry.regionEnd, [" ".repeat(firstItem.indent) + marker + first, ...rest].join(ending));
+    return insertLine(
+      items.success.at(-1)?.regionEnd ?? entry.regionEnd,
+      [" ".repeat(firstItem.indent) + marker + first, ...rest].join(ending),
+    );
   }
   if (subtreeHasAnchor(entry))
     return unsupported(
@@ -143,16 +150,20 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
     const markerEnd = entry.line.markerEnd;
     if (markerEnd !== undefined) {
       const next = entries[1];
-      // The marker moves onto the next field; comments and blank lines between them stay verbatim.
+      const markerText = input.source.slice(entry.line.start, markerEnd);
+      // The marker moves onto the next field. Comments between them move above it at the marker's
+      // column, where they cannot read as the previous item's block-scalar content.
       if (next !== undefined)
         return splice(
           entry.line.start,
           next.line.start + next.line.indent,
-          input.source.slice(entry.regionEnd, next.line.start) +
-            input.source.slice(entry.line.start, markerEnd),
+          input.source
+            .slice(entry.regionEnd, next.line.start)
+            .replace(/^[ ]*(?=#)/gm, " ".repeat(markerText.length - markerText.trimStart().length)) +
+            markerText,
         );
-      const lastLine = entry.children.findLast((line) => line.code.trim() !== "") ?? entry.line;
-      return splice(markerEnd, lastLine.contentEnd, "{}");
+      const tail = /[\r\n]$/.test(input.source.slice(0, entry.regionEnd)) ? ending : "";
+      return splice(markerEnd, entry.regionEnd, `{}${tail}`);
     }
     if (entries.length === 1 && parent !== undefined) {
       const gap = input.source[parent.valueStart - 1] === ":" ? " " : "";

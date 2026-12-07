@@ -95,6 +95,11 @@ export interface LocatedEntry {
   readonly valueStart: number;
   readonly valueEnd: number;
   readonly value: string;
+  /**
+   * End of the entry's last line of content, or of the last comment line indented deeper than the entry
+   * that follows it: such comments belong to the entry's subtree. A comment at or left of the entry's
+   * column, and anything after it, belongs to what follows.
+   */
   readonly regionEnd: number;
   readonly children: readonly YamlLine[];
 }
@@ -125,6 +130,18 @@ const itemScope = (item: LocatedEntry): readonly YamlLine[] => {
     },
     ...item.children,
   ];
+};
+
+/** Where the entry whose children these are ends: see `LocatedEntry.regionEnd`. */
+const ownedEnd = (children: readonly YamlLine[], indent: number): number | undefined => {
+  const lastContent = children.findLastIndex((child) => child.code.trim() !== "");
+  let end = children[lastContent]?.end;
+  for (const child of children.slice(lastContent + 1)) {
+    if (child.body === "") continue;
+    if (child.indent <= indent) break;
+    end = child.end;
+  }
+  return end;
 };
 
 const entriesIn = (lines: readonly YamlLine[], segment: string | number, at: ValidationIssuePath) => {
@@ -166,14 +183,14 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number, at: Val
       boundary += 1;
     }
     const children = lines.slice(lineIndex + 1, boundary);
-    const last = children.filter((child) => child.code.trim() !== "").at(-1);
+    const last = ownedEnd(children, indent);
     entries.push({
       line,
       keyEnd,
       valueStart,
       valueEnd: valueStart + value.length,
       value,
-      regionEnd: last?.end ?? line.end,
+      regionEnd: last ?? line.end,
       children,
     });
   }
@@ -254,6 +271,13 @@ export const locateYamlEdit = (
   }
   return unsupported("uncertain-syntax", "Empty edit path.", []);
 };
+
+/** The items of the block list under a located key, each with its owned region. */
+export const listItemsUnder = (
+  entry: LocatedEntry,
+  at: ValidationIssuePath,
+): Result.Result<readonly LocatedEntry[], UnsupportedEdit> =>
+  Result.map(entriesIn(entry.children, 0, at), (found) => found.entries);
 
 export const subtreeHasAnchor = (entry: LocatedEntry): boolean =>
   [entry.line, ...entry.children].some((line) =>
