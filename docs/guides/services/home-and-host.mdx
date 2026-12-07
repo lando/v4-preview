@@ -202,6 +202,13 @@ If the request is refused, see [Reach host services and sibling stacks](../subsy
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"home\":\\s*\\{[^}]*\"target\":\\s*\"/home/node\"[^}]*\\}" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"home\":\\s*\\{[^}]*\"user\":\\s*\"node\"[^}]*\\}" } }} />
     </Step>
+    <Hidden reason="Verify cleanup advice when an applied home moves">
+      <Step name="home-transition">
+        <Run command="lando start --format=json" />
+        <Run command="lando app:config:set services.app.home.path /home/other" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_DATA_VOLUME_NOT_CARRIED\"[^}]*lando storage:list[^}]*lando storage:prune" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
