@@ -126,6 +126,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     readonly plannedPolicy?: AppPlan | null;
     readonly appName?: string;
     readonly desiredOnly?: ReadonlySet<string>;
+    readonly removedFromLandofile?: ReadonlySet<string>;
     readonly kind?: "user" | "global";
   } = {},
 ): Effect.fn.Return<InfoAppResult, InfoAppError, RuntimeProviderRegistry> {
@@ -159,7 +160,13 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
             ),
         },
   );
-  const rows = yield* collectObservedConnections(plan, observations);
+  const rows = yield* collectObservedConnections(
+    plan,
+    observations.filter(
+      (observed) =>
+        !(options.removedFromLandofile?.has(observed.name) && observed.runtime.status === "absent"),
+    ),
+  );
   // The service URL follows the routes Lando last applied, as `{{ services.<name>.url }}` does; an
   // unreadable applied state leaves that unknown, and a disabled router publishes no URL.
   const urlPlan = appliedStateIssue === undefined ? (applied ?? plan) : undefined;
@@ -176,6 +183,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
+      ...(options.removedFromLandofile?.has(row.name) ? { removedFromLandofile: true as const } : {}),
       ...(desiredOnly && observed.state === "stopped" && observed.runtime.status !== "absent"
         ? { status: "unknown" as const }
         : {}),
@@ -247,6 +255,11 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
   const desiredOnly = new Set(
     Object.keys(desired?.services ?? {}).filter((name) => !Object.hasOwn(observedPlan.services, name)),
   );
+  const removedFromLandofile = new Set(
+    desired === null
+      ? []
+      : Object.keys(observedPlan.services).filter((name) => !Object.hasOwn(desired.services, name)),
+  );
   const { primaryService: _appliedPrimary, ...observedFields } = observedPlan;
   // Exec, tooling, and events target the desired election, so info reports that one.
   const primaryService = desired === null ? observedPlan.primaryService : desired.primaryService;
@@ -261,6 +274,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     plannedPolicy: desired,
     appName: landofile?.document.name ?? plan.name,
     desiredOnly,
+    removedFromLandofile,
   });
   if (options?.deep !== true) return result;
   const agentEnv = yield* resolveAgentEnvAudit(landofile?.document.agentEnv, process.env);

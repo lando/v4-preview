@@ -66,6 +66,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["container-runtime/src/service-stop-schedule.ts"],
   },
   {
+    feature: "user-app-info",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["engine/src/operations/info.ts", "core/src/cli/commands/info-render.ts"],
+  },
+  {
     feature: "storage-reset",
     guide: "docs/guides/cli/storage.mdx",
     sources: [
