@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { lstat, readFile, readlink, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
+import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import { Effect } from "effect";
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
 import { fixture, ownerOnlyFileAccess, scoped } from "./transaction-fixture.ts";
@@ -73,3 +74,49 @@ for (const { mode, prior, targetKind, timing } of tests) {
     expect(await Effect.runPromise(backend.peekLedger("plan"))).toEqual(ledgerBefore);
   });
 }
+
+test("a published adopted-file create advances the ledger even when stage cleanup fails", async () => {
+  const { appRoot, dataRoot } = await fixture();
+  const file: ManagedFile = {
+    id: "test:adopted",
+    owner: "test",
+    path: PortablePath.make("adopted.txt"),
+    mode: "file",
+    format: "text",
+    content: { kind: "text", value: "managed content\n" },
+  };
+  const target = join(appRoot, file.path);
+  const backendOptions = {
+    defaultBase: () => appRoot,
+    ledgerRoot: () => dataRoot,
+    privateFileAccess: ownerOnlyFileAccess,
+  };
+  const backend = Effect.runSync(makeDiskBackend(backendOptions));
+  const service = Effect.runSync(makeManagedFileService(backend));
+  await scoped(service.apply([file]));
+  const original = await readFile(target, "utf8");
+  await Effect.runPromise(service.adopt(file.path));
+  await unlink(target);
+
+  let cleanupAttempted = false;
+  const cleanupFailureBackend = Effect.runSync(
+    makeDiskBackend({
+      ...backendOptions,
+      atomicWrite: (path, content, options) =>
+        writeFileAtomicScoped(path, content, {
+          ...options,
+          removeFile: async () => {
+            cleanupAttempted = true;
+            throw Object.assign(new Error("cannot unlink stage"), { code: "EPERM" });
+          },
+        }),
+    }),
+  );
+  const writer = Effect.runSync(makeManagedFileService(cleanupFailureBackend));
+  const result = await scoped(Effect.result(writer.apply([file])));
+
+  expect(cleanupAttempted).toBe(true);
+  expect(await readFile(target, "utf8")).toBe(original);
+  expect(result).toMatchObject({ _tag: "Success", success: { entries: [{ action: "create" }] } });
+  expect((await Effect.runPromise(backend.peekLedger("plan")))[0]?.state).toBe("managed");
+});

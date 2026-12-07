@@ -1311,6 +1311,8 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
   readonly privateFileAccess: PrivateFileAccess;
   /** Test seam: runs inside the commit guard's window, after staging and before the re-read. */
   readonly beforeCommitCheck?: () => Promise<void> | void;
+  /** Test seam for filesystem publication and cleanup failures. */
+  readonly atomicWrite?: typeof writeFileAtomicScoped;
 }): Effect.fn.Return<ManagedFileBackend> {
   const stateStore = makeStateStore({ privateFileAccess: options.privateFileAccess });
 
@@ -1456,7 +1458,7 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
           }),
       }),
     writeAtomic: (abs, content, operation, mode, guard) =>
-      writeFileAtomicScoped(abs, content, {
+      (options.atomicWrite ?? writeFileAtomicScoped)(abs, content, {
         ...(mode === undefined ? {} : { mode }),
         privateFileAccess: options.privateFileAccess.enforce,
         ...(guard === undefined

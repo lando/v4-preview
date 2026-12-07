@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type FileHandle, link, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { isErrnoCode } from "@lando/sdk/errors";
+import { errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
 import { type OwnerOnlyFileAccess, PrivateFileAccessError } from "./private-file-access.ts";
 
@@ -143,7 +143,9 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
     readonly syncFile?: (handle: FileHandle) => Promise<void>;
     readonly syncDirectory?: (path: string) => Promise<void>;
     readonly beforeCommit?: () => Promise<void>;
-    /** Publish only if `path` is absent. A collision raises `AtomicCommitAborted`. */
+    readonly linkFile?: (from: string, to: string) => Promise<void>;
+    readonly removeFile?: (path: string) => Promise<void>;
+    /** Publish at an absent name; without hard links, check absence before rename. */
     readonly createOnly?: boolean;
   } = {},
 ): Effect.fn.Return<void, unknown, Scope.Scope> {
@@ -172,16 +174,42 @@ export const writeFileAtomicScoped = Effect.fnUntraced(function* (
           renameFile: async (from, to) => {
             if (options.createOnly) {
               try {
-                await link(from, to);
+                await (options.linkFile ?? link)(from, to);
               } catch (cause) {
                 if (isErrnoCode(cause, "EEXIST")) throw new AtomicCommitAborted();
-                throw cause;
+                const code = errnoCode(cause);
+                if (
+                  code !== "EPERM" &&
+                  code !== "ENOTSUP" &&
+                  code !== "EOPNOTSUPP" &&
+                  code !== "ENOSYS" &&
+                  code !== "EXDEV" &&
+                  code !== "EMLINK" &&
+                  // Windows maps ERROR_INVALID_FUNCTION to EISDIR.
+                  !(process.platform === "win32" && code === "EISDIR")
+                ) {
+                  throw cause;
+                }
+                const occupied = await lstat(to).catch((error) => {
+                  if (isErrnoCode(error, "ENOENT")) return undefined;
+                  throw error;
+                });
+                if (occupied !== undefined) throw new AtomicCommitAborted();
+                // Without hard links, an external create between lstat and rename can still race.
+                await rename(from, to);
+                committed = true;
+                return;
               }
-              await removeCreatedFile(from, identity);
+              committed = true;
+              try {
+                await removeCreatedFile(from, identity, options.removeFile);
+              } catch {
+                // The target is already published; stage removal is best-effort.
+              }
             } else {
               await rename(from, to);
+              committed = true;
             }
-            committed = true;
           },
         }),
       // Surface the rejection itself: callers distinguish an aborted commit and a
