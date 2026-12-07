@@ -92,10 +92,12 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-export const composerCommandFor = (release: PhpComposerRelease): string =>
+// The speed floor aborts an attempt that stalls without capping a slow transfer that still makes
+// progress; curl retries that abort like any other timeout.
+export const composerCommandFor = (release: { readonly url: string; readonly sha256: string }): string =>
   [
     "set -eux",
-    `curl -fsSL --compressed --retry 3 --retry-max-time 90 --max-time 30 -o /tmp/composer.phar ${release.url}`,
+    `curl -fsSL --compressed --connect-timeout 30 --speed-limit 1024 --speed-time 30 --retry 3 -o /tmp/composer.phar ${release.url}`,
     `{ echo "${release.sha256}  /tmp/composer.phar" | sha256sum -c - || { printf 'Composer checksum mismatch\\n' >&2; exit 1; }; }`,
     "install -m 0755 /tmp/composer.phar /usr/local/bin/composer",
     "rm -f /tmp/composer.phar",
