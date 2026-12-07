@@ -49,6 +49,11 @@ const contextFacts = Effect.fnUntraced(function* (request: AdmittedRequest, trig
         ? {}
         : { ref, ref_name: ref.replace(/^refs\/(?:heads|tags)\//u, ""), ref_type: tag ? "tag" : "branch" }),
       ...(event.baseRef === undefined ? {} : { base_ref: event.baseRef }),
+      // GitHub sets these only for pull requests; elsewhere they read as empty. A called
+      // workflow sees its caller's event, which this plan does not know.
+      ...(event.name === "pull_request" || event.name === "workflow_call"
+        ? {}
+        : { head_ref: "", base_ref: "" }),
       ...(event.name === "workflow_call"
         ? {}
         : {

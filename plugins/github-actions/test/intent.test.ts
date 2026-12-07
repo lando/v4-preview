@@ -181,6 +181,23 @@ it("knows only the github facts the event supplies", async () => {
   expect(planned.get("payload")?.condition).toMatchObject({ status: "runtime", depends: ["github"] });
 });
 
+it("reads head_ref and base_ref as empty outside pull requests", async () => {
+  const workflow =
+    on.replace("on: push", "on: [push, pull_request]") +
+    job("push-only", "    if: github.head_ref == '' && github.base_ref == ''\n") +
+    job("head", "    if: github.head_ref == ''\n");
+  expect((await jobs(workflow)).get("push-only")?.condition.status).toBe("always");
+  await using repo = await repository({ "ci.yml": workflow });
+  const pr = await Effect.runPromise(
+    planWorkflows({ root: repo.root, event: "pull_request", baseRef: "main" }),
+  );
+  expect(pr.workflows[0]?.jobs[0]?.condition.status).toBe("never");
+  expect(pr.workflows[0]?.jobs[1]?.condition).toMatchObject({
+    status: "runtime",
+    references: ["github.head_ref"],
+  });
+});
+
 it("lists step kinds and authored action references, never script bodies or step inputs", async () => {
   const report = await plan(
     on +
