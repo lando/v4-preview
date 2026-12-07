@@ -20,14 +20,19 @@ const reasons: Record<Reason, string> = {
   "schedule-required": "schedule trigger needs the cron that fired",
   "filter-unsupported": "a filter cannot be evaluated locally",
 };
-// The unresolved paths, then any root no path names (such as `job-status`).
+// The unresolved paths, then any root no path names; `job-status` is the status functions.
 const waitsOn = (unresolved: {
   readonly depends?: readonly string[];
   readonly references?: readonly string[];
 }): string => {
   const references = unresolved.references ?? [];
   const named = new Set(references.map((path) => /^[^.[]+/u.exec(path)?.[0].toLowerCase()));
-  const items = [...references, ...(unresolved.depends ?? []).filter((root) => !named.has(root))];
+  const items = [
+    ...references,
+    ...(unresolved.depends ?? [])
+      .filter((root) => !named.has(root))
+      .map((root) => (root === "job-status" ? "the needed jobs' results" : root)),
+  ];
   return items.length === 0 ? "runtime facts" : list(items);
 };
 
