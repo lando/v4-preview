@@ -167,25 +167,35 @@ describe("ci runbook", () => {
   });
 
   test("keeps the Bun floor decision synchronized across docs and package metadata", async () => {
-    const [runbook, repository, betaDecisions, rootPackage, corePackage, bunVersion] = await Promise.all([
+    const [runbook, repository, betaDecisions, rootPackage, bunVersion] = await Promise.all([
       readText(runbookPath),
       readText(repositoryPath),
       readText(betaDecisionsPath),
       readText(rootPackagePath),
-      readText(corePackagePath),
       readText(bunVersionPath),
     ]);
+    const pinned = bunVersion.trim();
+    const floor = `>=${pinned}`;
 
-    expect(JSON.parse(rootPackage).engines.bun).toBe(">=1.4.5");
-    expect(JSON.parse(corePackage).engines.bun).toBe(">=1.4.5");
-    expect(bunVersion.trim()).toBe("1.4.5");
+    const root = JSON.parse(rootPackage) as { engines: { bun: string }; workspaces: { packages: string[] } };
+    expect(root.engines.bun).toBe(floor);
+    const workspaceManifests = root.workspaces.packages.flatMap((pattern) =>
+      Array.from(new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: repoRoot })),
+    );
+    expect(workspaceManifests).toContain("core/package.json");
+    for (const manifest of workspaceManifests) {
+      const { engines } = JSON.parse(await readText(resolve(repoRoot, manifest))) as {
+        engines?: { bun?: string };
+      };
+      expect({ manifest, bun: engines?.bun }).toEqual({ manifest, bun: floor });
+    }
 
     for (const surface of [runbook, betaDecisions]) {
-      expect(surface).toContain(">=1.4.5");
+      expect(surface).toContain(floor);
       expect(surface).toContain("--bytecode");
     }
 
-    expect(repository).toContain("current minimum is Bun 1.4.5");
+    expect(repository).toContain(`current minimum is Bun ${pinned}`);
     expect(repository).toContain("bytecode for all six release targets");
     expect(repository).toContain("./decisions.md#bun-floor-decision");
 
