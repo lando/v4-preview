@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as LandoEventService from "@lando/engine/services/event-service";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { CliCommandInitEvent, CliCommandRunEvent, type LandoEvent } from "@lando/sdk/events";
 import { EventService } from "@lando/sdk/services";
@@ -13,9 +14,6 @@ type RegionCall =
   | { readonly kind: "paint"; readonly lines: ReadonlyArray<string> }
   | { readonly kind: "release" }
   | { readonly kind: "erase" };
-
-const ESC = String.fromCharCode(27);
-const stripAnsi = (text: string): string => text.replace(new RegExp(`${ESC}\\[[0-9;]*[A-Za-z]`, "g"), "");
 
 const cli = (schema: typeof CliCommandInitEvent | typeof CliCommandRunEvent, phase: "init" | "run") =>
   Schema.decodeUnknownSync(schema)({
@@ -59,7 +57,6 @@ const paintStart = async (events: ReadonlyArray<LandoEvent>): Promise<ReadonlyAr
         const bus = yield* EventService;
         const session = [cli(CliCommandInitEvent, "init"), ...events, cli(CliCommandRunEvent, "run")];
         for (const event of session) yield* bus.publish(event);
-        yield* Effect.sleep("20 millis");
       }).pipe(
         Effect.provide(
           Layer.provideMerge(makeLandoEventConsumer(io, { createLiveRegion }), LandoEventService.layer),
