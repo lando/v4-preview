@@ -1,25 +1,33 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { listAppStorage } from "@lando/engine/operations/storage-list";
+import { previewStoragePrune } from "@lando/engine/operations/storage-prune";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as LandofileServiceLayer from "@lando/engine/services/landofile-live";
+import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import * as ManagedFileTransactionGuardLayer from "@lando/managed-file/transaction-guard";
 import { makeLandoPaths } from "@lando/paths";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import {
+  CacheService,
   ConfigService,
+  ManagedFileTransactionGuard,
   PathsService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
+  StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
+import { unusedVolumesDoctorChecks } from "../../src/cli/commands/doctor-unused-volumes";
+import { atApp, storageTestApp } from "../_support/storage-reset-cli";
 import { withCwd } from "../_support/temp-cwd";
 
 const unusedVolumesOf = async (
@@ -124,3 +132,94 @@ test("a cold remote include skips the check with the command to populate its cac
   ]);
   expect(result.skipped[0]?.reason).not.toContain("--no-network");
 });
+
+const snapshotRoots = async (roots: readonly string[]) => {
+  const entries = await Promise.all(
+    roots.map(async (root) => [
+      root,
+      ...(await readdir(root, { recursive: true })).map((name) => join(root, name)),
+    ]),
+  );
+  return Promise.all(
+    entries
+      .flat()
+      .sort()
+      .map(async (path) => {
+        const { size, mtimeNs } = await lstat(path, { bigint: true });
+        return { path, size, mtimeNs };
+      }),
+  );
+};
+
+test("storage list, non-preparing prune preview and unused-volumes doctor leave all four roots unchanged", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const app = yield* storageTestApp;
+        const paths = makeLandoPaths({ env: app.host.env });
+        const roots = Object.values(paths.roots);
+        yield* Effect.promise(() => Promise.all(roots.map((root) => mkdir(root, { recursive: true }))));
+        const attempts: string[] = [];
+        const refuse = (operation: string) =>
+          Effect.sync((): never => {
+            attempts.push(operation);
+            throw new Error(`Storage inspection attempted ${operation}`);
+          });
+        const memory = makeTestStateStore().service;
+        const store = StateStore.of({
+          ...memory,
+          open: (spec) =>
+            memory.open(spec).pipe(
+              Effect.map((bucket) => {
+                const write = () => refuse(`write to ${bucket.path}`);
+                return {
+                  ...bucket,
+                  set: write,
+                  update: write,
+                  modify: write,
+                  mutate: write,
+                  transition: write,
+                  remove: write(),
+                };
+              }),
+            ),
+        });
+        yield* atApp(
+          app,
+          Effect.gen(function* () {
+            expect((yield* PathsService).roots).toEqual(paths.roots);
+            const cache = yield* CacheService;
+            const guard = yield* ManagedFileTransactionGuard;
+            const before = yield* Effect.promise(() => snapshotRoots(roots));
+            yield* Effect.gen(function* () {
+              const list = yield* listAppStorage();
+              expect(list.stores.find((s) => s.databaseFamily === "mysql")?.mounts).toMatchObject([
+                { service: "db", target: "/var/lib/mysql" },
+              ]);
+              expect(list.unused).toEqual({ observed: true, volumes: [] });
+              expect((yield* previewStoragePrune()).volumes).toEqual([]);
+              const report = yield* unusedVolumesDoctorChecks({ budgetMs: 10000, redact: (s) => s });
+              expect(report.checks).toMatchObject([
+                { name: "unused-volumes", subject: "storage-fixture", status: "pass" },
+              ]);
+            }).pipe(
+              Effect.provide(Layer.merge(AppPlannerLayer.layer, LandofileServiceLayer.layerDefault)),
+              Effect.provideService(StateStore, store),
+              Effect.provideService(CacheService, {
+                ...cache,
+                write: () => refuse("cache write"),
+                writeAtomic: () => refuse("atomic cache write"),
+                invalidate: () => refuse("cache invalidation"),
+              }),
+              Effect.provideService(ManagedFileTransactionGuard, {
+                ...guard,
+                ensureConsistent: () => refuse("managed-file recovery"),
+              }),
+            );
+            expect(attempts).toEqual([]);
+            expect(yield* Effect.promise(() => snapshotRoots(roots))).toEqual(before);
+          }),
+        );
+      }),
+    ),
+  ));
