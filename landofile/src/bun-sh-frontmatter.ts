@@ -181,9 +181,8 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
             ...issue,
             reason: issue.reason ?? "invalid-front-matter",
             suggestion:
-              issue.reason === undefined
-                ? FRONT_MATTER_REMEDIATION
-                : (issue.suggestion ?? "Correct the reported field."),
+              issue.suggestion ??
+              (issue.reason === undefined ? FRONT_MATTER_REMEDIATION : "Correct the reported field."),
             source: { layer: "script" as const, file: scriptPath, path: issue.path },
           })),
           remediation: "Correct the reported front-matter fields.",
