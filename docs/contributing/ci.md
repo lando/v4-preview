@@ -306,6 +306,16 @@ The checker creates a detached temporary worktree at that commit, installs its d
 
 Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings. For findings that need review, it prints ready-to-paste exceptions for `sdk/compatibility-exceptions.json`, grouping the locations that embed the same changed subschema. Fill in each entry's `justification` and add it, or replace the existing entry if the fingerprint already exists. The `fingerprint` identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions. The `locations` list the surfaces and paths that the exception accepts. A later change at the same path has a different fingerprint and needs its own review. Entries stop matching once their change is in the base ref and may be pruned then.
 
+Insert exceptions in `fingerprint` order, or run `bun run fix:compat-exceptions` from the repo root. In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order. The fix command sorts only the JSON file.
+
+An open PR that added entries before the registries were sorted can hit a one-time merge conflict. Start with the sorted files from `main`, then reapply only the exception entries and home-guide rows your branch added or edited. Place each guide row in feature order, then run:
+
+```bash
+bun run fix:compat-exceptions
+bun run check:schema-compatibility
+bun run check:guide-coverage
+```
+
 A family is skipped only when the base commit predates its generator (`scripts/build-schema-snapshot.ts` for SDK and command schemas, `scripts/build-persisted-schema-snapshot.ts` for internal stores). The summary reports per-family skip counts.
 
 For non-persisted schemas, adding values to a proven literal or union set is compatible on inputs and breaking on outputs. Removing values reverses that result. The checker can follow those changes through unchanged object fields, list items, record values (`additionalProperties`), and matching `anyOf` arms. It leaves changes it cannot prove, and changes on strict surfaces without a declared direction, for review.

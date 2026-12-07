@@ -686,8 +686,8 @@ ${step("run")}
 
 const demoEntries: readonly HomeGuideEntry[] = [
   { feature: "demo", guide: "docs/guides/demo.mdx", sources: ["pkg/src/covered.ts"] },
-  { feature: "variant-demo", guide: "docs/guides/variant-demo.mdx", sources: ["pkg/src/uncovered.ts"] },
   { feature: "live-demo", guide: "docs/guides/live-demo.mdx", sources: ["pkg/src/live.ts"] },
+  { feature: "variant-demo", guide: "docs/guides/variant-demo.mdx", sources: ["pkg/src/uncovered.ts"] },
 ];
 
 const guideIdsFor = async (root: string, changed: readonly string[]): Promise<readonly string[]> => {
@@ -975,8 +975,8 @@ test("a deleted path that matches two features' globs selects both guides", asyn
     changed: ["pkg/src/x.ts"],
     hostPlatform: "linux",
     entries: [
-      { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["pkg/**/x.ts"] },
       { feature: "flat-sources", guide: "docs/guides/other.mdx", sources: ["pkg/src/*.ts"] },
+      { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["pkg/**/x.ts"] },
     ],
   });
   expect(selection.diagnostics).toEqual([]);
