@@ -611,7 +611,7 @@ lando stamp abc1234
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"LANDO_URL\"\\s*\\]" } }} />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"EXAMPLE=\"\\s*\\]", not: { regex: "value-canary" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"environment\\.equals-in-name\"[^{}]*\"path\":\\s*\\[\\s*\"env\",\\s*\"EXAMPLE=\"\\s*\\][^{}]*\"suggestion\":\\s*\"Rename the key without =\\.", not: { regex: "value-canary" } } }} />
       <Cleanup />
     </Step>
   </Scenario>

@@ -10,6 +10,7 @@ import {
 import { Effect, Schema } from "effect";
 import { sourceCoordinates } from "./lint-source.ts";
 import { parseLandofile } from "./parser.ts";
+import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 export const FRONT_MATTER_REMEDIATION = `Wrap the front-matter in \`# ---\` markers, prefix every line with \`# \`, and use only ${Object.keys(BunShellScriptFrontMatter.fields).join(", ")}.`;
 
@@ -173,14 +174,19 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
         new BunShellScriptFrontMatterError({
           message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
           path: scriptPath,
-          issues: validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." }).map(
-            (issue) => ({
-              ...issue,
-              reason: "invalid-front-matter",
-              source: { layer: "script" as const, file: scriptPath, path: issue.path },
-            }),
-          ),
-          remediation: FRONT_MATTER_REMEDIATION,
+          issues: (Schema.isSchemaError(cause)
+            ? landofileIssuesFromSchema(cause.issue, parsed)
+            : validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." })
+          ).map((issue) => ({
+            ...issue,
+            reason: issue.reason ?? "invalid-front-matter",
+            suggestion:
+              issue.reason === undefined
+                ? FRONT_MATTER_REMEDIATION
+                : (issue.suggestion ?? "Correct the reported field."),
+            source: { layer: "script" as const, file: scriptPath, path: issue.path },
+          })),
+          remediation: "Correct the reported front-matter fields.",
         }),
     ),
     Effect.result,

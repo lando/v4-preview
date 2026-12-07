@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { BunShellScriptFrontMatterError } from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 import { parseScriptFile } from "../src/bun-sh-discovery.ts";
-import { parseBunShellScriptFrontMatter } from "../src/bun-sh-frontmatter.ts";
+import {
+  inspectBunShellScriptFrontMatter,
+  parseBunShellScriptFrontMatter,
+} from "../src/bun-sh-frontmatter.ts";
 import { parseLandofile } from "../src/parser.ts";
 
 const parse = async (body: readonly string[], newline = "\n") => {
@@ -111,10 +114,27 @@ test("refuses an env name containing = at its key without quoting the value", as
     _tag: "Failure",
     failure: {
       path,
-      issues: [{ path: ["env", "EXAMPLE="], message: expect.stringContaining('cannot contain "="') }],
+      issues: [
+        {
+          path: ["env", "EXAMPLE="],
+          message: expect.stringContaining('cannot contain "="'),
+          reason: "environment.equals-in-name",
+          suggestion: expect.stringContaining("Rename the key without ="),
+        },
+      ],
     },
   });
   expect(JSON.stringify(result)).not.toContain("value-canary");
+});
+
+test.each([
+  ["echo ok", "missing-front-matter"],
+  ["# ---\n# description: valid\necho ok", "invalid-front-matter"],
+])("reports structural remediation for %s", async (content, reason) => {
+  const result = await Effect.runPromise(inspectBunShellScriptFrontMatter("/app/test.bun.sh", content));
+  expect(result.problems).toMatchObject([
+    { reason, suggestion: expect.stringContaining("Wrap the front-matter in `# ---` markers") },
+  ]);
 });
 
 test("attributes a duplicate front matter key to its physical script line", async () => {
