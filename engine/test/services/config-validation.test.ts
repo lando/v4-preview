@@ -145,6 +145,7 @@ test("attributes unknown notify command ids and suggests the closest registered 
         layer: "env",
         tree: { notify: { commands: ["app:strat"] } },
         variables: new Map([[JSON.stringify(["notify", "commands"]), variable]]),
+        rejected: [],
       },
     ],
     { excessKeys: "error", commandIds: new Set(["app:start", "example:release"]) },
