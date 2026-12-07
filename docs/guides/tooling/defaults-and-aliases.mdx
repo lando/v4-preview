@@ -59,7 +59,7 @@ Task-local values win first. Values from included tooling fragments come next. A
 
 Use `commandAliases.custom` to give a canonical command an app-specific shortcut. The canonical id stays put, so scripts can keep using it.
 
-A remap can't free `run`, `scratch`, or a `scratch:*` name for a tooling task. Those belong to scratch apps, and `lando app:config:lint` and `lando start` reject a task named after one. A remap can't free a built-in command id either: a task named `logs` has the id `app:logs`, which the built-in `lando logs` owns. When a built-in owns a task's name, lint and refresh warn and name the fix that works; see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names).
+A remap can't free `run`, `scratch`, a `scratch:*` name, `init`, or `create` for a tooling task: `lando app:config:lint` and `lando start` reject a task named after one. It can't free a built-in command id either: a task named `logs` has the id `app:logs`, which the built-in `lando logs` owns. When a built-in owns a task's name, lint and refresh warn and name the fix that works; see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names).
 
 ```yaml
 tooling:
@@ -80,6 +80,13 @@ lando app:greet
 ```
 
 Set `enabled: false` to suppress every top-level alias in this app, or add tokens under `disabled` to remove only those shortcuts. Canonical ids remain available.
+
+Two groups of names never move, whatever `commandAliases` says:
+
+- `run`, `scratch`, the `scratch:*` names, `init`, and `create` belong to scratch apps and to the commands that start new apps, so `lando scratch` never reads the app you run it from. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `reserved-alias`.
+- The short name of every `app:` built-in is fixed: `lando start` always runs `app:start`, and the same holds for `destroy`, `logs`, `open`, `share:list`, and the rest. So `lando start` means the same thing in every app, and Lando answers it without reading your Landofile. Lint and `lando start` reject a `custom` key or `disabled` entry that names one, with reason `fixed-alias`, even under `enabled: false`.
+
+To add steps around a lifecycle command such as `lando start` or `lando destroy`, use [events](../landofile/events.mdx); to run something different, give it another name, such as a tooling task or a `custom` alias like `ship`. Names such as `version`, `config`, `list`, and `poweroff` aren't `app:` built-ins, so you can still remap or disable them.
 
 The target can also be a plugin command id. With the bundled `@lando/sql` plugin, this makes `lando dump` run `db:export`, and `lando help --format=json` then lists `db:export` with `typeable: "dump"`:
 
@@ -103,6 +110,21 @@ commandAliases:
     <Step name="alias-a-plugin-command">
       <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"db:export\",\"typeable\":\"dump\"" } }} />
     </Step>
+    <Hidden reason="Reserved names and fixed aliases keep their built-ins, and lint rejects a binding that tries to remap one">
+      <Step name="refuse-a-reserved-remap">
+        <Run command="lando app:config set commandAliases.custom.scratch app:greet" />
+        <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"reserved-alias\",\"severity\":\"error\",\"path\":\\[\"commandAliases\",\"custom\",\"scratch\"\\]" } }} />
+        <Verify command="lando help scratch:list --format=json" expect={{ stdout: { regex: "\"typeable\":\"scratch:list\"" } }} />
+        <Run command="lando app:config unset commandAliases.custom.scratch" />
+      </Step>
+      <Step name="refuse-a-fixed-alias-remap">
+        <Run command="lando app:config set commandAliases.custom.destroy app:greet" />
+        <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"fixed-alias\",\"severity\":\"error\",\"path\":\\[\"commandAliases\",\"custom\",\"destroy\"\\]" } }} />
+        <Verify command="lando help destroy --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:destroy\",\"typeable\":\"destroy\"" } }} />
+        <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+        <Run command="lando app:config unset commandAliases.custom.destroy" />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
