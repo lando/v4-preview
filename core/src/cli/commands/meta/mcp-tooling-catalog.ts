@@ -1,5 +1,6 @@
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
 import { readAppCommandCacheForCwdDetailed } from "@lando/engine/cache/command-index-writer";
+import { withConfigRootResolution } from "@lando/engine/config/roots";
 import type { McpAppGeneration } from "@lando/mcp/apps";
 import type { McpDiagnostic, McpToolingCatalog } from "@lando/mcp/service";
 import { resolveLandoRoots } from "@lando/paths";
@@ -49,7 +50,7 @@ export const toolingCatalogFromCache = (
 
 export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: McpAppGeneration) {
   const invocation = yield* CliInvocation;
-  const roots = resolveLandoRoots({ env: invocation.env });
+  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env: invocation.env }));
   const options = {
     cwd: invocation.cwd,
     env: invocation.env,

@@ -1,4 +1,5 @@
 import { resolveLandoRoots } from "@lando/paths";
+import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
 import { type FailureRole, ValidationIssue } from "@lando/sdk/schema";
@@ -80,7 +81,21 @@ export const buildBugReport = (input: {
     current = cause.cause;
   }
   const ctx = input.context;
-  const cacheDir = ctx.cacheRoot ?? resolveLandoRoots({ env: input.sourceEnv ?? process.env }).userCacheRoot;
+  let cacheDir = ctx.cacheRoot;
+  if (cacheDir === undefined) {
+    try {
+      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env }, ["userCacheRoot"]).userCacheRoot;
+    } catch (error) {
+      if (
+        !(
+          error instanceof InvalidConfigFile ||
+          error instanceof InvalidConfigRoot ||
+          error instanceof RejectedEnvRoot
+        )
+      )
+        throw error;
+    }
+  }
   const diagnostics = [error, ...causes];
   const app = error.app;
   const appId =
@@ -133,8 +148,9 @@ export const buildBugReport = (input: {
     remediation: redactor.redactString(text.remediation.join(" ")),
     appId: appId === undefined ? undefined : redactor.redactString(appId),
     providerId: providerId === undefined ? undefined : redactor.redactString(providerId),
-    logsDir: redactor.redactString(`${cacheDir.replace(/\/+$/u, "")}/logs`),
-    cacheDir: redactor.redactString(cacheDir),
+    logsDir:
+      cacheDir === undefined ? "Unavailable" : redactor.redactString(`${cacheDir.replace(/\/+$/u, "")}/logs`),
+    cacheDir: cacheDir === undefined ? "Unavailable" : redactor.redactString(cacheDir),
     ...(issues.length === 0
       ? {}
       : { issues: Schema.decodeUnknownSync(Schema.Array(ValidationIssue))(redactor.redactValue(issues)) }),

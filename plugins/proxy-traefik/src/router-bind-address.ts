@@ -7,7 +7,8 @@
  * normalizes to `127.0.0.1` before Docker publish.
  */
 import { isIP } from "node:net";
-import { envOverlay } from "@lando/paths/overlay";
+import { coldSettings } from "@lando/paths/config-sources";
+import { envOverlayWithVariables } from "@lando/paths/overlay";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -21,15 +22,14 @@ export type RouterBindKind = "loopback" | "unspecified" | "specific";
 const stripBrackets = (value: string): string =>
   value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
 
-const bindFromUnknown = (value: unknown): string | undefined => {
-  if (typeof value !== "object" || value === null) return undefined;
-  const bind = "bindAddress" in value ? value.bindAddress : undefined;
-  return typeof bind === "string" && bind.trim().length > 0 ? bind : undefined;
-};
-
 export const routerBindAddressFromEnv = (
   env: Readonly<Record<string, string | undefined>>,
-): string | undefined => bindFromUnknown(envOverlay({ ...env }).router);
+): string | undefined => {
+  const bind = coldSettings([{ layer: "env", ...envOverlayWithVariables(env) }])(["router", "bindAddress"]);
+  return bind._tag === "known" && typeof bind.value === "string" && bind.value.trim().length > 0
+    ? bind.value
+    : undefined;
+};
 
 export const normalizeRouterBindAddress = (value: string): string => {
   const address = stripBrackets(value.trim()).toLowerCase();

@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
@@ -8,6 +11,7 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Context, Effect, Schema } from "effect";
 import { suggestCommandForSuffix } from "../../src/cli/built-in-command-registry";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog";
+import { processInvocationContext } from "../../src/runtime/invocation-context";
 import { withEnvVar } from "../_support/temp-cwd";
 
 const spec = (id: string): ExecutableCommandSpec => ({
@@ -227,4 +231,38 @@ test("unavailable discovery is explained by colon resolution and unknown-command
     suggestions: ["start"],
     remediation: "Did you mean `lando start`? Plugin commands could not be listed: Discovery broke. Fix it.",
   });
+});
+
+test.each([
+  { LANDO_USER_DATA_ROOT: undefined, LANDO_CONFIG__USER_DATA_ROOT: "42" },
+  { LANDO_USER_DATA_ROOT: "/caller-root", LANDO_CONFIG__USER_DATA_ROOT: "/different-root" },
+])("refuses plugin discovery when the data root is invalid or conflicted: %j", async (override) => {
+  const context = processInvocationContext();
+  const catalog = createPluginCommandCatalog(undefined, undefined, {
+    ...context,
+    env: { ...context.env, ...override },
+  });
+  expect(await catalog.list()).toMatchObject({
+    rows: [],
+    metadata: { status: "unavailable", _tag: "ConfigError" },
+  });
+  expect(await catalog.resolve("fixture:first")).toMatchObject({ unavailable: { _tag: "ConfigError" } });
+  expect(await catalog.hasCloseSpelling(["app:strat"])).toBe(true);
+});
+
+test("refuses plugin discovery when an unreadable config could set plugin directories", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-plugin-catalog-"));
+  try {
+    await writeFile(join(root, "config.yml"), "userDataRoot: [\n");
+    const catalog = createPluginCommandCatalog(undefined, undefined, {
+      ...processInvocationContext(),
+      env: { LANDO_USER_CONF_ROOT: root },
+    });
+    expect(await catalog.list()).toMatchObject({
+      rows: [],
+      metadata: { status: "unavailable", _tag: "ConfigError" },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readGlobalConfigSources } from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -55,6 +56,65 @@ test("attributes dotted label keys to their environment override", async () => {
   expect(result.failure.remediation).not.toContain("lando config set");
 });
 
+test("appends conflicts with explicit env provenance alongside independently invalid file settings", async () => {
+  await writeFile(join(root, "config.yml"), "router:\n  httpPort: 99999\n");
+  process.env.LANDO_CONFIG__ROUTER__HTTPS_PORT = "8443";
+  process.env.LANDO_CONFIG__ROUTER____HTTPS_PORT = "9443";
+  process.env.LANDO_ROUTER_HTTPS_PORT = "443";
+  const result = await load();
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  expect(result.failure.issues).toMatchObject([
+    { path: ["router", "httpPort"], source: { layer: "config-file", file: join(root, "config.yml") } },
+    {
+      reason: "env-conflict",
+      path: ["router", "httpsPort"],
+      source: { layer: "env", variable: "LANDO_CONFIG__ROUTER__HTTPS_PORT", path: ["router", "httpsPort"] },
+      related: [
+        {
+          path: ["router", "httpsPort"],
+          source: {
+            layer: "env",
+            variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT",
+            path: ["router", "httpsPort"],
+          },
+        },
+        {
+          path: ["router", "httpsPort"],
+          source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT", path: ["router", "httpsPort"] },
+        },
+      ],
+    },
+  ]);
+  expect(result.failure.remediation).not.toContain(
+    "Unset or fix the environment override for router.httpsPort",
+  );
+});
+
+test.each([
+  { value: "42", reason: undefined },
+  { value: "/different", reason: "env-conflict" },
+])("host override does not hide invalid env roots: $value", ({ value, reason }) => {
+  const stack = readGlobalConfigSources({
+    env: {
+      ...process.env,
+      LANDO_CONFIG__USER_DATA_ROOT: value,
+      ...(reason === undefined ? { LANDO_USER_DATA_ROOT: undefined } : {}),
+    },
+    host: { userDataRoot: join(root, "host") },
+    sources: { user: true, env: true },
+  });
+  const result = decodeGlobalConfigSources(stack, { excessKeys: "error" });
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  expect(result.failure.issues).toMatchObject([
+    {
+      path: ["userDataRoot"],
+      source: { layer: "env", variable: "LANDO_CONFIG__USER_DATA_ROOT" },
+      ...(reason === undefined ? {} : { reason }),
+    },
+  ]);
+});
 test.each([
   {
     host: "hostEvents:\n  pre-start:\n    - echo container\n",

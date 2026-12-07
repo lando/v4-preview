@@ -114,6 +114,31 @@ test.each(["unset", "edit", "telemetry"] as const)(
   },
 );
 
+test.each([
+  {
+    env: { LANDO_CONFIG__ROUTER__HTTPS_PORT: "8443", LANDO_CONFIG__ROUTER____HTTPS_PORT: "9443" },
+    variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT",
+  },
+  {
+    env: { LANDO_USER_DATA_ROOT: "/one", LANDO_CONFIG__USER_DATA_ROOT: "/two" },
+    variable: "LANDO_USER_DATA_ROOT",
+  },
+])("a conflict at $variable permits repair and reports the env failure", async ({ env, variable }) => {
+  await writeFile(join(root, "config.yml"), "router:\n  httpPort: 8080\n");
+  const { result, warnings } = await run(
+    { subcommand: "set", key: "router.httpPort", value: "8081", type: "number" },
+    env,
+  );
+  expect(Result.isSuccess(result)).toBe(true);
+  expect(await readFile(join(root, "config.yml"), "utf8")).toContain("httpPort: 8081");
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
+      remediation: expect.stringContaining(variable),
+    },
+  ]);
+});
+
 test.each(["view", "validate"] as const)(
   "%s failures never include a malformed header secret",
   async (subcommand) => {

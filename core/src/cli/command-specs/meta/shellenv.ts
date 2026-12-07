@@ -1,5 +1,4 @@
-import { configFileError } from "@lando/engine/config/config-file-error";
-import { InvalidConfigFile } from "@lando/paths/config-sources";
+import { configRootFailure } from "@lando/engine/config/roots";
 import type { ConfigError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
@@ -41,9 +40,8 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError |
       Effect.try({
         try: () => renderShellenv(shellenvShellFromInput(input), shellenvDataRoot(invocation.env)),
         catch: (error) => {
-          if (error instanceof InvalidConfigFile) return configFileError(error);
           if (error instanceof ShellenvInstallRecordError) return error;
-          throw error;
+          return configRootFailure(error);
         },
       }),
     ),
