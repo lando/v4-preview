@@ -83,6 +83,11 @@ export const CONFIG_LINT_RULES = {
         id: "environment.reserved-name",
         summary: "An environment map key or assignment name is `__proto__`.",
       },
+      {
+        id: "environment.equals-in-name",
+        summary:
+          "An environment map key contains `=`, which the container would read as the end of the name.",
+      },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
       {

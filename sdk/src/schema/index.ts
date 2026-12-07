@@ -117,6 +117,7 @@ export {
 export * from "./endpoint-selection.ts";
 export * from "./engine-identity.ts";
 export { ToolingEnvironment } from "./environment-input.ts";
+export { isAssignableEnvironmentName } from "./environment-name.ts";
 export * from "./environment-value.ts";
 export * from "./event-plan.ts";
 export * from "./execution-site.ts";

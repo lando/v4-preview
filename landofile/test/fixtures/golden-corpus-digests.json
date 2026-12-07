@@ -311,6 +311,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/environment-equals-in-name",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/environment-null-value",
       "invalid": {
         "status": "invalid",

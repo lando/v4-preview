@@ -103,6 +103,20 @@ test("attributes YAML parse errors to the physical script line", async () => {
   }
 });
 
+test("refuses an env name containing = at its key without quoting the value", async () => {
+  // Given / When
+  const { path, result } = await parse(["env:", '  "EXAMPLE=": value-canary', "  app.mode-name: a=b"]);
+  // Then
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      path,
+      issues: [{ path: ["env", "EXAMPLE="], message: expect.stringContaining('cannot contain "="') }],
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("value-canary");
+});
+
 test("attributes a duplicate front matter key to its physical script line", async () => {
   const { path, result } = await parse(["description: first", "description: second"]);
   expect(result).toMatchObject({

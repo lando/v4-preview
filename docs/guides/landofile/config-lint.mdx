@@ -179,7 +179,9 @@ An unknown key gets a `suggestion` naming the closest allowed key when the typo 
 
 A removed spelling such as `workingDirectory` or `dockerfileInline` is one `landofile.validation` finding with `reason: "key.renamed"`. The `suggestion` names the canonical key (`working_dir`, `dockerfile_inline`). Match on `reason` rather than the message.
 
-If your service has `environment: [FOO]`, lint reports `environment.bare-entry` at `services.web.environment[0]` (for a service named `web`). To pass `FOO` from your host, use the suggested entry `"FOO={{ env.FOO }}"` and set `FOO` before running Lando. For a literal value, write `FOO=value`; `FOO=` passes an empty string. When scripting against lint JSON, match `rule` and `reason` rather than the message. The [rule reference](../../reference/config-lint-rules.mdx#reasons-within-a-rule) lists the documented reasons.
+If your service has `environment: [FOO]`, lint reports `environment.bare-entry` at `services.web.environment[0]` (for a service named `web`). To pass `FOO` from your host, use the suggested entry `"FOO={{ env.FOO }}"` and set `FOO` before running Lando. For a literal value, write `FOO=value`; `FOO=` passes an empty string.
+
+An environment name can't contain `=`, because the container splits each variable at its first `=` and would read a different name. A map key such as `"EXAMPLE=": value` gets `environment.equals-in-name` at that key, and the finding never repeats the value. The same rule covers tooling `env` and [script front-matter `env`](../tooling/bun-shell-scripts.mdx). Names with dots or hyphens, such as `app.mode-name`, are fine, and so are values that contain `=`, such as `app.mode-name: a=b`. When scripting against lint JSON, match `rule` and `reason` rather than the message. The [rule reference](../../reference/config-lint-rules.mdx#reasons-within-a-rule) lists the documented reasons.
 
 ## Read rejected Compose keys
 
@@ -382,6 +384,13 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
     <Step name="lint">
       <UseFixture name="environment-reserved-name" />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]reserved-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"__proto__\"\\].*\"suggestion\":.*KEY: value", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="environment-equals-in-name" render={false} reason="Check the located repair for an equals sign in a map key">
+    <Step name="lint">
+      <UseFixture name="environment-equals-in-name" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"EXAMPLE=\"\\].*\"suggestion\":.*Rename the key without =", not: { regex: "value-canary" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"tooling\",\"check\",\"env\",\"TOOL=\"\\]" } }} />
     </Step>
   </Scenario>
   <Scenario id="environment-null-value" render={false} reason="Check the literal empty and explicit host repairs">

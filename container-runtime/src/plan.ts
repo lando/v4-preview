@@ -14,7 +14,11 @@ import { ContainerPlanError } from "./container-plan-error.ts";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "./create-fingerprint.ts";
 import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
 import { dataRootLabels } from "./data-root-labels.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "./environment-values.ts";
+import {
+  literalServiceEnvironment,
+  requireAssignableEnvironmentNames,
+  requireCurrentCreationPlan,
+} from "./environment-values.ts";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
@@ -303,6 +307,7 @@ export const containerCreateBodyFragment = (
   options: ContainerCreateBodyOptions = {},
 ): Record<string, unknown> => {
   requireCurrentCreationPlan(plan);
+  requireAssignableEnvironmentNames(plan, service, options.environment);
   const artifact = service.artifact;
   if (artifact?.kind !== "ref") {
     return (options.onMissingArtifact ?? missingArtifact)(artifact);

@@ -145,6 +145,43 @@ test.each(["TOKEN", "URL"])(
   },
 );
 
+test("a service variable name containing = fails before any resolution or resource mutation", async () => {
+  // Given
+  const desired = withService({ ...service, environment: { "EXAMPLE=": "value-canary" } });
+  const fake = fakeEngine();
+  let resolutions = 0;
+  // When
+  const error = await Effect.runPromise(
+    Effect.flip(
+      bringUp(desired, {
+        api: fake.api,
+        ctx,
+        resolveServiceEnvironment: () => {
+          resolutions += 1;
+          return Effect.succeed({ "EXAMPLE=": "value-canary" });
+        },
+      }),
+    ),
+  );
+  // Then
+  expect(error).toBeInstanceOf(PlanReplanRequiredError);
+  expect(error.message).toContain("web");
+  expect(JSON.stringify(error)).not.toContain("value-canary");
+  expect(resolutions).toBe(0);
+  expect(fake.mutations()).toEqual([]);
+});
+
+test("direct create payload keeps dotted names and = in values but refuses = in a name", () => {
+  // Given
+  const assignable = { ...service, environment: { "app.mode-name": "a=b" } };
+  const ambiguous = { ...service, environment: { "EXAMPLE=": "value" } };
+  // When / Then
+  expect(containerCreateBodyFragment(withService(assignable), assignable).Env).toEqual(["app.mode-name=a=b"]);
+  expect(() => containerCreateBodyFragment(withService(ambiguous), ambiguous)).toThrow(
+    PlanReplanRequiredError,
+  );
+});
+
 test("direct create payload cannot bypass legacy eligibility even with a concrete environment", () => {
   // Given / When / Then
   expect(() => containerCreateBodyFragment(legacyPlan(), service, { environment: {} })).toThrow(
