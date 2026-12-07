@@ -6,7 +6,6 @@ import {
 } from "@lando/engine/operations/plugin-install";
 
 import {
-  ChoicesUnavailableError,
   ConfigError,
   InteractionCancelledError,
   InteractionRequiredError,
@@ -49,7 +48,6 @@ const isTrustFailure = Schema.is(
     InteractionCancelledError,
     InteractionUnavailableError,
     PromptValidationError,
-    ChoicesUnavailableError,
   ]),
 );
 
