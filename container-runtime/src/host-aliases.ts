@@ -54,7 +54,7 @@ export const writeHostAliases = (lines: string[], hosts: HostAliasMap): void => 
   for (const [hostname, addresses] of Object.entries(hosts).sort(([left], [right]) =>
     left.localeCompare(right),
   )) {
-    const key = `      ${yamlMappingKeyText(hostname)}:`;
+    const key = `      ${yamlMappingKeyText(hostname, "      ")}:`;
     if (typeof addresses === "string") lines.push(`${key} ${quoteYamlScalar(addresses)}`);
     else {
       lines.push(key);

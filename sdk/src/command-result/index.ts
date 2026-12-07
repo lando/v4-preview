@@ -1,7 +1,8 @@
 import type { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { JsonProjectionError } from "../errors/command.ts";
-import { YamlEmitError, emitYamlDocument } from "../yaml/document.ts";
+import { emitYamlDocument } from "../yaml/document.ts";
+import { YamlEmitError } from "../yaml/error.ts";
 import { toWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import { type CommandEnvelopeOptions, encodeCommandEnvelope, fallbackEnvelope } from "./envelope.ts";
 import { projectStreamResultFrame } from "./frames.ts";

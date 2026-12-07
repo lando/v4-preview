@@ -42,7 +42,7 @@ const emitArray = (items: ReadonlyArray<unknown>, indent: number): ReadonlyArray
 };
 
 const emitValue = (key: string, value: unknown, indent: number, marker = ""): ReadonlyArray<string> => {
-  const keyText = yamlMappingKeyText(key);
+  const keyText = yamlMappingKeyText(key, " ".repeat(indent + marker.length));
   const prefix = `${" ".repeat(indent)}${marker}${keyText}:`;
   if (Array.isArray(value)) {
     if (value.length === 0) return [`${prefix} []`];

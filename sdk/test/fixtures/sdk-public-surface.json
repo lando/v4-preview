@@ -1,5 +1,6 @@
 {
   "hostMaintenanceTeardownSignature": "teardown?: (input: { readonly paths: HostRuntimePaths; readonly platform: HostPlatform; readonly stateStore: PluginStateStore; }) => Effect.Effect<HostTeardownResult, never>",
+  "yamlMappingKeyTextSignature": "(key: string, indent: string, style?: \"quoted\" | \"flow\") => string",
   "routerContributionFields": [
     "capabilities",
     "defaultFor",

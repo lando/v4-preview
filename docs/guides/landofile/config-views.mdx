@@ -56,6 +56,43 @@ Resolved is the default. It shows the canonical configuration after expression m
       <Verify command={`lando app:config describe 'services.web.environment["x.dotted"]' --format=json`} expect={{ stdout: { regex: "x\\.dotted" } }} />
     </Step>
   </Scenario>
+  <Scenario id="portable-yaml" render={false} reason="Compare machine YAML with JSON and re-read the emitted Landofile">
+    <Step name="round-trip-yaml">
+      <Run runtime="library" displayCode="lando app:config --source merged --format=yaml" code={`const { parse } = yield* Effect.promise(() => import("yaml"));
+const file = context.testDir + "/.lando.yml";
+const slash = String.fromCharCode(92);
+const label = "word" + String.fromCharCode(0xa0) + "#42";
+const longKey = "A".repeat(1025);
+yield* Effect.promise(() => Bun.write(file, [
+  "name: portable-yaml",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "    environment:",
+  '      FLAG: "off"',
+  '      MOTTO: "first' + slash + 'u2028second' + slash + 'u007f"',
+  "      LABEL: " + label,
+  "      " + longKey + ": value",
+  "",
+].join(String.fromCharCode(10))));
+const args = ["app:config", "--source", "merged"];
+const json = yield* context.runCli([...args, "--format=json"]);
+const yaml = yield* context.runCli([...args, "--format=yaml"]);
+expect(json.exitCode).toBe(0);
+expect(yaml.exitCode).toBe(0);
+const envelope = JSON.parse(json.stdout);
+expect(parse(yaml.stdout, { version: "1.1" })).toEqual(envelope);
+expect(yaml.stdout.includes(String.fromCharCode(0x7f))).toBe(false);
+expect(envelope.result.landofile.services.web.environment.LABEL).toBe(label);
+expect(envelope.result.landofile.services.web.environment[longKey]).toBe("value");
+const resolved = yield* context.runCli(["app:config", "--format=yaml"]);
+expect(resolved.exitCode).toBe(0);
+yield* Effect.promise(() => Bun.write(file, resolved.stdout));
+const reread = yield* context.runCli([...args, "--format=json"]);
+expect(reread.exitCode).toBe(0);
+expect(JSON.parse(reread.stdout).result.landofile).toEqual(envelope.result.landofile);`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document

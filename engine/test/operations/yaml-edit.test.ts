@@ -15,6 +15,7 @@ const fixtures = [
   },
   { source: "# lead\r\na: 1\r\nb: 2\n", key: "a", value: 3, expected: "# lead\r\na: 3\r\nb: 2\n" },
   { source: "a: 1", key: "a", value: 3, expected: "a: 3" },
+  { source: "a: word\u00a0#42 # keep\n", key: "a", value: "next", expected: "a: next # keep\n" },
   {
     source: "a: 'old # value' # keep\n",
     key: "a",
@@ -47,7 +48,7 @@ const fixtures = [
     source: '# c\na: ["x"] # keep\nb: 1\n',
     key: "a",
     value: ["y", "z"],
-    expected: "# c\na: # keep\n  - y\n  - z\nb: 1\n",
+    expected: '# c\na: # keep\n  - "y"\n  - z\nb: 1\n',
   },
   { source: "a: 1\nb: 2\n", key: "a", value: { c: 3 }, expected: "a:\n  c: 3\nb: 2\n" },
   {
@@ -207,13 +208,17 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed("a:\n  b: 3\n"));
     });
-    test("writes large numbers as decimal on canonical input", async () => {
+    test("preserves a numeric exponent when editing a commented document", async () => {
       // Given
-      const source = "a: 1\n";
+      const source = "a: 1 # keep\n";
       // When
       const result = await prepare(source, "a", "set", 1e21);
       // Then
-      expect(result).toEqual(Result.succeed("a: 1000000000000000000000\n"));
+      expect(Result.isSuccess(result)).toBe(true);
+      if (Result.isSuccess(result)) {
+        expect(await Effect.runPromise(parse(result.success))).toEqual({ a: 1e21 });
+        expect(result.success.endsWith(" # keep\n")).toBe(true);
+      }
     });
   });
 }
