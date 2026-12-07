@@ -5,7 +5,6 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { getLandofileValueSource } from "@lando/landofile/validation";
 import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
 import type { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
-import type { LandofileShape } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { CommandRegistry, LandofileService, PathsService, type RegisteredCommand } from "@lando/sdk/services";
 /**
@@ -36,6 +35,7 @@ import { compileInspectedAppCommands } from "../cache/command-compiler.ts";
 import type { CommandIndexEntry } from "../cache/command-index.ts";
 import { readFreshAppCommandCacheForCwd, writeAppCommandCache } from "../cache/command-index-writer.ts";
 import { fingerprintsFromInspection } from "../cache/command-script-freshness.ts";
+import type { CommandAliasPolicy } from "../commands/alias-policy.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
@@ -71,11 +71,11 @@ const toRegisteredCommands = (entries: ReadonlyArray<CommandIndexEntry>): Readon
   });
 
 export const layerWith = (
-  registrationError: (
-    policy: LandofileShape["commandAliases"],
-    entries: ReadonlyArray<CommandIndexEntry>,
-    pluginCommandIds: readonly string[],
-  ) => CommandAliasConflictError | CommandAliasTargetError | undefined,
+  registrationError: (check: {
+    readonly app: CommandAliasPolicy | undefined;
+    readonly entries: ReadonlyArray<CommandIndexEntry>;
+    readonly pluginIds: readonly string[];
+  }) => CommandAliasConflictError | CommandAliasTargetError | undefined,
 ) =>
   Layer.effect(
     CommandRegistry,
@@ -95,7 +95,11 @@ export const layerWith = (
             includeScriptInventory: true,
           }).pipe(Effect.catch(() => Effect.succeed(null)));
           if (cached !== null) {
-            const error = registrationError(cached.aliasPolicy, cached.entries, pluginCommandIds);
+            const error = registrationError({
+              app: cached.aliasPolicy,
+              entries: cached.entries,
+              pluginIds: pluginCommandIds,
+            });
             if (error !== undefined) return yield* Effect.fail(error);
             return toRegisteredCommands(cached.entries);
           }
@@ -125,7 +129,11 @@ export const layerWith = (
             inspection: scripts,
             redact: redactor.redactString,
           });
-          const error = registrationError(landofile.commandAliases, entries, pluginCommandIds);
+          const error = registrationError({
+            app: landofile.commandAliases,
+            entries,
+            pluginIds: pluginCommandIds,
+          });
           if (error !== undefined) return yield* Effect.fail(error);
           yield* writeAppCommandCache({
             env,

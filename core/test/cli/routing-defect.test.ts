@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { lastEnvelope } from "./subprocess-support";
 
 test.each([
   { name: "a tooling name", argv: ["custom-tool", "--format=json"], debug: false },
@@ -53,7 +54,8 @@ await runCli({ argv: ${JSON.stringify(argv)}, rootUrl: import.meta.url,
       expect(stdout).not.toContain("routing-private-token");
       expect(stdout).not.toMatch(/\n\s+at /u);
       expect(stdout).not.toContain("embedded-stack");
-      expect(Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(stdout))).toMatchObject({
+      // `exec` is a fixed alias, routed before discovery, so its defect ends exec's frame stream.
+      expect(Schema.decodeUnknownSync(CommandResultEnvelope)(lastEnvelope(stdout))).toMatchObject({
         ok: false,
         error: { _tag: "LandoInternalError" },
       });

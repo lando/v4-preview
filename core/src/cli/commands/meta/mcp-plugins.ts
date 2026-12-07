@@ -18,7 +18,7 @@ import { CliInvocation } from "../../../runtime/invocation-context";
 import { validateEventCommandInput } from "../../event-command-input";
 import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-command-target";
 import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../format-flag-metadata";
-import type { PluginCommandDiagnostic } from "../../plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import { requireConfirmation } from "../../require-confirmation";
 import type { McpCommandRegistry } from "./mcp-registry";
 

@@ -10,7 +10,7 @@ import type {
   GenerationHostServices,
   LandoGenerationRuntime,
 } from "../../../runtime/layer";
-import type { PluginCommandDiagnostic } from "../../plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import { projectMcpPluginCommands, retryFailedMcpPluginCommands } from "./mcp-plugins";
 
 export interface McpAppGenerationRecord extends McpAppGeneration {

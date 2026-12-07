@@ -192,7 +192,8 @@ test.each([
 );
 
 // A reserved scratch name breaks only its own script: invocation refuses it, siblings keep working.
-test.each([{}, { enabled: false }, { disabled: ["run"] }, { custom: { run: "app:run" } }])(
+// No alias policy may name a reserved name (planning rejects one), so only `enabled` can vary here.
+test.each([{}, { enabled: false }])(
   "reserved scratch-name scripts index beside their siblings under alias policy %j",
   async (policy) => {
     // Given
@@ -235,7 +236,8 @@ test("the built-in keeps a reserved name a script also claims", async () => {
   );
 });
 
-test.each([{ enabled: false }, { disabled: ["info"] }, { custom: { info: "app:hello" } }])(
+// No policy may name `info`, a fixed alias (planning rejects one), so only `enabled` can vary here.
+test.each([{}, { enabled: false }])(
   "canonical script collisions still fail under alias policy %j",
   async (policy) => {
     // Given
@@ -265,7 +267,8 @@ test("valid nested scripts and Landofile precedence survive refresh", async () =
       const result = await Effect.runPromise(refresh);
       const cache = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: root, cacheRoot }));
       const route = await Effect.runPromise(resolveToolingRoute("app:db:seed", { cwd: root, cacheRoot }));
-      const bare = await Effect.runPromise(resolveToolingRoute("db:seed", { cwd: root, cacheRoot }));
+      // A nested script claims no top-level name (bare db:seed is the bundled SQL plugin's id).
+      const bare = await Effect.runPromise(resolveToolingRoute("env:init", { cwd: root, cacheRoot }));
       // Then
       expect(result.commandsCompiled).toBe(4);
       expect(cache?.entries.map(({ id }) => id)).toEqual([

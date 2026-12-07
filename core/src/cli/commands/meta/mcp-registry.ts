@@ -13,7 +13,7 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { appConfigMcpSpecs } from "../../command-specs/app/config";
-import type { PluginCommandDiagnostic } from "../../plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import type { LandoCommandSpec } from "../../spec/command-spec";
 import { toolingCatalogFromCache } from "./mcp-tooling-catalog";
 

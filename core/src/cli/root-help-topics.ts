@@ -30,7 +30,6 @@ export const aliasNamespaceOf = (entry: ManifestCommand): string | undefined => 
   const { primary } = typeableName({
     canonicalId: entry.spec.id,
     builtInAliases: entry.aliases,
-    implicitNamespaceStrip: false,
   });
   const [namespace, ...rest] = primary.split(":");
   return namespace !== undefined &&

@@ -12,10 +12,11 @@ import { AppPlanner, CommandRegistry, RuntimeProviderRegistry } from "@lando/sdk
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { renderColdAllHelp, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
+import { commandView } from "../../src/cli/command-catalog.ts";
 import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
-import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/compiled-help.ts";
+import { HelpCatalogResult, buildHelpCatalog } from "../../src/cli/help-catalog.ts";
 import { redactHelpText } from "../../src/cli/help-redaction.ts";
-import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
+import { ownerPolicy } from "../../src/cli/invocation-owner-policy.ts";
 import { renderPreCommandFailure } from "../../src/cli/spec/command-boundary.ts";
 import { toolingMetadataStatus } from "../../src/cli/tooling-cache-status.ts";
 import { readCliAppCommandCache } from "../../src/cli/tooling-command-cache.ts";
@@ -194,6 +195,8 @@ test.each([
         _tag: "tooling",
         commandId: "app:empty",
         name: "empty",
+        names: { primary: "empty", extras: ["app:empty"] },
+        resolution: { typed: "empty", kind: "name", fixed: false },
         summary: "",
         hidden: false,
         availability: { _tag: "Ready", input, ...(wrapper ? { wrapper: true as const } : {}) },
@@ -321,7 +324,7 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const metadata = toolingMetadataStatus(receipt);
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
-    const catalog = buildHelpCatalog(cache, metadata);
+    const catalog = buildHelpCatalog(commandView(cache), metadata);
     const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
     const all = await redactHelpText(renderColdAllHelp({ style: false }), undefined, metadata);
     // Then

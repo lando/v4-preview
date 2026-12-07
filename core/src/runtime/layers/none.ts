@@ -1,4 +1,4 @@
-import { builtInCommandIds, bundledPluginModules } from "@lando/engine/composition";
+import { builtInCommandFacts, bundledPluginModules } from "@lando/engine/composition";
 import type { BootstrapLayerInputs } from "@lando/engine/runtime/bootstrap-layer-support";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
 import { GlobalConfigSources } from "@lando/engine/services/config";
@@ -8,7 +8,7 @@ export const makeNoneBootstrapLayer = (inputs: BootstrapLayerInputs) =>
   Layer.mergeAll(
     Layer.succeed(RuntimeLayerFactory, inputs.runtimeLayerFactory),
     Layer.succeed(GlobalConfigSources, {
-      commandIds: builtInCommandIds(),
+      commandIds: builtInCommandFacts().ids,
       commandPlugins: {
         manifests: inputs.pluginDiscovery.bundled
           ? bundledPluginModules().map((module) => module.manifest)

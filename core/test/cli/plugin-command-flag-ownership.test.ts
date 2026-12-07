@@ -511,9 +511,10 @@ test("an interrupted plugin graph acquisition propagates", async () => {
   const { createPluginCommandCatalog } = await import("../../src/cli/plugin-command-catalog.ts");
   const controller = new AbortController();
   const started = Promise.withResolvers<void>();
-  const catalog = createPluginCommandCatalog(controller.signal, () =>
-    Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
-  );
+  const catalog = createPluginCommandCatalog({
+    signal: controller.signal,
+    acquireGraph: () => Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
+  });
   // When the invocation is interrupted.
   const pending = catalog.resolve("fixture:run");
   const outcome = pending.catch((cause: unknown) => cause);

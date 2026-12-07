@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { COMMON_COMMAND_IDS, commonRows, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
+import { COMMON_COMMAND_IDS, commonRows } from "../../src/cli/cold-help-rows.ts";
+import { renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
 import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
 
 const cliEntry = resolve(import.meta.dirname, "../../..", "core/bin/lando.ts");

@@ -4,7 +4,7 @@ import type { CliInvocationContext } from "../runtime/invocation-context";
 import { runCompiledCommand, setActiveCommandId } from "./compiled-runtime";
 import { applyFailureOutputMode } from "./failure-output";
 import { type InvocationHead, possiblePayloadStdout } from "./invocation";
-import type { InvocationOwner } from "./invocation-owner";
+import type { InvocationOwner } from "./invocation-owner-policy";
 import { applyInvocationSelections, failurePayloadStdout } from "./invocation-selections";
 import type { readConfigCliGlobals } from "./renderer-mode-resolution";
 
