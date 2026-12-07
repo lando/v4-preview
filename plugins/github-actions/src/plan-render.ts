@@ -55,10 +55,17 @@ const describeTarget = (event: WorkflowPlanReport["event"]): string => {
   }
 };
 
+const describeCause = (because: PlannedJob["condition"]["because"]): string => {
+  if (because === undefined || because.length === 0) return "condition is false";
+  const jobs = shortList(because.map(({ job }) => job));
+  return because.every(({ result }) => result === "skipped")
+    ? `${jobs} ${because.length === 1 ? "is" : "are"} skipped`
+    : `${jobs} did not succeed`;
+};
 const describeRunner = (job: PlannedJob): string => {
   switch (job.strategy.status) {
     case "not-applicable":
-      return "skipped: condition is false";
+      return `skipped: ${describeCause(job.condition.because)}`;
     case "not-expanded":
       return "reusable workflow (not fetched)";
     case "runtime":

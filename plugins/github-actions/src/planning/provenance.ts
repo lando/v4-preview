@@ -24,7 +24,7 @@ const markJob = (job: JobIntent, baseline: JobIntent | undefined): JobIntent => 
     ...job,
     condition:
       condition.status !== "runtime" && condition.status !== baseline?.condition.status
-        ? { status: condition.status, assumed: true }
+        ? { ...condition, assumed: true }
         : condition,
   };
   if (strategy.status !== "known") return marked;

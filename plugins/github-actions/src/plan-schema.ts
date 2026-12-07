@@ -123,6 +123,12 @@ export const JobCondition = Schema.Struct({
   references: Schema.optionalKey(References),
   source: Schema.optionalKey(SourceLocation),
   assumed: Assumed,
+  /** For `never`: the jobs whose known end, not the job's own expression alone, decided it. */
+  because: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ job: Schema.String, result: Schema.Literals(["failure", "cancelled", "skipped"]) }),
+    ),
+  ),
 });
 export const JobStrategy = Schema.Struct({
   status: Schema.Literals(["known", "runtime", "not-applicable", "not-expanded"]),

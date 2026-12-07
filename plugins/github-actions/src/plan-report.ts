@@ -194,6 +194,13 @@ export const projectJobIntent = Effect.fnUntraced(function* (
       ...(condition.status === "runtime" || condition.assumed === undefined
         ? {}
         : { assumed: condition.assumed }),
+      ...(condition.status === "never" && condition.because !== undefined
+        ? {
+            because: condition.because
+              .slice(0, referenceLimits.count)
+              .map(({ job, result }) => ({ job: textOrMarker(projector, job), result })),
+          }
+        : {}),
     },
     strategy:
       strategy.status === "known"

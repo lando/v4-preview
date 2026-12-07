@@ -44,7 +44,18 @@ it("skips the default-gated job below an always() job when an ancestor failed", 
     ["needs.build.result=failure"],
   );
   expect(planned.cleanup?.condition).toEqual({ status: "always", source: expect.anything() });
-  expect(planned.publish?.condition).toEqual({ status: "never", assumed: true });
+  expect(planned.publish?.condition).toEqual({
+    status: "never",
+    assumed: true,
+    because: [{ job: "build", result: "failure" }],
+  });
+  const report = await plan(
+    job("build") +
+      job("cleanup", "    needs: build\n    if: always()\n") +
+      job("publish", "    needs: cleanup\n"),
+    { assume: ["needs.build.result=failure"] },
+  );
+  expect(renderPlan(report)).toContain("  publish  skipped: build did not succeed  (assumed)\n");
 });
 
 it("never infers success from job-level continue-on-error", async () => {
@@ -54,7 +65,11 @@ it("never infers success from job-level continue-on-error", async () => {
     job("rescue", "    needs: flaky\n    if: failure()\n");
   expect((await rows(jobs, [])).after?.condition.status).toBe("when-needs-succeed");
   const failed = await rows(jobs, ["needs.flaky.result=failure"]);
-  expect(failed.after?.condition).toEqual({ status: "never", assumed: true });
+  expect(failed.after?.condition).toEqual({
+    status: "never",
+    assumed: true,
+    because: [{ job: "flaky", result: "failure" }],
+  });
   expect(failed.rescue?.condition).toMatchObject({ status: "always", assumed: true });
 });
 
@@ -66,8 +81,8 @@ it("keeps what-if provenance on every job an assumed skip reaches", async () => 
     ["needs.gate.result=skipped"],
   );
   expect([planned.child?.condition, planned.grandchild?.condition]).toEqual([
-    { status: "never", assumed: true },
-    { status: "never", assumed: true },
+    { status: "never", assumed: true, because: [{ job: "gate", result: "skipped" }] },
+    { status: "never", assumed: true, because: [{ job: "child", result: "skipped" }] },
   ]);
   expect(planned.gate?.condition.assumed).toBeUndefined();
 });

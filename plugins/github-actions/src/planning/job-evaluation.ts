@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import {
   type ContextFacts,
   type Deferred,
+  type Status,
   type StatusSnapshot,
   evaluateCondition,
   evaluateContextTruth,
@@ -24,8 +25,19 @@ import { type MatrixLeg, type MatrixValue, expandMatrixWithBudget } from "./matr
 // One reading of a job for static intent and the scheduler: its condition under whatever
 // dependency facts are known, then its strategy, matrix legs, and per-leg fields.
 export type Unresolved = Pick<Deferred, "depends" | "references">;
+/** A job whose known end decided a dependent's condition. */
+export interface DependencyCause {
+  readonly job: string;
+  readonly result: Exclude<Status, "success">;
+}
 export type ConditionIntent =
-  | { readonly status: "always" | "never" | "when-needs-succeed"; readonly assumed?: true }
+  | { readonly status: "always" | "when-needs-succeed"; readonly assumed?: true }
+  | {
+      readonly status: "never";
+      readonly assumed?: true;
+      /** Set when known dependency results, not the job's own expression alone, decided it. */
+      readonly because?: readonly DependencyCause[];
+    }
   | ({ readonly status: "runtime" } & Unresolved);
 export interface LegIntent extends LegFields {
   readonly matrix: MatrixLeg;

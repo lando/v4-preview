@@ -24,17 +24,30 @@ const conditions = async (jobs: string) => {
   );
 };
 
-it("skips every default-gated job downstream of a job whose condition is false", async () => {
-  const planned = await conditions(
+it("skips every default-gated job downstream of a job whose condition is false, naming the cause", async () => {
+  const jobs =
     job("gate", "    if: false\n") +
-      job("child", "    needs: gate\n") +
-      job("grandchild", "    needs: child\n") +
-      job("sibling", "    needs: [gate, other]\n") +
-      job("other"),
-  );
+    job("child", "    needs: gate\n") +
+    job("grandchild", "    needs: child\n") +
+    job("sibling", "    needs: [gate, other]\n") +
+    job("dev-only", "    needs: gate\n    if: github.ref == 'refs/heads/dev'\n") +
+    job("other");
+  const planned = await conditions(jobs);
   expect(
-    [planned.gate, planned.child, planned.grandchild, planned.sibling].map((row) => row?.status),
-  ).toEqual(["never", "never", "never", "never"]);
+    ["gate", "child", "grandchild", "sibling", "dev-only"].map((id) => {
+      const { status, because } = planned[id] ?? {};
+      return { status, because };
+    }),
+  ).toEqual([
+    { status: "never", because: undefined },
+    { status: "never", because: [{ job: "gate", result: "skipped" }] },
+    { status: "never", because: [{ job: "child", result: "skipped" }] },
+    { status: "never", because: [{ job: "gate", result: "skipped" }] },
+    { status: "never", because: undefined },
+  ]);
+  const output = renderPlan(await plan(jobs));
+  expect(output).toContain("  child       skipped: gate is skipped\n");
+  expect(output).toContain("  dev-only    skipped: condition is false\n");
 });
 
 it("runs an always() dependent of a skipped job without inventing that it succeeded", async () => {
