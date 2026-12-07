@@ -32,6 +32,7 @@ import {
 } from "@lando/core/testing";
 import { ScratchRegistry } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
+import { CurrentExecutableAppPlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -427,6 +428,34 @@ describe("@lando/core/testing", () => {
     for (const { bootstrap, verify } of bootstrapCases) {
       test(`${bootstrap} provides every expected tag`, verify);
     }
+
+    test("default app test runtime plans its in-memory Landofile with decoded metadata", async () => {
+      const runtime = makeTestRuntime({ bootstrap: "app" });
+      const plan = await Effect.runPromise(
+        Effect.gen(function* () {
+          const planner = yield* AppPlanner;
+          const landofile = yield* LandofileService;
+          return yield* planner.plan(yield* landofile.discover, TestRuntimeProvider.capabilities);
+        }).pipe(Effect.provide(runtime.layer)),
+      );
+
+      expect(plan.name).toBe("test-runtime-app");
+      expect(plan.primaryService).toBe("appserver");
+      expect(Object.keys(plan.services)).toEqual(["appserver"]);
+      const encoded = Schema.encodeSync(CurrentExecutableAppPlan)(plan);
+      const metadata = {
+        resolvedAt: "2026-06-01T00:00:00.000Z",
+        source: "@lando/core/testing",
+        runtime: 4,
+      };
+      expect(encoded.metadata).toEqual(metadata);
+      expect(encoded.services.appserver?.metadata).toEqual(metadata);
+      expect(
+        Schema.encodeSync(CurrentExecutableAppPlan)(
+          Schema.decodeUnknownSync(CurrentExecutableAppPlan)(encoded, { onExcessProperty: "error" }),
+        ),
+      ).toEqual(encoded);
+    });
 
     test("independent runtimes are deterministic and stay in memory", async () => {
       const virtualPath = "/__lando-test-runtime-deterministic__/file.txt";
