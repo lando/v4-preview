@@ -97,6 +97,17 @@ describe("resolveRouterBindAddress", () => {
     expect(resolveRouterBindAddress({ env: { LANDO_ROUTER_BIND_ADDRESS: "10.0.0.8" } })).toBe("10.0.0.8");
   });
 
+  test("ambiguous bind settings fall back to loopback even with a friendly alias", () => {
+    expect(
+      resolveRouterBindAddress({
+        env: {
+          LANDO_CONFIG__ROUTER__BIND_ADDRESS: "0.0.0.0",
+          LANDO_ROUTER_BIND_ADDRESS: "10.0.0.8",
+        },
+      }),
+    ).toBe(DEFAULT_ROUTER_BIND_ADDRESS);
+  });
+
   test("prefers an explicit configured bind over env", () => {
     expect(
       resolveRouterBindAddress({

@@ -1,17 +1,27 @@
 import { dirname } from "node:path";
 
 import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
-import { InvalidConfigFile } from "@lando/paths/config-sources";
-import { ConfigError } from "@lando/sdk/errors";
+import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
+import type { ConfigError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { configFileError } from "./config-file-error.ts";
+import { globalConfigIssuesError } from "./global-config-errors.ts";
+
+export const configRootFailure = (error: unknown): ConfigError => {
+  if (error instanceof RejectedEnvRoot) return globalConfigIssuesError(error.issues, "");
+  if (error instanceof InvalidConfigRoot)
+    return globalConfigIssuesError(
+      error.issues,
+      error.issues[0]?.source && "file" in error.issues[0].source ? error.issues[0].source.file : "",
+    );
+  if (error instanceof InvalidConfigFile) return configFileError(error);
+  throw error;
+};
 
 export const withConfigRootResolution = <A>(resolve: () => A): Effect.Effect<A, ConfigError> =>
   Effect.try({
     try: resolve,
-    catch: (error) => {
-      if (error instanceof InvalidConfigFile) return new ConfigError(error);
-      throw error;
-    },
+    catch: configRootFailure,
   });
 
 // Thin delegations over the single Paths primitive; names/signatures preserved
@@ -20,7 +30,7 @@ export const withConfigRootResolution = <A>(resolve: () => A): Effect.Effect<A, 
 // for all roots.
 export const resolveUserDataRoot = (): string => resolveLandoRoots({}, ["userDataRoot"]).userDataRoot;
 
-export const resolveUserConfRoot = (): string => resolveLandoRoots().userConfRoot;
+export const resolveUserConfRoot = (): string => resolveLandoRoots({}, ["userConfRoot"]).userConfRoot;
 
 export const managedFileLedger = (appId: string, userDataRoot?: string): string =>
   makeLandoPaths(userDataRoot === undefined ? {} : { userDataRoot }).managedFileLedger(appId);

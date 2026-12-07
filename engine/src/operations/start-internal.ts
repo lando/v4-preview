@@ -394,6 +394,7 @@ const applyAppLaunch = Effect.fnUntraced(function* (input: {
       // Whole-app start names every service, so containers of services the Landofile no
       // longer defines are pruned here, after accelerated-start preparation.
       servicesRemoved = yield* convergeRemovedServices(runtimePlan, provider, {
+        applied: admitted.placement.plan,
         receipts: (
           registry.resourceOwnership?.(runtimePlan.provider, runtimePlan.root) ?? Effect.succeed(undefined)
         ).pipe(Effect.map(adoptionReceiptsFromSummary)),

@@ -114,6 +114,31 @@ test.each(["unset", "edit", "telemetry"] as const)(
   },
 );
 
+test.each([
+  {
+    env: { LANDO_CONFIG__ROUTER__HTTPS_PORT: "8443", LANDO_CONFIG__ROUTER____HTTPS_PORT: "9443" },
+    variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT",
+  },
+  {
+    env: { LANDO_USER_DATA_ROOT: "/one", LANDO_CONFIG__USER_DATA_ROOT: "/two" },
+    variable: "LANDO_USER_DATA_ROOT",
+  },
+])("a conflict at $variable permits repair and reports the env failure", async ({ env, variable }) => {
+  await writeFile(join(root, "config.yml"), "router:\n  httpPort: 8080\n");
+  const { result, warnings } = await run(
+    { subcommand: "set", key: "router.httpPort", value: "8081", type: "number" },
+    env,
+  );
+  expect(Result.isSuccess(result)).toBe(true);
+  expect(await readFile(join(root, "config.yml"), "utf8")).toContain("httpPort: 8081");
+  expect(warnings).toMatchObject([
+    {
+      code: "LANDO_CONFIG_OTHER_SOURCE_INVALID",
+      remediation: expect.stringContaining(variable),
+    },
+  ]);
+});
+
 test.each(["view", "validate"] as const)(
   "%s failures never include a malformed header secret",
   async (subcommand) => {
@@ -210,6 +235,8 @@ test("raw view preserves a YAML ConfigError instead of attempting schema decode"
   expect(result.failure).toMatchObject({
     _tag: "ConfigError",
     path: join(root, "config.yml"),
+    line: 1,
+    column: 9,
     remediation: expect.stringContaining("YAML syntax"),
   });
   expect("issues" in result.failure ? result.failure.issues : undefined).toBeUndefined();
@@ -237,6 +264,31 @@ test.each([
     options.subcommand === "edit" ? "not valid YAML" : "Invalid YAML in config file",
   );
   expect(result.failure.message).toContain("line 3, column 14");
+  expect(result.failure).toMatchObject(
+    options.subcommand === "edit"
+      ? { _tag: "LandofileWriteValidationError" }
+      : { _tag: "ConfigError", line: 3, column: 14 },
+  );
+});
+
+test("an edited document with a repeated key reports both declarations without saving", async () => {
+  const file = join(root, "config.yml");
+  const original = "renderer: plain\n";
+  await writeFile(file, original);
+  const { result } = await run({
+    subcommand: "edit",
+    editorRunner: async () => ({ kind: "edited", content: `${original}renderer: verbose\n` }),
+  });
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isSuccess(result)) return;
+  expect(result.failure).toMatchObject({
+    _tag: "ConfigError",
+    path: file,
+    line: 2,
+    column: 1,
+    cause: { _tag: "DuplicateYamlKeyError", first: { line: 1, column: 1 }, repeated: { line: 2, column: 1 } },
+  });
+  expect(await readFile(file, "utf8")).toBe(original);
 });
 
 test("inferred set reports an invalid external layer once", async () => {

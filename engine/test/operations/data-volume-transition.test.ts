@@ -64,7 +64,7 @@ test.each(["replacement", "host include", "authored mount"] as const)(
       context: { service: String(web.name), target: "/app/.venv", store: "old-env" },
     });
     expect(notice?.body).toContain("Lando leaves old-env untouched");
-    expect(notice?.body).not.toContain("storage:");
+    expect(notice?.body).not.toContain("storage: [");
     if (change === "replacement") {
       expect(notice?.body).toContain("new-env");
       expect(notice?.remediation).toContain("prepares a fresh dependency environment");

@@ -10,12 +10,41 @@ import type {
   ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
+import { mountedStoreNames } from "./mounted-stores.ts";
 
 /** The one human notice for services the Landofile no longer defines. */
-export const removalNotice = (services: ReadonlyArray<string>, purpose: "start" | "prune"): string => {
+export const removalNotice = (
+  services: ReadonlyArray<string>,
+  ...purpose: ["prune"] | ["start", { readonly applied: AppPlan | undefined; readonly desired: AppPlan }]
+): string => {
   const names = services.join(", ");
   const one = services.length === 1;
-  return `${names} ${one ? "is" : "are"} no longer defined in the Landofile, so Lando removed ${one ? "its container" : "their containers"}.${purpose === "start" ? " Named volumes were kept." : ""}`;
+  const notice = `${names} ${one ? "is" : "are"} no longer defined in the Landofile, so Lando removed ${one ? "its container" : "their containers"}.`;
+  if (purpose[0] === "prune") return notice;
+  const { applied, desired } = purpose[1];
+  if (applied === undefined) return notice;
+  const removed = new Set(services);
+  const mounted = mountedStoreNames(
+    Object.fromEntries(Object.entries(applied.services).filter(([name]) => removed.has(name))),
+  );
+  const declared = new Set(desired.stores.map((store) => store.name));
+  const inUse: string[] = [];
+  const unused: string[] = [];
+  const global: string[] = [];
+  for (const store of applied.stores) {
+    if (store.kind !== "data" || !mounted.has(store.name)) continue;
+    if (declared.has(store.name)) inUse.push(store.name);
+    else if (store.scope === "global") global.push(store.name);
+    else unused.push(store.name);
+  }
+  const parts = [notice];
+  if (unused.length > 0)
+    parts.push(
+      `Named data volumes kept: ${unused.sort().join(", ")}. Run lando storage:prune to remove them once nothing mounts them.`,
+    );
+  if (inUse.length > 0) parts.push(`Named data volumes kept and in use: ${inUse.sort().join(", ")}.`);
+  if (global.length > 0) parts.push(`Global data volumes kept: ${global.sort().join(", ")}.`);
+  return parts.join(" ");
 };
 
 /** Both convergence and prune address an already ownership-verified observation by native ID. */
@@ -81,6 +110,7 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
   plan: AppPlan,
   provider: Pick<RuntimeProviderShape, "bringDownObserved">,
   execution: {
+    readonly applied: AppPlan | undefined;
     readonly app: AppRef;
     readonly events: EventService["Service"];
     readonly observations: ReadonlyArray<ServiceRuntimeInfo>;
@@ -131,7 +161,10 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
   // Removals are committed as they happen, so announce them even when a later one fails.
   if (removed.length > 0)
     yield* execution.events.publish(
-      MessageInfoEvent.make({ body: removalNotice(removed, "start"), timestamp: DateTime.nowUnsafe() }),
+      MessageInfoEvent.make({
+        body: removalNotice(removed, "start", { applied: execution.applied, desired: plan }),
+        timestamp: DateTime.nowUnsafe(),
+      }),
     );
   if (Exit.isFailure(outcome)) return yield* Effect.failCause(outcome.cause);
   return removed;

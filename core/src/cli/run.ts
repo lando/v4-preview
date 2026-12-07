@@ -578,7 +578,10 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       context = { ...supplied, cwd: await hostProxyCallCwd(options.hostProxy) };
     }
     await runDiscoveryOperation(
-      options.discovery ?? { cwd: context.cwd, resolver: makeAppDiscoveryResolver() },
+      options.discovery ?? {
+        cwd: context.cwd,
+        resolver: makeAppDiscoveryResolver(undefined, undefined, { env: context.env }),
+      },
       () => runCompiledCli(options.argv, options.signal, options.hostProxy, context),
     );
   } catch (error) {

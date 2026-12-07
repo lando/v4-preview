@@ -122,3 +122,12 @@ gpg: key 4AEE18F83AFDEB23: public key "GitHub (web-flow commit signing) <noreply
 Authentication refused: bad ownership or modes for file /home/lando/.ssh/authorized_keys
 Cache restored from key: node-cache-Linux-x64-npm-0f3c9a
 Setting up keyboard-configuration (1.221) ...
+# Ordinary fields containing a key-like suffix
+<button accesskey="h">Help</button>
+oauth_key=public-metadata
+
+# Remote addresses without userinfo credentials
+https://host/@user
+git@github.com:org/repo
+https://host:8443?next=someone@example.test
+https://host:8443#@user
