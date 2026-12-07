@@ -83,6 +83,8 @@ Run that optional command from the parent directory, then `cd my-drupal-cms-app`
 
 `lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
+Pass `--answer=cron=true` at init to run project-local Drush cron hourly as `www-data`. Scheduled cron is off by default. After installing Drupal CMS, `lando schedule:run drupal-cron` runs the job once. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval.
+
 For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](/guides/recipes/drupal-cms-workflow/).
 
 ## 1. init

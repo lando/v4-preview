@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppPlanner, LandofileService, PathsService } from "@lando/core/services";
@@ -8,7 +8,7 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
-import { type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
+import { type LoadScopedLandofile, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
@@ -23,7 +23,7 @@ interface CanonicalAnswers {
 
 const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   "node-postgres": { name: "node-postgres-canon" },
-  wordpress: { name: "wp-canon", extras: { php: "8.3", redis: "false" } },
+  wordpress: { name: "wp-canon", extras: { php: "8.3", redis: "false", cron: "true" } },
   laravel: {
     name: "laravel-canon",
     extras: { php: "8.3", database: "postgres:16", worker: "true", scheduler: "true" },
@@ -45,8 +45,14 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
     extras: { node: "lts", database: "postgres", auth: "none" },
   },
   django: { name: "django-canon", extras: { celery: "true" } },
-  drupal: { name: "drupal-canon", extras: { php: "8.3", database: "mariadb:11.4" } },
-  "drupal-cms": { name: "drupal-cms-canon", extras: { php: "8.3", database: "mariadb:11.4" } },
+  drupal: {
+    name: "drupal-canon",
+    extras: { php: "8.3", database: "mariadb:11.4", cron: "true", testing: "true", webroot: "docroot" },
+  },
+  "drupal-cms": {
+    name: "drupal-cms-canon",
+    extras: { php: "8.3", database: "postgres:16", cron: "true", testing: "true", webserver: "nginx" },
+  },
   "drupal-contrib": {
     name: "drupal-contrib-canon",
     extras: { php: "8.3", database: "mariadb:11.4", project: "example" },
@@ -265,6 +271,11 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           expect(handle.size, `[${recipeId}] generated file ${dest} is empty at ${path}`).toBeGreaterThan(0);
         }
 
+        if (recipeId === "drupal-contrib")
+          await writeFile(
+            join(result.directory, ".lando.local.yml"),
+            "recipe:\n  options:\n    database: postgres\n",
+          );
         await withScrubbedRecipeEnv(async () => {
           const landofile = await discoverFrom(result.directory);
           expect(landofile.document.name, `[${recipeId}] discovered landofile.name`).toBe(answersEntry.name);
@@ -275,6 +286,46 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           });
 
           const appPlan = await planLandofile(landofile);
+          if (recipeId === "drupal" || recipeId === "drupal-cms" || recipeId === "drupal-contrib") {
+            const environment = appPlan.services[ServiceName.make("appserver")]?.environment;
+            const url =
+              recipeId === "drupal"
+                ? "mysql://lando:lando@database:3306/drupal-canon"
+                : `pgsql://lando:lando@database:5432/${answersEntry.name}`;
+            expect(environment?.SIMPLETEST_DB).toBe(url);
+            if (recipeId === "drupal-cms") expect(environment?.LANDO_DRUPAL_CMS_DB_URL).toBe(url);
+          }
+          if (recipeId === "drupal" || recipeId === "drupal-cms" || recipeId === "wordpress") {
+            const appserver = landofile.document.services?.[ServiceName.make("appserver")];
+            expect(appserver?.schedule).toEqual([
+              recipeId === "wordpress"
+                ? {
+                    name: "wp-cron",
+                    every: "*/5 * * * *",
+                    run: ["wp", "cron", "event", "run", "--due-now"],
+                    user: "www-data",
+                  }
+                : {
+                    name: "drupal-cron",
+                    every: "@hourly",
+                    run: "cd /app && exec vendor/bin/drush cron",
+                    user: "www-data",
+                  },
+            ]);
+            const sidecar = appPlan.services[ServiceName.make("appserver-schedule-www-data")];
+            expect(sidecar?.user).toBe("www-data");
+            expect(sidecar?.workingDirectory).toBe(
+              PortablePath.make(
+                recipeId === "drupal" ? "/app/docroot" : recipeId === "drupal-cms" ? "/app/web" : "/app",
+              ),
+            );
+            if (recipeId !== "wordpress") {
+              expect(sidecar?.environment.DRUSH_OPTIONS_URI).toEqual({
+                _tag: "RouteText",
+                parts: [{ service: recipeId === "drupal" ? "appserver" : "edge", encoding: "raw" }],
+              });
+            }
+          }
           for (const planned of Object.values(appPlan.services)) {
             for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
               expect(
