@@ -2,11 +2,11 @@ import { protectSuppliedValues } from "@lando/engine/operations/tooling";
 import { Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { runCompiledCommand, setActiveCommandId } from "./compiled-runtime";
+import type { readConfigCliGlobals } from "./config-cli-globals";
 import { applyFailureOutputMode } from "./failure-output";
 import { type InvocationHead, possiblePayloadStdout } from "./invocation";
 import type { InvocationOwner } from "./invocation-owner-policy";
 import { applyInvocationSelections, failurePayloadStdout } from "./invocation-selections";
-import type { readConfigCliGlobals } from "./renderer-mode-resolution";
 
 /** A non-executable owner cannot interpret its command-side selections or list result keys. */
 export const refuseToolingInvocation = async (input: {

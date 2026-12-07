@@ -97,11 +97,21 @@ export interface CommandNamespace {
   readonly conflicts: ReadonlyArray<PluginAliasConflict>;
 }
 
+/**
+ * Whether `policy` disables `token` itself: aliases are on, `disabled` lists it, and no `custom` binding
+ * names it, since a binding wins over `disabled`. Under `enabled: false` the `disabled` list is moot.
+ */
+export const aliasDisabledByPolicy = (policy: CommandAliasPolicy | undefined, token: string): boolean =>
+  policy?.enabled !== false &&
+  (policy?.disabled ?? []).includes(token) &&
+  !Object.hasOwn(policy?.custom ?? {}, token);
+
 export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNamespace => {
   const { builtIns, policy } = input;
   const policyActive = policy?.enabled !== false;
   const custom = policyActive ? (policy?.custom ?? {}) : {};
   const disabled = new Set(policyActive ? (policy?.disabled ?? []) : []);
+  const globalCustom = new Set(policy?.globalCustom ?? []);
   const topics = new Set(builtIns.topics);
   const builtInAliasTokens = new Set(builtIns.aliases.map(([alias]) => alias));
   const pluginAliasTokens = new Set((input.plugins ?? []).flatMap((plugin) => plugin.aliases));
@@ -182,7 +192,9 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     .filter(([token]) => !policyFixed(token))
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   const claimCustoms = (owner: CommandOwner) => {
-    for (const [token, target] of customBindings) if (target === owner.id) claim(owner, token, "custom");
+    for (const [token, target] of customBindings)
+      if (target === owner.id && (owner.source !== "tooling" || !globalCustom.has(token)))
+        claim(owner, token, "custom");
   };
   const aliasAllowed = (token: string, id: string) =>
     policyActive && !disabled.has(token) && !boundElsewhere(token, id);
@@ -238,7 +250,7 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     // No alias setting touches a reserved name, so switching aliases off never makes it a disabled alias.
     if (reservedToolingNameOwner(token) !== undefined) return { kind: "reserved", reason: "reserved-name" };
     if (
-      disabled.has(token) ||
+      aliasDisabledByPolicy(policy, token) ||
       (!policyActive &&
         (builtInAliasTokens.has(token) ||
           pluginAliasTokens.has(token) ||

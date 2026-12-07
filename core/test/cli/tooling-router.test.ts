@@ -11,6 +11,7 @@ import {
 } from "@lando/engine/cache/command-index";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
+import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import type { LandofileShape } from "@lando/sdk/schema";
 import { Context, Effect, Result, Schema } from "effect";
@@ -927,6 +928,62 @@ test("Given a fresh index whose script an active built-in alias now claims, when
       success: { _tag: "built-in", commandId: "app:destroy" },
     });
     expect(task).toMatchObject({ _tag: "Failure", failure: { _tag: "CommandAliasConflictError" } });
+  });
+});
+
+/** An app whose command index is missing, or stale because its Landofile changed since. */
+const withUnfreshIndex = async (
+  state: "missing" | "stale",
+  run: (root: string, cacheRoot: string) => Promise<void>,
+) =>
+  withApp(async (root, cacheRoot) => {
+    if (state === "stale") {
+      await writeFreshCache(root, cacheRoot, []);
+      await writeFile(join(root, ".lando.yml"), "name: router-test\n# edited\n");
+    } else await writeFile(join(root, ".lando.yml"), "name: router-test\n");
+    await run(root, cacheRoot);
+  });
+
+test.each(["missing", "stale"] as const)(
+  "Given a %s index, when the global policy disables or rebinds a built-in alias, then routing follows it",
+  async (state) => {
+    await withUnfreshIndex(state, async (root, cacheRoot) => {
+      // Given global policies that disable version, or bind it to another built-in
+      const route = (globalAliasPolicy: CommandAliasPolicy) =>
+        Effect.runPromise(
+          resolveToolingRoute("version", {
+            cwd: root,
+            cacheRoot,
+            rebuild: false,
+            catalog: createPluginCommandCatalog({ globalAliasPolicy }),
+          }),
+        );
+      // When / Then
+      expect(await route({ disabled: ["version"] })).toEqual({ _tag: "alias-disabled", token: "version" });
+      expect(await route({ custom: { version: "apps:list" } })).toMatchObject({
+        _tag: "built-in",
+        commandId: "apps:list",
+        resolution: { typed: "version", kind: "custom", layer: "global", fixed: false },
+      });
+    });
+  },
+);
+
+test("Given a stale index that recorded enabled false, when a task named version exists, then the rebuilt index routes it to the task", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given an index recorded under aliases switched off, then a task version added since
+    await writeFreshCache(root, cacheRoot, [], {
+      yaml: "name: router-test\ncommandAliases:\n  enabled: false\n",
+      landofile: { name: "router-test", commandAliases: { enabled: false } },
+    });
+    await writeFile(
+      join(root, ".lando.yml"),
+      "name: router-test\ncommandAliases:\n  enabled: false\ntooling:\n  version:\n    service: ':host'\n    cmd: echo task\n",
+    );
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("version", { cwd: root, cacheRoot }));
+    // Then `enabled: false` removes the alias, never the task's own name
+    expect(route).toMatchObject({ _tag: "tooling", commandId: "app:version" });
   });
 });
 

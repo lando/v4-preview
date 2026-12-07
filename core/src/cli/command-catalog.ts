@@ -1,5 +1,5 @@
 import type { AppCommandIndexPayload, CommandIndexEntry } from "@lando/engine/cache/command-index";
-import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
+import { type CommandAliasPolicy, mergeCommandAliasPolicies } from "@lando/engine/commands/alias-policy";
 import {
   type CommandNamespace,
   type CommandOwner,
@@ -14,6 +14,7 @@ import type { DeferredCommandPlan } from "./deferred-commands";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { commandNames } from "./help-names";
 import type { PluginCommandRow } from "./plugin-command-catalog";
+import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 import { type ToolingAvailability, toolingAvailability } from "./tooling-route";
 
 interface CommandCatalogIdentity {
@@ -73,18 +74,61 @@ const builtIns: Readonly<
   >
 > = COMMAND_REGISTRY_MANIFEST.commands;
 
-/** An app's indexed commands with the alias policy the index holds. */
+/**
+ * An app's indexed commands with the effective alias policy: the index holds only the app's own
+ * policy, so every reader layers it over the invocation's global policy here, never by hand.
+ */
 export interface CommandView {
   readonly entries: ReadonlyArray<CommandIndexEntry>;
+  /** The app's own policy and the global one, kept apart because only app findings refuse every route. */
+  readonly app: CommandAliasPolicy | undefined;
+  readonly global: CommandAliasPolicy | undefined;
+  /** `app` layered over `global`. */
   readonly policy: CommandAliasPolicy | undefined;
 }
 
 export const commandView = (
   cache: Pick<AppCommandIndexPayload, "entries" | "aliasPolicy"> | null | undefined,
+  globalPolicy: CommandAliasPolicy | undefined,
 ): CommandView => ({
   entries: cache?.entries ?? [],
-  policy: cache?.aliasPolicy,
+  app: cache?.aliasPolicy,
+  global: globalPolicy,
+  policy: mergeCommandAliasPolicies(globalPolicy, cache?.aliasPolicy),
 });
+
+/**
+ * The app policy routing applies for an index read: a fresh index's, else the one a stale index
+ * recorded (kept when its rebuild fails). Routing, targeted help, root help, and the plugin catalog
+ * all take it from here, so none of them can follow a different app layer than dispatch does.
+ */
+export const indexedAppAliasPolicy = (
+  receipt: CliAppCommandCacheReadResult | null | undefined,
+): AppCommandIndexPayload["aliasPolicy"] => {
+  if (receipt === null || receipt === undefined) return undefined;
+  switch (receipt.status) {
+    case "fresh":
+      return receipt.payload.aliasPolicy;
+    case "stale":
+    case "rebuild-failed":
+      return receipt.aliasPolicy;
+    case "missing":
+    case "invalid":
+      return undefined;
+    default:
+      return receipt satisfies never;
+  }
+};
+
+/** The view routing uses for an index read: a fresh index's tasks, and the app policy it routes by. */
+export const indexCommandView = (
+  receipt: CliAppCommandCacheReadResult | null | undefined,
+  globalPolicy: CommandAliasPolicy | undefined,
+): CommandView => {
+  if (receipt?.status === "fresh") return commandView(receipt.payload, globalPolicy);
+  const app = indexedAppAliasPolicy(receipt);
+  return commandView({ entries: [], ...(app === undefined ? {} : { aliasPolicy: app }) }, globalPolicy);
+};
 
 /** Summaries, availability, and help names projected onto the one command namespace. */
 export const buildCommandCatalog = (

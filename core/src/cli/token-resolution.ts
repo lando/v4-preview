@@ -1,3 +1,4 @@
+import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import type { CommandOwnerSource, TokenOwnership } from "@lando/engine/commands/ownership";
 import type { HelpTokenResolution } from "./help-command-descriptor";
 
@@ -5,6 +6,7 @@ import type { HelpTokenResolution } from "./help-command-descriptor";
 export const tokenResolution = (
   token: string,
   ownership: Extract<TokenOwnership, { readonly kind: "command" }>,
+  policy: CommandAliasPolicy | undefined,
 ): HelpTokenResolution => {
   switch (ownership.spelling) {
     case "canonical":
@@ -16,11 +18,22 @@ export const tokenResolution = (
     case "fixed":
       return { typed: token, kind: "alias", fixed: true };
     case "custom":
-      return { typed: token, kind: "custom", layer: "app", fixed: false };
+      return customResolution(token, policy);
     default:
       return ownership.spelling satisfies never;
   }
 };
+
+/** A `commandAliases.custom` binding of `token`, from the layer that made it. */
+export const customResolution = (
+  token: string,
+  policy: CommandAliasPolicy | undefined,
+): HelpTokenResolution => ({
+  typed: token,
+  kind: "custom",
+  layer: policy?.globalCustom?.includes(token) === true ? "global" : "app",
+  fixed: false,
+});
 
 export const canonicalResolution = (commandId: string): HelpTokenResolution => ({
   typed: commandId,

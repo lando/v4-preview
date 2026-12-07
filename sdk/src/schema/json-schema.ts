@@ -205,6 +205,7 @@ import {
   ProviderArtifactRef,
 } from "./artifacts.ts";
 import { BuildPlan, BuildStep } from "./build-plan.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
 import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
@@ -363,7 +364,6 @@ import {
   AppMountInput,
   CaInput,
   CertsInput,
-  CommandAliasesShape,
   EndpointInput,
   HealthcheckInput,
   IncludeEntry,

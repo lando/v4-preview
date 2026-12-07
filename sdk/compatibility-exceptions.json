@@ -596,6 +596,17 @@
     "justification": "Unreleased. The warning-code catalog gains LANDO_DATABASE_CREDENTIAL_RETRY_NOT_RECORDED, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only an unreadable or unwritable credential retry record emits the new one."
   },
   {
+    "fingerprint": "sha256:377358d016649f49e8439e9120ee4de0bb271a9268e54ccf0728d1e02deae5c7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:config",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased, output only. The effective configuration view (`GlobalConfigView`) gains the optional `commandAliases` object (`enabled`, `disabled`, `custom`), the new global alias policy; configs without it render unchanged. Existing command branches and fields are unchanged."
+  },
+  {
     "fingerprint": "sha256:38f6960e80344ed75554b2cf042fc26f8d64f5b040a91016116c122824f524a5",
     "changeKind": "unsupported-construct",
     "locations": [

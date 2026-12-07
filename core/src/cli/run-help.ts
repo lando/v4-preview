@@ -144,13 +144,13 @@ export const dispatchHelpTarget = async (
           });
         case "not-tooling": {
           if (helpCommand === undefined) break;
-          // Routing left a built-in alias to the built-ins, as outside an app.
-          const ownership = builtInCommandNamespace().lookup(token);
+          // Routing left a built-in alias to the built-ins, as outside an app with no global policy.
+          const ownership = builtInCommandNamespace(catalog.globalAliasPolicy).lookup(token);
           return printBuiltInHelp(
             helpCommand,
             catalog,
             ownership.kind === "command"
-              ? tokenResolution(token, ownership)
+              ? tokenResolution(token, ownership, catalog.globalAliasPolicy)
               : { typed: token, kind: "alias", fixed: false },
           );
         }

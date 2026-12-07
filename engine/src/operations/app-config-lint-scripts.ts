@@ -9,6 +9,7 @@ import { FileSystem } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { aliasRegistrationFindings } from "../commands/alias-registration.ts";
 import { aliasRegistrationError } from "../commands/alias-registration-error.ts";
+import { effectiveCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { builtInCommandFacts } from "../composition.ts";
 import { bunShellScriptIssue } from "../services/bun-shell-dialect.ts";
 import * as BunFileSystem from "../services/file-system.ts";
@@ -92,7 +93,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
     if (problem !== undefined) files.set(id, problem.file);
   for (const finding of aliasRegistrationFindings({
     builtIns: builtInCommandFacts(),
-    policy: landofile?.document.commandAliases,
+    policy: yield* effectiveCommandAliasPolicy(landofile?.document.commandAliases),
     tooling: [...files.keys()].map((id) => ({ id, sourceKind: "bun-script" as const })),
     pluginIds: [],
   })) {

@@ -9,6 +9,7 @@ export const makeNoneBootstrapLayer = (inputs: BootstrapLayerInputs) =>
     Layer.succeed(RuntimeLayerFactory, inputs.runtimeLayerFactory),
     Layer.succeed(GlobalConfigSources, {
       commandIds: builtInCommandFacts().ids,
+      builtInAliases: builtInCommandFacts().aliases,
       commandPlugins: {
         manifests: inputs.pluginDiscovery.bundled
           ? bundledPluginModules().map((module) => module.manifest)

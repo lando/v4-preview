@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index.ts";
 import {
+  readAppCommandCacheForCwdDetailed,
   readFreshAppCommandCacheForCwd,
   writeAppCommandCacheStrict,
 } from "../../src/cache/command-index-writer.ts";
@@ -169,6 +170,29 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
 
     // Then
     expect(withAliases).not.toBe(withoutAliases);
+  });
+
+  test("a stale index still reports the alias policy it recorded", async () => {
+    await withTempCacheRoot(async (cacheRoot) => {
+      // Given an index written under a policy that remaps version
+      const appRoot = await makeAppRoot(cacheRoot, "stale-alias-app");
+      const commandAliases = { custom: { version: "app:known" } };
+      await Effect.runPromise(
+        writeAppCommandCacheStrict({
+          landofile: { name: "stale-alias-app", commandAliases },
+          entries: [],
+          cwd: appRoot,
+          cacheRoot,
+        }),
+      );
+
+      // When the Landofile changes, so the index goes stale
+      await writeFile(join(appRoot, ".lando.yml"), "name: stale-alias-app\nbroken: [\n");
+      const receipt = await Effect.runPromise(readAppCommandCacheForCwdDetailed({ cwd: appRoot, cacheRoot }));
+
+      // Then routing can still see what the last index did to the alias
+      expect(receipt).toMatchObject({ status: "stale", staleReason: "source", aliasPolicy: commandAliases });
+    });
   });
 
   test("omits alias policy when the Landofile has no commandAliases section", async () => {

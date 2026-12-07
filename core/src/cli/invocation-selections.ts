@@ -21,6 +21,7 @@ import {
   setActiveRendererMode,
   setActiveResultFormat,
 } from "./compiled-runtime";
+import type { readConfigCliGlobals } from "./config-cli-globals";
 import { preCommandOutputMode, refusalOutputMode } from "./failure-output";
 import {
   DEFAULT_RESULT_FORMAT,
@@ -32,7 +33,7 @@ import {
 import { type LandoFlagMatch, failedLandoFlag, scanLandoFlags } from "./lando-flags";
 import { resolveLogLevel } from "./log-level-selection";
 import { resolveCliDeprecationWarnings, resolveCliRendererMode } from "./renderer-boundary";
-import { applyDebugRendererFlip, type readConfigCliGlobals } from "./renderer-mode-resolution";
+import { applyDebugRendererFlip } from "./renderer-mode-resolution";
 import { setActiveColorMode, setActiveLogLevel } from "./renderer-mode-state";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { resolveTrace, setActiveTrace } from "./trace-selection";

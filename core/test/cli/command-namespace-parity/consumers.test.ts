@@ -1,4 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Effect } from "effect";
+import { readCliAppCommandCache } from "../../../src/cli/tooling-command-cache.ts";
+import { CliInvocation } from "../../../src/runtime/invocation-context.ts";
 import {
   type AliasLayer,
   type ParityApp,
@@ -10,6 +15,7 @@ import {
   dispatchVerdict,
   helpTargetVerdict,
   helpVerdict,
+  landofileYaml,
   makeParityApp,
   plugin,
   rebuildIndex,
@@ -19,6 +25,7 @@ import {
   task,
   unknown,
   via,
+  writeGlobalAliases,
   writeLandofile,
 } from "./fixtures.ts";
 
@@ -90,6 +97,7 @@ const shipToDeploy = { ship: listed(task("app:deploy", via.app("ship"))) };
 interface PolicyCase {
   readonly name: string;
   readonly app?: AliasLayer;
+  readonly global?: AliasLayer;
   readonly expected: Readonly<Record<string, Expected>>;
 }
 
@@ -105,7 +113,25 @@ const cases: ReadonlyArray<PolicyCase> = [
       hey: unlisted(aliasDisabled),
     },
   },
-
+  {
+    name: "global custom bindings",
+    global: { custom: { ver: "meta:version", dump: "db:export" } },
+    expected: {
+      ver: listed(builtIn("meta:version", via.global("ver"))),
+      dump: listed(plugin("db:export", via.global("dump"))),
+    },
+  },
+  {
+    name: "global disabled aliases",
+    global: { disabled: ["version"] },
+    expected: { version: unlisted(aliasDisabled) },
+  },
+  {
+    name: "an app binding over a global binding of the same alias",
+    global: { custom: { ver: "meta:version" } },
+    app: { custom: { ver: "app:deploy" } },
+    expected: { ver: listed(task("app:deploy", via.app("ver"))) },
+  },
   {
     name: "aliases switched off in the app",
     app: { enabled: false, custom: { ship: "app:deploy" } },
@@ -132,6 +158,12 @@ const cases: ReadonlyArray<PolicyCase> = [
     app: { disabled: ["version"], custom: { version: "app:version" } },
     expected: { version: listedAs(task("app:version", via.app("version")), task("app:version")) },
   },
+  {
+    name: "a global binding to no command",
+    global: { custom: { ship: "nope:thing" } },
+    // Only its own alias refuses, so every other command stays usable to repair it.
+    expected: { ship: unlisted(refused("CommandAliasTargetError")) },
+  },
 ];
 
 let fixture: ParityApp;
@@ -151,9 +183,10 @@ interface Observed {
 
 test.each(cases)(
   "dispatch, targeted help, and root help agree on every token under $name",
-  async ({ app, expected }) => {
+  async ({ app, global, expected }) => {
     // Given the app under this policy, its index rebuilt from the Landofile
     await writeLandofile(fixture, app);
+    await writeGlobalAliases(fixture, global);
     expect(await rebuildIndex(fixture)).toBe("fresh");
     const rows = await rootHelpRows(fixture);
     const rowsExpected = { ...base, ...expected };
@@ -228,5 +261,210 @@ test.each([
         message: expect.stringContaining(`Alias ${token} for ext:make`),
       }),
     );
+  },
+);
+
+test("on a stale index whose Landofile no longer loads, every consumer follows the app policy the index recorded", async () => {
+  // Given an index built while the app disabled the version alias, and a Landofile that no longer loads
+  await writeLandofile(fixture, { disabled: ["version"] });
+  expect(await rebuildIndex(fixture)).toBe("fresh");
+  await writeFile(join(fixture.app, ".lando.yml"), "name: parity\ntooling: [\n");
+  const rows = await rootHelpRows(fixture);
+
+  // When each consumer is asked about the disabled alias and an untouched one
+  const observed: Record<string, Observed> = {};
+  for (const token of ["version", "poweroff"])
+    observed[token] = {
+      dispatch: dispatchVerdict(await dispatchOwner(fixture, token)),
+      help: helpTargetVerdict(await runLando(fixture, ["help", token, "--format=json"])),
+      helpFlag: helpTargetVerdict(await runLando(fixture, [token, "--help", "--format=json"])),
+      row: advertisedOwner(rows, token),
+    };
+
+  // Then root help hides the alias exactly where dispatch refuses it
+  const poweroff = builtIn("apps:poweroff", via.alias("poweroff"));
+  expect(observed).toEqual({
+    version: {
+      dispatch: aliasDisabled,
+      help: helpVerdict(aliasDisabled),
+      helpFlag: helpVerdict(aliasDisabled),
+      row: undefined,
+    },
+    poweroff: { dispatch: poweroff, help: poweroff, helpFlag: poweroff, row: rowVerdict(poweroff) },
+  });
+});
+
+test.each([
+  {
+    name: "aliases switched off, so the task named version may own it",
+    recorded: { enabled: false } satisfies AliasLayer,
+    // The rebuild that would decide between the task and nothing fails, and Lando refuses with its error.
+    version: { cacheMiss: "rebuild-failed", error: "LandofileParseError" } satisfies Verdict,
+  },
+  {
+    name: "no alias policy, so the built-in still owns it",
+    recorded: undefined,
+    // A broken app still runs the built-in, as teardown on a broken app needs.
+    version: builtIn("meta:version", via.alias("version")),
+  },
+])(
+  "on a stale index recording $name, a failed rebuild leaves version to that policy",
+  async ({ recorded, version }) => {
+    // Given an index built under the recorded policy, and a Landofile that no longer loads
+    await writeLandofile(fixture, recorded);
+    expect(await rebuildIndex(fixture)).toBe("fresh");
+    const broken = () => writeFile(join(fixture.app, ".lando.yml"), "name: [parity\n");
+    await broken();
+
+    // When version is dispatched and asked about with both help syntaxes
+    const dispatch = dispatchVerdict(await dispatchOwner(fixture, "version"));
+    await broken();
+    const help = helpTargetVerdict(await runLando(fixture, ["help", "version", "--format=json"]));
+    await broken();
+    const helpFlag = helpTargetVerdict(await runLando(fixture, ["version", "--help", "--format=json"]));
+
+    // Then each follows the recorded policy layered over the global one, never the global one alone
+    expect({ dispatch, help, helpFlag }).toEqual({
+      dispatch: version,
+      help: helpVerdict(version),
+      helpFlag: helpVerdict(version),
+    });
+  },
+);
+
+/** The app's index as a command that never rebuilds it sees it. */
+const indexStatus = async () =>
+  (
+    await Effect.runPromise(
+      readCliAppCommandCache({ rebuild: false }).pipe(
+        Effect.provideService(CliInvocation, fixture.context()),
+      ),
+    )
+  ).status;
+
+test.each([
+  { state: "stale", landofile: () => `${landofileYaml(undefined)}# edited\n`, after: "stale" },
+  { state: "broken", landofile: () => "name: [parity\n", after: "stale" },
+])(
+  "with a $state index, a global binding to a plugin routes there without waiting on the index",
+  async ({ landofile, after }) => {
+    // Given a global binding of dump to the bundled db:export, and an index that isn't fresh
+    await writeGlobalAliases(fixture, { custom: { dump: "db:export" } });
+    try {
+      await writeLandofile(fixture, undefined);
+      expect(await rebuildIndex(fixture)).toBe("fresh");
+      const enter = () => writeFile(join(fixture.app, ".lando.yml"), landofile());
+      await enter();
+
+      // When dump is dispatched and asked about with both help syntaxes
+      const dispatch = dispatchVerdict(await dispatchOwner(fixture, "dump"));
+      const index = await indexStatus();
+      await enter();
+      const help = helpTargetVerdict(await runLando(fixture, ["help", "dump", "--format=json"]));
+      await enter();
+      const helpFlag = helpTargetVerdict(await runLando(fixture, ["dump", "--help", "--format=json"]));
+
+      // Then the plugin answers, as no task can hold a token a global binding gives a plugin
+      const dump = plugin("db:export", via.global("dump"));
+      expect({ dispatch, help, helpFlag, index }).toEqual({
+        dispatch: dump,
+        help: dump,
+        helpFlag: dump,
+        index: after,
+      });
+    } finally {
+      await writeGlobalAliases(fixture, undefined);
+    }
+  },
+);
+
+test("with a broken Landofile, a global binding to a missing plugin refuses that alias alone", async () => {
+  // Given a global binding of dump to a plugin command nobody installed, and a Landofile that won't load
+  await writeGlobalAliases(fixture, { custom: { dump: "ext:missing" } });
+  try {
+    await writeLandofile(fixture, undefined);
+    expect(await rebuildIndex(fixture)).toBe("fresh");
+    await writeFile(join(fixture.app, ".lando.yml"), "name: [parity\n");
+
+    // When dump and an untouched built-in alias are dispatched
+    const dump = dispatchVerdict(await dispatchOwner(fixture, "dump"));
+    const poweroff = dispatchVerdict(await dispatchOwner(fixture, "poweroff"));
+
+    // Then dump refuses with its binding's error, and the built-in still runs
+    expect({ dump, poweroff }).toEqual({
+      dump: refused("CommandAliasTargetError"),
+      poweroff: builtIn("apps:poweroff", via.alias("poweroff")),
+    });
+  } finally {
+    await writeGlobalAliases(fixture, undefined);
+  }
+});
+
+test.each(["stale", "broken"] as const)(
+  "with a %s index, a global binding to a built-in such as app:start routes there without the index",
+  async (state) => {
+    // Given a global binding of up to the built-in app:start, and an index that isn't fresh
+    await writeGlobalAliases(fixture, { custom: { up: "app:start" } });
+    try {
+      await writeLandofile(fixture, undefined);
+      expect(await rebuildIndex(fixture)).toBe("fresh");
+      const enter = () =>
+        writeFile(
+          join(fixture.app, ".lando.yml"),
+          state === "stale" ? `${landofileYaml(undefined)}# edited\n` : "name: [parity\n",
+        );
+      await enter();
+
+      // When up is dispatched and asked about with both help syntaxes
+      const dispatch = dispatchVerdict(await dispatchOwner(fixture, "up"));
+      const index = await indexStatus();
+      await enter();
+      const help = helpTargetVerdict(await runLando(fixture, ["help", "up", "--format=json"]));
+      await enter();
+      const helpFlag = helpTargetVerdict(await runLando(fixture, ["up", "--help", "--format=json"]));
+
+      // Then the built-in answers, as no task can hold a token a global binding gives a built-in
+      const up = builtIn("app:start", via.global("up"));
+      expect({ dispatch, help, helpFlag, index }).toEqual({
+        dispatch: up,
+        help: up,
+        helpFlag: up,
+        index: "stale",
+      });
+    } finally {
+      await writeGlobalAliases(fixture, undefined);
+    }
+  },
+);
+
+test.each([
+  {
+    name: "a custom binding of a disabled alias",
+    global: undefined,
+    app: { disabled: ["version"], custom: { version: "app:deploy" } } satisfies AliasLayer,
+    // A binding wins over `disabled`, so the rebuilt index routes it.
+    version: task("app:deploy", via.app("version")),
+  },
+  {
+    name: "aliases switched off over a global disabled list",
+    global: { disabled: ["version"] } satisfies AliasLayer,
+    app: { enabled: false } satisfies AliasLayer,
+    // With aliases off the inherited `disabled` list is moot, and the task keeps its own name.
+    version: task("app:version", via.name("version")),
+  },
+])(
+  "on a stale index that recorded $name, version is never a finally disabled alias",
+  async ({ global, app, version }) => {
+    // Given an index built under the policy, and a Landofile edited since
+    await writeGlobalAliases(fixture, global);
+    try {
+      await writeLandofile(fixture, app);
+      expect(await rebuildIndex(fixture)).toBe("fresh");
+      await writeFile(join(fixture.app, ".lando.yml"), `${landofileYaml(app)}# edited\n`);
+      // When version is dispatched, then the rebuilt index routes it by the policy
+      expect(dispatchVerdict(await dispatchOwner(fixture, "version"))).toEqual(version);
+    } finally {
+      await writeGlobalAliases(fixture, undefined);
+    }
   },
 );

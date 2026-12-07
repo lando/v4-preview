@@ -1,12 +1,12 @@
 import { Effect, Exit } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
-import { type CommandView, buildCommandCatalog, commandView } from "./command-catalog";
+import { type CommandView, buildCommandCatalog, indexCommandView } from "./command-catalog";
 import { renderAliasResolutionFailure } from "./dynamic-tooling";
 import type { PluginCommandCatalog, PluginCommandListing } from "./plugin-command-catalog";
 import { toolingMetadataStatus } from "./tooling-cache-status";
 import { readCliAppCommandCache } from "./tooling-command-cache";
 
-/** The app's commands (when fresh) under the effective alias policy, which applies outside apps too. */
+/** The app's commands (when fresh) under the alias policy routing applies to this index state. */
 export const readHelpCache = async (catalog: PluginCommandCatalog) => {
   const context = catalog.context;
   const operation = Effect.result(readCliAppCommandCache({ includeScriptInventory: true }));
@@ -20,10 +20,9 @@ export const readHelpCache = async (catalog: PluginCommandCatalog) => {
       await renderAliasResolutionFailure(result.failure, context);
       return undefined;
     case "Success": {
-      const cache = result.success.status === "fresh" ? result.success.payload : null;
       return {
-        app: cache !== null,
-        view: commandView(cache),
+        app: result.success.status === "fresh",
+        view: indexCommandView(result.success, catalog.globalAliasPolicy),
         toolingMetadata: toolingMetadataStatus(result.success),
       };
     }

@@ -117,11 +117,15 @@ afterAll(async () => {
 
 type Verdict = { readonly source: string; readonly id: string } | "help" | undefined;
 
-const ownerOf = async (token: string): Promise<InvocationOwner> => {
+const ownerOf = async (token: string, globalPolicy?: CommandAliasPolicy): Promise<InvocationOwner> => {
   const owner: InvocationOwner | "handled" = await resolveInvocationOwner({
     head: resolveInvocationHead([token]),
     rawArgv: [token],
-    catalog: createPluginCommandCatalog({ acquireGraph: () => Effect.succeed(graph), context }),
+    catalog: createPluginCommandCatalog({
+      acquireGraph: () => Effect.succeed(graph),
+      context,
+      globalAliasPolicy: globalPolicy,
+    }),
     context,
     hostProxy: false,
     precheckLeadingFlags: async () => false,
@@ -130,8 +134,8 @@ const ownerOf = async (token: string): Promise<InvocationOwner> => {
   return owner;
 };
 
-const dispatched = async (token: string): Promise<Verdict> => {
-  const owner = await ownerOf(token);
+const dispatched = async (token: string, globalPolicy?: CommandAliasPolicy): Promise<Verdict> => {
+  const owner = await ownerOf(token, globalPolicy);
   switch (owner.kind) {
     case "built-in":
       return { source: "built-in", id: owner.entry.spec.id };
@@ -153,8 +157,8 @@ const dispatched = async (token: string): Promise<Verdict> => {
   }
 };
 
-const resolved = (token: string, policy: CommandAliasPolicy | undefined = cache.aliasPolicy): Verdict => {
-  const ownership = buildCommandCatalog([pluginRow], { entries: cache.entries, policy }).namespace.lookup(
+const resolved = (token: string, globalPolicy?: CommandAliasPolicy): Verdict => {
+  const ownership = buildCommandCatalog([pluginRow], commandView(cache, globalPolicy)).namespace.lookup(
     token,
   );
   switch (ownership.kind) {
@@ -200,7 +204,7 @@ test.each([
 });
 
 test("every spelling help advertises for a task reaches that task, or help marks the task shadowed", async () => {
-  const help = buildHelpCatalog(commandView(cache), undefined, {
+  const help = buildHelpCatalog(commandView(cache, undefined), undefined, {
     rows: [pluginRow],
     metadata: { status: "available" },
   });
@@ -232,14 +236,23 @@ test("a task's own help page names only spellings that reach it", async () => {
   }
 });
 
-// Every alias whose command is `app:<name>`: no alias policy moves one.
+// Every alias whose command is `app:<name>`: no policy, app or global, moves one.
 test.each([
-  { label: "a custom binding", policy: { custom: { start: "meta:version", "share:list": "meta:version" } } },
-  { label: "a disabled entry", policy: { disabled: ["destroy", "open", "share:list"] } },
+  {
+    label: "a global custom binding",
+    policy: { custom: { start: "meta:version", "share:list": "meta:version" } },
+  },
+  { label: "a global disabled entry", policy: { disabled: ["destroy", "open", "share:list"] } },
   { label: "aliases switched off", policy: { enabled: false } },
-])("fixed aliases: the namespace keeps each on its app: built-in under $label", ({ policy }) => {
-  for (const name of ["start", "destroy", "open", "share:list", "agent:skills:install"])
-    expect(resolved(name, policy), name).toEqual({ source: "built-in", id: `app:${name}` });
-  // A remappable alias still follows the same policy.
-  expect(resolved("version", { disabled: ["version"] })).toBeUndefined();
-});
+])(
+  "fixed aliases: dispatch and the namespace keep each on its app: built-in under $label",
+  async ({ policy }) => {
+    for (const name of ["start", "destroy", "open", "share:list", "agent:skills:install"]) {
+      const expected = { source: "built-in", id: `app:${name}` };
+      expect(await dispatched(name, policy), name).toEqual(expected);
+      expect(resolved(name, policy), name).toEqual(expected);
+    }
+    // A remappable alias still follows the same policy.
+    expect(resolved("version", { disabled: ["version"] })).toBeUndefined();
+  },
+);

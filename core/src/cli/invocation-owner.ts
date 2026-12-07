@@ -107,14 +107,15 @@ export const resolveInvocationOwner = async (
   if (registered !== undefined && registered.spec.id === token) {
     return { kind: "built-in", entry: registered, resolution: canonicalResolution(token) };
   }
-  const builtInAliasOwner = (entry: BuiltInCommandEntry): InvocationOwner => ({
-    kind: "built-in",
-    entry,
-    resolution:
-      reserved.kind === "command"
-        ? tokenResolution(token, reserved)
-        : { typed: token, kind: "alias", fixed: false },
-  });
+  // The global policy decides an alias no route claimed, as it does everywhere else.
+  const globalAliasOwner = (): Extract<InvocationOwner, { readonly kind: "built-in" }> | undefined => {
+    const globalPolicy = input.catalog.globalAliasPolicy;
+    const owner = builtInCommandNamespace(globalPolicy).lookup(token);
+    const alias = owner.kind === "command" ? resolveBuiltInCommand(owner.owner.id) : undefined;
+    return owner.kind === "command" && alias !== undefined
+      ? { kind: "built-in", entry: alias, resolution: tokenResolution(token, owner, globalPolicy) }
+      : undefined;
+  };
 
   // A lead that already selects an unusable mode fails before routing, which
   // may import plugin modules to rebuild the command index.
@@ -133,17 +134,20 @@ export const resolveInvocationOwner = async (
     const resolution = await resolveToolingRouteExit(token, input, registered);
     if (resolution._tag === "Failure") {
       // Version and config repair remain available even when app alias metadata cannot be read.
+      const owner = resolution.failure._tag === "ConfigError" ? globalAliasOwner() : undefined;
       if (
-        resolution.failure._tag === "ConfigError" &&
-        (registered?.spec.id === "meta:config" || registered?.spec.id === "meta:version")
+        owner !== undefined &&
+        (owner.entry.spec.id === "meta:config" || owner.entry.spec.id === "meta:version")
       )
-        return builtInAliasOwner(registered);
+        return owner;
+      // A failed route still splits the tail as the command the token names would.
+      const entry = (owner ?? globalAliasOwner())?.entry;
       return {
         kind: "route-failure",
         failure: resolution.failure,
         policy:
-          registered !== undefined && specTailFor(registered.spec) === "command"
-            ? specOwnerPolicy(registered.spec, flagDefinitionsForCommand(registered.spec))
+          entry !== undefined && specTailFor(entry.spec) === "command"
+            ? specOwnerPolicy(entry.spec, flagDefinitionsForCommand(entry.spec))
             : nonePolicy(false),
       };
     }
@@ -159,8 +163,11 @@ export const resolveInvocationOwner = async (
   // as the owner; a failed route still renders its own diagnostic.
   if (route?._tag === "built-in")
     return { kind: "built-in", entry: route.entry, resolution: route.resolution };
-  if (route === undefined || route._tag === "not-tooling" || route._tag === "cache-miss") {
-    if (registered !== undefined) return builtInAliasOwner(registered);
+  // A cache miss never falls back to the built-in: routing misses only on a token the last known
+  // policy leaves to a task, which the index alone can route.
+  if (route === undefined || route._tag === "not-tooling") {
+    const owner = globalAliasOwner();
+    if (owner !== undefined) return owner;
   }
 
   if (route?._tag === "tooling" || route?._tag === "bun-script") {
