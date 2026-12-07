@@ -69,6 +69,14 @@ test.each([
     aliasFixes: false,
   },
   {
+    label: "a namespaced task whose app: id a built-in owns",
+    name: "config:lint",
+    policy: "",
+    reason: "built-in-command-id",
+    command: "app:config:lint",
+    aliasFixes: false,
+  },
+  {
     label: "a disabled alias that still leaves the built-in id",
     name: "info",
     policy: "commandAliases:\n  disabled: [info]\n",
