@@ -24,7 +24,7 @@ export const RendererCapabilities = Schema.Struct({
   }),
 }).annotate({
   description:
-    "Immutable snapshot of the resolved renderer's supported presentation features. Capabilities may be promoted during a run but never demoted.",
+    "Immutable snapshot of presentation features supported by the resolved renderer. Support may increase during a run but cannot be withdrawn.",
 });
 export type RendererCapabilities = typeof RendererCapabilities.Type;
 

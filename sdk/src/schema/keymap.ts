@@ -24,7 +24,7 @@ export const RendererActionId = Schema.Literals([
   "keymap.help",
 ]).annotate({
   description:
-    "Closed vocabulary of keyboard actions on the task tree, prompt, viewer and keymap-help surfaces.",
+    "Supported keyboard actions for the task tree, prompt, viewer and keymap-help surfaces.",
 });
 export type RendererActionId = typeof RendererActionId.Type;
 
