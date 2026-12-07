@@ -138,9 +138,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
   );
   const provider = yield* registry.select(plan);
   yield* requireOwningEngine(provider, options.kind ?? "user", [applied]);
-  const observations = yield* collectPlanObservations(
-    plan,
-    completionPlan,
+  const observingProvider: RuntimeProviderShape =
     appliedStateIssue === undefined
       ? provider
       : {
@@ -159,8 +157,8 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
                   }),
               ),
             ),
-        },
-  );
+        };
+  const observations = yield* collectPlanObservations(plan, completionPlan, observingProvider);
   const absentRemoved = new Set(
     observations
       .filter(
@@ -170,6 +168,16 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
       .map(({ name }) => name),
   );
   if (absentRemoved.size > 0 && options.requested !== undefined) {
+    const unobservedRemoved = Object.values(completionPlan.services)
+      .filter(({ name }) => options.removedFromLandofile?.has(name) && !Object.hasOwn(plan.services, name))
+      .map(({ name }) => name);
+    if (unobservedRemoved.length > 0) {
+      const remainingPlan = yield* selectInfoPlan(completionPlan, unobservedRemoved);
+      const remaining = yield* collectPlanObservations(remainingPlan, completionPlan, observingProvider);
+      for (const observed of remaining) {
+        if (observed.runtime.status === "absent") absentRemoved.add(observed.name);
+      }
+    }
     yield* validateRequested(
       {
         ...completionPlan,

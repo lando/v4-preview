@@ -72,18 +72,27 @@ test.each([
   },
 );
 
-test.each([{ services: [removed] }, { services: [web.name, removed] }])(
+test.each([
+  { services: [removed], otherStatus: "absent", available: ["web"] },
+  { services: [web.name, removed], otherStatus: "absent", available: ["web"] },
+  { services: [removed], otherStatus: "exited", available: ["web", "other-removed"] },
+] as const)(
   "info rejects explicit selection of an absent removed service: $services",
-  async ({ services }) => {
+  async ({ services, otherStatus, available }) => {
+    const otherRemoved = ServiceName.make("other-removed");
+    const recorded = {
+      ...applied,
+      services: { ...applied.services, [otherRemoved]: { ...web, name: otherRemoved } },
+    };
     const harness = makeHarness({
-      appliedPlans: [applied],
-      resolveAppliedPlan: () => Effect.succeed(applied),
+      appliedPlans: [recorded],
+      resolveAppliedPlan: () => Effect.succeed(recorded),
       inspect: ({ service }) =>
         Effect.succeed({
           app: plan.id,
           service,
           providerId: plan.provider,
-          status: service === removed ? "absent" : "running",
+          status: service === otherRemoved ? otherStatus : service === web.name ? "running" : "absent",
           publications: { status: "missing" },
         }),
     });
@@ -96,8 +105,8 @@ test.each([{ services: [removed] }, { services: [web.name, removed] }])(
         expect(result.failure).toMatchObject({
           _tag: "ServiceNotFoundError",
           service: removed,
-          details: { requested: services, available: ["web"] },
-          remediation: "Choose one of: web.",
+          details: { requested: services, available },
+          remediation: `Choose one of: ${available.join(", ")}.`,
         });
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });
