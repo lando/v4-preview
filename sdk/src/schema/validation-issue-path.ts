@@ -3,14 +3,21 @@ import type { ValidationIssue, ValidationIssuePath } from "./validation-issue-sc
 const IDENTIFIER = "[A-Za-z_][A-Za-z0-9_-]*";
 const PLAIN_KEY = new RegExp(`^${IDENTIFIER}$`, "u");
 
-/** Parse a config selector, including the canonical spelling of a diagnostic path. */
-export const parseValidationIssuePath = (
-  text: string,
-  onBareKey?: (position: number, key: string) => void,
-): ValidationIssuePath | undefined => {
-  const bracket = /\[(?:(\d+)|("(?:[^"\\]|\\[\s\S])*"))\]/uy;
+/**
+ * One segment of a config selector as written. `bare` marks a dotted key (`list.0`), which a reader
+ * may resolve as an index when it meets a list; `["0"]` is never bare. `Append` is `[+]`, which only a
+ * write can resolve.
+ */
+export type ConfigSelectorSegment =
+  | { readonly _tag: "Key"; readonly key: string; readonly bare: boolean }
+  | { readonly _tag: "Index"; readonly index: number }
+  | { readonly _tag: "Append" };
+
+/** Parse a config selector into its written segments, before any document resolves them. */
+export const parseConfigSelector = (text: string): readonly ConfigSelectorSegment[] | undefined => {
+  const bracket = /\[(?:(\d+)|("(?:[^"\\]|\\[\s\S])*")|(\+))\]/uy;
   const bare = /[^.\x5b]+/uy;
-  const path: Array<string | number> = [];
+  const segments: ConfigSelectorSegment[] = [];
   let cursor = 0;
   while (cursor < text.length) {
     const afterDot = text[cursor] === ".";
@@ -22,21 +29,24 @@ export const parseValidationIssuePath = (
       bracket.lastIndex = cursor;
       const match = bracket.exec(text);
       if (match === null) return undefined;
-      const [, index, quoted] = match;
+      const [, index, quoted, append] = match;
       if (quoted !== undefined) {
         if (afterDot) return undefined;
         try {
           const key: unknown = JSON.parse(quoted);
           if (typeof key !== "string") return undefined;
-          path.push(key);
+          segments.push({ _tag: "Key", key, bare: false });
         } catch (error) {
           if (error instanceof SyntaxError) return undefined;
           throw error;
         }
+      } else if (append !== undefined) {
+        if (afterDot) return undefined;
+        segments.push({ _tag: "Append" });
       } else {
         const number = Number(index);
         if (!Number.isSafeInteger(number)) return undefined;
-        path.push(number);
+        segments.push({ _tag: "Index", index: number });
       }
       cursor = bracket.lastIndex;
     } else {
@@ -44,9 +54,30 @@ export const parseValidationIssuePath = (
       bare.lastIndex = cursor;
       const match = bare.exec(text);
       if (match === null) return undefined;
-      onBareKey?.(path.length, match[0]);
-      path.push(match[0]);
+      segments.push({ _tag: "Key", key: match[0], bare: true });
       cursor = bare.lastIndex;
+    }
+  }
+  return segments;
+};
+
+/** Parse a config selector, including the canonical spelling of a diagnostic path. */
+export const parseValidationIssuePath = (text: string): ValidationIssuePath | undefined => {
+  const segments = parseConfigSelector(text);
+  if (segments === undefined) return undefined;
+  const path: Array<string | number> = [];
+  for (const segment of segments) {
+    switch (segment._tag) {
+      case "Key":
+        path.push(segment.key);
+        break;
+      case "Index":
+        path.push(segment.index);
+        break;
+      case "Append":
+        return undefined;
+      default:
+        return segment satisfies never;
     }
   }
   return path;

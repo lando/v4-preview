@@ -1,27 +1,39 @@
-import { type ValidationIssuePath, parseValidationIssuePath } from "@lando/sdk/schema";
+import { type ConfigSelectorSegment, type ValidationIssuePath, parseConfigSelector } from "@lando/sdk/schema";
 import { Predicate } from "effect";
-
-export const parsePathSegments = (selector: string): ValidationIssuePath | undefined =>
-  selector === "" ? undefined : parseValidationIssuePath(selector);
 
 /**
  * Parse a selector against the document it addresses. A bare canonical integer segment (`list.0`)
  * indexes an array it reaches, as it always has; on a map it stays a key. `[0]` always indexes and
- * `["0"]` never does.
+ * `["0"]` never does. `[+]` is the index one past the end of the list it meets, so a read finds
+ * nothing there and a write appends.
  */
 export const resolveSelector = (root: unknown, selector: string): ValidationIssuePath | undefined => {
-  if (selector === "") return undefined;
-  const bareIndexes = new Set<number>();
-  const parsed = parseValidationIssuePath(selector, (position, key) => {
-    if (/^(0|[1-9]\d*)$/u.test(key) && Number.isSafeInteger(Number(key))) bareIndexes.add(position);
-  });
+  const parsed = selector === "" ? undefined : parseConfigSelector(selector);
   if (parsed === undefined) return undefined;
   let cursor = root;
-  return parsed.map((segment, position) => {
-    const resolved = Array.isArray(cursor) && bareIndexes.has(position) ? Number(segment) : segment;
+  return parsed.map((segment) => {
+    const resolved = resolvedSegment(cursor, segment);
     cursor = childAt(cursor, resolved);
     return resolved;
   });
+};
+
+const resolvedSegment = (container: unknown, segment: ConfigSelectorSegment): string | number => {
+  switch (segment._tag) {
+    case "Key":
+      return Array.isArray(container) &&
+        segment.bare &&
+        /^(0|[1-9]\d*)$/u.test(segment.key) &&
+        Number.isSafeInteger(Number(segment.key))
+        ? Number(segment.key)
+        : segment.key;
+    case "Index":
+      return segment.index;
+    case "Append":
+      return Array.isArray(container) ? container.length : 0;
+    default:
+      return segment satisfies never;
+  }
 };
 
 const childAt = (container: unknown, segment: string | number): unknown => {
@@ -125,4 +137,38 @@ export const unsetAtPath = (
     return { next: container, changed: false };
   };
   return unset(root, 0);
+};
+
+const listLength = (value: unknown): number | undefined =>
+  Array.isArray(value) ? value.length : value === null || value === undefined ? 0 : undefined;
+
+/**
+ * The list a set at `path` appends to: the first index equal to the length of the existing list it
+ * meets. A set that only addresses existing entries, or creates the list, has none.
+ */
+export const appendedListPath = (
+  root: unknown,
+  path: ValidationIssuePath,
+): ValidationIssuePath | undefined => {
+  let cursor = root;
+  for (const [position, segment] of path.entries()) {
+    if (typeof segment === "number" && Array.isArray(cursor) && segment === cursor.length)
+      return path.slice(0, position);
+    cursor = childAt(cursor, segment);
+  }
+  return undefined;
+};
+
+/** The first index past the end of the list it meets; a missing list has no entries. A set there would leave a gap. */
+export const indexPastEnd = (
+  root: unknown,
+  path: ValidationIssuePath,
+): { readonly position: number; readonly length: number } | undefined => {
+  let cursor = root;
+  for (const [position, segment] of path.entries()) {
+    const length = listLength(cursor);
+    if (typeof segment === "number" && length !== undefined && segment > length) return { position, length };
+    cursor = childAt(cursor, segment);
+  }
+  return undefined;
 };

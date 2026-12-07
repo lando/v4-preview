@@ -4,34 +4,61 @@ import {
   type ValidationIssue,
   type ValidationIssuePath,
   formatValidationIssuePath,
+  parseConfigSelector,
   validationIssue,
 } from "@lando/sdk/schema";
 import { Predicate, Result, Schema } from "effect";
-import { type SegmentMismatch, parsePathSegments, resolveSelector, segmentMismatch } from "./dot-path";
+import { type SegmentMismatch, indexPastEnd, resolveSelector, segmentMismatch } from "./dot-path";
 import { type ValueType, parseTypedValue } from "./value-parse";
 
 export type { ValueType } from "./value-parse";
 
 const pathRemediation =
-  'Use dots for bare keys, `[n]` for array indices, and `["key.with.dots"]` for literal keys.';
+  'Use dots for bare keys, `[n]` for array indices, `["key.with.dots"]` for literal keys, and a final `[+]` in `set` to append a list entry.';
 
+const malformedPath = (key: string, file: string, issue: string) =>
+  Result.fail(
+    new LandofileWriteValidationError({
+      message: `\`${key}\` is not a valid config path.`,
+      file,
+      path: key,
+      issues: [validationIssue([], issue)],
+      remediation: pathRemediation,
+    }),
+  );
+
+/**
+ * The selector's segments before any document resolves them. Only `set` accepts `[+]`, and only as the
+ * final segment; its path then names the list it appends to.
+ */
 export const parseConfigPath = (
   key: string,
   file: string,
+  verb: "set" | "address" = "address",
 ): Result.Result<ValidationIssuePath, LandofileWriteValidationError> => {
-  const segments = parsePathSegments(key);
-  if (segments === undefined) {
-    return Result.fail(
-      new LandofileWriteValidationError({
-        message: `\`${key}\` is not a valid config path.`,
-        file,
-        path: key,
-        issues: [validationIssue([], `Malformed path: \`${key}\``)],
-        remediation: pathRemediation,
-      }),
+  const selector = key === "" ? undefined : parseConfigSelector(key);
+  if (selector === undefined) return malformedPath(key, file, `Malformed path: \`${key}\``);
+  const append = selector.findIndex((segment) => segment._tag === "Append");
+  if (append !== -1 && (verb !== "set" || append !== selector.length - 1))
+    return malformedPath(
+      key,
+      file,
+      "`[+]` appends a list entry and is valid only as the last segment of a `set` selector.",
     );
-  }
-  return Result.succeed(segments);
+  return Result.succeed(
+    selector.flatMap((segment): ReadonlyArray<string | number> => {
+      switch (segment._tag) {
+        case "Key":
+          return [segment.key];
+        case "Index":
+          return [segment.index];
+        case "Append":
+          return [];
+        default:
+          return segment satisfies never;
+      }
+    }),
+  );
 };
 
 const mismatchRefusal = (
@@ -88,6 +115,38 @@ export const resolveConfigPath = (
     }),
   );
 };
+
+/** {@link resolveConfigPath} for a `set`: an index may append at the end of a list, never past it. */
+export const resolveSetPath = (
+  tree: unknown,
+  key: string,
+  file: string,
+): Result.Result<ValidationIssuePath, LandofileWriteValidationError> =>
+  Result.flatMap(resolveConfigPath(tree, key, file), (path) => {
+    const past = indexPastEnd(tree, path);
+    if (past === undefined) return Result.succeed(path);
+    const list = formatValidationIssuePath(path.slice(0, past.position));
+    const entries = past.length === 1 ? "1 entry" : `${past.length} entries`;
+    const append = `\`${list}[+]\` or \`${list}[${past.length}]\``;
+    return Result.fail(
+      new LandofileWriteValidationError({
+        message: `\`${list}\` has ${entries}, so \`${key}\` would leave a gap in the list.`,
+        file,
+        path: key,
+        issues: [
+          {
+            ...validationIssue(
+              path.slice(0, past.position + 1),
+              `Index ${path[past.position]} is past the end of the list (${entries}).`,
+              `Append with \`${list}[+]\`.`,
+            ),
+            reason: "index-past-end",
+          },
+        ],
+        remediation: `${past.length === 0 ? "Append" : `Address an existing entry (\`[0]\` to \`[${past.length - 1}]\`), or append`} one entry with ${append}. The file was left unchanged.`,
+      }),
+    );
+  });
 
 export const parseConfigValue = (
   raw: string,

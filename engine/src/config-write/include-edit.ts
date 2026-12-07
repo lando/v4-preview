@@ -137,14 +137,13 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   const content = yield* prepareConfigEdit({
     file,
     key,
-    path: [key],
+    path: [key, includes.length],
     source,
     tree,
     next: { ...tree, [key]: [...includes, includePath] },
     editCommand,
     parse,
-    operation: "append",
-    value: includePath,
+    operation: "set",
   });
   return { kind: "inserted" as const, content };
 });

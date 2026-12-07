@@ -1,9 +1,9 @@
 import { emitLandofileYamlEither } from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { yamlScalarText } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
 import {
+  type LocatedEntry,
   type UnsupportedEdit,
   locateYamlEdit,
   scanYamlLines,
@@ -11,11 +11,13 @@ import {
   unsupported,
 } from "./yaml-locate";
 
-export type YamlEdit = {
+export interface YamlEdit {
   readonly source: string;
   readonly path: ValidationIssuePath;
   readonly next: unknown;
-} & ({ readonly operation: "set" | "unset" } | { readonly operation: "append"; readonly value: string });
+  /** `append` writes the last entry of the list at `path` in `next` after the list's existing entries. */
+  readonly operation: "set" | "unset" | "append";
+}
 
 const fragment = (key: string, value: unknown, indent: number, ending: string) => {
   const emitted = emitLandofileYamlEither({ [key]: value });
@@ -65,6 +67,18 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
       offset < input.source.length || /[\r\n]$/.test(input.source) || input.source === "" ? ending : "";
     return splice(offset, offset, lead + text + tail);
   };
+  // A key's single-line flow value becomes block children; the key line keeps its comment.
+  const blockUnder = (holder: LocatedEntry, children: string) => {
+    let start = holder.valueStart;
+    while (start > 0 && input.source[start - 1] === " ") start -= 1;
+    const comment = input.source.slice(holder.valueEnd, holder.line.contentEnd).trim();
+    const newline = holder.line.end > holder.line.contentEnd ? ending : "";
+    return splice(
+      start,
+      holder.line.end,
+      `${comment === "" ? "" : ` ${comment}`}${ending}${children}${newline}`,
+    );
+  };
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(input.source);
     const first = remaining[0];
@@ -77,32 +91,38 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
       const comment = input.source.slice(parent.valueEnd, parent.line.contentEnd);
       return splice(parent.valueStart, parent.line.contentEnd, [firstLine + comment, ...rest].join(ending));
     }
-    if (emptyFlowParent === "key" && parent !== undefined) {
-      let start = parent.valueStart;
-      while (start > 0 && input.source[start - 1] === " ") start -= 1;
-      const comment = input.source.slice(parent.valueEnd, parent.line.contentEnd).trim();
-      const newline = parent.line.end > parent.line.contentEnd ? ending : "";
-      return splice(
-        start,
-        parent.line.end,
-        `${comment === "" ? "" : ` ${comment}`}${ending}${emitted.success}${newline}`,
-      );
-    }
+    if (emptyFlowParent === "key" && parent !== undefined) return blockUnder(parent, emitted.success);
     const offset = entries.at(-1)?.regionEnd ?? parent?.line.end ?? input.source.length;
     return insertLine(offset, emitted.success);
   }
   if (input.operation === "append") {
-    const item = yamlScalarText(input.value);
-    if (entry.value.startsWith("[") && entry.value.endsWith("]")) {
-      const inner = entry.value.slice(1, -1).trimEnd();
-      const hasTrailingComma = inner.endsWith(",");
-      const offset = entry.valueStart + 1 + inner.length - Number(hasTrailingComma);
-      return splice(offset, offset, inner === "" ? item : `, ${item}`);
+    const list = getAtPath(input.next, segments);
+    if (!Array.isArray(list) || list.length === 0) return unsupported("Expected a list to append to.");
+    const item: unknown = list.at(-1);
+    if (/^\[.*\]$/.test(entry.value)) {
+      const emitted = fragment("value", item, 0, ending);
+      if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+      const inline = emitted.success.slice("value:".length).trimStart();
+      if ((item === null || typeof item !== "object") && !inline.includes(ending)) {
+        const inner = entry.value.slice(1, -1).trimEnd();
+        const hasTrailingComma = inner.endsWith(",");
+        const offset = entry.valueStart + 1 + inner.length - Number(hasTrailingComma);
+        return splice(offset, offset, inner === "" ? inline : `, ${inline}`);
+      }
+      // The Landofile parser rejects populated flow mappings, so a structured entry turns the list into a block list.
+      if (typeof segments.at(-1) === "number") return unsupported("Flow collections on the edited path.");
+      const block = fragment("value", list, entry.line.indent, ending);
+      if (Result.isFailure(block)) return Result.fail(block.failure);
+      return blockUnder(entry, block.success.slice(block.success.indexOf(ending) + ending.length));
     }
     const firstItem = entry.children.find((line) => line.code.trim() !== "");
-    if (entry.value !== "" || firstItem === undefined || !/^-\s/.test(firstItem.code))
+    const marker = firstItem?.code.match(/^-\s+/)?.[0];
+    if (entry.value !== "" || firstItem === undefined || marker === undefined)
       return unsupported("Expected a block list or a single-line flow list to append to.");
-    return insertLine(entry.regionEnd, `${" ".repeat(firstItem.indent)}- ${item}`);
+    const emitted = itemFragment(item, firstItem.indent + marker.length);
+    if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+    const [first = "", ...rest] = emitted.success;
+    return insertLine(entry.regionEnd, [" ".repeat(firstItem.indent) + marker + first, ...rest].join(ending));
   }
   if (subtreeHasAnchor(entry))
     return unsupported("An anchor is defined inside the replaced or removed subtree.");

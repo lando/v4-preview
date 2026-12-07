@@ -1,11 +1,13 @@
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
+import { appendedListPath } from "./dot-path";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
 import { authoredTreesEqual, canonicalRewrite } from "./yaml-verify";
 
 export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
-  input: YamlEdit & {
+  input: Omit<YamlEdit, "operation"> & {
+    readonly operation: "set" | "unset";
     readonly file: string;
     readonly key: string;
     readonly tree: Record<string, unknown>;
@@ -18,7 +20,10 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     const parsed = yield* Effect.result(Effect.isEffect(parsing) ? parsing : Effect.succeed(parsing));
     return Result.isSuccess(parsed) && authoredTreesEqual(parsed.success, input.next);
   });
-  const spliced = spliceYamlEdit(input);
+  const list = input.operation === "set" ? appendedListPath(input.tree, input.path) : undefined;
+  const spliced = spliceYamlEdit(
+    list === undefined ? input : { source: input.source, next: input.next, path: list, operation: "append" },
+  );
   if (Result.isSuccess(spliced) && (yield* verify(spliced.success))) return spliced.success;
   const canonical = canonicalRewrite(input.source, input.tree, input.next);
   if (Result.isSuccess(canonical) && (yield* verify(canonical.success))) return canonical.success;

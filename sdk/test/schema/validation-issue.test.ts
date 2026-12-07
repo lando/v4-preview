@@ -12,6 +12,7 @@ import {
   deriveAuthoringAst,
   formatValidationIssueLine,
   formatValidationIssuePath,
+  parseConfigSelector,
   parseValidationIssuePath,
   schemaIssueLeaves,
   suggestionForUnknownKey,
@@ -222,9 +223,41 @@ describe("validation issues", () => {
     expect(parseValidationIssuePath(text)).toEqual(path);
   });
 
-  test.each(["services..web", "services.", 'services.["x"]', 'services["\\q"]', "services[0]routes"])(
-    "rejects malformed path %j",
-    (text) => expect(parseValidationIssuePath(text)).toBeUndefined(),
+  test.each([
+    "services..web",
+    "services.",
+    'services.["x"]',
+    'services["\\q"]',
+    "services[0]routes",
+    "list[+]",
+  ])("rejects malformed path %j", (text) => expect(parseValidationIssuePath(text)).toBeUndefined());
+
+  test.each([
+    ["list[+]", [{ _tag: "Key", key: "list", bare: true }, { _tag: "Append" }]],
+    [
+      'a.0["1"][2][+]',
+      [
+        { _tag: "Key", key: "a", bare: true },
+        { _tag: "Key", key: "0", bare: true },
+        { _tag: "Key", key: "1", bare: false },
+        { _tag: "Index", index: 2 },
+        { _tag: "Append" },
+      ],
+    ],
+    ['["+"]', [{ _tag: "Key", key: "+", bare: false }]],
+    [
+      "list.+",
+      [
+        { _tag: "Key", key: "list", bare: true },
+        { _tag: "Key", key: "+", bare: true },
+      ],
+    ],
+  ] as const)("reads the written segments of selector %j", (text, segments) => {
+    expect(parseConfigSelector(text)).toEqual(segments);
+  });
+
+  test.each(["list.[+]", "list[ + ]", "list[+1]", "list[+]x"])("rejects malformed selector %j", (text) =>
+    expect(parseConfigSelector(text)).toBeUndefined(),
   );
 });
 

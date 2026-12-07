@@ -2253,6 +2253,7 @@
       "normalizeEnvironmentValue",
       "orderMounts",
       "override",
+      "parseConfigSelector",
       "parseContainerDestination",
       "parseDataVersionRecords",
       "parseEveryDurationMs",

@@ -475,6 +475,39 @@ services:
 
 `unset` on an index, such as `lando app:config unset 'services.web.schedule[1]'`, removes that whole entry.
 
+To add an entry, end the selector with `[+]`:
+
+```sh
+lando app:config set 'services.web.schedule[+]' "{name: cleanup, every: 0 3 * * *, run: echo cleanup}" --type yaml
+```
+
+Lando writes `cleanup` after `nightly`, at the same indent and `- ` spacing as the other entries, and before any comment that follows the list:
+
+```yaml
+name: list-item-edits
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    routes:
+      - hostname: web.lndo.site
+        # API traffic only
+    schedule:
+      - name: heartbeat
+        every: "@every 5m"
+        run: echo heartbeat
+      - name: nightly
+        every: "0 2 * * *"
+        run: "echo nightly"
+      - name: cleanup
+        every: "0 3 * * *"
+        run: "echo cleanup"
+```
+
+An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings.
+
+`[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
+
 ### Set a list or a mapping
 
 Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. The flow spelling works in the command-line argument; `.lando.yml` itself rejects flow mappings, and Lando writes the accepted value back as block YAML.
@@ -1120,6 +1153,32 @@ for (const { source, includes } of sources) {
       <Run command={`lando app:config set 'services.web.schedule[1]' "{name: nightly, every: 0 2 * * *, run: echo nightly}" --type yaml`} />
       <Verify file="list-item-edits/.lando.yml" expect={{ regex: "^name: list-item-edits\\nservices:\\n  web:\\n    type: \"node:22\"\\n    port: 3000\\n    routes:\\n      - hostname: web\\.lndo\\.site\\n        # API traffic only\\n    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: echo heartbeat\\n      - name: nightly\\n        every: \"0 2 \\* \\* \\*\"\\n        run: \"echo nightly\"\\n$" }} />
     </Step>
+    <Step name="append-schedule-entry">
+      <Run command={`lando app:config set 'services.web.schedule[+]' "{name: cleanup, every: 0 3 * * *, run: echo cleanup}" --type yaml`} />
+      <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: echo heartbeat\\n      - name: nightly\\n        every: \"0 2 \\* \\* \\*\"\\n        run: \"echo nightly\"\\n      - name: cleanup\\n        every: \"0 3 \\* \\* \\*\"\\n        run: \"echo cleanup\"\\n$" }} />
+    </Step>
+    <Hidden reason="Appending by index, refusing an index past the end, and refusing [+] outside a final set segment">
+      <Step name="append-by-length-index">
+        <Run command={`lando app:config set 'services.web.schedule[3]' "{name: weekly, every: 0 4 * * 0, run: echo weekly}" --type yaml --dry-run --format=json`} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "        run: \"echo cleanup\"\\n$" }} />
+        <Run command={`lando app:config set 'services.web.schedule[3]' "{name: weekly, every: 0 4 * * 0, run: echo weekly}" --type yaml`} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "        run: \"echo cleanup\"\\n      - name: weekly\\n        every: \"0 4 \\* \\* 0\"\\n        run: \"echo weekly\"\\n$" }} />
+        <Run command="lando app:config unset 'services.web.schedule[3]'" />
+      </Step>
+      <Step name="refuse-index-past-end">
+        <Run command="lando app:config set 'services.web.schedule[5].name' late --format=json" expectExit={1} />
+        <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "`services\\.web\\.schedule` has 3 entries" }} />
+        <Verify command="lando app:config set 'services.web.schedule[5].name' late --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"index-past-end\"" } }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "        run: \"echo cleanup\"\\n$" }} />
+      </Step>
+      <Step name="refuse-misplaced-append">
+        <Run command="lando app:config unset 'services.web.schedule[+]' --format=json" expectExit={1} />
+        <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "not a valid config path" }} />
+        <Run command="lando app:config set 'services.web.schedule[+].name' late --format=json" expectExit={1} />
+        <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "not a valid config path" }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "        run: \"echo cleanup\"\\n$" }} />
+      </Step>
+    </Hidden>
     <Hidden reason="Regression for #3289: field insertion, the dash moving to the next field, and entry removal">
       <Step name="add-a-field-to-an-entry">
         <Run command="lando app:config set 'services.web.schedule[0].user' node" />
@@ -1132,7 +1191,7 @@ for (const { source, includes } of sources) {
       </Step>
       <Step name="remove-an-entry">
         <Run command="lando app:config unset 'services.web.schedule[1]'" />
-        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: \"echo heartbeat\"\\n$" }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: \"echo heartbeat\"\\n      - name: cleanup\\n" }} />
       </Step>
     </Hidden>
     <Step name="cleanup-list-entries">

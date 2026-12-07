@@ -28,8 +28,10 @@ import {
 } from "./validation-union.ts";
 
 export {
+  type ConfigSelectorSegment,
   formatValidationIssueLine,
   formatValidationIssuePath,
+  parseConfigSelector,
   parseValidationIssuePath,
 } from "./validation-issue-path.ts";
 export { ValidationIssue, ValidationIssuePath, ValidationIssueSource } from "./validation-issue-schema.ts";

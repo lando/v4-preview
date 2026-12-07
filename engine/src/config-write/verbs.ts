@@ -12,6 +12,7 @@ import {
   parseConfigPath,
   parseConfigValue,
   resolveConfigPath,
+  resolveSetPath,
   writeValidationErrorFromIssues,
 } from "./write-core";
 import { authoredTreesEqual } from "./yaml-verify.ts";
@@ -117,13 +118,13 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly dryRun: boolean;
   },
 ) {
-  const parsedPath = parseConfigPath(input.key, input.file);
+  const parsedPath = parseConfigPath(input.key, input.file, "set");
   const refusal = Result.isSuccess(parsedPath) ? input.checkPath?.(parsedPath.success) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.parse(source));
   yield* Effect.fromResult(parsedPath);
-  const path = yield* Effect.fromResult(resolveConfigPath(tree, input.key, input.file));
+  const path = yield* Effect.fromResult(resolveSetPath(tree, input.key, input.file));
   const value = yield* Effect.fromResult(parseConfigValue(input.raw, input.type ?? "string", input.file));
   const candidates = [{ next: setAtPath(tree, path, value), value }];
   if (input.type === undefined) {

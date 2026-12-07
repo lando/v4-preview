@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Result } from "effect";
-import { getAtPath, parsePathSegments, setAtPath, unsetAtPath } from "../../src/config-write/dot-path.ts";
-import { resolveConfigPath } from "../../src/config-write/write-core.ts";
+import { getAtPath, setAtPath, unsetAtPath } from "../../src/config-write/dot-path.ts";
+import { parseConfigPath, resolveConfigPath, resolveSetPath } from "../../src/config-write/write-core.ts";
 
 test.each([
   ["services.web.type", ["services", "web", "type"]],
@@ -15,7 +15,7 @@ test.each([
   ["[0]", [0]],
   ["list.[01]", ["list", 1]],
 ] as const)("preserves the bare selector %s", (selector, expected) => {
-  expect(parsePathSegments(selector)).toEqual([...expected]);
+  expect(parseConfigPath(selector, "/app/.lando.yml")).toEqual(Result.succeed([...expected]));
 });
 
 test.each([
@@ -106,4 +106,57 @@ test.each([
   };
   const resolved = resolveConfigPath(tree, selector, "/app/.lando.yml");
   expect(Result.isSuccess(resolved) && resolved.success).toEqual([...path]);
+});
+
+test.each([
+  ["tooling.test.cmds[+]", ["tooling", "test", "cmds", 1]],
+  ["tooling.test.cmds[1]", ["tooling", "test", "cmds", 1]],
+  ["tooling.other.cmds[+]", ["tooling", "other", "cmds", 0]],
+  ["tooling.other.cmds[0]", ["tooling", "other", "cmds", 0]],
+] as const)("a set at %s appends at the end of the list", (selector, path) => {
+  const tree = { tooling: { test: { cmds: ["first"] } } };
+  expect(resolveSetPath(tree, selector, "/app/.lando.yml")).toEqual(Result.succeed([...path]));
+});
+
+test.each([
+  ["tooling.test.cmds[2]", ["tooling", "test", "cmds", 2], "has 1 entry", "`[0]` to `[0]`"],
+  ["tooling.test.cmds.3", ["tooling", "test", "cmds", 3], "has 1 entry", "`[0]` to `[0]`"],
+  ["tooling.other.cmds[1]", ["tooling", "other", "cmds", 1], "has 0 entries", "Append one entry"],
+] as const)("refuses a set at %s past the end of the list", (selector, issuePath, message, remediation) => {
+  const tree = { tooling: { test: { cmds: ["first"] } } };
+  const resolved = resolveSetPath(tree, selector, "/app/.lando.yml");
+  const list = selector.slice(0, selector.lastIndexOf("cmds") + 4);
+  expect(Result.isFailure(resolved) && resolved.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    path: selector,
+    issues: [{ path: [...issuePath], reason: "index-past-end", suggestion: `Append with \`${list}[+]\`.` }],
+  });
+  expect(Result.isFailure(resolved) && resolved.failure.message).toContain(message);
+  expect(Result.isFailure(resolved) && resolved.failure.remediation).toContain(remediation);
+  expect(Result.isSuccess(resolveConfigPath(tree, selector, "/app/.lando.yml"))).toBe(true);
+});
+
+test.each([
+  ["a[+].b", "set"],
+  ["a[+][+]", "set"],
+  ["a[+]", "address"],
+  ["a.[+]", "set"],
+  ["a[ + ]", "set"],
+] as const)("refuses the append marker in %s for %s as a malformed selector", (selector, verb) => {
+  const parsed = parseConfigPath(selector, "/app/.lando.yml", verb);
+  expect(Result.isFailure(parsed) && parsed.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    message: `\`${selector}\` is not a valid config path.`,
+    path: selector,
+  });
+});
+
+test("the write policy sees the list a final [+] appends to", () => {
+  expect(parseConfigPath("tooling.test.cmds[+]", "/app/.lando.yml", "set")).toEqual(
+    Result.succeed(["tooling", "test", "cmds"]),
+  );
+});
+
+test("a read through [+] finds nothing", () => {
+  expect(getAtPath({ list: ["a"] }, "list[+]")).toBeUndefined();
 });

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { parseLandofile, reset } from "@lando/sdk/landofile";
 import { Effect, Predicate, Result } from "effect";
-import { parsePathSegments, setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
+import { resolveSelector, setAtPath, unsetAtPath } from "../../src/config-write/dot-path";
 import { prepareConfigEdit } from "../../src/config-write/prepare-edit";
 import { authoredTreesEqual } from "../../src/config-write/yaml-verify";
 
@@ -261,6 +261,68 @@ const nestedListItemEdits: typeof listItemEdits = [
   },
 ];
 
+// One new entry after a list's existing entries, in the list's own style.
+const appends: typeof listItemEdits = [
+  {
+    source: "a:\n  - one\n  - two\n",
+    key: "a[+]",
+    value: "three",
+    expected: "a:\n  - one\n  - two\n  - three\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    run: echo one\n",
+    key: "jobs[+]",
+    value: { name: "two", run: "echo two" },
+    expected: 'jobs:\n  - name: one\n    run: echo one\n  - name: two\n    run: "echo two"\n',
+  },
+  { source: "a:\n  - one # last\n", key: "a[+]", value: "two", expected: "a:\n  - one # last\n  - two\n" },
+  {
+    source: "a:\n  - one\n  # after the list\nb: 1\n",
+    key: "a[+]",
+    value: "two",
+    expected: "a:\n  - one\n  - two\n  # after the list\nb: 1\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    run: |\n      echo one\n      # script comment\n# tail\n",
+    key: "jobs[+]",
+    value: { name: "two" },
+    expected:
+      "jobs:\n  - name: one\n    run: |\n      echo one\n      # script comment\n  - name: two\n# tail\n",
+  },
+  { source: "a:\n    -   one\n", key: "a[+]", value: "two", expected: "a:\n    -   one\n    -   two\n" },
+  {
+    source: "jobs:\n  -   name: one\n      every: daily\n",
+    key: "jobs[+]",
+    value: { name: "two", every: "hourly" },
+    expected: "jobs:\n  -   name: one\n      every: daily\n  -   name: two\n      every: hourly\n",
+  },
+  { source: "a:\r\n  - one\r\n", key: "a[+]", value: "two", expected: "a:\r\n  - one\r\n  - two\r\n" },
+  { source: "a:\n  - one", key: "a[+]", value: "two", expected: "a:\n  - one\n  - two" },
+  { source: "a: [one] # keep\n", key: "a[+]", value: "two", expected: "a: [one, two] # keep\n" },
+  { source: "a: [one,]\n", key: "a[+]", value: "two", expected: "a: [one, two,]\n" },
+  { source: "a: []\n", key: "a[+]", value: "two", expected: "a: [two]\n" },
+  { source: "b: 1\n", key: "a[+]", value: "two", expected: "b: 1\na:\n  - two\n" },
+  {
+    source: "jobs: [] # none\nb: 1\n",
+    key: "jobs[+]",
+    value: { name: "x" },
+    expected: "jobs: # none\n  - name: x\nb: 1\n",
+  },
+  { source: "a: [one]\n", key: "a[+]", value: { name: "x" }, expected: "a:\n  - one\n  - name: x\n" },
+  {
+    source: "jobs:\n  - name: one\n",
+    key: "jobs[1].name",
+    value: "two",
+    expected: "jobs:\n  - name: one\n  - name: two\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    tags:\n      - a\n",
+    key: "jobs[0].tags[+]",
+    value: "b",
+    expected: "jobs:\n  - name: one\n    tags:\n      - a\n      - b\n",
+  },
+];
+
 for (const mode of ["landofile", "config"] as const) {
   const parse = (content: string) =>
     mode === "config"
@@ -276,7 +338,7 @@ for (const mode of ["landofile", "config"] as const) {
     suppliedTree?: Record<string, unknown>,
   ) => {
     const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
-    const path = parsePathSegments(key);
+    const path = resolveSelector(tree, key);
     if (path === undefined) throw new Error(`Invalid test selector: ${key}`);
     const next = operation === "set" ? setAtPath(tree, path, value) : unsetAtPath(tree, path).next;
     return Effect.runPromise(
@@ -345,6 +407,19 @@ for (const mode of ["landofile", "config"] as const) {
           expect(result).toEqual(Result.succeed(expected));
         },
       );
+      test.each(appends)(
+        "appends $key to $source byte for byte",
+        async ({ source, key, value, expected }) => {
+          expect(await prepare(source, key, "set", value)).toEqual(Result.succeed(expected));
+        },
+      );
+      test("appends the same bytes through [+] and the index one past the end", async () => {
+        const source = "jobs:\n  - name: one # first\n# tail\n";
+        const value = { name: "two", every: "daily" };
+        expect(await prepare(source, "jobs[1]", "set", value)).toEqual(
+          await prepare(source, "jobs[+]", "set", value),
+        );
+      });
       test("sets a field after unsetting an item's only field", async () => {
         const emptied = await prepare("jobs:\n  - name: one # c\n  - two\n", "jobs[0].name", "unset");
         expect(emptied).toEqual(Result.succeed("jobs:\n  - {}\n  - two\n"));
@@ -448,7 +523,7 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
       prepareConfigEdit({
         source,
         key,
-        path: parsePathSegments(key) ?? [],
+        path: resolveSelector(tree, key) ?? [],
         tree,
         next: setAtPath(tree, key, 3),
         operation: "set",
@@ -480,7 +555,7 @@ test.each<[source: string, key: string, reason: string, suppliedTree?: Record<st
       Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
     );
   const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
-  const path = parsePathSegments(key) ?? [];
+  const path = resolveSelector(tree, key) ?? [];
   // When
   const result = await Effect.runPromise(
     Effect.result(

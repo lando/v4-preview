@@ -67,6 +67,47 @@ describe("app config set", () => {
     expect(await readLandofile()).toBe(source.replace("        pathPrefix: /v1\n", ""));
   });
 
+  test("appends a scheduled job with [+] after the last entry", async () => {
+    // Given
+    const source =
+      'name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat # keep\n        every: "@every 5m"\n        run: echo heartbeat\n# tail\n';
+    await seed(source);
+    // When
+    const result = await run(
+      appConfigSet({
+        key: "services.web.schedule[+]",
+        value: "{name: report, every: '@every 1h', run: echo report}",
+        type: "yaml",
+        cwd: dir,
+      }),
+    );
+    // Then
+    expect(result).toMatchObject({ key: "services.web.schedule[+]", changed: true });
+    expect(await readLandofile()).toBe(
+      source.replace(
+        "# tail\n",
+        '      - name: report\n        every: "@every 1h"\n        run: "echo report"\n# tail\n',
+      ),
+    );
+  });
+
+  test("refuses an index past the end of a list without writing", async () => {
+    // Given
+    const source =
+      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    command:\n      - one\n";
+    await seed(source);
+    // When
+    const error = await run(
+      Effect.flip(appConfigSet({ key: "services.web.command[2]", value: "three", cwd: dir })),
+    );
+    // Then
+    expect(error).toMatchObject({
+      _tag: "LandofileWriteValidationError",
+      issues: [{ reason: "index-past-end", path: ["services", "web", "command", 2] }],
+    });
+    expect(await readLandofile()).toBe(source);
+  });
+
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
     const source = "# keep\nname: myapp\nruntime: 4\nrouter: { }\n";
