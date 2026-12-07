@@ -213,7 +213,8 @@ const runCompiledCli = async (
         protocolStdout: false,
         commandAbsent: false,
         payloadStdout: inferStdout,
-        diagnosticOutputArgv: rawArgv,
+        diagnosticOutputArgv: async () =>
+          (await import("./failure-payload-stdout")).staticCommandTailGlobals(rawArgv, head),
       }),
   });
   if (owner === "handled") return;

@@ -21,7 +21,7 @@ import {
 import type { OwnerPolicy } from "./command-tokens";
 import { flagDefinitionsForCommand } from "./compiled-argv";
 import { preCommandOutputMode } from "./failure-output";
-import { NO_CLAIMS, nonePolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
+import { NO_CLAIMS, nonePolicy, specOwnerPolicy, specTailFor, toolingPolicy } from "./flag-claims";
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import type { InvocationHead } from "./invocation";
@@ -74,7 +74,7 @@ export type InvocationOwner =
       readonly route: Extract<ToolingRoute, { readonly _tag: "cache-miss" }>;
     }
   | { readonly kind: "alias-disabled"; readonly token: string }
-  | { readonly kind: "route-failure"; readonly failure: AliasResolutionFailure }
+  | { readonly kind: "route-failure"; readonly failure: AliasResolutionFailure; readonly policy: OwnerPolicy }
   | { readonly kind: "unknown"; readonly token: string };
 
 const helpClaims: OwnerPolicy["claims"] = (token) =>
@@ -107,9 +107,10 @@ export const ownerPolicy = (owner: InvocationOwner): OwnerPolicy => {
     case "none":
     case "cache-miss":
     case "alias-disabled":
-    case "route-failure":
     case "unknown":
       return { tail: "none", claims: NO_CLAIMS, reservedOutput: [] };
+    case "route-failure":
+      return owner.policy;
     default:
       return owner satisfies never;
   }
@@ -130,7 +131,18 @@ export interface ResolveInvocationOwnerInput {
 const isLoadedRow = (row: ResolvedPluginRow | undefined): row is LoadedPluginRow =>
   row !== undefined && !("unavailable" in row) && row.spec !== undefined;
 
-const resolveToolingRouteExit = async (token: string, input: ResolveInvocationOwnerInput) => {
+const resolveToolingRouteExit = async (
+  token: string,
+  input: ResolveInvocationOwnerInput,
+  registered: BuiltInCommandEntry | undefined,
+) => {
+  const rebuildNotice =
+    registered === undefined &&
+    preCommandOutputMode({
+      argv: (await import("./failure-payload-stdout")).staticCommandTailGlobals(input.rawArgv, input.head),
+      env: input.context.env,
+      configRenderer: input.configRenderer,
+    }).rendererMode !== "json";
   const exit = await Effect.runPromiseExit(
     interruptOnAbort(
       Effect.result(
@@ -139,12 +151,7 @@ const resolveToolingRouteExit = async (token: string, input: ResolveInvocationOw
           // A host-proxy child reads the app's alias policy but never rebuilds the index.
           rebuild: !input.hostProxy,
           // Output modes are not resolved yet; machine-output argv/env still silences the notice.
-          rebuildNotice:
-            preCommandOutputMode({
-              argv: input.rawArgv,
-              env: input.context.env,
-              configRenderer: input.configRenderer,
-            }).rendererMode !== "json",
+          rebuildNotice,
         }),
       ),
       input.signal,
@@ -202,7 +209,7 @@ export const resolveInvocationOwner = async (
 
   let route: ToolingRoute | undefined;
   if (!token.startsWith("-") && (registered !== undefined || !isReservedNamespaceHead(token))) {
-    const resolution = await resolveToolingRouteExit(token, input);
+    const resolution = await resolveToolingRouteExit(token, input, registered);
     if (resolution._tag === "Failure") {
       // Version and config repair remain available even when app alias metadata cannot be read.
       if (
@@ -210,7 +217,14 @@ export const resolveInvocationOwner = async (
         (registered?.spec.id === "meta:config" || registered?.spec.id === "meta:version")
       )
         return { kind: "built-in", entry: registered };
-      return { kind: "route-failure", failure: resolution.failure };
+      return {
+        kind: "route-failure",
+        failure: resolution.failure,
+        policy:
+          registered !== undefined && specTailFor(registered.spec) === "command"
+            ? specOwnerPolicy(registered.spec, flagDefinitionsForCommand(registered.spec))
+            : nonePolicy(false),
+      };
     }
     route = resolution.success;
   }
