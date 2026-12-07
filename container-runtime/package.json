@@ -95,7 +95,6 @@
     "./podman/exec": "./src/podman/exec.ts",
     "./podman/exec-umask": "./src/podman/exec-umask.ts",
     "./podman/crun-exec-oom-score-adj": "./src/podman/crun-exec-oom-score-adj.ts",
-    "./testing/exec-umask": "./test/support/exec-umask.ts",
     "./testing/exec-supervision": "./test/support/exec-supervision.ts",
     "./podman/logs": "./src/podman/logs.ts",
     "./podman/machine-ssh-bridge": "./src/podman/machine-ssh-bridge.ts",

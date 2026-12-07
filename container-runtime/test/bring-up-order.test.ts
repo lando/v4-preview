@@ -13,7 +13,6 @@ import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { bringUp, commonContainerLabels, withServiceStartLogTail } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -288,7 +287,6 @@ const makePodmanApi = (
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   const execCommands: ReadonlyArray<string>[] = [];
   const supervisedRequest = api.request;
@@ -1183,7 +1181,6 @@ test("409 create adopts only after an ownership read of the planned name", async
     },
     stream: () => Stream.empty,
   };
-  installNonCompensatingExecUmask(conflictApi);
   installSupervisedExecFixture(conflictApi);
   await Effect.runPromise(
     bringUp(plan, { api: conflictApi, ctx, ...supervisedExecFixtureOptions(conflictApi) }),
