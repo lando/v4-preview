@@ -165,7 +165,9 @@ const withRefreshFixture = async <T>(
       await mkdir(join(path, ".."), { recursive: true });
       await writeFile(path, "# ---\n# desc: Script task\n# ---\necho script\n");
     }
-    const refresh = refreshAppCache({ cwd: root, cacheRoot }).pipe(Effect.provide(layer));
+    const refresh = refreshAppCache({ capabilities: "declared", cwd: root, cacheRoot }).pipe(
+      Effect.provide(layer),
+    );
     return await run({
       cachePath: appCommandCachePath(cacheRoot, landofile.name, root),
       toolingCachePath: appToolingCompilationCachePath(cacheRoot, root),

@@ -46,10 +46,13 @@ export const startSpec = {
   streaming: StreamFrame,
   run: (input) => {
     const options = startOptionsFromInput(input);
-    return withIncompleteStartNotice(Effect.andThen(refreshAppCache(), startApp(options)), {
-      verb: "start",
-      ...(options.services === undefined ? {} : { services: options.services }),
-    });
+    return withIncompleteStartNotice(
+      Effect.andThen(refreshAppCache({ capabilities: "live" }), startApp(options)),
+      {
+        verb: "start",
+        ...(options.services === undefined ? {} : { services: options.services }),
+      },
+    );
   },
   render: (result, _input, ctx) => renderStartAppResult(result, ctx),
 } satisfies LandoCommandSpec<StartAppResult>;

@@ -46,7 +46,6 @@ import {
   type ProviderError,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-/** Rebuilds the app plan and command index caches without contacting the provider. */
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { loadUserLandofile } from "../app-resolution";
@@ -54,7 +53,15 @@ import { commandAliasRegistrationError } from "../command-alias-policy";
 import { BUILT_IN_COMMAND_IDS } from "../generated/command-ids";
 import { isToolingDiagnostic } from "../tooling-unavailable";
 
+/**
+ * Where planning reads provider capabilities. `live` asks the plan's provider, for commands that
+ * use it next. `declared` plans from its offline declaration, a conservative lower bound, and asks
+ * the provider only when it declares nothing or the declaration refuses a capability.
+ */
+export type AppCacheCapabilitySource = "declared" | "live";
+
 export interface AppCacheRefreshOptions {
+  readonly capabilities: AppCacheCapabilitySource;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly cacheRoot?: string;
@@ -138,7 +145,7 @@ export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult): stri
   `refreshed: ${result.app} (${result.commandsCompiled} command${result.commandsCompiled === 1 ? "" : "s"})`;
 
 export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
-  options: AppCacheRefreshOptions = {},
+  options: AppCacheRefreshOptions,
 ): Effect.fn.Return<AppCacheRefreshResult, AppCacheRefreshError, AppCacheRefreshServices> {
   const landofileService = yield* LandofileService;
   const pluginRegistry = yield* PluginRegistry;
@@ -146,15 +153,29 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const env = options.env ?? (yield* CliInvocation).env;
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
-  // Plan for the provider the planner picks, from its offline declaration as app:config:lint does;
-  // only a provider that declares nothing has to be asked.
+  // The provider the planner picks for this app, never the host provider when the Landofile names one.
   const providerId = landofile.document.provider ?? (yield* hostProviderId);
+  const liveCapabilities = Effect.flatMap(RuntimeProviderRegistry, (registry) =>
+    registry.select(providerId),
+  ).pipe(Effect.map((provider) => provider.capabilities));
   const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
-  const capabilities =
-    pluginRegistry.declaredProviderCapabilities?.(providerId, paths?.platform ?? normalizeHostPlatform()) ??
-    (yield* (yield* RuntimeProviderRegistry).select(providerId)).capabilities;
+  const declared =
+    options.capabilities === "declared"
+      ? pluginRegistry.declaredProviderCapabilities?.(providerId, paths?.platform ?? normalizeHostPlatform())
+      : undefined;
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
-  const plan = yield* planner.plan(landofile, capabilities);
+  // A declaration may withhold what only the live provider can confirm, so its capability refusal
+  // stands only when that provider cannot be asked.
+  const plan = yield* declared === undefined
+    ? Effect.flatMap(liveCapabilities, (capabilities) => planner.plan(landofile, capabilities))
+    : planner.plan(landofile, declared).pipe(
+        Effect.catchTag(["CapabilityError", "PublicationUnsupportedError"], (refusal) =>
+          liveCapabilities.pipe(
+            Effect.catch(() => Effect.fail(refusal)),
+            Effect.flatMap((capabilities) => planner.plan(landofile, capabilities)),
+          ),
+        ),
+      );
   yield* publishHostShellWarnings(plan);
   const manifests = yield* pluginRegistry.list;
   const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);
