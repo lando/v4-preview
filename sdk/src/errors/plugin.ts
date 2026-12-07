@@ -42,6 +42,17 @@ export class PluginDescriptorMismatchError extends Schema.TaggedError<PluginDesc
   },
 ) {}
 
+/** A plugin install needs trust to run as host code, and the user did not grant it. */
+export class PluginTrustRequiredError extends Schema.TaggedError<PluginTrustRequiredError>()(
+  "PluginTrustRequiredError",
+  {
+    message: Schema.String,
+    plugin: Schema.String,
+    reason: Schema.Literals(["declined", "non-interactive"]),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export const CertificateAuthorityCandidate = Schema.Struct({
   id: Schema.String,
   pluginName: Schema.String,

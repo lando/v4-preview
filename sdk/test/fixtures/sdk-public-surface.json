@@ -896,6 +896,7 @@
       "PluginLoadError",
       "PluginManifestError",
       "PluginPackageOperationError",
+      "PluginTrustRequiredError",
       "PrivilegeAuthorizationFailedError",
       "PrivilegeCredentialsRequiredError",
       "PrivilegeUnavailableError",
