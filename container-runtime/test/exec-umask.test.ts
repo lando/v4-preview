@@ -12,6 +12,7 @@ import { type CommandSpec, EventService, type ExecTarget, type LandoEvent } from
 import { Cause, DateTime, Effect, Layer, Stream } from "effect";
 
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
+import type { InspectMounts } from "../src/exec-refusal.ts";
 import { exec } from "../src/podman/exec-transport.ts";
 import {
   EXEC_UMASK_COMPENSATION,
@@ -120,7 +121,7 @@ const makeScriptedApi = (
   options: {
     readonly failCreate?: (cmd: ReadonlyArray<string>, container: string, user?: string) => boolean;
     readonly containerId?: (container: string) => string;
-    readonly mounts?: ReadonlyArray<unknown>;
+    readonly mounts?: typeof InspectMounts.Type;
   } = {},
 ) => {
   const calls: EngineHttpRequest[] = [];
@@ -306,14 +307,8 @@ describe("exec umask compensation through a mounted helper", () => {
     Destination: fixtureHelperMount.target,
     RW: false,
   };
-  const worldWritableWithoutShell = (cmd: ReadonlyArray<string>): FakeExecScript => {
-    if (isUmaskProbeCommand(cmd)) return { stdout: umaskStatus("0000") };
-    if (isShellProbeCommand(cmd)) return { exitCode: 127 };
-    return { exitCode: 7 };
-  };
-
   test("a TTY exec compensates inside the helper with no probe exec and no shell", async () => {
-    const fake = makeScriptedApi(worldWritableWithoutShell, { mounts: [helperMount] });
+    const fake = makeScriptedApi(() => ({ exitCode: 7 }), { mounts: [helperMount] });
     const warnings: string[] = [];
     const result = await Effect.runPromise(
       exec(
