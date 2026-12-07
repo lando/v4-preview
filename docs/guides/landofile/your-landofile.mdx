@@ -508,6 +508,20 @@ An index equal to the list's length appends too, so `schedule[3]` on this three-
 
 `[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
 
+#### When Lando refuses an edit
+
+Lando edits the text of `.lando.yml` in place, so it refuses an edit it can't make without rewriting the text around it: an entry inside a one-line `[a, b]` list, a value behind an anchor or alias, or a file indented with tabs. The command fails with `LandofileWriteValidationError` and leaves the file alone. With `--format=json`, the issue tells you what to do next:
+
+- `path` is where Lando stopped, such as `["services", "web", "routes"]` for an entry of a one-line `routes` list.
+- `reason` names the cause in a stable word, such as `flow-collection`, `anchor-or-alias`, `duplicate-key`, or `tabs-or-document-marker`.
+- `suggestion`, when present, is a command that replaces a larger value as a whole, for example:
+
+```sh
+lando app:config set 'services.web.routes' "<value>" --type yaml
+```
+
+`<value>` is a template: replace it with the complete new value for that key, such as the whole routes list. Lando only suggests a command after checking that writing that key whole would succeed, and it never copies your current values into the suggestion. With no suggestion, use `lando app:config edit` or edit the file by hand.
+
 ### Set a list or a mapping
 
 Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. The flow spelling works in the command-line argument; `.lando.yml` itself rejects flow mappings, and Lando writes the accepted value back as block YAML.
@@ -1192,6 +1206,23 @@ for (const { source, includes } of sources) {
       <Step name="remove-an-entry">
         <Run command="lando app:config unset 'services.web.schedule[1]'" />
         <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: \"echo heartbeat\"\\n      - name: cleanup\\n" }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="An emptied list takes appends inline, and an entry inside a one-line list is refused with a verified suggestion">
+      <Step name="append-to-an-emptied-list">
+        <Run command="lando app:config unset 'services.web.routes[0]'" />
+        <Run command="lando app:config set 'services.web.routes[+]' api.lndo.site" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n        # API traffic only\\n    schedule:\\n" }} />
+      </Step>
+      <Step name="refuse-flow-list-entry">
+        <Run command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} />
+        <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"flow-collection\"" } }} />
+        <Verify command="lando app:config set 'services.web.routes[0]' web.lndo.site --format=json" expectExit={1} expect={{ stdout: { regex: "lando app:config set 'services\\.web\\.routes' \\\\\"<value>\\\\\" --type yaml" } }} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes: \\[api\\.lndo\\.site\\]\\n        # API traffic only\\n    schedule:\\n" }} />
+      </Step>
+      <Step name="append-a-mapping-to-a-flow-list">
+        <Run command={`lando app:config set 'services.web.routes[+]' "{hostname: web.lndo.site, pathPrefix: /v2}" --type yaml`} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - api\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n        # API traffic only\\n    schedule:\\n" }} />
       </Step>
     </Hidden>
     <Step name="cleanup-list-entries">

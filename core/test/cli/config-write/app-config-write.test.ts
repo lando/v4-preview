@@ -108,6 +108,34 @@ describe("app config set", () => {
     expect(await readLandofile()).toBe(source);
   });
 
+  test("a refusal names its reason, where it stopped, and a verified whole-value replacement", async () => {
+    // Given
+    const source =
+      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    command: [one, two] # keep\n";
+    await seed(source);
+    // When
+    const error = await run(
+      Effect.flip(appConfigSet({ key: "services.web.command[0]", value: "three", cwd: dir })),
+    );
+    // Then
+    const command = `lando app:config set 'services.web.command' "<value>" --type yaml`;
+    expect(error).toMatchObject({
+      _tag: "LandofileWriteValidationError",
+      path: "services.web.command[0]",
+      issues: [
+        {
+          reason: "flow-collection",
+          path: ["services", "web", "command"],
+          suggestion: expect.stringContaining(`\`${command}\``),
+        },
+      ],
+      remediation: expect.stringMatching(
+        /^Replace `services\.web\.command` as a whole: .*lando app:config edit/u,
+      ),
+    });
+    expect(await readLandofile()).toBe(source);
+  });
+
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
     const source = "# keep\nname: myapp\nruntime: 4\nrouter: { }\n";

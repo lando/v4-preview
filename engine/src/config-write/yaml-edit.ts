@@ -21,7 +21,7 @@ export interface YamlEdit {
 
 const fragment = (key: string, value: unknown, indent: number, ending: string) => {
   const emitted = emitLandofileYamlEither({ [key]: value });
-  if (Result.isFailure(emitted)) return unsupported(emitted.failure.message);
+  if (Result.isFailure(emitted)) return Result.fail(emitted.failure.message);
   return Result.succeed(
     emitted.success
       .trimEnd()
@@ -37,7 +37,7 @@ const fragment = (key: string, value: unknown, indent: number, ending: string) =
  */
 const itemFragment = (value: unknown, contentIndent: number) => {
   const emitted = emitLandofileYamlEither({ value: [value] });
-  if (Result.isFailure(emitted)) return unsupported(emitted.failure.message);
+  if (Result.isFailure(emitted)) return Result.fail(emitted.failure.message);
   const [first = "", ...rest] = emitted.success.trimEnd().split("\n").slice(1);
   return Result.succeed([
     first.slice("  - ".length),
@@ -49,6 +49,7 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
   const scanned = scanYamlLines(input.source);
   if (Result.isFailure(scanned)) return Result.fail(scanned.failure);
   const segments = input.path;
+  const unrepresentable = (message: string) => unsupported("unrepresentable-value", message, segments);
   const located = locateYamlEdit(scanned.success, segments);
   if (Result.isFailure(located)) return Result.fail(located.failure);
   const { entry, parent, remaining, entries, indent, emptyFlowParent } = located.success;
@@ -82,10 +83,11 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(input.source);
     const first = remaining[0];
-    if (typeof first !== "string") return unsupported("Cannot create a list index.");
     const prefix = segments.slice(0, segments.length - remaining.length + 1);
+    if (typeof first !== "string")
+      return unsupported("sparse-index", "Sparse or missing list indices cannot be edited safely.", prefix);
     const emitted = fragment(first, getAtPath(input.next, prefix), indent, ending);
-    if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+    if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
     if (emptyFlowParent === "item" && parent !== undefined) {
       const [firstLine = "", ...rest] = emitted.success.slice(indent).split(ending);
       const comment = input.source.slice(parent.valueEnd, parent.line.contentEnd);
@@ -97,11 +99,12 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
   }
   if (input.operation === "append") {
     const list = getAtPath(input.next, segments);
-    if (!Array.isArray(list) || list.length === 0) return unsupported("Expected a list to append to.");
+    if (!Array.isArray(list) || list.length === 0)
+      return unsupported("uncertain-syntax", "Expected a list to append to.", segments);
     const item: unknown = list.at(-1);
     if (/^\[.*\]$/.test(entry.value)) {
       const emitted = fragment("value", item, 0, ending);
-      if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+      if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
       const inline = emitted.success.slice("value:".length).trimStart();
       if ((item === null || typeof item !== "object") && !inline.includes(ending)) {
         const inner = entry.value.slice(1, -1).trimEnd();
@@ -110,22 +113,31 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
         return splice(offset, offset, inner === "" ? inline : `, ${inline}`);
       }
       // The Landofile parser rejects populated flow mappings, so a structured entry turns the list into a block list.
-      if (typeof segments.at(-1) === "number") return unsupported("Flow collections on the edited path.");
+      if (typeof segments.at(-1) === "number")
+        return unsupported("flow-collection", "Flow collections on the edited path.", segments);
       const block = fragment("value", list, entry.line.indent, ending);
-      if (Result.isFailure(block)) return Result.fail(block.failure);
+      if (Result.isFailure(block)) return unrepresentable(block.failure);
       return blockUnder(entry, block.success.slice(block.success.indexOf(ending) + ending.length));
     }
     const firstItem = entry.children.find((line) => line.code.trim() !== "");
     const marker = firstItem?.code.match(/^-\s+/)?.[0];
     if (entry.value !== "" || firstItem === undefined || marker === undefined)
-      return unsupported("Expected a block list or a single-line flow list to append to.");
+      return unsupported(
+        "uncertain-syntax",
+        "Expected a block list or a single-line flow list to append to.",
+        segments,
+      );
     const emitted = itemFragment(item, firstItem.indent + marker.length);
-    if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+    if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
     const [first = "", ...rest] = emitted.success;
     return insertLine(entry.regionEnd, [" ".repeat(firstItem.indent) + marker + first, ...rest].join(ending));
   }
   if (subtreeHasAnchor(entry))
-    return unsupported("An anchor is defined inside the replaced or removed subtree.");
+    return unsupported(
+      "anchor-in-subtree",
+      "An anchor is defined inside the replaced or removed subtree.",
+      segments,
+    );
   const last = segments.at(-1);
   if (input.operation === "unset") {
     const markerEnd = entry.line.markerEnd;
@@ -159,7 +171,7 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
   const tail = /[\r\n]$/.test(input.source.slice(0, entry.regionEnd)) ? ending : "";
   if (typeof last === "number" && value !== null && typeof value === "object") {
     const emitted = itemFragment(value, entry.valueStart - entry.line.start);
-    if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+    if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
     const [first = "", ...rest] = emitted.success;
     const text = [first + suffix, ...rest].join(ending);
     return hasChildren
@@ -167,7 +179,7 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
       : splice(entry.valueStart, entry.line.contentEnd, text);
   }
   const emitted = fragment("value", value, 0, ending);
-  if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+  if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
   const rendered = emitted.success.slice("value:".length);
   const multiline = rendered.includes(ending);
   const inline = rendered.trimStart();

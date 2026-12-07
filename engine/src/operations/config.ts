@@ -165,7 +165,7 @@ const installationDocument = (path: string) => ({
   file: path,
   readText: readConfigText(path),
   parse: parseConfigText(path),
-  editCommand: "lando config edit",
+  configCommand: "lando config",
   schema: "GlobalConfig" as const,
   decode: (input: unknown) => decodeConfigCandidate(input, path),
   decodeBaseline: (input: unknown) => decodeConfigCandidate(input, path, false),

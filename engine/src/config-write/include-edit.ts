@@ -17,7 +17,7 @@ import { writeValidationErrorFromIssues } from "./write-core.ts";
 import { locateYamlEdit, scanYamlLines } from "./yaml-locate.ts";
 
 const decodeIncludeList = Schema.decodeUnknownResult(Schema.Array(IncludeEntry));
-const editCommand = "lando app:config edit";
+const configCommand = "lando app:config";
 const windowsDevice = /^(?:con(?:in\$|out\$)?|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/iu;
 
 const isRelativeYamlPath = (path: string): boolean =>
@@ -48,7 +48,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       }),
     );
   const editManually = (path: ValidationIssuePath, reason: string) =>
-    fail([validationIssue(path, reason)], `Use \`${editCommand}\` or edit the file by hand.`);
+    fail([validationIssue(path, reason)], `Use \`${configCommand} edit\` or edit the file by hand.`);
   const normalized = posix.normalize(includePath);
   if (!isRelativeYamlPath(includePath) || normalized.toLowerCase() === basename(file).toLowerCase())
     return yield* fail([validationIssue([key], "Use a literal, project-relative YAML fragment path.")]);
@@ -130,7 +130,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.
     const located = Result.flatMap(scanYamlLines(source), (lines) => locateYamlEdit(lines, [key]));
-    if (Result.isFailure(located)) return yield* editManually([key], located.failure.reason);
+    if (Result.isFailure(located)) return yield* editManually([key], located.failure.message);
     return { kind: "duplicate" as const };
   }
 
@@ -141,7 +141,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
     source,
     tree,
     next: { ...tree, [key]: [...includes, includePath] },
-    editCommand,
+    configCommand,
     parse,
     operation: "set",
   });

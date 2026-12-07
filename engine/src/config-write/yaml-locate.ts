@@ -3,11 +3,35 @@ import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { stripYamlLineComment } from "@lando/sdk/yaml";
 import { Result } from "effect";
 
+/** Why the source editor refused an edit, as a stable code; the message says it for people. */
+export type UnsupportedEditReason =
+  | "tabs-or-document-marker"
+  | "uncertain-indentation"
+  | "uncertain-syntax"
+  | "duplicate-key"
+  | "tag-or-merge-key"
+  | "anchor-or-alias"
+  | "flow-collection"
+  | "scalar-parent"
+  | "block-scalar-parent"
+  | "bare-item-marker"
+  | "sparse-index"
+  | "anchor-in-subtree"
+  | "unrepresentable-value"
+  | "round-trip-mismatch";
+
 export interface UnsupportedEdit {
-  readonly reason: string;
+  readonly reason: UnsupportedEditReason;
+  readonly message: string;
+  /** The path prefix where the editor stopped; empty for the document root or the whole document. */
+  readonly path: ValidationIssuePath;
 }
 
-export const unsupported = (reason: string): Result.Result<never, UnsupportedEdit> => Result.fail({ reason });
+export const unsupported = (
+  reason: UnsupportedEditReason,
+  message: string,
+  path: ValidationIssuePath,
+): Result.Result<never, UnsupportedEdit> => Result.fail({ reason, message, path });
 
 export interface YamlLine {
   readonly start: number;
@@ -33,7 +57,11 @@ export const scanYamlLines = (source: string): Result.Result<readonly YamlLine[]
     const start = match.index;
     const text = match[0].replace(/[\r\n]+$/, "");
     if (text.includes("\t") || /^(?:---|\.\.\.)(?:\s|$)/.test(text)) {
-      return unsupported("Tabs or document separators cannot be edited safely.");
+      return unsupported(
+        "tabs-or-document-marker",
+        "Tabs or document separators cannot be edited safely.",
+        [],
+      );
     }
     const body = text.trimStart();
     const indent = text.length - body.length;
@@ -99,20 +127,23 @@ const itemScope = (item: LocatedEntry): readonly YamlLine[] => {
   ];
 };
 
-const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
+const entriesIn = (lines: readonly YamlLine[], segment: string | number, at: ValidationIssuePath) => {
   const indent = lines.find((line) => line.code.trim() !== "")?.indent ?? 0;
   const entries: LocatedEntry[] = [];
   const keys = new Set<string>();
   for (const [lineIndex, line] of lines.entries()) {
     if (line.code.trim() === "") continue;
-    if (line.indent < indent) return unsupported("Uncertain indentation on the edited path.");
+    if (line.indent < indent)
+      return unsupported("uncertain-indentation", "Uncertain indentation on the edited path.", at);
     if (line.indent !== indent) continue;
     const mapping = typeof segment === "string" ? splitMappingEntry(line.body) : undefined;
     const listItem = typeof segment === "number" && /^-\s+/.test(line.body);
-    if (mapping === undefined && !listItem) return unsupported("Uncertain block syntax on the edited path.");
+    if (mapping === undefined && !listItem)
+      return unsupported("uncertain-syntax", "Uncertain block syntax on the edited path.", at);
     const key = mapping?.key ?? String(entries.length);
-    if (keys.has(key) || mapping?.isMergeKey)
-      return unsupported("Duplicate or merge keys in an affected mapping.");
+    if (mapping?.isMergeKey)
+      return unsupported("tag-or-merge-key", "An affected mapping uses merge keys.", at);
+    if (keys.has(key)) return unsupported("duplicate-key", "Duplicate keys in an affected mapping.", at);
     keys.add(key);
     const prefixLength = mapping === undefined ? 1 : mapping.rawKey.length + 1;
     const keyEnd = line.start + line.indent + prefixLength;
@@ -155,16 +186,15 @@ export const locateYamlEdit = (
 ): Result.Result<LocatedEdit, UnsupportedEdit> => {
   let scope = lines;
   let parent: LocatedEntry | undefined;
-  for (let i = 0; i < segments.length; i += 1) {
-    const segment = segments[i];
-    if (segment === undefined) return unsupported("Missing path segment.");
-    const found = entriesIn(scope, segment);
+  for (const [i, segment] of segments.entries()) {
+    const found = entriesIn(scope, segment, segments.slice(0, i));
     if (Result.isFailure(found)) return Result.fail(found.failure);
     const { entries, keys, indent } = found.success;
+    const at = segments.slice(0, i + 1);
     const entry = typeof segment === "string" ? entries[keys.indexOf(segment)] : entries[segment];
     if (entry === undefined) {
       if (typeof segment === "number")
-        return unsupported("Sparse or missing list indices cannot be edited safely.");
+        return unsupported("sparse-index", "Sparse or missing list indices cannot be edited safely.", at);
       return Result.succeed({
         parent,
         remaining: segments.slice(i),
@@ -172,8 +202,10 @@ export const locateYamlEdit = (
         indent: entries.length > 0 ? indent : (parent?.line.indent ?? -2) + 2,
       });
     }
-    if (/^[!&*]|^<<:/.test(entry.value))
-      return unsupported("Tags, anchors, aliases or merge keys on the edited path.");
+    if (/^!|^<<:/.test(entry.value))
+      return unsupported("tag-or-merge-key", "Tags or merge keys on the edited path.", at);
+    if (/^[&*]/.test(entry.value))
+      return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", at);
     const final = i === segments.length - 1;
     const item = typeof segment === "number";
     if (!final && entry.value === "{}" && typeof segments[i + 1] === "string" && entry.children.length === 0)
@@ -186,21 +218,41 @@ export const locateYamlEdit = (
       });
     const wholeFlowValue = /^\[.*\]$|^\{.*\}$/.test(entry.value);
     if (/^[[{]/.test(entry.value) && !(final && wholeFlowValue))
-      return unsupported("Flow collections on the edited path.");
+      return unsupported("flow-collection", "Flow collections on the edited path.", at);
     if (final) return Result.succeed({ entry, parent, remaining: [], entries, indent });
     if (item && splitMappingEntry(entry.value) !== undefined) {
       parent = entry;
       scope = itemScope(entry);
       continue;
     }
+    if (/^[|>]/.test(entry.value))
+      return unsupported(
+        "block-scalar-parent",
+        "A block scalar on the edited path has no fields to edit.",
+        at,
+      );
+    if (/^-(?:\s|$)/.test(entry.value))
+      return unsupported(
+        "uncertain-syntax",
+        "A list nested on its parent item's line cannot be edited safely.",
+        at,
+      );
     if (entry.value !== "")
-      return unsupported("Flow collections, scalar parents or block-scalar parents on the edited path.");
+      return unsupported(
+        "scalar-parent",
+        "A scalar on the edited path has no fields or entries to edit.",
+        at,
+      );
     if (item)
-      return unsupported("A list item whose mapping starts on the next line cannot be edited safely.");
+      return unsupported(
+        "bare-item-marker",
+        "A list item whose mapping starts on the next line cannot be edited safely.",
+        at,
+      );
     parent = entry;
     scope = entry.children;
   }
-  return unsupported("Empty edit path.");
+  return unsupported("uncertain-syntax", "Empty edit path.", []);
 };
 
 export const subtreeHasAnchor = (entry: LocatedEntry): boolean =>

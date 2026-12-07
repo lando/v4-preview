@@ -352,7 +352,7 @@ for (const mode of ["landofile", "config"] as const) {
           tree,
           parse,
           file: "/fixture.yml",
-          editCommand: "lando config edit",
+          configCommand: "lando config",
         }),
       ),
     );
@@ -529,7 +529,7 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
         operation: "set",
         parse,
         file: "/fixture.yml",
-        editCommand: "lando app:config edit",
+        configCommand: "lando app:config",
       }),
     ),
   );
@@ -537,44 +537,175 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
   expect(Result.isFailure(result)).toBe(true);
 });
 
-test.each<[source: string, key: string, reason: string, suppliedTree?: Record<string, unknown>]>([
-  ["# keep\na:\n  - \n    key: v\n", "a[0].key", "mapping starts on the next line", { a: [{ key: "v" }] }],
-  ["# keep\na:\n  -\n    key: v\n", "a[0].key", "Uncertain block syntax", { a: [{ key: "v" }] }],
-  ["# keep\na:\n  - key: [1]\n", "a[0].key[0]", "Flow collections"],
-  ["# keep\na:\n  - key: !reset\n", "a[0].key.b", "Tags, anchors", { a: [{ key: {} }] }],
-  ["# keep\na:\n  - key: &x v\n", "a[0].key", "Tags, anchors"],
-  ["# keep\na:\n  - key: *x\n", "a[0].key", "Tags, anchors", { a: [{ key: "v" }] }],
-  ["# keep\na:\n  - &x key: v\n", "a[0].key", "Tags, anchors", { a: [{ key: "v" }] }],
-  ["# keep\na:\n  - k: 1\n    j: &x v\n", "a[0]", "An anchor is defined"],
-  ["# keep\na:\n  - - x\n", "a[0][0]", "scalar parents", { a: [["x"]] }],
-  ["# keep\na:\n  - k: 1\n    k: 2\n", "a[0].k", "Duplicate or merge keys", { a: [{ k: 2 }] }],
-])("refuses list-item syntax %s at %s", async (source, key, reason, suppliedTree) => {
+// `replaces` is the ancestor a refusal suggests replacing whole, only where that replacement verifies.
+test.each<{
+  readonly source: string;
+  readonly key: string;
+  readonly reason: string;
+  readonly path: ReadonlyArray<string | number>;
+  readonly replaces?: string;
+  readonly tree?: Record<string, unknown>;
+}>([
+  {
+    source: "# keep\na:\n  - \n    key: v\n",
+    key: "a[0].key",
+    reason: "bare-item-marker",
+    path: ["a", 0],
+    replaces: "a[0]",
+    tree: { a: [{ key: "v" }] },
+  },
+  {
+    source: "# keep\na:\n  -\n    key: v\n",
+    key: "a[0].key",
+    reason: "uncertain-syntax",
+    path: ["a"],
+    replaces: "a",
+    tree: { a: [{ key: "v" }] },
+  },
+  {
+    source: "# keep\nservices:\n  web:\n    routes: [one, two] # r\n",
+    key: "services.web.routes[0]",
+    reason: "flow-collection",
+    path: ["services", "web", "routes"],
+    replaces: "services.web.routes",
+  },
+  {
+    source: "# keep\na:\n  - key: [1]\n",
+    key: "a[0].key[0]",
+    reason: "flow-collection",
+    path: ["a", 0, "key"],
+    replaces: "a[0].key",
+  },
+  {
+    source: "# keep\na:\n  - key: !reset\n",
+    key: "a[0].key.b",
+    reason: "tag-or-merge-key",
+    path: ["a", 0, "key"],
+    replaces: "a[0]",
+    tree: { a: [{ key: {} }] },
+  },
+  {
+    source: "# keep\na:\n  - key: &x v\n",
+    key: "a[0].key",
+    reason: "anchor-or-alias",
+    path: ["a", 0, "key"],
+  },
+  {
+    source: "# keep\na:\n  - &x key: v\n",
+    key: "a[0].key",
+    reason: "anchor-or-alias",
+    path: ["a", 0],
+    tree: { a: [{ key: "v" }] },
+  },
+  { source: "# keep\na:\n  - k: 1\n    j: &x v\n", key: "a[0]", reason: "anchor-in-subtree", path: ["a", 0] },
+  {
+    source: "# keep\na:\n  - - x\n",
+    key: "a[0][0]",
+    reason: "uncertain-syntax",
+    path: ["a", 0],
+    tree: { a: [["x"]] },
+  },
+  {
+    source: "# keep\na:\n  - k: 1\n    k: 2\n",
+    key: "a[0].k",
+    reason: "duplicate-key",
+    path: ["a", 0],
+    replaces: "a[0]",
+    tree: { a: [{ k: 2 }] },
+  },
+  {
+    source: "# keep\na: 1\nb:\t2\n",
+    key: "a",
+    reason: "tabs-or-document-marker",
+    path: [],
+    tree: { a: 1, b: 2 },
+  },
+  { source: "# keep\nb: 1\nb: 2\n", key: "b", reason: "duplicate-key", path: [], tree: { b: 2 } },
+  // Replacing `s.a` splices cleanly, but the result lacks `extra`, so the verifier rejects the suggestion.
+  {
+    source: "# keep\ns:\n  a: [1]\n",
+    key: "s.a[0]",
+    reason: "flow-collection",
+    path: ["s", "a"],
+    tree: { s: { a: [1] }, extra: 1 },
+  },
+  {
+    source: "# keep\na:\n  b: |\n    x\n",
+    key: "a.b.c",
+    reason: "block-scalar-parent",
+    path: ["a", "b"],
+    replaces: "a.b",
+    tree: { a: { b: "x\n" } },
+  },
+])("refuses $key in $source with reason $reason", async ({ source, key, reason, path, replaces, tree }) => {
   // Given
   const parse = (content: string) =>
     parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
-      Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
+      Effect.map((parsed) => (Predicate.isObject(parsed) ? parsed : {})),
     );
-  const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
-  const path = resolveSelector(tree, key) ?? [];
+  const authored = tree ?? (await Effect.runPromise(parse(source)));
+  const editPath = resolveSelector(authored, key) ?? [];
   // When
   const result = await Effect.runPromise(
     Effect.result(
       prepareConfigEdit({
         source,
         key,
-        path,
-        tree,
-        next: setAtPath(tree, path, 3),
+        path: editPath,
+        tree: authored,
+        next: setAtPath(authored, editPath, 3),
         operation: "set",
         parse,
         file: "/fixture.yml",
-        editCommand: "lando app:config edit",
+        configCommand: "lando app:config",
       }),
     ),
   );
   // Then
-  expect(Result.isFailure(result)).toBe(true);
-  if (Result.isFailure(result)) expect(result.failure.issues[0]?.message).toContain(reason);
+  const command = `lando app:config set '${replaces}' "<value>" --type yaml`;
+  expect(Result.isFailure(result) && result.failure.issues).toEqual([
+    {
+      reason,
+      path,
+      message: expect.any(String),
+      ...(replaces === undefined ? {} : { suggestion: expect.stringContaining(`\`${command}\``) }),
+    },
+  ]);
+  const remediation = Result.isFailure(result) ? result.failure.remediation : "";
+  if (replaces === undefined) expect(remediation).toStartWith("Use `lando app:config edit`");
+  else expect(remediation).toStartWith(`Replace \`${replaces}\` as a whole: \`${command}\``);
+  expect(remediation).toContain("`lando app:config edit` or edit the file by hand");
+});
+
+test("a suggested replacement never repeats authored values", async () => {
+  // Given
+  const source = "# keep\nsecrets:\n  token: [hunter2] # r\n";
+  const parse = (content: string) =>
+    parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
+      Effect.map((parsed) => (Predicate.isObject(parsed) ? parsed : {})),
+    );
+  const tree = await Effect.runPromise(parse(source));
+  // When
+  const result = await Effect.runPromise(
+    Effect.result(
+      prepareConfigEdit({
+        source,
+        key: "secrets.token[0]",
+        path: ["secrets", "token", 0],
+        tree,
+        next: setAtPath(tree, ["secrets", "token", 0], "rotated"),
+        operation: "set",
+        parse,
+        file: "/fixture.yml",
+        configCommand: "lando app:config",
+      }),
+    ),
+  );
+  // Then
+  expect(Result.isFailure(result) && result.failure.issues[0]?.suggestion).toContain("'secrets.token'");
+  const reported = JSON.stringify(Result.isFailure(result) && result.failure);
+  expect(reported).toContain("lando app:config edit");
+  expect(reported).not.toMatch(/hunter2|rotated/u);
 });
 
 test("authored equality distinguishes symbol-backed directives from empty maps", () => {

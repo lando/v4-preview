@@ -1,9 +1,19 @@
-import { validationIssue } from "@lando/sdk/schema";
+import { type ValidationIssuePath, formatValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { appendedListPath } from "./dot-path";
+import { appendedListPath, getAtPath } from "./dot-path";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
+import type { UnsupportedEdit } from "./yaml-locate";
 import { authoredTreesEqual, canonicalRewrite } from "./yaml-verify";
+
+const shellQuoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** A template command, never authored values: they may hold secrets. */
+const replacementSuggestion = (configCommand: string, path: ValidationIssuePath): string => {
+  const selector = formatValidationIssuePath(path);
+  const command = `${configCommand} set ${shellQuoted(selector)} "<value>" --type yaml`;
+  return `Replace \`${selector}\` as a whole: \`${command}\`, where \`<value>\` is a template for its complete new YAML value.`;
+};
 
 export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   input: Omit<YamlEdit, "operation"> & {
@@ -11,7 +21,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     readonly file: string;
     readonly key: string;
     readonly tree: Record<string, unknown>;
-    readonly editCommand: string;
+    readonly configCommand: string;
     readonly parse: (text: string) => Record<string, unknown> | Effect.Effect<Record<string, unknown>, E, R>;
   },
 ) {
@@ -21,21 +31,39 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     return Result.isSuccess(parsed) && authoredTreesEqual(parsed.success, input.next);
   });
   const list = input.operation === "set" ? appendedListPath(input.tree, input.path) : undefined;
-  const spliced = spliceYamlEdit(
-    list === undefined ? input : { source: input.source, next: input.next, path: list, operation: "append" },
-  );
+  const edit: YamlEdit =
+    list === undefined ? input : { source: input.source, next: input.next, path: list, operation: "append" };
+  const spliced = spliceYamlEdit(edit);
   if (Result.isSuccess(spliced) && (yield* verify(spliced.success))) return spliced.success;
   const canonical = canonicalRewrite(input.source, input.tree, input.next);
-  if (Result.isSuccess(canonical) && (yield* verify(canonical.success))) return canonical.success;
-  const reason = Result.isFailure(spliced)
-    ? spliced.failure.reason
-    : "The edited serialization does not round-trip to the intended authored tree.";
+  if (canonical !== undefined && (yield* verify(canonical))) return canonical;
+  const refusal: UnsupportedEdit = Result.isFailure(spliced)
+    ? spliced.failure
+    : {
+        reason: "round-trip-mismatch",
+        message: "The edited serialization does not round-trip to the intended authored tree.",
+        path: edit.path,
+      };
+  // The nearest ancestor below the root whose whole replacement passes the same splice and verifier.
+  // The splice itself refuses a document-wide scanner problem and a replaced subtree that defines an anchor.
+  let replaceable: ValidationIssuePath | undefined;
+  for (let length = Math.min(refusal.path.length, edit.path.length); length > 0; length -= 1) {
+    const path = edit.path.slice(0, length);
+    if (getAtPath(input.next, path) === undefined) continue;
+    const replaced = spliceYamlEdit({ source: input.source, next: input.next, path, operation: "set" });
+    if (Result.isSuccess(replaced) && (yield* verify(replaced.success))) {
+      replaceable = path;
+      break;
+    }
+  }
+  const suggestion =
+    replaceable === undefined ? undefined : replacementSuggestion(input.configCommand, replaceable);
   return yield* Effect.fail(
     writeValidationErrorFromIssues({
       file: input.file,
       path: input.key,
-      issues: [validationIssue([], reason)],
-      remediation: `Use \`${input.editCommand}\` or edit the file by hand. The file was left unchanged.`,
+      issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
+      remediation: `${suggestion === undefined ? "Use" : `${suggestion} Otherwise, use`} \`${input.configCommand} edit\` or edit the file by hand. The file was left unchanged.`,
     }),
   );
 });

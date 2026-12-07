@@ -136,7 +136,7 @@ export const globalConfigDocument = (file: string, verb: "set" | "unset" | "edit
     ),
   ),
   parse: (text: string) => parseGlobalTree(file, text),
-  editCommand: "lando global:config edit",
+  configCommand: "lando global:config",
   schema: "LandofileShape" as const,
   decode: decodeGlobalConfigDocument(file),
   validateText: (content: string) =>
