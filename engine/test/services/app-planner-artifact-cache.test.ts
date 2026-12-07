@@ -3,8 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize } from "node:v8";
+import { makeLandoPaths } from "@lando/paths";
 import { ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
+import { AppPlanner, PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as AppPlanCache from "../../src/cache/app-plan.ts";
@@ -17,6 +18,43 @@ import * as FileSystem from "../../src/services/file-system.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
+
+test("read-only planning computes the same plan without publishing a cold cache entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-storage-plan-cache-"));
+  const paths = makeLandoPaths({ userDataRoot: join(root, "data"), userCacheRoot: join(root, "cache") });
+  const name = "read-only-plan";
+  const web = ServiceName.make("web");
+  const document = literalTestLandofile(
+    {
+      name,
+      runtime: 4,
+      services: { [web]: { type: "compose", image: "nginx:alpine", home: false } },
+    },
+    root,
+  );
+  const layer = Planner.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(Cache.layer, Registry.layer, FileSystem.layer, Layer.succeed(PathsService, paths)),
+    ),
+  );
+  const plan = (readOnly: boolean) =>
+    Effect.runPromise(
+      Effect.flatMap(AppPlanner, (planner) =>
+        planner.plan(document, TestRuntimeProvider.capabilities, { readOnly }),
+      ).pipe(Effect.provide(layer)),
+    );
+  try {
+    const cache = Bun.file(appPlanCachePath(paths.roots.userCacheRoot, name, root));
+    const observed = await plan(true);
+    expect(await cache.exists()).toBe(false);
+    const normal = await plan(false);
+    expect(await cache.exists()).toBe(true);
+    expect(observed.stores).toEqual(normal.stores);
+    expect(observed.services[web]?.artifact).toEqual(normal.services[web]?.artifact);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("#2122 replans a cached service that predates the artifact requirement", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-artifact-cache-"));

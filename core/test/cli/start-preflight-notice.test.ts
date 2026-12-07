@@ -48,7 +48,7 @@ describe("start-like command preflight notices", () => {
     const warnings = makeCommandWarnings({ failureNotices: true });
     const runtime = Layer.mergeAll(
       makeLandoRuntime({ bootstrap: "app", telemetry: false }),
-      Layer.succeed(ConfirmationPrompt, { confirm: () => Effect.succeed("declined") }),
+      Layer.succeed(ConfirmationPrompt, { canPresent: true, confirm: () => Effect.succeed("declined") }),
       Layer.succeed(LandofileService, { discover: Effect.die("Unexpected app discovery") }),
     );
 

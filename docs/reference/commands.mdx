@@ -619,6 +619,25 @@ Flags:
 | --- | --- |
 | `--service, -s` | Service to stop, without stopping its dependents (repeatable) |
 
+## `lando app:storage:list`
+
+List planned storage and unused volumes without starting the runtime.
+
+Aliases: `lando storage:list`
+
+## `lando app:storage:prune`
+
+Delete this app's volumes that no service in the Landofile mounts.
+
+Aliases: `lando storage:prune`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--approve` | Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate. |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
+
 ## `lando app:storage:reset`
 
 Replace selected services' data volumes and start on fresh storage.
@@ -1069,7 +1088,7 @@ Flags:
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
 | `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
-| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
 | `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`

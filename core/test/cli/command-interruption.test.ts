@@ -5,6 +5,7 @@ import {
   annotateFailureContext,
   annotateFailureRole,
   internalErrorRemediation,
+  storagePruneRetryRemediation,
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
 import { Cause, Effect, Layer, Schema } from "effect";
@@ -209,6 +210,19 @@ test("an interruption after storage work advises lando start instead of repeatin
   // And an interruption with no storage work keeps the ordinary advice.
   const plain = commandFailureOutcome(Cause.interrupt());
   expect((plain.error as CommandInterruptedError).remediation).toBe("Run the command again when ready.");
+});
+
+test("an interruption after prune deleted a volume advises rerunning prune", () => {
+  // Given an interrupted prune that deleted one volume and dispatched the delete of another.
+  const cause = annotateFailureContext(Cause.interrupt(), {
+    storagePruned: ["old-data"],
+    storagePruneUnconfirmed: ["older-data"],
+  });
+  // When the interruption is projected for output.
+  const projected = commandFailureOutcome(cause, new AbortController().signal);
+  // Then its advice is prune's own recovery, not the reset's.
+  expect(projected.error).toBeInstanceOf(CommandInterruptedError);
+  expect((projected.error as CommandInterruptedError).remediation).toBe(storagePruneRetryRemediation);
 });
 
 test.each([

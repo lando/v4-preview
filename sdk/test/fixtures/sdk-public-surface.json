@@ -31,7 +31,7 @@
     "NotImplementedError",
     "RouteInputError"
   ],
-  "configErrorFields": ["_tag", "cause", "issues", "message", "path", "remediation"],
+  "configErrorFields": ["_tag", "cause", "column", "issues", "line", "message", "path", "remediation"],
   "configExpressionErrorFields": [
     "_tag",
     "expression",
@@ -136,7 +136,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,providerCapabilities:ProviderCapabilities,options?:{ readonly kind?:AppRef[\"kind\"];readonly dataName?:string }) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError>"
+      "plan:(landofile:LoadScopedLandofile,providerCapabilities:ProviderCapabilities,options?:{ readonly kind?:AppRef[\"kind\"];readonly dataName?:string;readonly readOnly?:boolean }) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlan) => AppPlan"],
     "BuildOrchestrator": [
@@ -447,7 +447,7 @@
       "list:(filter:ListFilter) => Effect.Effect<ReadonlyArray<ServiceRuntimeInfo>,ProviderError>",
       "listArtifacts:(selector:ArtifactSelector) => Effect.Effect<ReadonlyArray<ArtifactListing>,ProviderUnavailableError|ProviderInternalError>",
       "listVolumeSnapshots?:() => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>,ProviderError>",
-      "listVolumes:(filter:VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
+      "listVolumes:(filter:VolumeFilter,options?:{ readonly requireComplete?:true }) => Effect.Effect<ReadonlyArray<VolumeInfo>,ProviderError>",
       "locateVolume:(ref:VolumeRef,options?:{ readonly metadataOnly?:boolean }) => Effect.Effect<VolumeLocator,ProviderError>",
       "volumeHolders:(ref:VolumeRef,options?:{ readonly reclaimStaleHelpers?:true }) => Effect.Effect<ReadonlyArray<{ readonly id:string; readonly name:string; readonly helper?:true }>,ProviderError>",
       "adoptDataRoot?:(plan:AppPlan,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
@@ -594,6 +594,7 @@
       "FailureRoleAnnotation",
       "MAX_COMMAND_WARNINGS",
       "MAX_COMMAND_WARNING_BYTES",
+      "STORAGE_PRUNE_CONTEXT_KEYS",
       "STORAGE_RESET_CONTEXT_KEYS",
       "annotateFailureContext",
       "annotateFailureRole",
@@ -610,7 +611,6 @@
       "encodeStreamResultFrame",
       "encodeStreamStderrFrame",
       "encodeStreamStdoutFrame",
-      "failureContextHasStorageWork",
       "failureDefectCause",
       "failureOutcomeFromCause",
       "fitCommandWarnings",
@@ -633,7 +633,9 @@
       "redactStableString",
       "redactValueWithPolicy",
       "resolveCommandCompletion",
+      "storagePruneRetryRemediation",
       "storageResetStartRemediation",
+      "storageWorkRecovery",
       "structuralRedaction",
       "taggedErrorJson",
       "unscopedFailureReason",
@@ -2051,6 +2053,8 @@
       "StopAppOutcome",
       "StopAppResult",
       "StorageInput",
+      "StorageListResult",
+      "StoragePruneResult",
       "StorageResetAppResult",
       "StorageResetApproval",
       "StorageResetRequest",

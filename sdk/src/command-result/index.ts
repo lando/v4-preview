@@ -31,11 +31,9 @@ export {
   type FailureOutcome,
   FailureRoleAnnotation,
   type ProjectedFailure,
-  STORAGE_RESET_CONTEXT_KEYS,
   annotateFailureContext,
   annotateFailureRole,
   commandFailureCause,
-  failureContextHasStorageWork,
   failureDefectCause,
   failureOutcomeFromCause,
   mapDefectCause,
@@ -46,7 +44,6 @@ export {
   orDieWithRole,
   primaryFailureReason,
   raceJoined,
-  storageResetStartRemediation,
   unscopedFailureReason,
   withDeadline,
 } from "./failure.ts";
@@ -61,6 +58,13 @@ export {
 export { commandResultEnvelopePolicy } from "./output-policies.ts";
 export { listSelectableResultKeys, projectEncodedResult } from "./project-result.ts";
 export { redactStableString } from "./redacted-json.ts";
+export {
+  STORAGE_PRUNE_CONTEXT_KEYS,
+  STORAGE_RESET_CONTEXT_KEYS,
+  storagePruneRetryRemediation,
+  storageResetStartRemediation,
+  storageWorkRecovery,
+} from "./storage-recovery.ts";
 export {
   type StructuralRedactionInput,
   type StructuralRedactionNode,

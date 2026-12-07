@@ -18,6 +18,14 @@ export const TeardownProvider = Context.Reference<ProviderId | undefined>("@land
   defaultValue: () => undefined,
 });
 
+export const ambiguousAppPlacement = (app: AppRef, root: AbsolutePath, providers: readonly ProviderId[]) =>
+  new AppResolveError({
+    message: `App ${app.id} has multiple applied plans on providers: ${providers.join(", ")}.`,
+    reason: "ambiguous",
+    detail: "provider-resources",
+    remediation: `From ${root}, remove each unwanted realization explicitly: ${providers.map((provider) => `\`${destroyCommand(app, provider)}\``).join("; ")}. Then retry.`,
+  });
+
 /** Applied plans claim placement; inventories alone do not. This never contacts a runtime. */
 export const resolveAppPlacement = Effect.fn("AppPlacement.resolve")(function* (
   app: AppRef,
@@ -41,14 +49,7 @@ export const resolveAppPlacement = Effect.fn("AppPlacement.resolve")(function* (
   const superseded = app.kind === "user" ? plans.filter((plan) => plan.id !== app.id) : [];
   const providers = [...new Set(plans.map((plan) => plan.provider))];
   if (current.length > 1 || (app.kind !== "user" && providers.length > 1))
-    return yield* Effect.fail(
-      new AppResolveError({
-        message: `App ${app.id} has multiple applied plans on providers: ${providers.join(", ")}.`,
-        reason: "ambiguous",
-        detail: "provider-resources",
-        remediation: `From ${root}, remove each unwanted realization explicitly: ${providers.map((provider) => `\`${destroyCommand(app, provider)}\``).join("; ")}. Then retry.`,
-      }),
-    );
+    return yield* ambiguousAppPlacement(app, root, providers);
   return {
     desired,
     realized: plans.find((plan) => plan.provider !== desired)?.provider ?? providers[0],

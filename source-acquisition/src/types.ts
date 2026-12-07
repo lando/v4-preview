@@ -156,7 +156,10 @@ export interface SourceSession {
   }) => Effect.Effect<FileSnapshot, SourceAcquisitionError>;
 }
 
+export type SourceCacheReader = Pick<SourceSession, "openGit" | "openArchive" | "lookupNpm">;
+
 export interface SourceStore {
   readonly session: Effect.Effect<SourceSession, SourceAcquisitionError, Scope.Scope>;
+  readonly cacheReader: Effect.Effect<SourceCacheReader, SourceAcquisitionError>;
   readonly gc: (options: GcOptions) => Effect.Effect<SourceGcReport, SourceAcquisitionError>;
 }

@@ -20,6 +20,7 @@ const TABLE_COMMANDS = [
   "app:config",
   "app:config:describe",
   "app:config:translate",
+  "app:storage:list",
   "apps:list",
   "apps:scratch:list",
   "meta:config",

@@ -80,7 +80,7 @@ Changing the effective home user, through `projectUser:`, `user:`, or a provider
 
 Before applying a changed plan, `lando start`, `lando rebuild`, and `lando restart` warn once for each service target whose data volume changes. This includes persisted homes, service-type data such as a database directory, and data volumes you declare in `storage:`. An upgrade that changes generated volume names or an edit to storage can therefore produce a notice even when the target directory stays the same. A replacement volume starts empty if it doesn't already exist; Lando does not copy the previous volume's contents.
 
-The notice names the previous and replacement volumes and their container targets. If you remove a data mount without replacing it at that target, the notice says it is no longer mounted. Lando leaves the previous volume untouched. With `--format=json`, each notice is a warning with code `LANDO_DATA_VOLUME_NOT_CARRIED`, and its `context` names the `service`, the container `target`, and the previous volume as `store`. Selected-service rebuilds and restarts report only the services selected for that command. Cache volumes, global-scope stores, and host-directory binds do not produce these notices. An excluded directory that returns to the app mount gets [its own warning](../setup/file-sync-excludes.mdx#when-a-directory-moves-back-to-the-app-mount).
+The notice names the previous and replacement volumes and their container targets. If you remove a data mount without replacing it at that target, the notice says it is no longer mounted. Lando leaves the previous volume untouched. If your Landofile no longer declares it, the notice points you to `lando storage:list` to find it under **Unused volumes** and [lando storage:prune](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses) to delete it once nothing mounts it. With `--format=json`, each notice is a warning with code `LANDO_DATA_VOLUME_NOT_CARRIED`, and its `context` names the `service`, the container `target`, and the previous volume as `store`. Selected-service rebuilds and restarts report only the services selected for that command. Cache volumes, global-scope stores, and host-directory binds do not produce these notices. An excluded directory that returns to the app mount gets [its own warning](../setup/file-sync-excludes.mdx#when-a-directory-moves-back-to-the-app-mount).
 
 For a persisted home, Lando also warns when it can no longer determine the home path, for example after you add your own `image:`. The notice explains why. A `user:` or `home.path` change can move the home to another volume or target. You get no automatic-home warning for `home: false` or when you mount something at the home path yourself.
 
@@ -103,7 +103,7 @@ An explicit `store:` keeps the name you write verbatim, so use the complete volu
 
 Run `lando app:config:lint`, then `lando start` and `lando info --format=json` from the app directory. Check that the service's mount at `/home/node` names the store you declared. The same declaration works for another data volume when you use its target and the service type is unchanged.
 
-To get rid of it instead, `lando destroy --volumes` removes the app's volumes, old homes included.
+To get rid of it instead, run `lando storage:list` to confirm the old volume is listed under **Unused volumes**, then `lando storage:prune`. Prune asks before it deletes anything and leaves the volumes your Landofile still uses alone. See [Remove volumes your Landofile no longer uses](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
 
 A home can hold SSH keys, registry tokens, and shell history, so Lando keeps it out of data commands: database snapshots and exports cover only the database's own data, never a home volume.
 
@@ -202,6 +202,13 @@ If the request is refused, see [Reach host services and sibling stacks](../subsy
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"home\":\\s*\\{[^}]*\"target\":\\s*\"/home/node\"[^}]*\\}" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"home\":\\s*\\{[^}]*\"user\":\\s*\"node\"[^}]*\\}" } }} />
     </Step>
+    <Hidden reason="Verify cleanup advice when an applied home moves">
+      <Step name="home-transition">
+        <Run command="lando start --format=json" />
+        <Run command="lando app:config:set services.app.home.path /home/other" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_DATA_VOLUME_NOT_CARRIED\"[^}]*lando storage:list[^}]*lando storage:prune" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>

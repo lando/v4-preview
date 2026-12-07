@@ -1,6 +1,7 @@
 import type { previewAppStorageReset } from "@lando/engine/operations/storage-reset-app";
+import { displayWidth, padEndToWidth } from "@lando/renderer/console-layout";
 import { type SummarySection, formatQuietSummary } from "@lando/renderer/summary";
-import type { StorageResetAppResult } from "@lando/sdk/app";
+import type { StorageListResult, StorageResetAppResult } from "@lando/sdk/app";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { Effect } from "effect";
 import { escapeDiagnosticText } from "../diagnostic-text";
@@ -94,5 +95,101 @@ export const renderStorageResetResult = (result: StorageResetAppResult, ctx?: Re
     `${storage.title}:`,
     ...storage.rows.map(({ label, value, detail }) => `  ${label} — ${value} (${detail})`),
     ...storage.notes,
+  ].join("\n");
+};
+
+type HeldBy = Extract<
+  Extract<StorageListResult["unused"], { readonly observed: true }>["volumes"][number]["usage"],
+  { readonly kind: "held" }
+>["heldBy"];
+
+/** Native IDs are shortened the way container runtimes print them; JSON keeps the full ID. */
+export const leftoverContainers = (
+  containers: readonly { readonly service: string; readonly container: string }[],
+): string =>
+  containers
+    .map(
+      ({ service, container }) =>
+        `the leftover container of removed service ${service} (${container.slice(0, 12)})`,
+    )
+    .join(", ");
+
+/** How to free a volume held by containers, then prune it (`rerun` when prune already ran). */
+export const heldAdvice = (heldBy: HeldBy, prune: "run" | "rerun"): string => {
+  switch (heldBy) {
+    case "app":
+      return `run \`lando start\` to reconcile this app's containers, then ${prune} \`lando storage:prune\``;
+    case "other":
+      return `remove containers Lando doesn't manage for this app with your container runtime, then ${prune} \`lando storage:prune\``;
+    default:
+      return heldBy satisfies never;
+  }
+};
+
+type ListedMount = StorageListResult["stores"][number]["mounts"][number];
+
+const resetCell = (serviceReset: ListedMount["serviceReset"], pathReset: boolean): string => {
+  switch (serviceReset) {
+    case "replaced":
+      return "replaced";
+    case "shared":
+      return pathReset
+        ? "kept (shared; name every service or use --path)"
+        : "kept (shared; name every service)";
+    case "home":
+    case "cache":
+    case "global":
+    case "subpath":
+      return `kept (${serviceReset}${pathReset ? "; --path replaces it" : ""})`;
+    default:
+      return serviceReset satisfies never;
+  }
+};
+
+export const renderStorageListResult = ({ stores, unused }: StorageListResult): string => {
+  const header = ["SERVICE", "PATH", "CONTENTS", "RESET", "VOLUME"];
+  const rows = stores.flatMap((store) => {
+    const contents = storageLabel(store);
+    const volume = `${store.store} (${store.presence})`;
+    return store.mounts.length === 0
+      ? [["-", "-", contents, "kept (unmounted)", volume]]
+      : store.mounts.map(({ service, target, serviceReset, pathReset }) => [
+          service,
+          target,
+          contents,
+          resetCell(serviceReset, pathReset),
+          volume,
+        ]);
+  });
+  const cells = [header, ...rows].map((row) => row.map(escapeDiagnosticText));
+  const widths = header.map((_, i) => Math.max(...cells.map((row) => displayWidth(row[i] ?? ""))));
+  const table = cells.map((row) =>
+    row.map((cell, i) => (i === row.length - 1 ? cell : padEndToWidth(cell, widths[i] ?? 0))).join("  "),
+  );
+  const inventory = !unused.observed
+    ? [unused.reason]
+    : unused.volumes.length === 0
+      ? ["None."]
+      : unused.volumes.map(({ store, usage }) => {
+          switch (usage.kind) {
+            case "removed-service":
+              return `${store} (held only by ${leftoverContainers(usage.containers)}; \`lando storage:prune\` removes both)`;
+            case "held":
+              return `${store} (mounted by ${usage.holders.join(", ")}; ${heldAdvice(usage.heldBy, "run")})`;
+            case "helpers":
+              return `${store} (held only by Lando data helpers ${usage.holders.join(", ")})`;
+            case "unheld":
+              return `${store} (no holders observed)`;
+            case "unproven":
+              return `${store} (native volume identity not verified)`;
+            default:
+              return usage satisfies never;
+          }
+        });
+  return [
+    ...table,
+    "",
+    "Unused volumes:",
+    ...inventory.map((line) => `  ${escapeDiagnosticText(line)}`),
   ].join("\n");
 };

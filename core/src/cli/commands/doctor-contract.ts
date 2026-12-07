@@ -16,6 +16,7 @@ export const DOCTOR_SECTION_IDS = [
   "provider",
   "app-listeners",
   "database-credentials",
+  "unused-volumes",
   "certificate-authority",
   "network-trust",
   "subsystems",

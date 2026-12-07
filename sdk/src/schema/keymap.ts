@@ -22,7 +22,9 @@ export const RendererActionId = Schema.Literals([
   "viewer.source-next",
   "viewer.quit",
   "keymap.help",
-]);
+]).annotate({
+  description: "Supported keyboard actions for the task tree, prompt, viewer and keymap-help surfaces.",
+});
 export type RendererActionId = typeof RendererActionId.Type;
 
 /** Frozen key-name vocabulary (all lowercase; punctuation by name only). */
@@ -98,7 +100,10 @@ export const RendererKeyName = Schema.Literals([
   "comma",
   "semicolon",
   "backtick",
-]);
+]).annotate({
+  description:
+    "Canonical lowercase key name, including letters, digits, navigation and function keys, and punctuation spelled by name.",
+});
 export type RendererKeyName = typeof RendererKeyName.Type;
 
 /**
@@ -130,7 +135,10 @@ export const RendererKeyChord = Schema.String.pipe(
       message: "ctrl+c is reserved and can never be bound",
     }),
   ),
-);
+).annotate({
+  description:
+    "One lowercase key name optionally preceded by ctrl, alt and shift modifiers in that order. Alternate spellings are not normalized, and ctrl+c is reserved.",
+});
 export type RendererKeyChord = typeof RendererKeyChord.Type;
 
 /**
@@ -147,7 +155,9 @@ export const RendererKeyBinding = Schema.Union([
       }),
     ),
   ),
-]);
+]).annotate({
+  description: "One chord or a list of one to four distinct chords that invoke the same renderer action.",
+});
 export type RendererKeyBinding = typeof RendererKeyBinding.Type;
 
 const bindingField = (description: string) =>
@@ -171,6 +181,9 @@ export const KeymapConfig = Schema.Struct({
   "viewer.source-next": bindingField("Optional override chords for viewer.source-next (viewer surface)."),
   "viewer.quit": bindingField("Optional override chords for viewer.quit (viewer surface)."),
   "keymap.help": bindingField("Optional override chords for keymap.help (keymap overlay surface)."),
+}).annotate({
+  description:
+    "Optional overrides of the renderer key bindings. Omitted actions retain their frozen defaults; conflicts within an input surface are checked separately.",
 });
 export type KeymapConfig = typeof KeymapConfig.Type;
 

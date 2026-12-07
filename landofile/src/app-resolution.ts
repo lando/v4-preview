@@ -21,6 +21,8 @@ import { loadLandofileLayers } from "./service.ts";
 const RESERVED_APP_IDS: ReadonlySet<string> = new Set(["global"]);
 
 export interface ResolvedAppTarget {
+  /** Explicit selectors must never fall back to directory discovery during revalidation. */
+  readonly source?: { readonly kind: "file"; readonly name: string } | { readonly kind: "inline" };
   readonly plan: AppPlan;
   readonly root: AbsolutePath;
   readonly app: AppRef;
