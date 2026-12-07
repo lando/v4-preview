@@ -547,6 +547,15 @@ describe("container plan helpers", () => {
     });
   });
 
+  test.each([
+    ["no artifact", undefined],
+    ["an unbuilt build spec", { kind: "build", context: "/host/app" }],
+  ] as const)("refuses to create a container from %s", (_label, artifact) => {
+    const { artifact: _built, ...rest } = service;
+    const unbuilt = (artifact === undefined ? rest : { ...rest, artifact }) as ServicePlan;
+    expect(() => containerCreateBodyFragment(plan, unbuilt)).toThrow(ContainerPlanError);
+  });
+
   test("applies extension start_interval as native StartInterval nanoseconds", () => {
     // Given a planned healthcheck with compose start_interval from Lando startIntervalSeconds.
     const withStartInterval = {
