@@ -156,7 +156,7 @@ Events are typed, schema-validated, and drawn from a closed registry. Plugin sub
 | Tunnel | `pre-tunnel-start`, `post-tunnel-start`, `tunnel-ready`, `pre-tunnel-stop`, `post-tunnel-stop`, `tunnel-status` |
 | Data | `pre-data-transfer`, `data-transfer-progress`, `post-data-transfer`, `pre-volume-snapshot`, `post-volume-snapshot` |
 | Managed file | `pre-managed-file-write`, `post-managed-file-write`, `managed-file-conflict-detected`, `managed-file-skipped` |
-| Build | `pre-build`, `post-build`, `pre-build-phase`, `post-build-phase`, `build-step-start`, `build-step-progress`, `build-step-complete`, `build-step-skip`, `build-step-fail` |
+| Build | `pre-build`, `post-build`, `build-step-skip` (current SDK; proposed additional lifecycle events are identified in §6.13.1) |
 | Tooling | `pre-<tool>`, `post-<tool>`, `tooling-step-start`, `tooling-step-complete`, `tooling-step-skip`, `tooling-step-fail` |
 | CLI | `cli-<canonical-id>-init`, `cli-<canonical-id>-run`, `cli-<canonical-id>-error` |
 | Global | `pre-global-start`, `post-global-start`, `pre-global-stop`, `post-global-stop`, `pre-global-rebuild`, `post-global-rebuild`, `pre-global-destroy`, `post-global-destroy`, `pre-global-dist-regenerate`, `post-global-dist-regenerate` |
@@ -254,9 +254,9 @@ Plugin subscribers never receive the full service. Their narrow render publisher
 
 ### 11.2 Event payloads
 
-Every event payload is an Effect Schema in `@lando/sdk`, and `publish` accepts only the closed typed union. The payload registry includes `AppRef`, `CommandInvocationCorrelation`, `PreStartEvent`, `PreRestartEvent`, `PostRestartEvent`, `PreScratchStartEvent`, `PreGlobalStartEvent`, `DeprecationUsedEvent`, `ShellExecEvent`, `BunSelfExecEvent`, `HostProxyCallEvent`, `ToolingStepEvent`, `ToolingStepResultEvent`, `BuildPhaseEvent`, `BuildStepEvent`, `BuildStepProgressEvent`, `BuildStepResultEvent`, `FileSyncSessionEvent`, `FileSyncConflictEvent`, and `FileSyncProgressEvent`, plus the corresponding sibling schemas for every name in §3.5.
+Every event payload is an Effect Schema in `@lando/sdk`, and `publish` accepts only the closed typed union. The payload registry includes `AppRef`, `CommandInvocationCorrelation`, `PreStartEvent`, `PreRestartEvent`, `PostRestartEvent`, `PreScratchStartEvent`, `PreGlobalStartEvent`, `DeprecationUsedEvent`, `ShellExecEvent`, `BunSelfExecEvent`, `HostProxyCallEvent`, `ToolingStepEvent`, `ToolingStepResultEvent`, `PreBuildEvent`, `PostBuildEvent`, `BuildStepSkipEvent`, `FileSyncSessionEvent`, `FileSyncConflictEvent`, and `FileSyncProgressEvent`, plus the corresponding sibling schemas for every name in §3.5.
 
-`AppRef.kind` distinguishes `user`, `global`, and `scratch`; subscribers MUST branch on kind when behavior differs. Restart payloads MUST match start payload shape apart from tags. Global start events always emit and distinguish warm from cold through `cached`. Tooling and build terminal families share discriminated result schemas. An up-to-date build step MUST emit `build-step-skip` with reason `up-to-date`. Event payloads expose only redacted command, path, token, and output data; full sensitive data never reaches subscribers.
+`AppRef.kind` distinguishes `user`, `global`, and `scratch`; subscribers MUST branch on kind when behavior differs. The current build protocol is an exception: its producers report `scratch` or `user` (including global builds), and the `BuildStepSkipEvent.appRef.kind` schema admits only those two values. Correct global-build classification remains proposed in #2288. Restart payloads MUST match start payload shape apart from tags. Global start events always emit and distinguish warm from cold through `cached`. Tooling terminal families use discriminated result schemas; build task settlement uses the task event schemas. An up-to-date build step MUST emit `build-step-skip` with reason `up-to-date`. Event payloads expose only redacted command, path, token, and output data; full sensitive data never reaches subscribers.
 
 Selected user start carries optional `services` on `PreStartEvent` and `PostStartEvent`: the ordered execution scope, including dependencies and companions. Whole-app start omits it. The scope qualifies the selected readiness result, not whole-app readiness; `pre-app-start` and `post-app-start` retain their existing payloads. The restart shape rule above applies to the common payload, not the selected-start scope.
 
@@ -284,7 +284,7 @@ A subscriber module exports a `SubscriberFactory` that receives constrained `Lan
 
 ### 11.4 Standard event sequence
 
-A cold `app:start` follows this canonical order; optional global and build detail remains inside the named brackets.
+A cold `app:start` follows this canonical order; optional global and build detail remains inside the named brackets. The current build events do not form an app-level build bracket (§6.13.1).
 
 1. `pre-bootstrap-minimal`, `post-bootstrap-minimal`
 2. `pre-bootstrap-plugins`, `post-bootstrap-plugins`
@@ -294,7 +294,7 @@ A cold `app:start` follows this canonical order; optional global and build detai
 6. `post-bootstrap`, `ready`
 7. `cli-app:start-init`
 8. `pre-init`, `post-init`
-9. `pre-app-start`, then `pre-start`, whose body nests, in order: the global bracket `pre-global-start` … `post-global-start` (with an optional nested global `pre-build` … `post-build`) whenever `AppFeature.requires.globalServices` yields a non-empty set, then, in SSH sidecar mode and only when the sidecar's agent does not answer, the best-effort sidecar global bracket (§20.6.3), then the user-app build bracket `pre-build`, ordered artifact then app `pre-build-phase`/step events/`post-build-phase`, `post-build`
+9. `pre-app-start`, then `pre-start`, whose body nests, in order: the global bracket `pre-global-start` … `post-global-start` (with build events for dispatched global artifacts) whenever `AppFeature.requires.globalServices` yields a non-empty set, then, in SSH sidecar mode and only when the sidecar's agent does not answer, the best-effort sidecar global bracket (§20.6.3), then user-app artifact and app build work in phase order, with per-service artifact `pre-build`/`post-build` for dispatched work, skip events for reuse or eligible aborted work, and task events for progress and settlement
 10. Readiness barrier (running-state check and healthchecks; §6.7), then `post-app-start`, `post-start` subscribers and app checks (§10.5.2). `post-start` signals whole-app readiness for bare start and execution-scope readiness for selected start; there is no separate `ready-app` event
 11. exactly one of `cli-app:start-run` or `cli-app:start-error`
 12. `before-exit`

@@ -110,25 +110,30 @@ describe("app lifecycle event payload schemas", () => {
     }
   });
 
-  test("decodes build step skip payloads with cache reason fields", () => {
+  test.each([
+    { kind: "scratch", phase: "artifact", reason: "up-to-date", cached: true },
+    { kind: "user", phase: "app", reason: "phase-aborted", cached: false },
+  ] as const)("decodes build step skip payloads with reason $reason", ({ kind, phase, reason, cached }) => {
     const result = Schema.decodeUnknownResult(BuildStepSkipEvent)({
       _tag: "build-step-skip",
       eventName: "build-step-skip",
-      appRef: { kind: "scratch", id: "scratch-toolbox" },
+      appRef: { kind, id: "fixture-app" },
       serviceName: "web",
       providerId: "lando",
-      phase: "artifact",
+      phase,
       buildKey: "a".repeat(64),
-      cached: true,
-      reason: "up-to-date",
+      cached,
+      reason,
       timestamp: DateTime.formatIso(FIXED_TIMESTAMP),
     });
 
     expect(Result.isSuccess(result)).toBe(true);
     if (Result.isSuccess(result)) {
       expect(result.success.eventName).toBe("build-step-skip");
-      expect(result.success.appRef.kind).toBe("scratch");
-      expect(result.success.cached).toBe(true);
+      expect(result.success.appRef.kind).toBe(kind);
+      expect(result.success.phase).toBe(phase);
+      expect(result.success.reason).toBe(reason);
+      expect(result.success.cached).toBe(cached);
     }
   });
 });
