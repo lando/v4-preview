@@ -156,8 +156,27 @@ test("a whole-app start removes a removed service's owned container and drops it
 
 test("removing a service keeps its shared data store in use without suggesting prune", async () => {
   const shared = { ...web, mounts: adminer.mounts };
-  const applied = { ...withAdminer, services: { ...withAdminer.services, [web.name]: shared } };
-  const remaining = { ...desired, services: { [web.name]: shared }, stores: applied.stores };
+  const applied: AppPlan = {
+    ...withAdminer,
+    services: {
+      [web.name]: shared,
+      [adminer.name]: {
+        ...adminer,
+        mounts: [
+          ...adminer.mounts,
+          { type: "volume", store: "global-data", target: PortablePath.make("/global"), readOnly: false },
+          { type: "volume", store: "shared-cache", target: PortablePath.make("/cache"), readOnly: false },
+        ],
+      },
+    },
+    stores: [
+      ...withAdminer.stores,
+      { name: "global-data", kind: "data", scope: "global" },
+      { name: "shared-cache", kind: "cache", scope: "global" },
+      { name: "unmounted-data", kind: "data", scope: "app" },
+    ],
+  };
+  const remaining = { ...desired, services: { [web.name]: shared }, stores: withAdminer.stores };
   const containers = runningContainer();
   const harness = makeHarness({
     plannedApp: remaining,
@@ -174,6 +193,9 @@ test("removing a service keeps its shared data store in use without suggesting p
   expect(notices).toHaveLength(1);
   expect(notices[0]?.body).toContain("adminer-data");
   expect(notices[0]?.body).toContain("in use");
+  expect(notices[0]?.body).toContain("global-data");
+  expect(notices[0]?.body).not.toContain("shared-cache");
+  expect(notices[0]?.body).not.toContain("unmounted-data");
   expect(notices[0]?.body).not.toContain("lando storage:prune");
 });
 

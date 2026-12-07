@@ -2,7 +2,7 @@ import { ROLE_LABEL } from "@lando/container-runtime/labels";
 import { type AdoptionReceipt, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import { type EventError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent, PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import { type AppPlan, type AppRef, ServiceName, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlan, type AppRef, planAppIdentity } from "@lando/sdk/schema";
 import type {
   EventService,
   ProviderError,
@@ -10,6 +10,7 @@ import type {
   ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
+import { mountedStoreNames } from "./mounted-stores.ts";
 
 /** The one human notice for services the Landofile no longer defines. */
 export const removalNotice = (
@@ -21,37 +22,29 @@ export const removalNotice = (
   const notice = `${names} ${one ? "is" : "are"} no longer defined in the Landofile, so Lando removed ${one ? "its container" : "their containers"}.`;
   if (purpose[0] === "prune") return notice;
   const { applied, desired } = purpose[1];
-  const mounted = new Set(
-    services.flatMap((name) =>
-      (applied?.services[ServiceName.make(name)]?.mounts ?? []).flatMap((mount) =>
-        mount.type === "volume" ? [mount.store] : [],
-      ),
-    ),
+  if (applied === undefined) return notice;
+  const removed = new Set(services);
+  const mounted = mountedStoreNames(
+    Object.fromEntries(Object.entries(applied.services).filter(([name]) => removed.has(name))),
   );
-  const kept = (applied?.stores ?? []).filter((store) => store.kind === "data" && mounted.has(store.name));
   const declared = new Set(desired.stores.map((store) => store.name));
-  const inUse = kept
-    .filter((store) => declared.has(store.name))
-    .map((store) => store.name)
-    .sort();
-  const unused = kept
-    .filter((store) => !declared.has(store.name) && store.scope !== "global")
-    .map((store) => store.name)
-    .sort();
-  const global = kept
-    .filter((store) => !declared.has(store.name) && store.scope === "global")
-    .map((store) => store.name)
-    .sort();
-  return [
-    notice,
-    ...(unused.length === 0
-      ? []
-      : [
-          `Named data volumes kept: ${unused.join(", ")}. Run lando storage:prune to remove them once nothing mounts them.`,
-        ]),
-    ...(inUse.length === 0 ? [] : [`Named data volumes kept and in use: ${inUse.join(", ")}.`]),
-    ...(global.length === 0 ? [] : [`Global data volumes kept: ${global.join(", ")}.`]),
-  ].join(" ");
+  const inUse: string[] = [];
+  const unused: string[] = [];
+  const global: string[] = [];
+  for (const store of applied.stores) {
+    if (store.kind !== "data" || !mounted.has(store.name)) continue;
+    if (declared.has(store.name)) inUse.push(store.name);
+    else if (store.scope === "global") global.push(store.name);
+    else unused.push(store.name);
+  }
+  const parts = [notice];
+  if (unused.length > 0)
+    parts.push(
+      `Named data volumes kept: ${unused.sort().join(", ")}. Run lando storage:prune to remove them once nothing mounts them.`,
+    );
+  if (inUse.length > 0) parts.push(`Named data volumes kept and in use: ${inUse.sort().join(", ")}.`);
+  if (global.length > 0) parts.push(`Global data volumes kept: ${global.sort().join(", ")}.`);
+  return parts.join(" ");
 };
 
 /** Both convergence and prune address an already ownership-verified observation by native ID. */
