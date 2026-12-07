@@ -5,6 +5,7 @@ import type {
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { assertMcpAllowlistSafe, isMcpDestructiveCommand, isMcpNeverAllowed } from "@lando/mcp/allowlist";
 import type { McpGenerationCommand } from "@lando/mcp/apps";
+import { selectMcpOwners } from "@lando/mcp/catalog";
 import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandEntry, McpCommandSpec } from "@lando/mcp/registry";
 import { RedactionService } from "@lando/redaction/service";
@@ -20,7 +21,7 @@ import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-comm
 import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../format-flag-metadata";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
 import { requireConfirmation } from "../../require-confirmation";
-import type { McpCommandRegistry } from "./mcp-registry";
+import { MCP_BUILT_IN_COMMAND_FACTS, type McpCommandRegistry } from "./mcp-registry";
 
 /**
  * A plugin's declared `format` and `json` flags receive only the CLI dispatcher's result format,
@@ -171,19 +172,26 @@ const projectCandidate = Effect.fnUntraced(function* (candidate: GraphCommandCan
  * Project a contribution graph's selected plugin commands for MCP. Each id keeps exactly the
  * owner the graph selected: a load failure stays that owner's failure instead of exposing a
  * shadowed owner, and never-allowed ids are refused outright, reported only when the owner
- * self-allows one. `sessionIds` (built-ins) win.
+ * self-allows one. A plugin id a built-in owns, as its id or its alias, is never projected.
  */
 export const projectMcpPluginCommands = Effect.fn("Mcp.projectPluginCommands")(function* (
   graph: PluginContributionGraphShape,
-  sessionIds: ReadonlySet<string>,
   redactor: Redactor,
 ) {
   const diagnostics = (graph.diagnostics ?? []).map((diagnostic) =>
     mcpPluginDiagnostic(diagnostic, redactor),
   );
+  // Owners MCP would select, decided before any module loads so a shadowed plugin never loads.
+  const owners = selectMcpOwners(
+    graph.commands.map((candidate) => ({
+      kind: "command" as const,
+      spec: { id: candidate.id },
+      plugin: candidate,
+    })),
+    { builtInCommands: MCP_BUILT_IN_COMMAND_FACTS },
+  );
   const commands = new Map<string, McpGenerationCommand>();
-  for (const candidate of graph.commands) {
-    if (sessionIds.has(candidate.id) || commands.has(candidate.id)) continue;
+  for (const { plugin: candidate } of owners) {
     if (candidate.descriptor.hidden === true) continue;
     if (isMcpNeverAllowed(candidate.id)) {
       if (candidate.descriptor.mcpAllowed === true) {
@@ -250,11 +258,7 @@ export const mcpRegistryWithPlugins = Effect.fn("Mcp.resolvePluginRegistry")(fun
   if (Option.isNone(available)) return registry;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-  const projection = yield* projectMcpPluginCommands(
-    available.value,
-    new Set(registry.commandEntries.map((entry) => entry.spec.id)),
-    redactor,
-  );
+  const projection = yield* projectMcpPluginCommands(available.value, redactor);
   return {
     ...registry,
     commandEntries: [...registry.commandEntries, ...eligibleMcpEntries(projection)],

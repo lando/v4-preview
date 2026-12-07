@@ -26,7 +26,6 @@ export interface McpAppGenerations extends McpAppGenerationsShape {
 export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
   readonly runtime: LandoGenerationRuntime;
   readonly host: Context.Context<GenerationHostServices>;
-  readonly sessionIds: ReadonlySet<string>;
 }) {
   const redaction = Context.get(input.host, RedactionService);
   const sourceEnv = { ...(yield* CliInvocation).env };
@@ -42,7 +41,7 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
     project: Effect.fnUntraced(function* ({ key, context }) {
       const graph = Context.get(context, PluginContributionGraph);
       const redactor = yield* redaction.forProfile("secrets", { sourceEnv });
-      const projection = yield* projectMcpPluginCommands(graph, input.sessionIds, redactor);
+      const projection = yield* projectMcpPluginCommands(graph, redactor);
       return {
         key,
         context: Context.makeUnsafe<unknown>(context.mapUnsafe),

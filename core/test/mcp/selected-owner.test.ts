@@ -7,7 +7,7 @@ import { startStdioClient } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
 import { PluginLoadError } from "@lando/sdk/errors";
 import { Context, Effect, Layer, Predicate, Schema } from "effect";
-
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
 
 type Owner = "bundled" | "external";
@@ -84,6 +84,7 @@ const session = <A>(
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(McpRuntimeConfig, {
+                builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
                 cwd: process.cwd(),
                 env: { ...process.env },
                 commandEntries: [],

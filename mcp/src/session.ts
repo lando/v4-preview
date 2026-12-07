@@ -105,10 +105,10 @@ export const serveSession = Effect.fnUntraced(
                   message,
                 });
               });
-              const currentEntry = selectMcpOwners([
-                session.deps.registry.get(toolId),
-                catalog.toolingOwner(toolId),
-              ])[0];
+              const currentEntry = selectMcpOwners(
+                [session.deps.registry.get(toolId), catalog.toolingOwner(toolId)],
+                catalog.ownership(),
+              )[0];
               const registry =
                 currentEntry === undefined
                   ? session.deps.registry
@@ -209,6 +209,8 @@ export const serveSession = Effect.fnUntraced(
           policy: session.policy,
           entries: session.entries,
           unavailable: session.options.tooling === true ? (session.config.toolingUnavailable ?? []) : [],
+          toolingClaims: session.options.tooling === true ? (session.config.toolingClaims ?? []) : [],
+          builtInCommands: session.config.builtInCommands,
           handle,
           sessionKey: Exit.isSuccess(sessionGeneration) ? sessionGeneration.value.key : resolve(sessionCwd),
           redactor: session.redactor,

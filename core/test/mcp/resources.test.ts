@@ -20,6 +20,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Context, Effect, Fiber, Layer, Schema } from "effect";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { resources } from "../../src/mcp-resources";
 import { makeLandoRuntime } from "../../src/runtime/layer";
@@ -102,6 +103,7 @@ const withResourceSession = async <A, E>(
               RuntimeLayerFactory.of({ make: () => Layer.succeedContext(runtime) }),
             );
             const config = McpRuntimeConfig.of({
+              builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
               cwd: process.cwd(),
               env: { ...process.env },
               commandEntries: [],

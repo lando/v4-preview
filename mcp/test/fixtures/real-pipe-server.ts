@@ -1,4 +1,5 @@
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
+import { TEST_BUILT_IN_COMMANDS } from "@lando/mcp/testing";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import * as RendererStdio from "@lando/renderer/stdio";
 import { McpTransportError } from "@lando/sdk/errors";
@@ -29,6 +30,7 @@ const services = McpService.layer.pipe(
       TestMcpCommandExecutor,
       Layer.succeed(RedactionService, makeRedactionService()),
       Layer.succeed(McpRuntimeConfig, {
+        builtInCommands: TEST_BUILT_IN_COMMANDS,
         cwd: process.cwd(),
         env: { ...process.env },
         commandEntries: [

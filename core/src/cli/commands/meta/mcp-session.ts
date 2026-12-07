@@ -9,7 +9,7 @@ import { CliInvocation } from "../../../runtime/invocation-context";
 import type { GenerationHostServices, LandoGenerationRuntime } from "../../../runtime/layer";
 import { type McpAppGenerations, makeMcpAppGenerations } from "./mcp-app-generations";
 import { eligibleMcpEntries } from "./mcp-plugins";
-import { type McpCommandRegistry, knownIdsOf } from "./mcp-registry";
+import type { McpCommandRegistry } from "./mcp-registry";
 import { readMcpToolingCatalog } from "./mcp-tooling-catalog";
 
 export interface McpSession {
@@ -19,12 +19,11 @@ export interface McpSession {
 
 export const openMcpSession = Effect.fnUntraced(function* (
   runtimeResult: Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError>,
-  builtIns: McpCommandRegistry,
 ) {
   const runtime = yield* Effect.fromResult(runtimeResult);
   // A fresh memo map: the host never reuses services the command runtime already built.
   const host = yield* Layer.buildWithMemoMap(runtime.host, Layer.makeMemoMapUnsafe(), yield* Effect.scope);
-  const apps = yield* makeMcpAppGenerations({ runtime, host, sessionIds: knownIdsOf(builtIns) });
+  const apps = yield* makeMcpAppGenerations({ runtime, host });
   return { host, apps } satisfies McpSession;
 });
 
@@ -45,7 +44,11 @@ export const sessionAppRegistry = Effect.fnUntraced(function* (
           commandEntries: [...builtIns.commandEntries, ...eligibleMcpEntries(generation)],
           ...(catalog === undefined
             ? {}
-            : { toolingEntries: catalog.entries, toolingUnavailable: catalog.unavailable }),
+            : {
+                toolingEntries: catalog.entries,
+                toolingUnavailable: catalog.unavailable,
+                toolingClaims: catalog.claims,
+              }),
           generation,
           diagnostics: [...(builtIns.diagnostics ?? []), ...generation.diagnostics],
         } satisfies McpCommandRegistry;

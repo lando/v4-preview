@@ -30,7 +30,7 @@ test("generation projection and retry retain captured environment redaction", as
       Effect.scoped(
         Effect.gen(function* () {
           const host = yield* Layer.build(runtime.host);
-          const apps = yield* makeMcpAppGenerations({ runtime, host, sessionIds: new Set() });
+          const apps = yield* makeMcpAppGenerations({ runtime, host });
           env.SESSION_API_TOKEN = "changed-after-construction";
           const first = yield* withAppDiscovery(app.root, apps.acquire(app.root));
           const repeated = yield* withAppDiscovery(app.root, apps.acquire(app.root));
