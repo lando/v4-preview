@@ -2,7 +2,7 @@ import { ROLE_LABEL } from "@lando/container-runtime/labels";
 import { type AdoptionReceipt, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import { type EventError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent, PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
-import { type AppPlan, type AppRef, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlan, type AppRef, ServiceName, planAppIdentity } from "@lando/sdk/schema";
 import type {
   EventService,
   ProviderError,
@@ -23,7 +23,7 @@ export const removalNotice = (
   const { applied, desired } = purpose[1];
   const mounted = new Set(
     services.flatMap((name) =>
-      (applied?.services[name]?.mounts ?? []).flatMap((mount) =>
+      (applied?.services[ServiceName.make(name)]?.mounts ?? []).flatMap((mount) =>
         mount.type === "volume" ? [mount.store] : [],
       ),
     ),
