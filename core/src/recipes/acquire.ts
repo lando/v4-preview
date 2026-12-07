@@ -72,7 +72,7 @@ export const acquireInitRecipe = async (
   };
 
   const flags = parseInitSourceFlags(options);
-  const onWarn = options.onWarn;
+  const { onWarn } = options;
   const parse = (resolved: ResolvedRecipe) =>
     parseResolvedRecipe(resolved, {
       ...(sources === undefined ? {} : { sources }),

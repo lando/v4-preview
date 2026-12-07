@@ -25,7 +25,7 @@ import { RecipeInitBlockedError, blocked } from "./errors.ts";
 import { secretReference } from "./secrets.ts";
 
 export const encodeRecipeLandofile = Effect.fnUntraced(function* (
-  request: RecipeLandofilePreviewRequest & { readonly landofileBasename?: string },
+  request: RecipeLandofilePreviewRequest,
 ): Effect.fn.Return<
   {
     readonly source: typeof LandofileAuthoringFragment.Type;

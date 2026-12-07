@@ -13,18 +13,23 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-test("retired author keys fail closed with template remediation", async () => {
+test.each([
+  [{ postInit: [{ type: "gitInit" }] }, "project templates"],
+  [{ postInit: [{ type: "message", text: "done" }] }, "messages entries"],
+  [{ runs: ["app:start"] }, "project templates"],
+  [{ fetchAllowlist: ["https://example.invalid/**"] }, "project templates"],
+])("retired author keys fail closed with migration remediation (%o)", async (retired, hint) => {
   const value = {
     id: "sample",
     title: "Sample",
     description: "Sample",
     version: "1.0.0",
     config: {},
-    postInit: [{ type: "gitInit" }],
+    ...retired,
   };
   const result = await Effect.runPromise(Effect.result(validateRecipeSourceObject("recipe.yml", value)));
-  expect(Result.isFailure(result)).toBe(true);
-  if (Result.isFailure(result)) expect(result.failure.remediation).toContain("templates");
+  if (Result.isSuccess(result)) throw new Error("Expected recipe validation to fail");
+  expect(result.failure.remediation).toContain(hint);
 });
 
 test.each([

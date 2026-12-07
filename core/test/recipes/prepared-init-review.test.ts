@@ -50,7 +50,6 @@ test("review retains typed expression ASTs and detaches every public nested valu
     "appName",
     "appRoot",
     "diagnostics",
-    "messages",
     "outputs",
     "skippedScaffold",
     "source",
@@ -161,7 +160,6 @@ test("secret answer fields never enter the allowlisted review", async () => {
   const review = recipeInitReview(prepared);
   // Then
   expect(JSON.stringify(review)).toContain(secret);
-  expect(review.messages).toEqual([]);
   expect(Object.hasOwn(review, "secretAnswers")).toBe(false);
   expect(Object.hasOwn(review, "compiled")).toBe(false);
   expect(Object.hasOwn(review, "preview")).toBe(false);

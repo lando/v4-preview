@@ -37,10 +37,12 @@ export const makeRecipeTsAuthorization = Effect.fnUntraced(function* (options: {
 // A sandboxed agent must not be able to grant itself host code execution.
 const hostTerminalOnly: RecipeTsAuthorization = () => Effect.fail(recipeTsTrustError("host-terminal-only"));
 
+type PromptSuppression = { readonly yes?: boolean; readonly nonInteractive?: boolean };
+
 /** Only the native CLI holds host-terminal authority; its stdin decides whether it may ask. */
-export const cliRecipeTsAuthorityFromInput = Effect.fnUntraced(function* (
+const cliRecipeTsAuthorityFromInput = Effect.fnUntraced(function* (
   input: unknown,
-  options: { readonly yes?: boolean; readonly nonInteractive?: boolean } = {},
+  options: PromptSuppression = {},
 ) {
   if (!Predicate.isObject(input) || !("hostIo" in input) || input.hostIo !== "cli") return "machine" as const;
   if (booleanFlag(specFlagsOf(input), "trust") === true) return "trusted" as const;
@@ -58,10 +60,7 @@ export const cliRecipeTsAuthorityFromInput = Effect.fnUntraced(function* (
 });
 
 /** The recipe.ts authority a native CLI invocation hands to a runtime that builds its own authorization. */
-export const cliRecipeTsGrant = (
-  input: unknown,
-  options: { readonly yes?: boolean; readonly nonInteractive?: boolean } = {},
-) =>
+export const cliRecipeTsGrant = (input: unknown, options: PromptSuppression) =>
   Effect.map(cliRecipeTsAuthorityFromInput(input, options), (authority) =>
     authority === "machine" ? undefined : authority,
   );

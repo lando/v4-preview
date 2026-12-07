@@ -34,7 +34,6 @@ export interface RecipeInitPreview {
 }
 export interface PreparedRecipeInit {
   readonly status: "ready";
-  readonly compiled: CompiledRecipe;
   readonly appRoot: string;
   readonly appName: string;
   readonly source: typeof LandofileAuthoringFragment.Type;
@@ -54,7 +53,6 @@ export interface RecipeInitReview {
   readonly appRoot: string;
   readonly source: typeof LandofileAuthoringFragment.Type;
   readonly outputs: RecipeInitPreview["outputs"];
-  readonly messages: RecipeInitPreview["messages"];
   readonly skippedScaffold: readonly string[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
@@ -81,7 +79,6 @@ export const recipeInitReview = (prepared: PreparedRecipeInit): RecipeInitReview
     appRoot: prepared.appRoot,
     source: prepared.source,
     outputs: prepared.preview.outputs,
-    messages: prepared.preview.messages,
     skippedScaffold: prepared.skippedScaffold,
     diagnostics: prepared.diagnostics,
   });

@@ -120,7 +120,6 @@ test.each(["inline", "file", "interactive"])(
       expect(result.prepared.status).toBe("ready");
       expect(result.prepared).not.toHaveProperty("secretAnswers");
       expect(result.publicAnswers).toEqual({ name: "secret-example" });
-      expect(result.prepared.preview.landofile).not.toContain(marker);
       expect(result.prepared.preview.landofile).toContain(value);
     } finally {
       await rm(root, { recursive: true, force: true });

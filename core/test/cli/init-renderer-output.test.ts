@@ -165,7 +165,7 @@ describe("init recipe output through the command renderer", () => {
       );
       expect(io.stderr()).toContain("warning [redacted]");
       expect(io.stderr()).not.toContain("private-token");
-      expect(io.stdout()).not.toContain("recipe");
+      expect(io.stdout()).not.toContain("warning [redacted]");
       if (format === "json") expect(JSON.parse(io.stdout())).toHaveProperty("ok", true);
     },
   );

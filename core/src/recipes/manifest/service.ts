@@ -102,7 +102,6 @@ const validateSemantics = (
       seen.add(prompt.name);
     }
 
-    // `choices:` is required and non-empty for `select`/`multiselect`,
     for (const [index, prompt] of manifest.prompts.entries()) {
       if (prompt.type !== "select" && prompt.type !== "multiselect") continue;
       if (prompt.choices === undefined || prompt.choices.length === 0) {

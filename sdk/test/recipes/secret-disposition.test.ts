@@ -58,7 +58,9 @@ test("secret-store requires a non-empty field and accepts a named reference", ()
   expect(Result.isFailure(invalid) && invalid.failure.map((failure) => failure.reason)).toEqual([
     "blank-field",
   ]);
-  expect(Result.isSuccess(valid)).toBe(true);
+  expect(Result.isSuccess(valid) && valid.success).toEqual([
+    { promptName: "token", disposition: { kind: "secret-store", field: "services.app.token" } },
+  ]);
 });
 test("approved references reject extra raw value fields", () => {
   const result = approvedSecretReferencesOnly({

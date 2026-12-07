@@ -136,7 +136,18 @@ test("preserves declaring assets and messages when the resolved carrier is clone
     expect(
       new Uint8Array(await Bun.file(join(inherited.origin.root, inherited.value.src)).arrayBuffer()),
     ).toEqual(new Uint8Array([0, 255, 1]));
-    expect(copied.source.messages?.map(({ text }) => text)).toEqual(["parent-ready", "finished"]);
+    expect(copied.messages.map(({ value, origin, prefix }) => ({ value, origin, prefix }))).toEqual([
+      {
+        value: { text: "parent-ready" },
+        origin: { kind: "directory", root: join(root, "parent"), file: join(root, "parent", "recipe.yml") },
+        prefix: ["messages", 0],
+      },
+      {
+        value: { text: "finished" },
+        origin: { kind: "directory", root: join(root, "child"), file: join(root, "child", "recipe.yml") },
+        prefix: ["messages", 0],
+      },
+    ]);
     expect(copied.files.find(({ value }) => value.dest === "replaced.bin")?.origin).toEqual({
       kind: "directory",
       root: join(root, "child"),

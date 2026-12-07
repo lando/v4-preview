@@ -23,9 +23,9 @@ const registry = async () => {
     import("@lando/engine/composition"),
   ]);
   const { modules } = landofileRuntimeInputs().templates;
-  if (modules.length > 0) return buildTemplateEngineRegistry(modules);
-  const { BUNDLED_PLUGIN_MODULES } = await import("../plugins/generated/bundled");
-  return buildTemplateEngineRegistry(BUNDLED_PLUGIN_MODULES);
+  return buildTemplateEngineRegistry(
+    modules.length > 0 ? modules : (await import("../plugins/generated/bundled")).BUNDLED_PLUGIN_MODULES,
+  );
 };
 
 const matchingSuffix = (path: string, engines: ReadonlyMap<string, TemplateEngine>) => {

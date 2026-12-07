@@ -12,14 +12,15 @@ test.each([
   { runs: ["app:start"] },
   { fetchAllowlist: ["https://example.invalid/**"] },
   {
-    prompts: [
-      {
-        name: "choice",
-        type: "select",
-        message: "Choose",
-        choicesFrom: { command: "app:info", parse: "lines" },
+    options: {
+      choice: {
+        type: { kind: "string" },
+        prompt: {
+          message: "Choose",
+          choicesFrom: { command: "app:info", parse: "lines" },
+        },
       },
-    ],
+    },
   },
 ])("rejects retired author fields instead of stripping them: %j", (retired) => {
   const result = Schema.decodeUnknownResult(RecipeSource)(

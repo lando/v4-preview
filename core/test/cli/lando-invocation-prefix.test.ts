@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { landoInvocationPrefix, readStandaloneExecutable } from "../../../src/cli/lando-invocation-prefix.ts";
+import { landoInvocationPrefix, readStandaloneExecutable } from "../../src/cli/lando-invocation-prefix.ts";
 
 describe("readStandaloneExecutable", () => {
   test("returns the boolean property when present", () => {

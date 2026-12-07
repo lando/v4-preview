@@ -41,10 +41,7 @@ export const landoInvocationPrefix = (
     options !== undefined && "standalone" in options ? options.standalone : readStandaloneExecutable();
   if (standalone === true) return [execPath];
   const entry = argv[1];
-  if (standalone === false) {
-    if (entry === undefined || entry === "") return [execPath];
-    return [execPath, entry];
-  }
-  if (entry === undefined || entry === "" || entry.includes("$bunfs")) return [execPath];
+  if (entry === undefined || entry === "") return [execPath];
+  if (standalone !== false && entry.includes("$bunfs")) return [execPath];
   return [execPath, entry];
 };

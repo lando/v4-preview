@@ -183,7 +183,6 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
     skippedScaffold,
   });
   return Object.freeze({
-    compiled,
     appRoot,
     appName: request.appName,
     source: encoded.source,

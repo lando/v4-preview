@@ -67,8 +67,7 @@ export const readAuxiliaryScaffoldContent = async (options: {
   readonly openSource?: RecipeAuxiliarySourceOpener | undefined;
   readonly sourceRoot?: string | undefined;
 }): Promise<string | Uint8Array> => {
-  const supplied = await options.contentSource?.(options.file);
-  let content = supplied;
+  let content = await options.contentSource?.(options.file);
   if (content === undefined) {
     if (options.sourceRoot === undefined) {
       throw new RangeError("Auxiliary source requires a recipe root or content source.");
