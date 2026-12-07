@@ -1,7 +1,7 @@
 ---
 id: github-actions-inspection
 provider: test
-platforms: [darwin, linux, wsl]
+platforms: [darwin, linux, win32, wsl]
 timeout: 60000
 tags: [docs, plugins, github-actions]
 ---
@@ -16,35 +16,13 @@ run a workflow, resolve expressions, or fetch a reusable workflow. To ask which
 workflows and jobs an event would start, use
 [`github-actions:plan`](./github-actions-planning.mdx).
 
-The command comes from the optional `@lando/github-actions` plugin. That plugin
-is not bundled with Lando and is not published to npm, so you build its
-artifact from a source checkout and link that artifact.
+The command ships with Lando in the bundled `@lando/github-actions` plugin.
+Its commands load only when you run one, so having them costs ordinary Lando
+commands nothing.
 
-## Link the plugin from a source checkout
+## Check that the command is available
 
-You need two things on the host:
-
-- An installed `lando` binary. Follow [Install with the POSIX installer](../install/posix-installer.mdx) or [Install Lando on Windows](../install/windows-installer.mdx) if you don't have one.
-- A clone of the Lando repository with dependencies installed and sources generated. Run `bun install` and `bun run codegen` in the clone, as in the [source-build steps](../../contributing/repository.md#build-from-source). You don't need to compile Lando from that clone; the installed binary loads the plugin from it.
-
-Bun prepares the checkout and builds the plugin. From the clone's root, run:
-
-```sh
-bun run --filter='@lando/github-actions' build:artifact
-```
-
-The artifact bundles the plugin's private dependencies into lazy-loaded modules;
-Lando supplies the SDK and Effect. After that, the installed `lando` runs the
-plugin without a separate Bun installation. Keep the artifact in place while
-the link exists, and rebuild it after changing the plugin's source.
-
-Link the plugin directory, replacing `/path/to/v4-preview` with your clone:
-
-```sh
-lando meta:plugin:link /path/to/v4-preview/plugins/github-actions/dist
-```
-
-Check that the plugin's commands are now registered:
+List the plugin's commands:
 
 ```sh
 lando help github-actions
@@ -52,17 +30,14 @@ lando help github-actions
 
 The `GITHUB-ACTIONS` topic lists `github-actions:list` and
 `github-actions:plan` under the plugin's description. The same commands appear
-in `lando help --all` with every other built-in and plugin command. For the command's own flags, ask it directly:
+in `lando help --all` with every other built-in and plugin command. For the
+command's own flags, ask it directly:
 
 ```sh
 lando github-actions:list --help
 ```
 
-The help text lists `--root` and `--workflow`. If `meta:plugin:link` fails with
-`PluginManifestError`, the checkout is out of date or incomplete; pull the
-latest `main`, rerun `bun install` and the artifact build, and link again. The general
-[link a local plugin](./link-local-plugin.mdx) guide explains where the link is
-written and how to unlink.
+The help text lists `--root` and `--workflow`.
 
 ## Run lando github-actions:list
 
@@ -179,7 +154,8 @@ lando github-actions:list --workflow .github/workflows/ci.yml
 ```
 
 `--root` points the command at a different repository without changing
-directory:
+directory. A relative `--root` resolves against the directory you run `lando`
+from:
 
 ```sh
 lando github-actions:list --root /path/to/other/repo --format=json
@@ -273,110 +249,79 @@ that the workflow runs anywhere.
 The same operation that backs the command is exported as `listWorkflows` from
 `@lando/github-actions/operations`. It takes `{ root, workflow? }`, returns the
 report described above as an Effect, and fails with `GithubActionsWorkflowError`
-for the start-up problems listed earlier. The checkout you linked resolves the
-package; there is no npm install step.
+for the start-up problems listed earlier. The package is not published to npm,
+so import it from a program that runs inside a Lando source checkout, where Bun
+resolves `@lando/github-actions` from the workspace. A relative `root` resolves
+against the program's working directory; the command resolves it against the
+directory you ran `lando` from.
 
 <Guide>
   <Scenario id="inspect-repository" render>
+    <Step name="check-commands">
+      <Run command="lando help github-actions" />
+      <Run command="lando github-actions:list --help" />
+    </Step>
+    <Hidden reason="The topic and the command help name both commands and every list flag">
+      <Step name="verify-help">
+        <Verify command="lando help github-actions" expect={{ stdout: { regex: "\\n  github-actions:list  Inspect local GitHub Actions workflows without executing or fetching anything\\.\\n  github-actions:plan  Show which local GitHub Actions workflows" } }} />
+        <Verify command="lando github-actions:list --help" expect={{ stdout: { regex: "\\n  lando github-actions:list\\n[\\s\\S]*\\n  --root <value> Repository directory \\(defaults to invocation working directory\\)\\.\\n  --workflow <value> Exact \\.github/workflows/<filename>\\.yml or \\.yaml path; no glob patterns\\.\\n" } }} />
+      </Step>
+    </Hidden>
     <Step name="inspect-two-workflows">
       <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const report = yield* listWorkflows({ root: join(context.testDir, "demo-repo") });
-expect(report.summary).toEqual({ discovered: 2, inspected: 1, failed: 1, uninspected: 0 });
-expect(report.complete).toBe(true);
-expect(report.assessment).toBe("execution-unassessed");
-const [broken, checks] = report.workflows;
-expect(broken?.source.workflow).toBe(".github/workflows/broken.yml");
-expect(broken?.status).toBe("failed");
-expect(broken?.diagnostics.map((item) => item.code)).toEqual(["yaml-syntax"]);
-expect(broken?.diagnostics.map((item) => item.source)).toEqual([{ workflow: ".github/workflows/broken.yml", line: 3, column: 1 }]);
-expect(checks?.status).toBe("inspected");
-expect(checks?.name).toBe("Checks");
-expect(checks?.triggers).toEqual(["pull_request", "push"]);
-expect(checks?.jobs.map((job) => job.id)).toEqual(["build", "lint"]);
-expect(checks?.jobs.map((job) => job.needs)).toEqual([[], ["build"]]);
-expect(checks?.jobs.map((job) => job.runnerLabels)).toEqual([["ubuntu-latest"], ["ubuntu-latest"]]);
-expect(checks?.jobs.map((job) => job.runnerAssessment)).toEqual(["literal", "literal"]);
-expect(checks?.jobs.map((job) => job.steps.map((step) => step.category))).toEqual([
-  ["repository-action", "script", "script"],
-  ["local-action"],
-]);
-expect(JSON.stringify(report)).not.toContain("bun install");`}
-        displayCode={`import { Effect } from "effect";
-import { listWorkflows } from "@lando/github-actions/operations";
-
-const report = await Effect.runPromise(listWorkflows({ root: "/path/to/your/repo" }));
-console.log(report.summary);
-for (const workflow of report.workflows) {
-  console.log(workflow.source.workflow, workflow.status, workflow.triggers);
-  for (const item of workflow.diagnostics) {
-    console.log(\`  \${item.source.line}:\${item.source.column} \${item.code}: \${item.remediation}\`);
-  }
-}`}
-      />
+      <Run command="lando github-actions:list" />
     </Step>
-  </Scenario>
-
-  <Scenario id="select-one-workflow" render={false} reason="Regression: the workflow selector narrows discovery to one exact file">
-    <Step name="inspect-only-ci">
+    <Hidden reason="The rendered report is exactly the text the page shows">
+      <Step name="verify-rendered-report">
+        <Verify command="lando github-actions:list" expect={{ stdout: "GitHub Actions (offline): 2 workflows, 2 jobs, 1 with errors\n\n.github/workflows/broken.yml  1 error\n  .github/workflows/broken.yml:3:1  yaml-syntax\n    Correct YAML syntax at the source location, then inspect again.\n\n.github/workflows/ci.yml  Checks  ok\n  on: pull_request, push\n   7 | build  ubuntu-latest  2 scripts, 1 action\n  13 | lint  ubuntu-latest  1 local action\n     |   needs: build\n\nNothing was executed. Expressions, reusable workflow bodies, matrix expansion,\nand runner compatibility were not evaluated.\n", stderr: "" }} />
+      </Step>
+    </Hidden>
+    <Step name="inspect-as-json">
+      <Run command="lando github-actions:list --format=json" />
+    </Step>
+    <Hidden reason="The JSON report carries the facts the table documents and no scripts">
+      <Step name="verify-json-report">
+        <Verify command="lando github-actions:list --jq '.result | {summary, complete, assessment}'" expect={{ stdout: '{"summary":{"discovered":2,"inspected":1,"failed":1,"uninspected":0},"complete":true,"assessment":"execution-unassessed"}\n' }} />
+        <Verify command="lando github-actions:list --jq '[.result.workflows[] | {workflow: .source.workflow, status, diagnostics: [.diagnostics[] | {code, source}]}]'" expect={{ stdout: '[{"workflow":".github/workflows/broken.yml","status":"failed","diagnostics":[{"code":"yaml-syntax","source":{"workflow":".github/workflows/broken.yml","line":3,"column":1}}]},{"workflow":".github/workflows/ci.yml","status":"inspected","diagnostics":[]}]\n' }} />
+        <Verify command="lando github-actions:list --jq '.result.workflows[1] | {name, triggers, jobs: [.jobs[] | {id, needs, runnerLabels, runnerAssessment, matrix, steps: [.steps[].category]}]}'" expect={{ stdout: '{"name":"Checks","triggers":["pull_request","push"],"jobs":[{"id":"build","needs":[],"runnerLabels":["ubuntu-latest"],"runnerAssessment":"literal","matrix":"absent","steps":["repository-action","script","script"]},{"id":"lint","needs":["build"],"runnerLabels":["ubuntu-latest"],"runnerAssessment":"literal","matrix":"absent","steps":["local-action"]}]}\n' }} />
+        <Verify command="lando github-actions:list --format=json" expect={{ stdout: { not: { regex: "bun install" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="inspect-one-workflow-or-directory">
+      <UseFixture name="yaml-aliases" />
       <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* listWorkflows({ root, workflow: ".github/workflows/ci.yml" });
-expect(report.summary).toEqual({ discovered: 1, inspected: 1, failed: 0, uninspected: 0 });
-expect(report.workflows.map((row) => row.source.workflow)).toEqual([".github/workflows/ci.yml"]);
-expect(report.workflows.flatMap((row) => row.jobs.map((job) => job.matrix))).toEqual(["absent", "absent"]);`}
-        displayCode={`const report = await Effect.runPromise(
-  listWorkflows({ root: "/path/to/your/repo", workflow: ".github/workflows/ci.yml" }),
-);`}
-      />
+      <Variable name="otherRepo" value="../yaml-aliases" display="/path/to/other/repo" />
+      <Run command="lando github-actions:list --workflow .github/workflows/ci.yml" />
+      <Run command="lando github-actions:list --root {{otherRepo}} --format=json" />
     </Step>
+    <Hidden reason="The selector narrows discovery to one file, and a relative root resolves against the invocation directory">
+      <Step name="verify-selected-workflow-and-root">
+        <Verify command="lando github-actions:list --workflow .github/workflows/ci.yml --jq '[.result.summary, [.result.workflows[].source.workflow], [.result.workflows[].jobs[].matrix]]'" expect={{ stdout: '[{"discovered":1,"inspected":1,"failed":0,"uninspected":0},[".github/workflows/ci.yml"],["absent","absent"]]\n' }} />
+        <Verify command="lando github-actions:list --root ../yaml-aliases --jq '.result.workflows[0] | {status, triggers, jobs: [.jobs[] | [.id, .runnerLabels]], diagnostics}'" expect={{ stdout: '{"status":"inspected","triggers":["push"],"jobs":[["build",["ubuntu-latest"]],["publish",["ubuntu-latest"]]],"diagnostics":[]}\n' }} />
+        <Verify command="lando github-actions:list --root ../yaml-aliases --format=json" expect={{ stdout: { not: { regex: "echo build" } } }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
-  <Scenario id="empty-repository" render={false} reason="Regression: a repository without workflows succeeds with zero rows">
+  <Scenario id="empty-repository" render={false} reason="A repository without workflows succeeds with zero rows and the documented hint">
     <Step name="inspect-no-workflows">
       <UseFixture name="no-workflows" />
-      <Run
-        runtime="library"
-        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const report = yield* listWorkflows({ root: join(context.testDir, "no-workflows") });
-expect(report.workflows).toEqual([]);
-expect(report.summary).toEqual({ discovered: 0, inspected: 0, failed: 0, uninspected: 0 });
-expect(report.complete).toBe(true);`}
-        displayCode={`const report = await Effect.runPromise(listWorkflows({ root: "/path/to/empty/repo" }));
-console.log(report.summary.discovered); // 0`}
-      />
+      <Verify command="lando github-actions:list" expect={{ stdout: "GitHub Actions (offline): 0 workflows\n  No workflow files found in .github/workflows (.yml or .yaml). Add one there,\n  or pass --root <directory> when this is not the repository root.\n" }} />
+      <Verify command="lando github-actions:list --jq '.result | {workflows, summary, complete}'" expect={{ stdout: '{"workflows":[],"summary":{"discovered":0,"inspected":0,"failed":0,"uninspected":0},"complete":true}\n' }} />
     </Step>
   </Scenario>
 
-  <Scenario id="yaml-value-aliases" render={false} reason="Exercise alias projection in source mode. Compiled coverage links the split artifact because source linking fails (#1858, #3098).">
-    <Step name="inspect-aliased-workflow">
-      <UseFixture name="yaml-aliases" />
-      <Run
-        runtime="library"
-        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const report = yield* listWorkflows({ root: join(context.testDir, "yaml-aliases") });
-expect(report.summary).toEqual({ discovered: 1, inspected: 1, failed: 0, uninspected: 0 });
-const [release] = report.workflows;
-expect(release?.status).toBe("inspected");
-expect(release?.triggers).toEqual(["push"]);
-expect(release?.jobs.map(({ id, runnerLabels }) => [id, runnerLabels])).toEqual([
-  ["build", ["ubuntu-latest"]],
-  ["publish", ["ubuntu-latest"]],
-]);
-expect(release?.diagnostics).toEqual([]);
-expect(JSON.stringify(report)).not.toContain("echo build");`}
-        displayCode={`const report = await Effect.runPromise(listWorkflows({ root: "/path/to/your/repo" }));
-console.log(report.workflows.flatMap((workflow) => workflow.jobs.map((job) => job.runnerLabels)));`}
-      />
+  <Scenario id="rejects-bad-selector" render={false} reason="Traversal, missing selectors, and a bad root fail with a tagged error, never a partial report">
+    <Step name="reject-traversal-and-missing-file">
+      <UseFixture name="demo-repo" />
+      <Verify command="lando github-actions:list --workflow=../ci.yml --jq '.error | {_tag, reason, issue}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsWorkflowError","reason":"invalid-workflow","issue":{"path":"workflow","rule":"path"}}\n' }} />
+      <Verify command="lando github-actions:list --workflow=../ci.yml --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\\.\\./ci\\.yml" } } }} />
+      <Verify command="lando github-actions:list --workflow .github/workflows/missing.yml --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsWorkflowError","reason":"workflow-not-found"}\n' }} />
+      <Verify command="lando github-actions:list --root does-not-exist --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsWorkflowError","reason":"invalid-root"}\n' }} />
     </Step>
   </Scenario>
 
-  <Scenario id="yaml-alias-diagnostics" render={false} reason="Exercise located findings in source mode. Compiled coverage links the split artifact because source linking fails (#1858, #3098).">
+  <Scenario id="yaml-alias-diagnostics" render={false} reason="Unresolved aliases and alias expansion past the budget become located findings">
     <Step name="inspect-alias-failures">
       <Run
         runtime="library"
@@ -397,24 +342,35 @@ expect(report.workflows.flatMap((row) => row.diagnostics.map(({ code, source }) 
     </Step>
   </Scenario>
 
-  <Scenario id="rejects-bad-selector" render={false} reason="Regression: traversal and missing selectors fail with a tagged error, never a partial report">
-    <Step name="reject-traversal-and-missing-file">
+  <Scenario id="call-from-a-program" render>
+    <Step name="list-workflows-from-a-program">
       <UseFixture name="demo-repo" />
       <Run
         runtime="library"
         code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
 const root = join(context.testDir, "demo-repo");
-const traversal = yield* Effect.flip(listWorkflows({ root, workflow: "../ci.yml" }));
-expect(traversal._tag).toBe("GithubActionsWorkflowError");
-expect(traversal.reason).toBe("invalid-workflow");
-expect(traversal.remediation.length).toBeGreaterThan(0);
-expect(JSON.stringify(traversal)).not.toContain("../ci.yml");
+const report = yield* listWorkflows({ root });
+expect(report.summary).toEqual({ discovered: 2, inspected: 1, failed: 1, uninspected: 0 });
+expect(report.workflows.map((row) => [row.source.workflow, row.status])).toEqual([
+  [".github/workflows/broken.yml", "failed"],
+  [".github/workflows/ci.yml", "inspected"],
+]);
 const missing = yield* Effect.flip(listWorkflows({ root, workflow: ".github/workflows/missing.yml" }));
-expect(missing._tag).toBe("GithubActionsWorkflowError");
-expect(missing.reason).toBe("workflow-not-found");
-const badRoot = yield* Effect.flip(listWorkflows({ root: join(root, "does-not-exist") }));
-expect(badRoot.reason).toBe("invalid-root");`}
-        displayCode={`const outcome = await Effect.runPromise(
+expect(missing).toMatchObject({ _tag: "GithubActionsWorkflowError", reason: "workflow-not-found" });
+expect(missing.remediation.length).toBeGreaterThan(0);`}
+        displayCode={`import { Effect } from "effect";
+import { listWorkflows } from "@lando/github-actions/operations";
+
+const report = await Effect.runPromise(listWorkflows({ root: "/path/to/your/repo" }));
+console.log(report.summary);
+for (const workflow of report.workflows) {
+  console.log(workflow.source.workflow, workflow.status, workflow.triggers);
+  for (const item of workflow.diagnostics) {
+    console.log(\`  \${item.source.line}:\${item.source.column} \${item.code}: \${item.remediation}\`);
+  }
+}
+
+const outcome = await Effect.runPromise(
   Effect.result(listWorkflows({ root: "/path/to/your/repo", workflow: ".github/workflows/missing.yml" })),
 );
 if (outcome._tag === "Failure") {
@@ -425,17 +381,7 @@ if (outcome._tag === "Failure") {
   </Scenario>
 </Guide>
 
-## Unlink the plugin
-
-When you no longer want the command:
-
-```sh
-lando meta:plugin:unlink @lando/github-actions
-```
-
-Unlinking removes the symlink only. Your checkout and its workflows are untouched.
-
 ## Next
 
+- [Plan which GitHub Actions workflows an event starts](./github-actions-planning.mdx) to ask what an event would run.
 - [Run Lando in GitHub Actions](../install/ci-github-actions.mdx) to run Lando itself inside CI. That is a separate workflow; this plugin does not set it up.
-- [Link a local plugin](./link-local-plugin.mdx) for link state, trust, and unlink details.

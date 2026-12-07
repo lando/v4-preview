@@ -1,7 +1,7 @@
 ---
 id: github-actions-planning
 provider: test
-platforms: [darwin, linux, wsl]
+platforms: [darwin, linux, win32, wsl]
 timeout: 60000
 tags: [docs, plugins, github-actions]
 ---
@@ -23,10 +23,8 @@ your local YAML accepts the event. It is not a claim that GitHub delivers the
 event, that the workflow is on the default branch, or that approvals and
 repository settings allow it.
 
-The command comes from the optional `@lando/github-actions` plugin. Build and
-link it as described in
-[Link the plugin from a source checkout](./github-actions-inspection.mdx#link-the-plugin-from-a-source-checkout).
-After linking, `lando help github-actions` lists both `github-actions:list` and
+The command ships with Lando in the bundled `@lando/github-actions` plugin.
+`lando help github-actions` lists both `github-actions:list` and
 `github-actions:plan`.
 
 ## Plan a push
@@ -34,7 +32,7 @@ After linking, `lando help github-actions` lists both `github-actions:list` and
 Run the commands from the repository you want to plan, on your host. Name the
 event and the pushed branch:
 
-{/* lando-lint: not-e2e Plugin commands need a linked plugin artifact; the scenarios call planWorkflows directly. */}
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
 ```sh
 cd /path/to/your/repo
 lando github-actions:plan --event push --ref main
@@ -154,7 +152,7 @@ JSON report keeps a row for each of them.
 A pull request needs its target branch. Branch filters on `pull_request` match
 that base branch, not your feature branch:
 
-{/* lando-lint: not-e2e Plugin commands need a linked plugin artifact; the scenarios call planWorkflows directly. */}
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
 ```sh
 lando github-actions:plan --event pull_request --base-ref main --changed-file src/app.ts
 ```
@@ -163,14 +161,41 @@ lando github-actions:plan --event pull_request --base-ref main --changed-file sr
 Pass `--changed-file` once per path, or `--no-changed-files` when the diff is
 empty. With `src/app.ts` changed, `docs.yml` is `not matched` because its
 `paths` filter matched no changed file. Without either flag the plan cannot
-decide, so `docs.yml` is `undetermined` and the report names the flag to add:
+decide:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event pull_request --base-ref main
+```
+
+`docs.yml` is `undetermined`, and the report names the flag to add:
 
 ```text
+GitHub Actions plan (offline): simulated pull_request against main (opened)
+3 workflows: 1 matched, 1 not matched, 1 undetermined
+
+.github/workflows/ci.yml  Checks  matched
+  build   ubuntu-latest  3 legs: build (20), build (22), build (24)
+  lint    ubuntu-latest  when build succeeds
+  deploy  skipped: condition is false
+  finding: environment (.github/workflows/ci.yml:29:18)
+    Local planning does not model deployment environments, their protection
+    rules, or approvals.
+
 .github/workflows/docs.yml  Docs  undetermined
   paths filter needs the changed files (.github/workflows/docs.yml:4:5)
     This workflow filters on changed paths. Pass --changed-file <path> for
     each changed file, or --no-changed-files when the diff is empty.
+
+1 workflow does not declare pull_request: release.yml
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
 ```
+
+`deploy` is skipped because its `if` accepts only pushes, which the plan can
+decide from the event alone.
 
 The plan never reads the diff from git or from an event payload's commits.
 GitHub itself evaluates path filters against at most the first 300 changed
@@ -185,7 +210,7 @@ starts `pull_request` workflows for `opened`, `synchronize`, and `reopened`.
 `workflow_dispatch` and `workflow_call` target one workflow, so `--workflow` is
 required. Pass each input as `name=value`:
 
-{/* lando-lint: not-e2e Plugin commands need a linked plugin artifact; the scenarios call planWorkflows directly. */}
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
 ```sh
 lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input dry_run=false --input channel=stable
 ```
@@ -203,25 +228,53 @@ their values.
 
 ## Plan a schedule
 
-Name the declared cron expression that fired:
+A scheduled workflow runs for the cron that fired. This `nightly.yml` declares
+two:
 
-{/* lando-lint: not-e2e Plugin commands need a linked plugin artifact; the scenarios call planWorkflows directly. */}
-```sh
-lando github-actions:plan --event schedule --schedule '30 5 * * 1'
+```yaml fixture="schedule-repo/.github/workflows/nightly.yml"
+name: Nightly
+on:
+  schedule:
+    - cron: '0 6 * * *'
+    - cron: '0 18 * * 1'
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./sweep.sh
 ```
 
-The plan matches it exactly against each workflow's `schedule` entries,
-including entries that set a `timezone`. Without `--schedule`, scheduled
-workflows are `undetermined`, and each one lists the crons it declares so you
-can pick the one that fired. For a workflow declaring two crons the row reads:
+Without `--schedule`, scheduled workflows are `undetermined`, and each one
+lists the crons it declares so you can pick the one that fired:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event schedule
+```
 
 ```text
+GitHub Actions plan (offline): simulated schedule
+1 workflow: 0 matched, 0 not matched, 1 undetermined
+
 .github/workflows/nightly.yml  Nightly  undetermined
   schedule trigger needs the cron that fired (.github/workflows/nightly.yml:3:3)
     declares '0 6 * * *', '0 18 * * 1'; pass --schedule '<cron>'
+
+Matched against local YAML only; nothing was executed or fetched. GitHub
+delivery, default-branch rules, approvals, and repository settings were not
+checked.
 ```
 
-The JSON report carries the same list as `trigger.crons`.
+The JSON report carries the same list as `trigger.crons`. Name the declared
+cron expression that fired:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event schedule --schedule '0 18 * * 1'
+```
+
+The plan matches it exactly against each workflow's `schedule` entries,
+including entries that set a `timezone`, so `nightly.yml` is now `matched`.
 
 ## Narrow the report to one job or leg
 
@@ -229,7 +282,7 @@ The JSON report carries the same list as `trigger.crons`.
 that job appear in the report and its `summary`. `--matrix axis=value` keeps
 only that job's legs whose axis equals the value, and needs `--job`:
 
-{/* lando-lint: not-e2e Plugin commands need a linked plugin artifact; the scenarios call planWorkflows directly. */}
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
 ```sh
 lando github-actions:plan --event push --ref main --job build --matrix node=22
 ```
@@ -244,16 +297,25 @@ names.
 ## Plan from a real event payload
 
 `--event-path` reads an event payload JSON file, as GitHub delivers it in
-`GITHUB_EVENT_PATH`. The plan takes `ref`, `pull_request.base.ref`, `action`,
-`inputs`, and `schedule` from it and exposes the payload as `github.event` to
-conditions. A flag that disagrees with the payload stops the command with
+`GITHUB_EVENT_PATH`. A relative path resolves against the directory you run
+`lando` from:
+
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
+```sh
+lando github-actions:plan --event push --event-path event.json
+```
+
+The plan takes `ref`, `pull_request.base.ref`, `action`, `inputs`, and
+`schedule` from the payload, reports the event as `supplied` instead of
+`simulated`, and exposes the payload as `github.event` to conditions. A flag
+that disagrees with the payload stops the command with
 `event-payload-conflict`.
 
 ## Get the report as JSON
 
 Scripts and agents should ask for the structured report:
 
-{/* lando-lint: not-e2e Plugin commands need a linked plugin artifact; the scenarios call planWorkflows directly. */}
+{/* lando-lint: not-e2e Offline host command with no container; the scenarios below run it as written. */}
 ```sh
 lando github-actions:plan --event push --ref main --format=json
 ```
@@ -342,6 +404,29 @@ The plan does not:
 - accept secrets, runner images, or concurrency settings;
 - model concurrency groups, deployment environments, OIDC tokens, runner image snapshots, reusable workflow bodies, or composite actions. These appear as `findings`.
 
+## Plan from an agent over MCP
+
+`lando mcp` serves `github-actions:list` and `github-actions:plan` as tools by
+default, because both only read. A tool call takes the same flags as the
+command. Set `appPath` to the repository you want to plan; without it, the call
+plans the directory `lando mcp` started in. A relative `root` or `event-path`
+resolves against that directory:
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"github-actions:plan","arguments":{"appPath":"../shop","flags":{"event":"push","ref":"main"}}}}
+```
+
+The result's `structuredContent` is the same envelope as
+`lando github-actions:plan --format=json`. [Drive Lando through MCP](../agent-native/mcp.mdx)
+shows how to start the server and read results.
+
+Both tools read local files with your user's permissions: `root` and `appPath`
+choose which workflow files are read, and `event-path` reads any JSON file you
+name. Values from that file, such as a ref or an input, can appear in the
+report. Lando's secret redaction masks values it recognizes as secrets, but it
+is not a confidentiality guarantee for arbitrary file contents, so connect only
+clients you would let read those files.
+
 ## Call the plan from a program
 
 The same operation is exported as `planWorkflows` from
@@ -349,64 +434,34 @@ The same operation is exported as `planWorkflows` from
 (`root`, `event`, `workflow`, `ref`, `baseRef`, `activity`, `changedFiles`,
 `noChangedFiles`, `inputs`, `vars`, `schedule`, `eventPath`, `job`, `matrix`;
 the list-valued ones take `name=value` strings) and returns the report as an
-Effect.
+Effect. The package is not published to npm, so import it from a program that
+runs inside a Lando source checkout, where Bun resolves it from the workspace.
+Relative `root` and `eventPath` values resolve against the program's working
+directory.
 
 <Guide>
   <Scenario id="plan-push" render>
     <Step name="plan-push-to-main">
       <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* planWorkflows({ root, event: "push", ref: "main" });
-expect(report.event).toMatchObject({ name: "push", mode: "simulated", ref: "refs/heads/main", changedFiles: "unknown" });
-expect(report.summary).toEqual({ workflows: 3, matched: 1, notMatched: 2, undetermined: 0, failed: 0, uninspected: 0, jobs: 3, legs: 5 });
-const [ci, docs, release] = report.workflows;
-expect(ci?.trigger).toMatchObject({ status: "matched", reason: "event-matched" });
-expect(docs?.trigger).toMatchObject({ status: "not-matched", reason: "event-not-declared" });
-expect(release?.trigger?.reason).toBe("event-not-declared");
-expect(ci?.jobs.map((job) => [job.id, job.condition.status])).toEqual([
-  ["build", "always"],
-  ["lint", "when-needs-succeed"],
-  ["deploy", "when-needs-succeed"],
-]);
-expect(ci?.jobs[0]?.legs.map((leg) => [leg.name, leg.matrix])).toEqual([
-  [{ status: "known", value: "build (20)" }, { node: 20 }],
-  [{ status: "known", value: "build (22)" }, { node: 22 }],
-  [{ status: "known", value: "build (24)" }, { node: 24 }],
-]);
-expect(ci?.jobs[2]?.legs[0]?.runsOn).toEqual({ status: "runtime", depends: ["vars"] });
-expect(ci?.jobs[2]?.findings.map((finding) => finding.feature)).toEqual(["environment"]);
-expect(JSON.stringify(report)).not.toContain("npm test");
-const feature = yield* planWorkflows({ root, event: "push", ref: "feature/x" });
-expect(feature.workflows[0]?.trigger).toMatchObject({ status: "not-matched", reason: "branch-filter", source: { line: 4 } });`}
-        displayCode={`import { Effect } from "effect";
-import { planWorkflows } from "@lando/github-actions/operations";
-
-const report = await Effect.runPromise(
-  planWorkflows({ root: "/path/to/your/repo", event: "push", ref: "main" }),
-);
-for (const workflow of report.workflows) {
-  console.log(workflow.source.workflow, workflow.trigger?.status, workflow.trigger?.reason);
-  for (const job of workflow.jobs) console.log("  ", job.id, job.condition.status, job.legCount);
-}`}
-      />
+      <Run command="lando github-actions:plan --event push --ref main" />
     </Step>
-    <Hidden reason="Regression: a supplied var resolves the runner, and a tag push is excluded by branch-only filters">
-      <Step name="plan-push-with-var-and-tag">
-        <UseFixture name="demo-repo" />
-        <Run
-          runtime="library"
-          code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* planWorkflows({ root, event: "push", ref: "main", vars: ["DEPLOY_RUNNER=prod-box"] });
-expect(report.event.vars).toEqual(["DEPLOY_RUNNER"]);
-expect(report.workflows[0]?.jobs[2]?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["prod-box"] });
-const tag = yield* planWorkflows({ root, event: "push", ref: "refs/tags/v1.0.0" });
-expect(tag.workflows[0]?.trigger).toMatchObject({ status: "not-matched", reason: "ref-kind" });`}
-          displayCode="lando github-actions:plan --event push --ref main --var DEPLOY_RUNNER=prod-box"
-        />
+    <Hidden reason="The rendered plan is exactly the text the page shows">
+      <Step name="verify-rendered-push">
+        <Verify command="lando github-actions:plan --event push --ref main" expect={{ stdout: "GitHub Actions plan (offline): simulated push to refs/heads/main\n3 workflows: 1 matched, 2 not matched, 0 undetermined\n\n.github/workflows/ci.yml  Checks  matched\n  build   ubuntu-latest  3 legs: build (20), build (22), build (24)\n  lint    ubuntu-latest  when build succeeds\n  deploy  runner depends on vars  when build, lint succeed\n  finding: environment (.github/workflows/ci.yml:29:18)\n    Local planning does not model deployment environments, their protection\n    rules, or approvals.\n\n2 workflows do not declare push: docs.yml, release.yml\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+      </Step>
+    </Hidden>
+    <Step name="plan-push-as-json">
+      <Run command="lando github-actions:plan --event push --ref main --format=json" />
+    </Step>
+    <Hidden reason="The JSON report carries the triggers, conditions, legs, runners, and findings the page describes">
+      <Step name="verify-push-report">
+        <Verify command="lando github-actions:plan --event push --ref main --jq '.result | {event, summary}'" expect={{ stdout: '{"event":{"name":"push","mode":"simulated","ref":"refs/heads/main","changedFiles":"unknown","vars":[]},"summary":{"workflows":3,"matched":1,"notMatched":2,"undetermined":0,"failed":0,"uninspected":0,"jobs":3,"legs":5}}\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --jq '[.result.workflows[] | [.source.workflow, .trigger.status, .trigger.reason]]'" expect={{ stdout: '[[".github/workflows/ci.yml","matched","event-matched"],[".github/workflows/docs.yml","not-matched","event-not-declared"],[".github/workflows/release.yml","not-matched","event-not-declared"]]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --jq '[.result.workflows[0].jobs[] | {id, condition: .condition.status, legs: [.legs[] | [.name, .matrix, .runsOn]], findings: [.findings[].feature]}]'" expect={{ stdout: '[{"id":"build","condition":"always","legs":[[{"status":"known","value":"build (20)"},{"node":20},{"status":"known","labels":["ubuntu-latest"]}],[{"status":"known","value":"build (22)"},{"node":22},{"status":"known","labels":["ubuntu-latest"]}],[{"status":"known","value":"build (24)"},{"node":24},{"status":"known","labels":["ubuntu-latest"]}]],"findings":[]},{"id":"lint","condition":"when-needs-succeed","legs":[[{"status":"known","value":"lint"},{},{"status":"known","labels":["ubuntu-latest"]}]],"findings":[]},{"id":"deploy","condition":"when-needs-succeed","legs":[[{"status":"known","value":"deploy"},{},{"status":"runtime","depends":["vars"]}]],"findings":["environment"]}]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --format=json" expect={{ stdout: { not: { regex: "npm test" } } }} />
+        <Verify command="lando github-actions:plan --event push --ref feature/x --jq '.result.workflows[0].trigger | {status, reason, line: .source.line}'" expect={{ stdout: '{"status":"not-matched","reason":"branch-filter","line":4}\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --var DEPLOY_RUNNER=prod-box --jq '[.result.event.vars, .result.workflows[0].jobs[2].legs[0].runsOn]'" expect={{ stdout: '[["DEPLOY_RUNNER"],{"status":"known","labels":["prod-box"]}]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref refs/tags/v1.0.0 --jq '.result.workflows[0].trigger | {status, reason}'" expect={{ stdout: '{"status":"not-matched","reason":"ref-kind"}\n' }} />
       </Step>
     </Hidden>
   </Scenario>
@@ -414,99 +469,134 @@ expect(tag.workflows[0]?.trigger).toMatchObject({ status: "not-matched", reason:
   <Scenario id="plan-pull-request" render>
     <Step name="plan-pull-request-with-changed-files">
       <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* planWorkflows({ root, event: "pull_request", baseRef: "main", changedFiles: ["src/app.ts"] });
-expect(report.event).toMatchObject({ baseRef: "main", activity: "opened", changedFiles: 1 });
-const [ci, docs] = report.workflows;
-expect(ci?.trigger?.status).toBe("matched");
-expect(ci?.jobs.find((job) => job.id === "deploy")?.condition.status).toBe("never");
-expect(ci?.jobs.find((job) => job.id === "deploy")?.strategy).toEqual({ status: "not-applicable" });
-expect(docs?.trigger).toMatchObject({ status: "not-matched", reason: "path-filter", source: { workflow: ".github/workflows/docs.yml", line: 4, column: 5 } });
-const docsChanged = yield* planWorkflows({ root, event: "pull_request", baseRef: "main", changedFiles: ["docs/intro.md"] });
-expect(docsChanged.workflows[1]?.trigger?.status).toBe("matched");`}
-        displayCode={`const report = await Effect.runPromise(
-  planWorkflows({
-    root: "/path/to/your/repo",
-    event: "pull_request",
-    baseRef: "main",
-    changedFiles: ["src/app.ts"],
-  }),
-);`}
-      />
+      <Run command="lando github-actions:plan --event pull_request --base-ref main --changed-file src/app.ts" />
     </Step>
+    <Hidden reason="Changed files decide the path filter, and the base branch decides the branch filter">
+      <Step name="verify-changed-files">
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --changed-file src/app.ts --jq '.result | {event: (.event | {baseRef, activity, changedFiles}), workflows: [.workflows[] | [.source.workflow, .trigger.status, .trigger.reason, .trigger.source]], deploy: (.workflows[0].jobs[2] | {condition, strategy})}'" expect={{ stdout: '{"event":{"baseRef":"main","activity":"opened","changedFiles":1},"workflows":[[".github/workflows/ci.yml","matched","event-matched",{"workflow":".github/workflows/ci.yml","line":5,"column":3}],[".github/workflows/docs.yml","not-matched","path-filter",{"workflow":".github/workflows/docs.yml","line":4,"column":5}],[".github/workflows/release.yml","not-matched","event-not-declared",{"workflow":".github/workflows/release.yml","line":3,"column":3}]],"deploy":{"condition":{"status":"never","source":{"workflow":".github/workflows/ci.yml","line":27,"column":9}},"strategy":{"status":"not-applicable"}}}\n' }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --changed-file docs/intro.md --jq '.result.workflows[1].trigger.status'" expect={{ stdout: "matched\n" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref release --changed-file docs/a.md --jq '.result.workflows[0].trigger.reason'" expect={{ stdout: "branch-filter\n" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --activity closed --changed-file src/app.ts --jq '[.result.event.activity, .result.workflows[0].trigger.status]'" expect={{ stdout: '["closed","not-matched"]\n' }} />
+      </Step>
+    </Hidden>
     <Step name="plan-pull-request-without-changed-files">
-      <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* planWorkflows({ root, event: "pull_request", baseRef: "main" });
-expect(report.summary).toMatchObject({ matched: 1, notMatched: 1, undetermined: 1 });
-expect(report.workflows[1]?.trigger).toMatchObject({ status: "undetermined", reason: "changed-files-required", remediation: expect.stringContaining("--no-changed-files") });
-const empty = yield* planWorkflows({ root, event: "pull_request", baseRef: "main", noChangedFiles: true });
-expect(empty.event.changedFiles).toBe("empty");
-expect(empty.workflows[1]?.trigger?.reason).toBe("path-filter");
-const other = yield* planWorkflows({ root, event: "pull_request", baseRef: "release", changedFiles: ["docs/a.md"] });
-expect(other.workflows[0]?.trigger?.reason).toBe("branch-filter");`}
-        displayCode={`const report = await Effect.runPromise(
-  planWorkflows({ root: "/path/to/your/repo", event: "pull_request", baseRef: "main" }),
-);
-console.log(report.summary.undetermined); // 1`}
-      />
+      <Run command="lando github-actions:plan --event pull_request --base-ref main" />
     </Step>
+    <Hidden reason="Without changed files the path filter is undetermined, and a known-empty diff decides it">
+      <Step name="verify-undetermined-paths">
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main" expect={{ stdout: "GitHub Actions plan (offline): simulated pull_request against main (opened)\n3 workflows: 1 matched, 1 not matched, 1 undetermined\n\n.github/workflows/ci.yml  Checks  matched\n  build   ubuntu-latest  3 legs: build (20), build (22), build (24)\n  lint    ubuntu-latest  when build succeeds\n  deploy  skipped: condition is false\n  finding: environment (.github/workflows/ci.yml:29:18)\n    Local planning does not model deployment environments, their protection\n    rules, or approvals.\n\n.github/workflows/docs.yml  Docs  undetermined\n  paths filter needs the changed files (.github/workflows/docs.yml:4:5)\n    This workflow filters on changed paths. Pass --changed-file <path> for\n    each changed file, or --no-changed-files when the diff is empty.\n\n1 workflow does not declare pull_request: release.yml\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --jq '[.result.summary, (.result.workflows[1].trigger | {status, reason, remediation})]'" expect={{ stdout: '[{"workflows":3,"matched":1,"notMatched":1,"undetermined":1,"failed":0,"uninspected":0,"jobs":3,"legs":4},{"status":"undetermined","reason":"changed-files-required","remediation":"This workflow filters on changed paths. Pass --changed-file <path> for each changed file, or --no-changed-files when the diff is empty."}]\n' }} />
+        <Verify command="lando github-actions:plan --event pull_request --base-ref main --no-changed-files --jq '[.result.event.changedFiles, .result.workflows[1].trigger.reason]'" expect={{ stdout: '["empty","path-filter"]\n' }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
   <Scenario id="plan-dispatch" render>
     <Step name="plan-dispatch-with-inputs">
       <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const workflow = ".github/workflows/release.yml";
-const report = yield* planWorkflows({ root, event: "workflow_dispatch", workflow, inputs: ["dry_run=false", "channel=stable"] });
-expect(report.summary).toMatchObject({ workflows: 1, matched: 1, jobs: 1 });
-expect(report.workflows[0]?.jobs[0]).toMatchObject({ id: "publish", condition: { status: "always" }, legCount: 1 });
-const dry = yield* planWorkflows({ root, event: "workflow_dispatch", workflow });
-expect(dry.workflows[0]?.jobs[0]?.condition.status).toBe("never");
-const invalid = yield* Effect.flip(planWorkflows({ root, event: "workflow_dispatch", workflow, inputs: ["channel=nightly"] }));
-expect(invalid).toMatchObject({ _tag: "GithubActionsPlanError", reason: "input-invalid", input: "channel" });
-expect(JSON.stringify(invalid)).not.toContain("nightly");`}
-        displayCode={`const report = await Effect.runPromise(
-  planWorkflows({
-    root: "/path/to/your/repo",
-    event: "workflow_dispatch",
-    workflow: ".github/workflows/release.yml",
-    inputs: ["dry_run=false", "channel=stable"],
-  }),
-);`}
-      />
+      <Run command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input dry_run=false --input channel=stable" />
     </Step>
+    <Hidden reason="Inputs are typed against their declarations and decide the job condition">
+      <Step name="verify-dispatch-inputs">
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input dry_run=false --input channel=stable --jq '[.result.summary, (.result.workflows[0].jobs[0] | {id, condition, legCount})]'" expect={{ stdout: '[{"workflows":1,"matched":1,"notMatched":0,"undetermined":0,"failed":0,"uninspected":0,"jobs":1,"legs":1},{"id":"publish","condition":{"status":"always","source":{"workflow":".github/workflows/release.yml","line":16,"column":9}},"legCount":1}]\n' }} />
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --jq '.result.workflows[0].jobs[0].condition.status'" expect={{ stdout: "never\n" }} />
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input channel=nightly --jq '.error | {_tag, reason, input}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"input-invalid","input":"channel"}\n' }} />
+        <Verify command="lando github-actions:plan --event workflow_dispatch --workflow .github/workflows/release.yml --input channel=nightly --format=json" expectExit={1} expect={{ stdout: { not: { regex: "nightly" } } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-schedule" render>
+    <Step name="plan-schedule-without-cron">
+      <UseFixture name="schedule-repo" />
+      <Run command="lando github-actions:plan --event schedule" />
+    </Step>
+    <Hidden reason="An unknown cron lists the declared crons; the page shows this exact text">
+      <Step name="verify-schedule-crons">
+        <Verify command="lando github-actions:plan --event schedule" expect={{ stdout: "GitHub Actions plan (offline): simulated schedule\n1 workflow: 0 matched, 0 not matched, 1 undetermined\n\n.github/workflows/nightly.yml  Nightly  undetermined\n  schedule trigger needs the cron that fired (.github/workflows/nightly.yml:3:3)\n    declares '0 6 * * *', '0 18 * * 1'; pass --schedule '<cron>'\n\nMatched against local YAML only; nothing was executed or fetched. GitHub\ndelivery, default-branch rules, approvals, and repository settings were not\nchecked.\n", stderr: "" }} />
+        <Verify command="lando github-actions:plan --event schedule --jq '[.result.event.schedule, .result.workflows[0].trigger.reason, .result.workflows[0].trigger.crons]'" expect={{ stdout: '[null,"schedule-required",["0 6 * * *","0 18 * * 1"]]\n' }} />
+      </Step>
+    </Hidden>
+    <Step name="plan-schedule-with-cron">
+      <Run command="lando github-actions:plan --event schedule --schedule '0 18 * * 1'" />
+    </Step>
+    <Hidden reason="A declared cron matches the scheduled workflow">
+      <Step name="verify-schedule-match">
+        <Verify command="lando github-actions:plan --event schedule --schedule '0 18 * * 1' --jq '[.result.event.schedule, .result.workflows[0].trigger.status]'" expect={{ stdout: '["0 18 * * 1","matched"]\n' }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
   <Scenario id="plan-matrix-filter" render>
     <Step name="plan-one-job-one-leg">
       <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* planWorkflows({ root, event: "push", ref: "main", job: "build", matrix: ["node=22"] });
-expect(report.workflows[0]?.jobs.map((job) => job.id)).toEqual(["build"]);
-expect(report.workflows[0]?.jobs[0]?.legs.map((leg) => leg.matrix)).toEqual([{ node: 22 }]);
-const miss = yield* Effect.flip(planWorkflows({ root, event: "push", ref: "main", job: "build", matrix: ["node=18"] }));
-expect(miss).toMatchObject({ reason: "matrix-no-match", axes: ["node"] });`}
-        displayCode={`const report = await Effect.runPromise(
-  planWorkflows({ root: "/path/to/your/repo", event: "push", ref: "main", job: "build", matrix: ["node=22"] }),
-);`}
-      />
+      <Run command="lando github-actions:plan --event push --ref main --job build --matrix node=22" />
+    </Step>
+    <Hidden reason="Job and matrix selection keep one leg, and a known matrix with no match fails">
+      <Step name="verify-selection">
+        <Verify command="lando github-actions:plan --event push --ref main --job build --matrix node=22 --jq '[.result.workflows[0].jobs[] | {id, matrices: [.legs[].matrix]}]'" expect={{ stdout: '[{"id":"build","matrices":[{"node":22}]}]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --job build --matrix node=18 --jq '.error | {_tag, reason, axes}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"matrix-no-match","axes":["node"]}\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref main --job publish --jq '[[.result.workflows[].source.workflow], .result.summary]'" expect={{ stdout: '[[".github/workflows/release.yml"],{"workflows":1,"matched":0,"notMatched":1,"undetermined":0,"failed":0,"uninspected":0,"jobs":0,"legs":0}]\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="plan-event-payload" render>
+    <Step name="plan-from-payload">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:plan --event push --event-path event.json" />
+    </Step>
+    <Hidden reason="A relative payload path resolves against the invocation directory, and a disagreeing flag fails">
+      <Step name="verify-payload">
+        <Verify command="lando github-actions:plan --event push --event-path event.json --jq '[.result.event.mode, .result.event.ref, .result.workflows[0].trigger.status]'" expect={{ stdout: '["supplied","refs/heads/main","matched"]\n' }} />
+        <Verify command="lando github-actions:plan --event push --ref dev --event-path event.json --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"event-payload-conflict"}\n' }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="cli-flag-errors" render={false} reason="Flag combinations the command refuses before planning, and a relative root">
+    <Step name="refuse-flag-combinations">
+      <UseFixture name="schedule-repo" />
+      <UseFixture name="demo-repo" />
+      <Verify command="lando github-actions:plan --event push --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"ref-required"}\n' }} />
+      <Verify command="lando github-actions:plan --event push --ref main --changed-file a --no-changed-files --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"conflicting-changed-files"}\n' }} />
+      <Verify command="lando github-actions:plan --event schedule --schedule '0 0 * * *' --changed-file a --jq '.error | {_tag, reason, flag}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsPlanError","reason":"flag-not-applicable","flag":"--changed-file"}\n' }} />
+      <Verify command="lando github-actions:plan --event push --ref main --root ../schedule-repo --jq '[[.result.workflows[].source.workflow], .result.summary.notMatched]'" expect={{ stdout: '[[".github/workflows/nightly.yml"],1]\n' }} />
     </Step>
   </Scenario>
 
-  <Scenario id="plan-regressions" render={false} reason="Regressions for event selection, runner groups, dependent matrices, findings, and payload handling">
+  <Scenario id="mcp-tool-call" render={false} reason="An MCP call plans the appPath directory, not the server's working directory">
+    <Step name="plan-through-mcp">
+      <UseFixture name="demo-repo" />
+      <UseFixture name="schedule-repo" />
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}\n');
+yield* receive(1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n');
+expect(yield* receive(2)).toMatchObject({ result: { tools: expect.arrayContaining([
+  expect.objectContaining({ name: "github-actions:list" }),
+  expect.objectContaining({ name: "github-actions:plan" }),
+]) } });
+const call = (id: number, args: string) => child.write('{"jsonrpc":"2.0","id":' + id + ',"method":"tools/call","params":{"name":"github-actions:plan","arguments":' + args + '}}\n').pipe(Effect.andThen(receive(id)));
+const result = Schema.decodeUnknownSync(Schema.Struct({ isError: Schema.Boolean, structuredContent: Schema.JsonObject }));
+const appPath = result((yield* call(3, '{"appPath":"../demo-repo","flags":{"event":"push","event-path":"event.json"}}')).result);
+expect(appPath).toMatchObject({ isError: false, structuredContent: { ok: true, command: "github-actions:plan", result: {
+  event: { name: "push", mode: "supplied", ref: "refs/heads/main" },
+  summary: { workflows: 3, matched: 1, notMatched: 2, jobs: 3, legs: 5 },
+} } });
+const session = result((yield* call(4, '{"flags":{"event":"schedule","schedule":"0 18 * * 1"}}')).result);
+expect(session).toMatchObject({ isError: false, structuredContent: { ok: true, result: { summary: { workflows: 1, matched: 1 } } } });
+const root = result((yield* call(5, '{"flags":{"event":"push","ref":"main","root":"../demo-repo"}}')).result);
+expect(root).toMatchObject({ isError: false, structuredContent: { ok: true, result: { summary: { workflows: 3, matched: 1 } } } });
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="plan-regressions" render={false} reason="Operation regressions for unmodeled events, runner groups, dependent matrices, and admission errors">
     <Step name="unmodeled-event-alongside-push">
       <Run
         runtime="library"
@@ -545,61 +635,6 @@ expect(ci?.jobs[1]).toMatchObject({ condition: { status: "when-needs-succeed" },
         displayCode="lando github-actions:plan --event push --ref main --format=json"
       />
     </Step>
-    <Step name="schedule-lists-declared-crons">
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const workflows = join(context.testDir, "schedule-repo", ".github", "workflows");
-yield* Effect.promise(() => Bun.write(join(workflows, "nightly.yml"), [
-  "name: Nightly",
-  "on:",
-  "  schedule:",
-  "    - cron: '0 6 * * *'",
-  "    - cron: '0 18 * * 1'",
-  "jobs:",
-  "  sweep:",
-  "    runs-on: ubuntu-latest",
-  "    steps:",
-  "      - run: ./sweep.sh",
-  "",
-].join("\n")));
-const root = join(context.testDir, "schedule-repo");
-const report = yield* planWorkflows({ root, event: "schedule" });
-expect(report.event.schedule).toBeUndefined();
-expect(report.workflows[0]?.trigger).toMatchObject({ status: "undetermined", reason: "schedule-required", crons: ["0 6 * * *", "0 18 * * 1"] });
-const fired = yield* planWorkflows({ root, event: "schedule", schedule: "0 18 * * 1" });
-expect(fired.workflows[0]?.trigger?.status).toBe("matched");`}
-        displayCode="lando github-actions:plan --event schedule"
-      />
-    </Step>
-    <Step name="job-selection-shows-declaring-workflows">
-      <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const report = yield* planWorkflows({ root, event: "push", ref: "main", job: "publish" });
-expect(report.workflows.map((workflow) => workflow.source.workflow)).toEqual([".github/workflows/release.yml"]);
-expect(report.summary).toMatchObject({ workflows: 1, matched: 0, notMatched: 1, jobs: 0 });`}
-        displayCode="lando github-actions:plan --event push --ref main --job publish"
-      />
-    </Step>
-    <Step name="payload-and-flag-conflict">
-      <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
-const root = join(context.testDir, "demo-repo");
-const payload = join(context.testDir, "event.json");
-yield* Effect.promise(() => Bun.write(payload, JSON.stringify({ ref: "refs/heads/main", head_commit: { message: "ship it" } })));
-const supplied = yield* planWorkflows({ root, event: "push", eventPath: payload });
-expect(supplied.event).toMatchObject({ mode: "supplied", ref: "refs/heads/main" });
-expect(supplied.workflows[0]?.trigger?.status).toBe("matched");
-const conflict = yield* Effect.flip(planWorkflows({ root, event: "push", ref: "dev", eventPath: payload }));
-expect(conflict).toMatchObject({ _tag: "GithubActionsPlanError", reason: "event-payload-conflict" });`}
-        displayCode="lando github-actions:plan --event push --event-path event.json"
-      />
-    </Step>
     <Step name="admission-errors">
       <UseFixture name="demo-repo" />
       <Run
@@ -634,10 +669,40 @@ const cases: ReadonlyArray<readonly [string, Parameters<typeof planWorkflows>[0]
 for (const [reason, options] of cases) {
   const error = yield* Effect.flip(planWorkflows(options));
   expect(error).toMatchObject({ _tag: "GithubActionsPlanError", reason, remediation: expect.any(String) });
-}
-const inapplicable = yield* Effect.flip(planWorkflows({ root, event: "schedule", schedule: "0 0 * * *", changedFiles: ["a"] }));
-expect(inapplicable).toMatchObject({ reason: "flag-not-applicable", flag: "--changed-file" });`}
+}`}
         displayCode="lando github-actions:plan --event push"
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="call-from-a-program" render>
+    <Step name="plan-workflows-from-a-program">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const root = join(context.testDir, "demo-repo");
+const report = yield* planWorkflows({ root, event: "push", ref: "main" });
+expect(report.workflows.map((workflow) => [workflow.source.workflow, workflow.trigger?.status, workflow.trigger?.reason])).toEqual([
+  [".github/workflows/ci.yml", "matched", "event-matched"],
+  [".github/workflows/docs.yml", "not-matched", "event-not-declared"],
+  [".github/workflows/release.yml", "not-matched", "event-not-declared"],
+]);
+expect(report.workflows[0]?.jobs.map((job) => [job.id, job.condition.status, job.legCount])).toEqual([
+  ["build", "always", 3],
+  ["lint", "when-needs-succeed", 1],
+  ["deploy", "when-needs-succeed", 1],
+]);`}
+        displayCode={`import { Effect } from "effect";
+import { planWorkflows } from "@lando/github-actions/operations";
+
+const report = await Effect.runPromise(
+  planWorkflows({ root: "/path/to/your/repo", event: "push", ref: "main" }),
+);
+for (const workflow of report.workflows) {
+  console.log(workflow.source.workflow, workflow.trigger?.status, workflow.trigger?.reason);
+  for (const job of workflow.jobs) console.log("  ", job.id, job.condition.status, job.legCount);
+}`}
       />
     </Step>
   </Scenario>
