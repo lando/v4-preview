@@ -32,7 +32,7 @@ Lando renders the whole file before parsing it as YAML. It then resolves include
 
 ## Read the syntax in plain text
 
-This is a syntax example for the SDK's `landoTemplateEngine` (`@lando/sdk/template`). The CLI does not currently render project files with this engine.
+This is a syntax example for the SDK's `landoTemplateEngine` (`@lando/sdk/template`). The `lando create` project-template workflow is not available yet.
 
 ```text
 Services: {{ for name, index in ["web", "worker"] }}{{ if index }}, {{ end }}{{ name }}{{ end }}
@@ -42,7 +42,7 @@ Produced: {{ "{{ another expression }}" }}
 {{# This comment is removed. #}}
 ```
 
-The loop writes `Services: web, worker`. The trim markers remove the spaces around the tag, leaving `Trim: left / right`. In a plain-text render, only `{{ }}` tags are active: `$NAME`, `${NAME}`, and `$${NAME}` stay as written. The escaped opener writes `{{ name }}`, and the interpolated string writes `{{ another expression }}` without evaluating it again. These are renderer examples; the [recipe file copier](../recipes/remote-sources.mdx) has its own `app.name` substitution rules.
+The loop writes `Services: web, worker`. The trim markers remove the spaces around the tag, leaving `Trim: left / right`. In a plain-text render, only `{{ }}` tags are active: `$NAME`, `${NAME}`, and `$${NAME}` stay as written. The escaped opener writes `{{ name }}`, and the interpolated string writes `{{ another expression }}` without evaluating it again. For recipe support-file rendering, follow the [recipe guide](../recipes/remote-sources.mdx).
 
 ## Use Mustache
 
