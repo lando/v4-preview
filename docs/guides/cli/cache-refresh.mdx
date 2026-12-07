@@ -278,7 +278,7 @@ expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileValidationError");
       <Cleanup />
     </Step>
   </Scenario>
-  <Scenario id="declared-refusal-asks-provider" render={false} reason="Docker declares no start interval offline, so refresh asks the provider and reports its live refusal instead">
+  <Scenario id="declared-refusal-asks-provider" render={false} reason="Docker withholds start_interval in its offline declaration, so refresh asks the selected provider; the guide test provider answers live without a native start interval, so the refusal carries its live remediation, not the declared start-Docker text">
     <Step name="ask-provider-after-declared-refusal">
       <UseFixture name="cache-refresh-declared-refusal" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
