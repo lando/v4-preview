@@ -993,10 +993,11 @@ describe("meta:plugin:add command", () => {
     // Then
     const error = failureError(exit);
     expect(error).toBeInstanceOf(PluginTrustRequiredError);
-    expect(error).toMatchObject({ plugin: "@lando/plugin-php", reason: "non-interactive" });
-    expect((error as PluginTrustRequiredError).remediation).toContain(
-      "lando plugin:add @lando/plugin-php --trust",
-    );
+    expect(error).toMatchObject({
+      plugin: "@lando/plugin-php",
+      reason: "non-interactive",
+      remediation: expect.stringContaining("lando plugin:add @lando/plugin-php --trust"),
+    });
     expect(await exists(join(pluginsRoot, "@lando/plugin-php", "1.0.0"))).toBe(false);
     expect(trustStore.size).toBe(0);
   });
