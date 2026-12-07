@@ -142,13 +142,16 @@ export const loadUserLandofileFile = (filePath: string) =>
     makeEngineUserAppResolution(inputs).loadUserLandofileFile(filePath),
   );
 
-const planDesired = Effect.fnUntraced(function* (readOnly: boolean) {
-  const landofileService = yield* LandofileService;
+export const planLoadedApp = Effect.fnUntraced(function* (landofile: LoadScopedLandofile, readOnly = false) {
   const registry = yield* RuntimeProviderRegistry;
   const planner = yield* AppPlanner;
-  const landofile = yield* loadUserLandofile(landofileService);
   const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities, readOnly ? { readOnly } : undefined);
+  return yield* planner.plan(landofile, capabilities, readOnly ? { readOnly } : undefined);
+});
+
+const planDesired = Effect.fnUntraced(function* (readOnly: boolean) {
+  const landofile = yield* loadUserLandofile(yield* LandofileService);
+  const plan = yield* planLoadedApp(landofile, readOnly);
   return { plan, landofile };
 });
 
