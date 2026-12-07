@@ -42,7 +42,7 @@ lando run --from lamp --service appserver -- composer --version
 
 `--from` is a recipe reference, the same kind `scratch:start --from` takes. See [Start a scratch app from a recipe](./scratch-from-recipe.mdx).
 
-A local `recipe.ts` runs TypeScript on your host, so `lando run` asks before it evaluates one, the same as `scratch:start`. Without a terminal to ask in, review the recipe and pass `--trust`; otherwise the run fails with `ScratchAppError` before the tool starts:
+A local `recipe.ts` runs TypeScript on your host, so `lando run` asks before it evaluates one, the same as `scratch:start`. Without a terminal to ask in, review the recipe and pass `--trust`; otherwise the run fails with `ScratchAppError`, caused by a `RecipeTrustRequiredError`, before the tool starts:
 
 ```sh
 lando run --from ./tool-runner-ts --trust -- busybox --help
@@ -132,6 +132,7 @@ lando run -- sh -c 'exit 7'
       <UseFixture name="tool-runner-recipes" />
       <Run command="lando run --from ./tool-runner-ts --format=json -- true" expectExit={1} />
       <Verify errorTag="ScratchAppError" expect={{ regex: "pass --trust" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"RecipeTrustRequiredError\"" }} />
     </Step>
     <Step name="run-trusted-recipe-ts">
       <Verify command="lando run --from ./tool-runner-ts --trust --format=json -- busybox --help" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"busybox\",\\s*\"--help\"\\s*\\]" } }} />

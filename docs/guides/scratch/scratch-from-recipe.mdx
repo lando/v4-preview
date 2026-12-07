@@ -45,13 +45,13 @@ From the directory that holds `tool-runner/`, run:
 lando scratch:start --from ./tool-runner --yes --detach
 ```
 
-A local `recipe.ts` runs TypeScript on your host, so Lando asks before it evaluates one when you start from a terminal. `--yes` accepts recipe defaults but doesn't answer that question. For an unattended start, review the recipe and its imports, then pass `--trust`:
+A local `recipe.ts` runs TypeScript on your host, so Lando asks before it evaluates one when you start from a terminal. The question lists the modules the recipe imports. `--yes` accepts recipe defaults but doesn't answer that question. For an unattended start, review the recipe and its imports, then pass `--trust`:
 
 ```sh
 lando scratch:start --from ./tool-runner-ts --yes --detach --trust
 ```
 
-Without a terminal to ask in and without `--trust`, the start fails with `ScratchAppError` before it creates a scratch, and the remediation tells you to pass `--trust`. `lando run --from` accepts the same `--trust` flag (see [Run a command in a disposable scratch](./disposable-tool-runner.mdx#pick-a-recipe-and-service)). See [Write a programmatic recipe](../recipes/programmatic-recipe.mdx) for what Lando checks before it evaluates `recipe.ts`.
+Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-interactive`) fails with `ScratchAppError` before it creates a scratch. Its `cause` is a `RecipeTrustRequiredError` with `reason: "non-interactive"`, or `reason: "declined"` if you answered no, and the remediation tells you to pass `--trust`. A Landofile event step can't grant trust with `--trust`; see [Consent to run recipe.ts](../recipes/programmatic-recipe.mdx#consent-to-run-recipets). `lando run --from` accepts the same `--trust` flag (see [Run a command in a disposable scratch](./disposable-tool-runner.mdx#pick-a-recipe-and-service)). See [Write a programmatic recipe](../recipes/programmatic-recipe.mdx) for what Lando checks before it evaluates `recipe.ts`.
 
 ## Inspect and destroy
 
@@ -100,6 +100,8 @@ lando start
     <Step name="refuse-untrusted-recipe-ts">
       <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --format=json" expectExit={1} />
       <Verify errorTag="ScratchAppError" expect={{ regex: "pass --trust" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"RecipeTrustRequiredError\"" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
     </Step>
     <Hidden reason="A refused recipe.ts leaves no scratch behind">
       <Step name="refusal-creates-nothing">

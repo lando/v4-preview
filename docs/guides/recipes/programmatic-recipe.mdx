@@ -12,7 +12,7 @@ Ship `recipe.ts` instead of `recipe.yml`. Default-export the same recipe shape y
 
 Lando evaluates `recipe.ts` from a local directory only: `lando init --recipe=./<dir>`, `lando meta:recipes:validate ./<dir>`, `lando meta:recipes:describe ./<dir>`, and a local recipe that extends it. Remote sources (git, tarball, npm, registry) read `recipe.yml` only, so publish YAML for anything you install remotely. A directory ships one file or the other, never both, and its basename must match `id`.
 
-Review the TypeScript and its imports before loading a recipe. Even `validate` and `describe` evaluate local recipe code on your host. Lando asks before evaluation in a terminal; for an unattended command, pass `--trust` after reviewing the source. `--yes` lets Lando choose recipe defaults, but does not grant that permission. Import checks are not a security sandbox. Use YAML when you only need declarative configuration.
+`recipe.ts` is code that runs on your host, so Lando evaluates it only with your consent, even for `validate` and `describe`. In a terminal, Lando asks first; for an unattended command, review the source and its imports, then pass `--trust`. [Consent to run recipe.ts](#consent-to-run-recipets) covers when Lando asks and when it refuses. Use YAML when you only need declarative configuration.
 
 ## Write recipe.ts
 
@@ -72,6 +72,20 @@ lando init --recipe=./tool-runner-ts --name=demo-app --yes --trust
 
 Init creates `demo-app/` in the current directory with `.lando.yml` and `README.md`. Verify from inside the new app directory with `lando app:config --format=json`.
 
+## Consent to run recipe.ts
+
+Run in a terminal without `--trust` and Lando asks before it evaluates the file. The question names the recipe's real path, lists up to ten of the modules it imports directly, and reminds you that those modules and their own dependencies run too. Lando checks imports for host shell-outs, remote fetches, and paths outside the recipe directory, but those checks are not a security sandbox.
+
+When Lando doesn't evaluate the file, the command fails with `RecipeTrustRequiredError` before it writes anything. Its `reason` says why:
+
+| `reason` | When | What to do |
+| --- | --- | --- |
+| `declined` | You answered no at the prompt. | Run it again and confirm, or pass `--trust` after reviewing the source. |
+| `non-interactive` | Lando couldn't ask: there's no terminal, you passed `--yes` or `--no-interactive`, or `lando init` runs with a machine-readable `--format`. | Pass `--trust` after reviewing the source, or run the command in a terminal without those flags. |
+| `caller-not-authorized` | An MCP tool call or a Landofile event step asked for the recipe. Neither can grant trust, even with `--trust`. | Run the command with `--trust` in a host terminal, or publish the recipe as `recipe.yml`. |
+
+`--yes` accepts recipe defaults but never grants trust. `validate` and `describe` still ask on stderr when you redirect stdout or pass `--format=json` in a terminal; add `--no-interactive` for a run that must never prompt.
+
 <Guide>
   <Scenario id="init-from-recipe-ts" render>
     <Step name="validate-before-init">
@@ -106,11 +120,19 @@ Init creates `demo-app/` in the current directory with `.lando.yml` and `README.
     <Step name="validation-without-trust">
       <UseFixture name="tool-runner-recipes" />
       <Run command="lando meta:recipes:validate ./tool-runner-ts --format=json" expectExit={1} />
-      <Verify errorTag="InteractionRequiredError" />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Step name="validation-no-interactive">
+      <Run command="lando meta:recipes:validate ./tool-runner-ts --no-interactive --format=json" expectExit={1} />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Step name="describe-without-trust">
+      <Run command="lando meta:recipes:describe ./tool-runner-ts --format=json" expectExit={1} />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
     </Step>
     <Step name="init-yes-is-not-trust">
       <Run command="lando init --recipe=./tool-runner-ts --name=demo-app --yes --format=json" expectExit={1} />
-      <Verify errorTag="InteractionRequiredError" />
+      <Verify errorTag="RecipeTrustRequiredError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
     </Step>
   </Scenario>
 </Guide>
