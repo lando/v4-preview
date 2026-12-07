@@ -219,6 +219,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "paths/src/yaml-min.ts",
       "paths/src/yaml-keys.ts",
       "paths/src/config-sources.ts",
+      "engine/src/config/config-file-error.ts",
       "engine/src/config/global-config.ts",
       "engine/src/operations/config.ts",
     ],

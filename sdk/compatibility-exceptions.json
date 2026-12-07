@@ -1682,6 +1682,17 @@
     "justification": "The expanded mount object gains optional boolean createHostPath for binds. Omitting it preserves the previous behavior, and the shorthand branch and existing properties are unchanged."
   },
   {
+    "fingerprint": "sha256:a4f7f5486d502fb2af052dc494e0a4ef560f8d7798f64732e97e04058cbc7456",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:doctor",
+        "path": "$.checks.items.details.anyOf"
+      }
+    ],
+    "justification": "The ConfigError details arm gains optional-in-JSON one-based line and column fields for unparseable YAML. Existing report variants and fields are unchanged, and errors without an authored location omit both fields."
+  },
+  {
     "fingerprint": "sha256:a8baf5dbfa18c41ce3e3e520b9caaf41c9b92d0a9f375e3c9eb423e9c96407dc",
     "changeKind": "unsupported-keyword",
     "locations": [

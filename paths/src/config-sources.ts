@@ -9,6 +9,8 @@ import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
 /** Effect-free diagnostic for consumers that have to select state before runtime bootstrap. */
 export class InvalidConfigFile extends Error {
   readonly remediation: string;
+  readonly line: number | undefined;
+  readonly column: number | undefined;
   constructor(
     readonly path: string,
     override readonly cause: Error,
@@ -20,6 +22,8 @@ export class InvalidConfigFile extends Error {
       cause instanceof MinimalYamlError
         ? `Edit ${path}. ${cause.remediation}`
         : `Fix permissions on ${path} or restore it, then retry the config command.`;
+    this.line = cause instanceof MinimalYamlError ? cause.line : undefined;
+    this.column = cause instanceof MinimalYamlError ? cause.column : undefined;
   }
 
   override toString(): string {
