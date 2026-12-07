@@ -1,6 +1,6 @@
 import { isAbsolute, join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { GlobalAppError, GlobalLandofilePathConflictError } from "@lando/sdk/errors";
+import { GlobalAppError, GlobalDistConflictError, GlobalLandofilePathConflictError } from "@lando/sdk/errors";
 import { AbsolutePath, type ServiceConfig } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, GlobalAppService } from "@lando/sdk/services";
 import { type Context, Effect, Layer } from "effect";
@@ -203,8 +203,30 @@ export const makeGlobalAppServiceForRoot = (
         ),
     });
 
+    const isLink = fileSystem.lstat(resolved.distLandofile).pipe(
+      Effect.map((stats) => stats.isSymbolicLink === true),
+      Effect.catchTag("FileNotFoundError", () => Effect.succeed(false)),
+      mapFailures((cause) =>
+        globalAppError(
+          "regenerateDist",
+          `Unable to inspect the generated global app Landofile path at ${resolved.distLandofile}.`,
+          cause,
+          `Ensure ${resolved.distLandofile} is accessible, then retry \`lando global:reconcile\`.`,
+        ),
+      ),
+    );
+
     // A change that lands after the read is checked against the ownership rules once more before publishing.
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (yield* isLink)
+        return yield* Effect.fail(
+          new GlobalDistConflictError({
+            message: `The generated global app Landofile path is a symbolic link, which Lando does not manage: ${resolved.distLandofile}.`,
+            path: resolved.distLandofile,
+            reason: "foreign-file",
+            remediation: "Remove the link at .lando.dist.yml and keep overrides in .lando.yml, then rerun.",
+          }),
+        );
       const snapshot = yield* readDist;
       if (snapshot !== undefined) {
         const currentContent = yield* checkManagedGlobalDist(

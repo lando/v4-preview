@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
@@ -429,6 +429,28 @@ describe("GlobalAppServiceLayer.layer", () => {
         expect(await readFile(distPath, "utf8")).toBe(GlobalAppServiceLayer.renderGlobalDist({}));
       });
     });
+
+    test.each(["live", "dangling"] as const)(
+      "regenerateDist refuses a %s symlink at the dist path and leaves it",
+      async (kind) => {
+        await withGlobalRoot(async (root) => {
+          const distPath = join(root, ".lando.dist.yml");
+          const target = join(root, "elsewhere.yml");
+          if (kind === "live") await writeFile(target, GlobalAppServiceLayer.renderGlobalDist({}));
+          await symlink(target, distPath);
+          const service = GlobalAppServiceLayer.makeGlobalAppServiceForRoot(
+            Effect.succeed(AbsolutePath.make(root)),
+            bunFileSystem,
+          );
+
+          const failure = failureOf(await Effect.runPromiseExit(service.regenerateDist()));
+
+          expect(failure).toBeInstanceOf(GlobalDistConflictError);
+          expect(failure instanceof GlobalDistConflictError && failure.reason).toBe("foreign-file");
+          expect((await lstat(distPath)).isSymbolicLink()).toBe(true);
+        });
+      },
+    );
 
     test("regenerateDist fails instead of overwriting a dist that keeps changing", async () => {
       await withGlobalRoot(async (root) => {
