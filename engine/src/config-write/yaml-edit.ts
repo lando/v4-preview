@@ -108,8 +108,8 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
     return unsupported("An anchor is defined inside the replaced or removed subtree.");
   const last = segments.at(-1);
   if (input.operation === "unset") {
-    const marker = entry.line.marker;
-    if (marker !== undefined) {
+    const markerEnd = entry.line.markerEnd;
+    if (markerEnd !== undefined) {
       const next = entries[1];
       // The marker moves onto the next field; comments and blank lines between them stay verbatim.
       if (next !== undefined)
@@ -117,10 +117,10 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
           entry.line.start,
           next.line.start + next.line.indent,
           input.source.slice(entry.regionEnd, next.line.start) +
-            input.source.slice(entry.line.start, marker.end),
+            input.source.slice(entry.line.start, markerEnd),
         );
-      const lastLine = [entry.line, ...entry.children].filter((line) => line.code.trim() !== "").at(-1);
-      return splice(marker.end, lastLine?.contentEnd ?? entry.line.contentEnd, "{}");
+      const lastLine = entry.children.findLast((line) => line.code.trim() !== "") ?? entry.line;
+      return splice(markerEnd, lastLine.contentEnd, "{}");
     }
     if (entries.length === 1 && parent !== undefined) {
       const gap = input.source[parent.valueStart - 1] === ":" ? " " : "";

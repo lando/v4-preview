@@ -17,10 +17,10 @@ export interface YamlLine {
   readonly body: string;
   readonly code: string;
   /**
-   * Present only on the first line of a compact sequence-item mapping scope: the `-` and the
-   * spaces after it. `indent` is then the column of the item's first key, where its fields align.
+   * End of the `- ` marker, present only on a compact item's first line. `indent` then
+   * measures the column of its first key, where the item's fields align.
    */
-  readonly marker?: { readonly start: number; readonly end: number };
+  readonly markerEnd?: number;
 }
 
 export const commentOffset = (text: string): number => stripYamlLineComment(text).length;
@@ -84,7 +84,6 @@ export interface LocatedEdit {
   readonly emptyFlowParent?: "key" | "item";
 }
 
-/** The fields of a compact `- key: value` list item, as a scope whose first line starts after the marker. */
 const itemScope = (item: LocatedEntry): readonly YamlLine[] => {
   const indent = item.valueStart - item.line.start;
   const body = item.line.body.slice(indent - item.line.indent);
@@ -94,7 +93,7 @@ const itemScope = (item: LocatedEntry): readonly YamlLine[] => {
       indent,
       body,
       code: body,
-      marker: { start: item.line.start + item.line.indent, end: item.valueStart },
+      markerEnd: item.valueStart,
     },
     ...item.children,
   ];

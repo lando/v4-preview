@@ -95,15 +95,13 @@ const fragmentFromSnapshot = async (
     entry.source,
     "remote source",
   );
-  const { content, digest } = await readFragment(filePath, entry.source);
   return {
     sourceId: layout.sourceId,
     inventoryId: layout.sourceId,
     authoredSource: entry.source,
     resolved,
     ...(layout.version === undefined ? {} : { version: layout.version }),
-    content,
-    digest,
+    ...(await readFragment(filePath, entry.source)),
     filePath,
     root: dirname(filePath),
     snapshotRoot: contentRoot,

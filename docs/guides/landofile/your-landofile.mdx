@@ -417,7 +417,7 @@ The first line says what the key takes, for example `` `services.web.port` takes
 
 ### Change one entry in a list
 
-An index also reaches into a list entry that is a mapping, such as a route or a scheduled job, so you can change one field without rewriting the list. Take this `.lando.yml`:
+Use an index to edit a field of a list entry, such as a route or scheduled job, without rewriting the list. For example:
 
 ```yaml fixture="list-item-edits/.lando.yml"
 name: list-item-edits
@@ -445,7 +445,7 @@ lando app:config set 'services.web.routes[0].pathPrefix' /api
 lando app:config unset 'services.web.routes[0].pathPrefix'
 ```
 
-Only that field's line changes. The entry's other fields, the `# API traffic only` comment, and the other entries keep their exact bytes. A field the entry doesn't have yet goes after its last field. Removing the field on the `- ` line moves the `- ` onto the next field, so the entry keeps the rest.
+Only that field changes; the other fields, comments, and entries keep their exact bytes. New fields go after the entry's last field. Removing the first field moves the `- ` marker onto the next field.
 
 To replace a whole entry, set its index to a mapping with `--type yaml`:
 
@@ -453,7 +453,7 @@ To replace a whole entry, set its index to a mapping with `--type yaml`:
 lando app:config set 'services.web.schedule[1]' "{name: nightly, every: 0 2 * * *, run: echo nightly}" --type yaml
 ```
 
-Lando writes the new entry as block YAML where the old one was, and leaves `heartbeat` alone. After all three commands, `.lando.yml` reads:
+Lando replaces `report` with the new block mapping and leaves `heartbeat` alone. The resulting `.lando.yml`:
 
 ```yaml
 name: list-item-edits
