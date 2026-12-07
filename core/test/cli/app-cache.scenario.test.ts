@@ -264,6 +264,75 @@ describe("lando app:cache:refresh", () => {
     });
   });
 
+  test("asks the provider for capabilities only when it declares none offline", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(join(dir, ".lando.yml"), "name: undeclared-cache-refresh\n");
+      const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
+      const validation = new LandofileValidationError({
+        message: "Landofile has invalid values.",
+        file: join(dir, ".lando.yml"),
+        issues: [],
+        remediation: "Fix the Landofile and retry.",
+      });
+      let liveReads = 0;
+      let plannedWith: ProviderCapabilities | undefined;
+
+      try {
+        const layer = Layer.mergeAll(
+          Layer.succeed(
+            LandofileService,
+            LandofileService.of({
+              discover: Effect.succeed(
+                literalLandofile({ name: "undeclared-cache-refresh", services: {} }, dir),
+              ),
+            }),
+          ),
+          Layer.succeed(
+            AppPlanner,
+            AppPlanner.of({
+              plan: (_landofile, planned) => {
+                plannedWith = planned;
+                return Effect.fail(validation);
+              },
+            }),
+          ),
+          Layer.succeed(
+            PluginRegistry,
+            PluginRegistry.of({
+              list: Effect.succeed([]),
+              declaredProviderCapabilities: () => undefined,
+              load: () => Effect.die("plugin load must not run"),
+              loadServiceType: () => Effect.die("service type load must not run"),
+              loadServiceFeature: () => Effect.die("service feature load must not run"),
+              loadAppFeature: () => Effect.die("service feature load must not run"),
+            }),
+          ),
+          Layer.succeed(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              list: Effect.succeed([providerId]),
+              capabilities: Effect.sync(() => {
+                liveReads += 1;
+                return capabilities;
+              }),
+              select: () => Effect.die("provider must not be selected"),
+            }),
+          ),
+        );
+
+        const failure = await Effect.runPromise(
+          Effect.flip(refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer))),
+        );
+
+        expect(failure).toBe(validation);
+        expect(liveReads).toBe(1);
+        expect(plannedWith).toBe(capabilities);
+      } finally {
+        await rm(cacheRoot, { recursive: true, force: true });
+      }
+    });
+  });
+
   test("fails when app-command cache write fails", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(

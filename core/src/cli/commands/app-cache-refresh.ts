@@ -26,16 +26,15 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { normalizeHostPlatform } from "@lando/paths";
 import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
-import {
-  type CacheError,
-  type CommandAliasConflictError,
-  type CommandAliasTargetError,
-  type EventError,
-  type LandoCommandError,
-  type PluginManifestError,
-  ProviderUnavailableError,
-  type SubscriberLevelMismatchError,
-  type ToolingCompileError,
+import type {
+  CacheError,
+  CommandAliasConflictError,
+  CommandAliasTargetError,
+  EventError,
+  LandoCommandError,
+  PluginManifestError,
+  SubscriberLevelMismatchError,
+  ToolingCompileError,
 } from "@lando/sdk/errors";
 import { type LandoCommandWarning, ValidationIssue } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
@@ -45,6 +44,7 @@ import {
   PathsService,
   PluginRegistry,
   type ProviderError,
+  RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 /** Rebuilds the app plan and command index caches without contacting the provider. */
 import { Effect, Option, Schema } from "effect";
@@ -132,7 +132,7 @@ type AppCacheRefreshError =
   | EventError
   | LandoCommandError;
 
-type AppCacheRefreshServices = AppPlanner | LandofileService | PluginRegistry;
+type AppCacheRefreshServices = AppPlanner | LandofileService | PluginRegistry | RuntimeProviderRegistry;
 
 export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult): string =>
   `refreshed: ${result.app} (${result.commandsCompiled} command${result.commandsCompiled === 1 ? "" : "s"})`;
@@ -146,24 +146,13 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const env = options.env ?? (yield* CliInvocation).env;
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
-  // Planning must not initialize the provider: use the offline declaration, as app:config:lint does.
+  // Plan from the provider's offline declaration, as app:config:lint does; only a provider that
+  // declares nothing has to be asked.
   const providerId = landofile.document.provider ?? (yield* hostProviderId);
   const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
-  const capabilities = pluginRegistry.declaredProviderCapabilities?.(
-    providerId,
-    paths?.platform ?? normalizeHostPlatform(),
-  );
-  if (capabilities === undefined) {
-    return yield* Effect.fail(
-      new ProviderUnavailableError({
-        providerId: String(providerId),
-        operation: "capabilities",
-        message: `Provider ${providerId} has no offline capability declaration.`,
-        remediation:
-          "Install or select a provider with an offline capability declaration, then retry app:cache:refresh.",
-      }),
-    );
-  }
+  const capabilities =
+    pluginRegistry.declaredProviderCapabilities?.(providerId, paths?.platform ?? normalizeHostPlatform()) ??
+    (yield* (yield* RuntimeProviderRegistry).capabilities);
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
   const plan = yield* planner.plan(landofile, capabilities);
   yield* publishHostShellWarnings(plan);
