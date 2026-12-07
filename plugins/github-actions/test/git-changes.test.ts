@@ -161,6 +161,13 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     });
   });
 
+  it("keeps a byte order mark that starts the first changed path", async () => {
+    await using box = await sandbox();
+    const repo = await forkedRepository(box, { "\uFEFFbom.txt": "x\n" });
+
+    expect((await read(repo, "main")).changedFiles).toEqual(["\uFEFFbom.txt"]);
+  });
+
   it("names the base branch only for a branch or remote-tracking branch ref", async () => {
     await using box = await sandbox();
     const upstream = await forkedRepository(box, {});

@@ -156,7 +156,7 @@ const listChanges = Effect.fnUntraced(function* (
     offset += chunk.byteLength;
   }
   const text = yield* Effect.try({
-    try: () => new TextDecoder("utf-8", { fatal: true }).decode(output),
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(output),
     catch: () => gitChangesError("undecodable-path"),
   });
   return text.split("\0").filter((path) => path !== "");
