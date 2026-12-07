@@ -34,6 +34,7 @@ import {
   shellProbeOutcome,
   wrapExecCommand,
 } from "../src/podman/exec-umask.ts";
+import { fixtureHelperMount, fixtureHelperOptions } from "./support/exec-supervision.ts";
 
 const ctx = { providerId: "docker", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const providerId = ProviderId.make("docker");
@@ -119,6 +120,7 @@ const makeScriptedApi = (
   options: {
     readonly failCreate?: (cmd: ReadonlyArray<string>, container: string, user?: string) => boolean;
     readonly containerId?: (container: string) => string;
+    readonly mounts?: ReadonlyArray<unknown>;
   } = {},
 ) => {
   const calls: EngineHttpRequest[] = [];
@@ -135,6 +137,7 @@ const makeScriptedApi = (
             body: JSON.stringify({
               Id: options.containerId?.(name) ?? `cid-${name}`,
               State: { Running: true },
+              ...(options.mounts === undefined ? {} : { Mounts: options.mounts }),
             }),
           };
         }
@@ -294,6 +297,69 @@ describe.skipIf(process.platform === "win32")("umask wrapper process contract", 
   test("delivers SIGTERM to the exec'd process", async () => {
     const result = await runWrapped(["/bin/sh", "-c", "kill -s TERM $$; sleep 5"], undefined);
     expect(result.exitCode === 143 || result.signal === "SIGTERM").toBe(true);
+  });
+});
+
+describe("exec umask compensation through a mounted helper", () => {
+  const helperMount = {
+    Source: fixtureHelperMount.source,
+    Destination: fixtureHelperMount.target,
+    RW: false,
+  };
+  const worldWritableWithoutShell = (cmd: ReadonlyArray<string>): FakeExecScript => {
+    if (isUmaskProbeCommand(cmd)) return { stdout: umaskStatus("0000") };
+    if (isShellProbeCommand(cmd)) return { exitCode: 127 };
+    return { exitCode: 7 };
+  };
+
+  test("a TTY exec compensates inside the helper with no probe exec and no shell", async () => {
+    const fake = makeScriptedApi(worldWritableWithoutShell, { mounts: [helperMount] });
+    const warnings: string[] = [];
+    const result = await Effect.runPromise(
+      exec(
+        plan,
+        { ...target, user: "1000" },
+        { command: ["cat", "a b"], tty: true, cwd: "/tmp", env: { EXAMPLE: "two words" } },
+        { api: fake.api, ctx, onWarn: (message) => warnings.push(message), ...fixtureHelperOptions },
+      ),
+    );
+    expect(result.exitCode).toBe(7);
+    expect(warnings).toEqual([]);
+    expect(fake.calls.filter((call) => call.path.endsWith("/exec")).map((call) => call.body)).toEqual([
+      expect.objectContaining({
+        Cmd: [
+          "/run/lando/helper/lando-container-helper",
+          "exec-direct",
+          "--umask-if-zero",
+          EXEC_UMASK_COMPENSATION,
+          "--",
+          "cat",
+          "a b",
+        ],
+        Tty: true,
+        User: "1000",
+        WorkingDir: "/tmp",
+        Env: ["EXAMPLE=two words"],
+      }),
+    ]);
+  });
+
+  test.each([
+    ["no helper mount", []],
+    ["a writable helper mount", [{ ...helperMount, RW: true }]],
+  ] as const)("a container with %s falls back to the probe and shell wrapper", async (_name, mounts) => {
+    const fake = makeScriptedApi(
+      (cmd) => (isUmaskProbeCommand(cmd) ? { stdout: umaskStatus("0000") } : { exitCode: 0 }),
+      { mounts },
+    );
+    await Effect.runPromise(
+      exec(plan, target, { command: ["id"], tty: true }, { api: fake.api, ctx, ...fixtureHelperOptions }),
+    );
+    expect(createBodies(fake.calls)).toEqual([
+      [...EXEC_UMASK_PROBE_COMMAND],
+      [...EXEC_UMASK_SHELL_PROBE_COMMAND],
+      wrapExecCommand(["id"]),
+    ]);
   });
 });
 

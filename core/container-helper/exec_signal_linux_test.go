@@ -22,7 +22,7 @@ func TestExecSignalMatchesOnlyExactSupervisor(t *testing.T) {
 	}{
 		{"exact", []string{helper, "exec-run", "--nonce", nonce, "--", "sleep", "30"}, true},
 		{"single-arg", []string{helper, "exec-run", "--nonce", nonce, "--", "true"}, true},
-		{"umask", []string{helper, "exec-run", "--nonce", nonce, "--umask", "0022", "--", "true"}, true},
+		{"umask", []string{helper, "exec-run", "--nonce", nonce, "--umask-if-zero", "0022", "--", "true"}, true},
 		{"other-nonce", []string{helper, "exec-run", "--nonce", strings.Repeat("a", 32), "--", "true"}, false},
 		{"nonce-prefix", []string{helper, "exec-run", "--nonce", nonce + "a", "--", "true"}, false},
 		{"other-path", []string{"/tmp/lando-container-helper", "exec-run", "--nonce", nonce, "--", "true"}, false},
@@ -30,7 +30,7 @@ func TestExecSignalMatchesOnlyExactSupervisor(t *testing.T) {
 		{"embedded-command", []string{"sh", "-c", helper + " exec-run --nonce " + nonce + " -- true"}, false},
 		{"payload-nonce", []string{helper, "exec-run", "--", "echo", "--nonce", nonce}, false},
 		{"missing-payload", []string{helper, "exec-run", "--nonce", nonce, "--"}, false},
-		{"invalid-umask", []string{helper, "exec-run", "--nonce", nonce, "--umask", "0999", "--", "true"}, false},
+		{"invalid-umask", []string{helper, "exec-run", "--nonce", nonce, "--umask-if-zero", "0999", "--", "true"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmdline := []byte(strings.Join(tc.argv, "\x00") + "\x00")

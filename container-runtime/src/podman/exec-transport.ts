@@ -7,7 +7,7 @@ import {
 } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, ContainerHelperTarget, LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EventService,
@@ -17,6 +17,7 @@ import {
   type ProviderError,
 } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect, Option, Ref, type Scope, Stream } from "effect";
+import { containerHelperDelivery, hasContainerHelperMount } from "../container-helper.ts";
 import {
   type EngineHttpApi,
   type EngineHttpRequest,
@@ -25,13 +26,16 @@ import {
   isSuccessStatus,
 } from "../engine-api.ts";
 import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
-import { observeExecTarget } from "../exec-refusal.ts";
+import { type ExecTargetObservation, type InspectMounts, observeExecTarget } from "../exec-refusal.ts";
+import type { ResolveContainerHelper } from "../log-source-binding.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
 import { makeAttachDecoder } from "../streams.ts";
 import { ContainerTransportError } from "../transport.ts";
 import { makeExecAttachDiagnostics } from "./exec-attach-diagnostics.ts";
 import {
+  EXEC_UMASK_COMPENSATION,
+  EXEC_UMASK_IF_ZERO_FLAG,
   EXEC_UMASK_PROBE_COMMAND,
   EXEC_UMASK_SHELL_PROBE_COMMAND,
   type ExecUmaskProbeResult,
@@ -73,6 +77,9 @@ export interface ExecOptions {
   readonly ctx: ProviderErrorContext;
   /** Skip umask probe and wrap. Internal probes set this; argv matching must not. */
   readonly raw?: boolean;
+  /** With both, a container that has the helper mount compensates its umask through `exec-direct`. */
+  readonly resolveContainerHelper?: ResolveContainerHelper | undefined;
+  readonly helperTarget?: ContainerHelperTarget | undefined;
   readonly onWarn?: (message: string) => void;
   readonly containerId?: string;
   readonly onExecCreated?: (id: string) => void;
@@ -383,11 +390,11 @@ const rawExecCommand = (command: ReadonlyArray<string>): CommandSpec => ({
   raw: true,
 });
 
-/** The inspection a wrapped exec already makes for its umask cache also refuses a stopped container. */
+/** The inspection that finds the helper mount and keys the umask cache also refuses a stopped container. */
 const inspectExecTarget = Effect.fnUntraced(function* (
   session: ExecSession,
   plan: AppPlan,
-): Effect.fn.Return<string | undefined, ServiceExecError> {
+): Effect.fn.Return<Extract<ExecTargetObservation, { _tag: "inconclusive" }>, ServiceExecError> {
   const observed = yield* observeExecTarget(session.api, containerName(plan, session.service));
   switch (observed._tag) {
     case "not-running":
@@ -395,7 +402,7 @@ const inspectExecTarget = Effect.fnUntraced(function* (
         serviceNotRunning(session.ctx, session.service.name, observed.containerState),
       );
     case "inconclusive":
-      return observed.containerId;
+      return observed;
     default:
       return observed satisfies never;
   }
@@ -465,6 +472,23 @@ const resolveExecUmask = Effect.fnUntraced(function* (
   return probed;
 });
 
+/** The helper path when the inspected mounts prove this CLI's helper is bound; otherwise the probe runs. */
+const mountedHelperExecutable = (
+  mounts: typeof InspectMounts.Type | undefined,
+  options: ExecOptions,
+): Effect.Effect<string | undefined> => {
+  const { resolveContainerHelper, helperTarget } = options;
+  if (mounts === undefined || resolveContainerHelper === undefined || helperTarget === undefined)
+    return Effect.succeed(undefined);
+  return resolveContainerHelper(helperTarget).pipe(
+    Effect.map((helper) => {
+      const delivery = containerHelperDelivery(helper);
+      return hasContainerHelperMount(mounts, delivery) ? delivery.executable : undefined;
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+};
+
 const resolveExecCommand = Effect.fnUntraced(function* (
   session: ExecSession,
   plan: AppPlan,
@@ -476,7 +500,25 @@ const resolveExecCommand = Effect.fnUntraced(function* (
     return command;
   }
 
-  const containerId = options.containerId ?? (yield* inspectExecTarget(session, plan));
+  const observed =
+    options.containerId === undefined
+      ? yield* inspectExecTarget(session, plan)
+      : { containerId: options.containerId, mounts: undefined };
+  const helper = yield* mountedHelperExecutable(observed.mounts, options);
+  if (helper !== undefined)
+    return {
+      ...command,
+      command: [
+        helper,
+        "exec-direct",
+        EXEC_UMASK_IF_ZERO_FLAG,
+        EXEC_UMASK_COMPENSATION,
+        "--",
+        ...command.command,
+      ],
+    };
+
+  const containerId = observed.containerId;
   const umaskResult = yield* resolveExecUmask(session, plan, target, options, containerId);
   if (umaskResult.status !== "ok" || !isWorldWritableUmask(umaskResult.umask)) {
     return command;
@@ -827,32 +869,3 @@ export const exec = Effect.fn("RuntimeProvider.exec")(function* (
     );
   return { exitCode, stdout, stderr };
 }, Effect.scoped);
-
-/** Private preparation path: only umask probes use unsupervised transport. */
-export const prepareExecCommand = (
-  plan: AppPlan,
-  target: ExecTarget,
-  command: CommandSpec,
-  options: ExecOptions,
-): Effect.Effect<{ readonly command: CommandSpec; readonly umask?: string }, ExecError, Scope.Scope> => {
-  const service = plan.services[target.service];
-  if (service === undefined) return Effect.fail(missingService(options.ctx, target, "exec"));
-  if (options.api === undefined) return Effect.fail(missingApi(options.ctx, "exec"));
-  return resolveExecUmask(
-    {
-      api: options.api,
-      ctx: options.ctx,
-      service,
-      ...(target.user === undefined ? {} : { user: target.user }),
-    },
-    plan,
-    target,
-    options,
-    options.containerId,
-  ).pipe(
-    Effect.map((result) => ({
-      command,
-      ...(result.status === "ok" && isWorldWritableUmask(result.umask) ? { umask: "0022" } : {}),
-    })),
-  );
-};
