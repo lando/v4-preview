@@ -132,7 +132,8 @@ describe.skipIf(suppliedBinary === undefined)("recipe support files in the compi
       const cli = [binary, "recipes:validate", "./local", "--format=json"];
       const refused = await runCaptured(cli, root, env);
       expect(refused.exitCode).not.toBe(0);
-      expect(refused.stdout + refused.stderr).toContain("InteractionRequiredError");
+      expect(refused.stdout + refused.stderr).toContain('"_tag":"RecipeTrustRequiredError"');
+      expect(refused.stdout + refused.stderr).toContain('"reason":"non-interactive"');
       const trusted = await runCaptured([...cli, "--trust"], root, env);
       expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
     } finally {
