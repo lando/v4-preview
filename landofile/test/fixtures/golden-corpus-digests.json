@@ -116,6 +116,10 @@
       "digest": "c8908ae8cdde6782efb6da50655cbbbb10edbb29e67128afda04016c9ec09be8"
     },
     {
+      "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-declared-refusal",
+      "digest": "073b1c5769462b04a86069a0f1ad0c5093c82e48715a35fe10e5a1a6a77dda91"
+    },
+    {
       "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-demo",
       "digest": "6341edaf34549d9e054033fdb9b1ffb3d73c36c181268c0807a69a6dba4bf63a"
     },

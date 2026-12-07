@@ -391,10 +391,10 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify errorTag="HealthcheckTargetUnsupportedError" />
     </Step>
   </Scenario>
-  <Scenario id="reject-native-start-interval" render={false} reason="The guide test provider never declares a native start interval, so planning refuses it on every host and names the readiness cadence">
+  <Scenario id="reject-native-start-interval" render={false} reason="Start plans with the live provider, and the guide test provider offers no native start interval, so start refuses it before changing anything and names the readiness cadence">
     <Step name="reject-native-start-interval-plan">
       <UseFixture name="native-start-interval" />
-      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Run command="lando start --format=json" expectExit={1} />
       <Verify errorTag="CapabilityError" expect={{ regex: "readiness\\.startIntervalSeconds" }} />
     </Step>
   </Scenario>
