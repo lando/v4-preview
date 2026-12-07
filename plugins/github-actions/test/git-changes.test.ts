@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
@@ -138,7 +139,7 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     await git(box, upstream, ["tag", "same-name"]);
     await git(box, upstream, ["branch", "same-name"]);
     const clone = join(box.path, "clone");
-    await git(box, box.path, ["clone", "-q", `file://${upstream.replaceAll("\\", "/")}`, clone]);
+    await git(box, box.path, ["clone", "-q", pathToFileURL(upstream).href, clone]);
     await git(box, clone, ["fetch", "-q", "origin", "refs/tags/*:refs/tags/*", "same-name:same-name"]);
     await git(box, clone, ["switch", "-q", "-c", "topic"]);
     await commit(box, clone, { "topic.txt": "topic\n" });
@@ -187,7 +188,7 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
       "--depth",
       "1",
       "--no-single-branch",
-      `file://${upstream.replaceAll("\\", "/")}`,
+      pathToFileURL(upstream).href,
       clone,
     ]);
 

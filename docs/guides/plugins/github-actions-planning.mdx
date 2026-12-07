@@ -792,7 +792,7 @@ const write = (path: string, text: string) => Effect.promise(() => Bun.write(joi
 yield* git(repo, "init", "-q", "-b", "main");
 yield* git(repo, "add", "-A");
 yield* git(repo, "commit", "-q", "-m", "Add workflows");
-yield* git(context.testDir, "clone", "-q", "--depth", "1", "file://" + repo.replaceAll("\\", "/"), "shallow");
+yield* git(context.testDir, "clone", "-q", "--depth", "1", Bun.pathToFileURL(repo).href, "shallow");
 const error = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", ...flags, "--format=json"]).pipe(
   Effect.map((run) => ({ exitCode: run.exitCode, error: JSON.parse(run.stdout).error })),
 );
