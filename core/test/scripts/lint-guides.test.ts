@@ -915,7 +915,11 @@ describe("lint:guides", () => {
       const codes = async () => (await lintGuides(dir, { guideRoot })).diagnostics.map(({ code }) => code);
 
       expect(await codes()).toEqual(["guide.fixture.unserializable"]);
+      await rm(join(dir, guideRoot, "fixtures", "app"), { recursive: true });
+      expect(await codes()).toEqual(["guide.fixture.missing"]);
       await rm(join(dir, guideRoot, "probe", "fixtures", "app"));
+      await mkdir(join(dir, guideRoot, "fixtures", "app"));
+      await writeFile(join(dir, guideRoot, "fixtures", "app", ".lando.stop"), "");
       expect(await codes()).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
