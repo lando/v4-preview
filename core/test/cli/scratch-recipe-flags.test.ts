@@ -171,7 +171,7 @@ describe("apps:scratch:start --trust", () => {
     expect((await acquireInputFor(input))?.recipeTs).toBe("trusted");
   });
 
-  test("grants nothing without --trust when the invocation cannot ask", async () => {
+  test("marks an invocation that cannot ask as unattended", async () => {
     const input = compiledCommandInputFromArgv("apps:scratch:start", [
       "--from",
       "./tool-runner-ts",
@@ -180,7 +180,7 @@ describe("apps:scratch:start --trust", () => {
     ]);
     const acquired = await acquireInputFor(input);
     expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
-    expect(acquired?.recipeTs).toBeUndefined();
+    expect(acquired?.recipeTs).toBe("unattended");
   });
 
   test("ignores a trust flag from a caller without host-terminal authority", async () => {

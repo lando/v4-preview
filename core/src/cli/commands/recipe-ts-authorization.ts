@@ -1,5 +1,5 @@
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, type ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect, Option, Predicate } from "effect";
 import {
   RECIPE_TS_TRUST_PROMPT,
@@ -56,7 +56,7 @@ const cliRecipeTsAuthorityFromInput = Effect.fnUntraced(function* (
     isResultFormat(input.resultFormat) &&
     !isMachineResultFormat(input.resultFormat) &&
     (!("rendererMode" in input) || input.rendererMode !== "json");
-  return confirm ? ("confirm" as const) : undefined;
+  return confirm ? ("confirm" as const) : ("unattended" as const);
 });
 
 /** The recipe.ts authority a native CLI invocation hands to a runtime that builds its own authorization. */
@@ -64,6 +64,12 @@ export const cliRecipeTsGrant = (input: unknown, options: PromptSuppression) =>
   Effect.map(cliRecipeTsAuthorityFromInput(input, options), (authority) =>
     authority === "machine" ? undefined : authority,
   );
+
+/** Build the authorization for a scratch acquisition; omitted authority means no host terminal. */
+export const scratchRecipeTsAuthorization = (recipeTs: ScratchAcquireInput["recipeTs"]) =>
+  recipeTs === undefined
+    ? Effect.succeed(hostTerminalOnly)
+    : makeRecipeTsAuthorization({ trust: recipeTs === "trusted", interactive: recipeTs === "confirm" });
 
 export const recipeInspectionOptions = Effect.fnUntraced(function* (input: unknown) {
   const { cwd } = yield* CliInvocation;

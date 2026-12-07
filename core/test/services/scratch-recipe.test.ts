@@ -23,6 +23,7 @@ import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
+import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
@@ -374,7 +375,10 @@ const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") =
   );
 };
 
-const acquireLocal = (input: { readonly ref: string; readonly recipeTs?: "trusted" | "confirm" }) => {
+const acquireLocal = (input: {
+  readonly ref: string;
+  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
+}) => {
   const appliedPlans: AppPlan[] = [];
   return Effect.flatMap(ScratchAppService, (service) =>
     Effect.scoped(
@@ -404,24 +408,33 @@ describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
     });
   });
 
-  test("refuses an unauthorized local recipe.ts with the trust remediation", async () => {
-    await withTempEnv(async ({ cwd, dataRoot }) => {
-      await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
-      const { outcome } = await Effect.runPromise(acquireLocal({ ref: "./tool-runner-ts" }));
-      expect(outcome._tag).toBe("Failure");
-      if (outcome._tag === "Failure") {
-        expect(outcome.failure._tag).toBe("ScratchAppError");
-        expect(outcome.failure.message).toBe(
-          "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
+  test.each([
+    ["unattended", "Loading a local recipe.ts requires permission to run its TypeScript on the host."],
+    [
+      undefined,
+      "A local recipe.ts can only be trusted from a host terminal; this caller cannot grant that permission.",
+    ],
+  ] as const)(
+    "refuses a local recipe.ts with %s authority and the trust remediation",
+    async (recipeTs, message) => {
+      await withTempEnv(async ({ cwd, dataRoot }) => {
+        await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+        const { outcome } = await Effect.runPromise(
+          acquireLocal({ ref: "./tool-runner-ts", ...(recipeTs === undefined ? {} : { recipeTs }) }),
         );
-        expect(outcome.failure.remediation).toContain("--trust");
-        expect(outcome.failure.remediation).not.toContain("--answer");
-      }
-      expect((await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin")).toEqual(
-        [],
-      );
-    });
-  });
+        expect(outcome._tag).toBe("Failure");
+        if (outcome._tag === "Failure") {
+          expect(outcome.failure._tag).toBe("ScratchAppError");
+          expect(outcome.failure.message).toBe(message);
+          expect(outcome.failure.remediation).toContain("--trust");
+          expect(outcome.failure.remediation).not.toContain("--answer");
+        }
+        expect(
+          (await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin"),
+        ).toEqual([]);
+      });
+    },
+  );
 
   test("materializes a trusted local recipe.ts", async () => {
     await withTempEnv(async ({ cwd }) => {

@@ -5,7 +5,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect, Layer, Option } from "effect";
 
 import { initApp } from "../cli/commands/init";
-import { makeRecipeTsAuthorization } from "../cli/commands/recipe-ts-authorization";
+import { scratchRecipeTsAuthorization } from "../cli/commands/recipe-ts-authorization";
 import { retainedRecipeSourceStore } from "../recipes/runtime-sources";
 import { RECIPE_TS_TRUST_PROMPT } from "../recipes/ts-loader";
 
@@ -32,10 +32,7 @@ export const layer = Layer.effect(
         run(
           Effect.gen(function* () {
             const { store: recipeSourceStore } = yield* retainedRecipeSourceStore();
-            const authorizeRecipeTs = yield* makeRecipeTsAuthorization({
-              trust: recipeTs === "trusted",
-              interactive: recipeTs === "confirm",
-            }).pipe(
+            const authorizeRecipeTs = yield* scratchRecipeTsAuthorization(recipeTs).pipe(
               Option.isSome(interaction)
                 ? Effect.provideService(InteractionService, interaction.value)
                 : (effect) => effect,
