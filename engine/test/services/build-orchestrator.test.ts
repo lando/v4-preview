@@ -399,6 +399,78 @@ describe("BuildOrchestratorLayer.layer", () => {
       }
     });
   });
+  test("notes an acquisition failure in the advertised transcript and dispatches no build", async () => {
+    await withTempUserRoots(async () => {
+      // Given a pinned file whose download does not match its SHA-256,
+      const source = await makeTestSourceStore({
+        archive: { fetch: async () => new TextEncoder().encode("tampered\n") },
+      });
+      const context = await mkdtemp(join(tmpdir(), "lando-build-file-failure-"));
+      try {
+        const requests: ArtifactBuildRequest[] = [];
+        const store = Layer.succeed(BuildSourceStore, { session: source.store.session });
+        const provider = {
+          ...TestRuntimeProvider,
+          buildArtifact: (request: ArtifactBuildRequest) =>
+            Effect.sync(() => {
+              requests.push(request);
+              return { providerId, ref: request.ref };
+            }),
+        };
+        const service: ServicePlan = {
+          ...web,
+          artifact: { kind: "build", context: AbsolutePath.make(context) },
+          extensions: {
+            "@lando/core/service-features": {
+              buildSteps: [
+                {
+                  phase: "build",
+                  command: "tool --version",
+                  acquisitions: [
+                    {
+                      kind: "file",
+                      url: "https://downloads.test/tool",
+                      sha256: "a".repeat(64),
+                      contextName: "tool-1.0.0",
+                      path: "/usr/local/bin/tool",
+                      executable: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+
+        // When the app builds,
+        const { failed, events } = await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const queue = yield* (yield* EventService).subscribeQueue;
+              const orchestrator = yield* BuildOrchestrator;
+              const failed = yield* Effect.flip(
+                orchestrator.build({ ...plan, services: { [web.name]: service } }),
+              );
+              return { failed, events: [...(yield* Queue.clear(queue))] };
+            }),
+          ).pipe(Effect.provide(layer(provider, undefined, store))),
+        );
+
+        // Then the build fails before dispatch and its transcript ends with the reason.
+        const start = events.find((event) => event._tag === "task.start");
+        if (start?._tag !== "task.start") throw new TypeError("task start event is missing");
+        const transcript = await readFile(String(start.transcriptPath), "utf8");
+        expect({ tag: failed._tag, dispatches: requests.length }).toEqual({
+          tag: "ArtifactBuildError",
+          dispatches: 0,
+        });
+        expect(transcript.trimEnd().endsWith(`Error: ${failed.message}`)).toBe(true);
+      } finally {
+        await rm(context, { recursive: true, force: true });
+        await disposeTestSourceStore(source);
+      }
+    });
+  });
   test("drops only the temporary CA bundle mount after successful and cached trust-store builds", async () => {
     await withTempUserRoots(async () => {
       // Given

@@ -155,6 +155,14 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         redaction,
       });
       yield* progress.startTask(service, transcriptPath);
+      // Flush and record a failure in the advertised transcript before the error propagates. The
+      // failure stays primary when the transcript itself cannot be written.
+      const noteFailure = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.tapError((failure) =>
+            output.end.pipe(Effect.andThen(output.note(`Error: ${failure.message}`)), Effect.ignore),
+          ),
+        );
 
       yield* events.publish({
         _tag: "pre-build",
@@ -169,7 +177,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         ? yield* acquireBuildInputs(resolvedService, input.sourceStore, {
             providerId: provider.id,
             redact: (text) => redaction.redactor.redactString(text),
-          })
+          }).pipe(noteFailure)
         : { trees: [], files: [] };
       if (builds) yield* recording.dispatch;
       const artifact = yield* runProviderBuild({
@@ -198,11 +206,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
             ),
           ),
       }).pipe(
-        // Flush and record the failure before the error is rebuilt. The build failure stays primary
-        // when the transcript itself cannot be written.
-        Effect.tapError((failure) =>
-          output.end.pipe(Effect.andThen(output.note(`Error: ${failure.message}`)), Effect.ignore),
-        ),
+        noteFailure,
         mapFailures((failure) =>
           artifactBuildFailure(failure, {
             redactor: redaction.redactor,
