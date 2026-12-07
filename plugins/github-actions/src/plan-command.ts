@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { Renderer } from "@lando/sdk/services";
+import { Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { renderPlan } from "./plan-render.ts";
 import { WorkflowPlanReport } from "./plan-schema.ts";
@@ -51,13 +51,15 @@ export const spec = {
     },
   },
   resultSchema: WorkflowPlanReport,
-  run: (input) => {
+  run: Effect.fnUntraced(function* (input) {
     const flags = input.flags;
+    // The default root and relative paths mean the invocation directory, not the host process's.
+    const cwd = yield* RuntimeCwd;
+    const root = text(flags.root);
     const eventPath = text(flags["event-path"]);
-    // The CLI default root and a relative payload path both mean the invocation directory.
     const options = Object.fromEntries(
       Object.entries({
-        root: text(flags.root) ?? process.cwd(),
+        root: root === undefined ? cwd : resolve(cwd, root),
         event: flags.event,
         workflow: text(flags.workflow),
         ref: text(flags.ref),
@@ -68,15 +70,14 @@ export const spec = {
         inputs: texts(flags.input),
         vars: texts(flags.var),
         schedule: text(flags.schedule),
-        eventPath: eventPath === undefined ? undefined : resolve(eventPath),
+        eventPath: eventPath === undefined ? undefined : resolve(cwd, eventPath),
         job: text(flags.job),
         matrix: texts(flags.matrix),
       }).filter(([, value]) => value !== undefined),
     );
-    return Effect.promise(() => import("./plan.ts")).pipe(
-      Effect.flatMap((module) => module.planWorkflowsFromInput(options)),
-    );
-  },
+    const module = yield* Effect.promise(() => import("./plan.ts"));
+    return yield* module.planWorkflowsFromInput(options);
+  }),
   completion: () => ({ ok: true, exitCode: 0 }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;

@@ -215,7 +215,6 @@
     "./runtime/bootstrap-layer-support": "./src/runtime/bootstrap-layer-support.ts",
     "./runtime/bootstrap-lifecycle": "./src/runtime/bootstrap-lifecycle.ts",
     "./runtime/cli-options": "./src/runtime/cli-options.ts",
-    "./runtime/cwd": "./src/runtime/cwd.ts",
     "./runtime/generation-slot": "./src/runtime/generation-slot.ts",
     "./runtime/host-maintenance": "./src/runtime/host-maintenance.ts",
     "./runtime/interrupt": "./src/runtime/interrupt.ts",
