@@ -241,12 +241,14 @@ export const editConfig = Effect.fnUntraced(function* <
     Effect.flatMap((current) =>
       Effect.gen(function* () {
         const attempt = attemptFor(store, current, "edit");
-        const merged = !configSnapshotsMatch(snapshot, current);
         let nextEdited = edited;
-        if (merged) {
+        let merged = false;
+        if (!configSnapshotsMatch(snapshot, current)) {
           const merge = yield* mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text });
           if (merge.kind === "conflict") return yield* Effect.succeed<Saved>("overlap");
           nextEdited = { kind: "edited", content: merge.text };
+          // A buffer that adds nothing to the current file was not merged into it.
+          merged = merge.text !== attempt.text;
         }
         const outcome = yield* run({ ...attempt, edited: nextEdited });
         return { ...outcome, merged };

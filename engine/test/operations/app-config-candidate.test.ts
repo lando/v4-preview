@@ -174,6 +174,27 @@ test.each(["set", "unset"] as const)(
   },
 );
 
+test.each([
+  ["an untouched buffer", (content: string) => content],
+  ["a buffer repeating the other change", (content: string) => content.replace("before", "after")],
+] as const)("edit doesn't report a merge for %s", async (_label, edit) => {
+  const file = join(app, ".lando.yml");
+  const before = `${original}x-ordinary: before\n`;
+  await writeFile(file, before);
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      editorRunner: async ({ content }) => {
+        await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }));
+        return { kind: "edited", content: edit(content) };
+      },
+    }),
+  );
+  expect(outcome).toMatchObject({ subcommand: "edit", changed: false, merged: false });
+  expect(await Bun.file(file).text()).toBe(before.replace("before", "after"));
+  expect(await recoveredBuffers()).toEqual([]);
+});
+
 test("edit keeps an overlapping buffer in a recovery file and leaves the other change", async () => {
   const file = join(app, ".lando.yml");
   const before = `${original}x-ordinary: before\n`;
