@@ -27,7 +27,10 @@ describe("canonicalJson", () => {
 
   test("generated ordinary JSON records have canonical ordering and round-trip", async () => {
     const leaf = Arbitrary.schema(
-      Schema.Literals(["alpha", "two words", "é", "日本", "🌿", 0, 1, -1, 42, true, false, null]),
+      Schema.Union([
+        Schema.Literals(["alpha", "two words", "é", "日本", "🌿", 0, 1, -1, 42, true, false]),
+        Schema.Null,
+      ]),
     );
     const items = Arbitrary.array(leaf, { minLength: 1, maxLength: 5 });
     const result = await Effect.runPromise(
