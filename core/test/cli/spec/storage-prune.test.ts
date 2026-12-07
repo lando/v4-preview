@@ -1,17 +1,20 @@
 import { expect, test } from "bun:test";
 import { PassThrough, Writable } from "node:stream";
+import { listAppStorage } from "@lando/engine/operations/storage-list";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { AbsolutePath, StoragePruneResult } from "@lando/sdk/schema";
+import { StoragePruneResult } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { InteractionService, type InteractionServiceShape } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { storagePruneSpec } from "../../../src/cli/command-specs/app/storage/prune";
 import { storagePruneConfirmation } from "../../../src/cli/commands/storage-prune";
+import { compiledCommandInputFromArgv } from "../../../src/cli/compiled-input";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
 import { makeInteractionService } from "../../../src/interaction/service";
 import { makeTestInteractionService } from "../../../src/testing/interaction";
 import {
+  atApp,
   invocationResult,
   storageTestApp,
   unusedVolumes,
@@ -35,6 +38,32 @@ const pruneResult = (stdout: string) => {
     throw new TypeError(`Expected a successful prune, got ${JSON.stringify(envelope.error)}.`);
   return Schema.decodeUnknownSync(StoragePruneResult)(envelope.result);
 };
+
+test.each([true, false])("repeated --approve prunes only matching tokens without a prompt (yes=%s)", (yes) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const app = yield* storageTestApp;
+        yield* withUnusedDbVolumes(app);
+        const { unused } = yield* atApp(app, listAppStorage());
+        const selected = unused.observed
+          ? unused.volumes.find(({ store }) => store.endsWith("--mysql-data"))
+          : undefined;
+        if (!selected?.approval) throw new TypeError("Missing database approval");
+        const input = compiledCommandInputFromArgv(storagePruneSpec.id, [
+          "--approve",
+          selected.approval,
+          "--approve",
+          "stale",
+          ...(yes ? ["--yes"] : []),
+        ]);
+        const result = yield* atApp(app, storagePruneSpec.run(input));
+        expect(result.removed.map(({ store }) => store)).toEqual([selected.store]);
+        expect(result.skipped).toMatchObject([{ reason: "not-approved" }]);
+      }),
+    ),
+  ),
+);
 
 const runPrompt = async (
   app: StorageApp,
@@ -137,51 +166,27 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
       app: "fixture\u001b",
       volumes: [
         {
-          listed: {
-            store: `old-${secret}\nforged`,
-            scope: "service",
-            createdAt: DateTime.makeUnsafe("2026-12-01T00:30:00Z"),
-            usage: { kind: "unheld" },
-          },
-          candidate: {
-            containers: [],
-            ownerRoot: AbsolutePath.make("/app"),
-            engine: "lando",
-            nativeName: "old",
-            coordinationKey: "key",
-            generation: "1",
-          },
+          store: `old-${secret}\nforged`,
+          scope: "service",
+          createdAt: DateTime.makeUnsafe("2026-12-01T00:30:00Z"),
+          usage: { kind: "unheld" },
+          approval: "old-approval",
         },
         {
-          listed: {
-            store: "queue",
-            scope: "service",
-            usage: { kind: "held", holders: ["queue\u0007-1"], heldBy: "app" },
-          },
-          candidate: undefined,
+          store: "queue",
+          scope: "service",
+          usage: { kind: "held", holders: ["queue\u0007-1"], heldBy: "app" },
         },
         {
-          listed: {
-            store: "cache",
-            scope: "service",
-            usage: { kind: "held", holders: ["mine"], heldBy: "other" },
-          },
-          candidate: undefined,
+          store: "cache",
+          scope: "service",
+          usage: { kind: "held", holders: ["mine"], heldBy: "other" },
         },
         {
-          listed: {
-            store: "export",
-            scope: "service",
-            usage: { kind: "helpers", holders: ["lando-helper"] },
-          },
-          candidate: {
-            containers: [],
-            ownerRoot: AbsolutePath.make("/app"),
-            engine: "lando",
-            nativeName: "export",
-            coordinationKey: "export-key",
-            generation: "2",
-          },
+          store: "export",
+          scope: "service",
+          usage: { kind: "helpers", holders: ["lando-helper"] },
+          approval: "export-approval",
         },
       ],
     },

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { AbsolutePath, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { byTag, web } from "./start-progress-topology-support.ts";
 import {
@@ -29,27 +30,45 @@ test("approval binds the set of service and native ID pairs, not their array ord
       [db, queue].map((name) => [name, { ...web, name, mounts: [volumeMount(queueStore, "/data")] }]),
     ),
   };
-  const f = fixture({ provider, prior, wanted, harness: { listVolumes: provider.listVolumes } });
+  let swapIds = false;
+  let reverse = false;
+  const f = fixture({
+    provider,
+    prior,
+    wanted,
+    harness: {
+      listVolumes: provider.listVolumes,
+      providerOverrides: {
+        list: (query) =>
+          provider.list(query).pipe(
+            Effect.map((rows) => {
+              const ordered = reverse ? [...rows].reverse() : rows;
+              return ordered.map((row) => {
+                const peer = ordered.find((other) => other.service !== row.service);
+                return swapIds && peer?.containerId ? { ...row, containerId: peer.containerId } : row;
+              });
+            }),
+          ),
+      },
+    },
+  });
   await f.seed();
-  const preview = await Effect.runPromise(previewStoragePrune(f.target).pipe(Effect.provide(f.layer)));
-  const candidate = preview.volumes[0]?.candidate;
-  if (!candidate) throw new TypeError("Missing shared volume");
-  const [a, b] = candidate.containers;
+  const { unused } = await Effect.runPromise(listAppStorage(f.target).pipe(Effect.provide(f.layer)));
+  const row = unused.observed ? unused.volumes[0] : undefined;
+  if (!row?.approval || row.usage.kind !== "removed-service") throw new TypeError("Missing shared volume");
+  const [a, b] = row.usage.containers;
   if (!a || !b) throw new TypeError("Missing shared volume holders");
-  const prune = (containers: typeof candidate.containers) =>
-    Effect.runPromise(
-      pruneAppStorage({ approved: [{ ...candidate, containers }] }, f.target).pipe(Effect.provide(f.layer)),
-    );
-  const swapped = await prune([
-    { ...a, service: b.service },
-    { ...b, service: a.service },
-  ]);
+  const prune = pruneAppStorage({ approved: [row.approval] }, f.target).pipe(Effect.provide(f.layer));
+  swapIds = true;
+  const swapped = await Effect.runPromise(prune);
   expect(swapped).toMatchObject({
     containersRemoved: [],
     removed: [],
     skipped: [{ reason: "not-approved" }],
   });
-  const approved = await prune([b, a]);
+  swapIds = false;
+  reverse = true;
+  const approved = await Effect.runPromise(prune);
   expect(approved.containersRemoved).toHaveLength(2);
   expect(approved.containersRemoved).toEqual(expect.arrayContaining([a, b]));
   expect(approved.removed.map((v) => v.store)).toEqual([queueStore]);
@@ -88,9 +107,14 @@ test.each(["preview", "locked recheck"] as const)(
     if (!original.containerId) throw new TypeError("Missing seeded queue container");
     const before = await f.generation(queueStore);
     const preview = await Effect.runPromise(previewStoragePrune(f.target).pipe(Effect.provide(f.layer)));
-    const approved = preview.volumes.flatMap(({ candidate }) => (candidate ? [candidate] : []));
-    expect(approved.map(({ containers }) => containers)).toEqual([
-      [{ container: original.containerId, service: queue }],
+    const approved = preview.volumes.flatMap(({ approval }) => (approval ? [approval] : []));
+    expect(preview.volumes).toMatchObject([
+      {
+        approval: expect.any(String),
+        usage: {
+          containers: [{ container: original.containerId, service: queue }],
+        },
+      },
     ]);
     if (stage === "preview") await Effect.runPromise(replace);
     const result = await Effect.runPromise(

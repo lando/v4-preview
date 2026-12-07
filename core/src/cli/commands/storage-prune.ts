@@ -19,10 +19,14 @@ export const storagePruneConfirmation = (
   redactor: Redactor,
   timeZone: DateTime.TimeZone,
 ): string => {
-  const count = preview.volumes.filter(({ candidate }) => candidate !== undefined).length;
+  const count = preview.volumes.filter(({ approval }) => approval !== undefined).length;
   const noun = count === 1 ? "volume" : "volumes";
   const containers = new Set(
-    preview.volumes.flatMap(({ candidate }) => candidate?.containers.map(({ container }) => container) ?? []),
+    preview.volumes.flatMap(({ approval, usage }) =>
+      approval !== undefined && usage.kind === "removed-service"
+        ? usage.containers.map(({ container }) => container)
+        : [],
+    ),
   ).size;
   const leftovers =
     containers === 0
@@ -30,10 +34,10 @@ export const storagePruneConfirmation = (
       : ` and remove ${containers} leftover ${containers === 1 ? "container" : "containers"} of removed services`;
   return [
     `Delete ${count} unused ${noun} of ${preview.app}${leftovers}? No service in the Landofile mounts ${count === 1 ? "it" : "them"}. Lando takes no snapshot.`,
-    ...preview.volumes.map(({ listed: { store, createdAt, usage }, candidate }) => {
-      if (candidate !== undefined && candidate.containers.length > 0)
-        return `  ${store} (${createdOn(createdAt, timeZone)}; held only by ${leftoverContainers(candidate.containers)})`;
-      if (candidate !== undefined)
+    ...preview.volumes.map(({ store, createdAt, usage, approval }) => {
+      if (approval !== undefined && usage.kind === "removed-service")
+        return `  ${store} (${createdOn(createdAt, timeZone)}; held only by ${leftoverContainers(usage.containers)})`;
+      if (approval !== undefined)
         return usage.kind === "helpers"
           ? `  ${store} (${createdOn(createdAt, timeZone)}; held only by Lando data helpers)`
           : `  ${store} (${createdOn(createdAt, timeZone)})`;

@@ -394,6 +394,8 @@ lists the unused volumes Lando would delete with their creation dates, the
 leftover containers of removed services it would remove with them, and the
 unused volumes it keeps and why. It also warns that Lando takes no snapshot.
 
+To approve specific volumes instead, call `app:storage:list`. When `result.unused.observed` is `true`, review each candidate's store and any leftover containers in `usage.containers`. Send only the chosen rows' `approval` strings in `flags.approve` (an array) to `app:storage:prune`. These tokens give consent without elicitation, even on clients that support it. Lando still checks for changed volumes and holders before deletion. See [Approve specific volumes](../cli/storage.mdx#approve-specific-volumes-from-a-script-or-agent).
+
 Send this request only if you intend to recreate the app's containers:
 
 ```json

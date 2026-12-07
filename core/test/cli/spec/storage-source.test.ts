@@ -36,7 +36,12 @@ test("reviewed reset reopens the selected file and observational prune preview s
               ),
             );
             const preview = yield* previewStoragePrune(target);
-            expect(preview.volumes.map((v) => v.candidate?.containers[0]?.service)).toEqual(["db", "db"]);
+            expect(preview.volumes).toMatchObject(
+              ["db", "db"].map((service) => ({
+                approval: expect.any(String),
+                usage: { kind: "removed-service", containers: [{ service }] },
+              })),
+            );
           }),
         );
       }),

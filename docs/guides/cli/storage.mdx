@@ -156,13 +156,23 @@ Prune removes only containers left over from services the Landofile no longer de
 
 A volume held only by Lando data helpers, the short-lived containers Lando runs for data operations such as exports, is still offered. The prompt marks it "held only by Lando data helpers". Before deleting it, Lando removes the helpers it can prove are left over. If a helper may still be working, Lando keeps the volume: wait for that data operation to finish and rerun prune, or run `lando doctor` if it keeps blocking.
 
-Prune needs a complete volume inventory. When the app has been started before, prune starts the runtime that holds its containers if it's stopped, so it can read a complete inventory, but only when it can ask you or you passed `--yes`. A run that can't ask you, such as one without a terminal or from an MCP client without elicitation, doesn't start it and fails with remediation to start the runtime first. `lando storage:list` and `lando doctor` never start it. If Lando can't read a complete inventory, prune fails instead of reporting nothing to remove.
+Prune needs a complete volume inventory. When the app has been started before, prune can start its stopped runtime to read the inventory, but only when it can ask you or you passed `--yes` or `--approve`. Otherwise it tells you to start the runtime first. `lando storage:list` and `lando doctor` never start it. If Lando can't read a complete inventory, prune fails instead of reporting nothing to remove.
 
-Without a terminal and without `--yes`, prune refuses with `CommandConfirmationError` whenever it has something to delete, and deletes nothing.
+Without a terminal, prune refuses with `CommandConfirmationError` when it needs confirmation and has something to delete.
 
-### Read the prune result in a script
+### Approve specific volumes from a script or agent
 
-`lando storage:prune --yes --format=json` reports three lists under `result`:
+Run `lando storage:list --format=json` and review `result.unused.volumes` when `result.unused.observed` is `true`. Only candidates have an `approval` string. Check the store and any leftover containers in `usage.containers`: sending that token consents to removing them together, without a prompt or snapshot.
+
+Copy the chosen row's `approval` into `TOKEN` and run:
+
+```sh
+lando storage:prune --approve "$TOKEN" --format=json
+```
+
+Repeat `--approve` for each volume you choose. Don't substitute a volume name. A changed volume or set of leftover containers needs fresh approval; list again and review it. A live data helper or new holder can still keep an approved volume in use. Unlike `--yes` alone, passing approval tokens never selects additional volumes.
+
+Read these three lists under `result`:
 
 | Field | What it holds |
 | --- | --- |
@@ -251,7 +261,11 @@ expect(JSON.parse(refused.stdout)).toMatchObject({
 });
 expect((yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result.unused).toEqual(leftover);
 // No \`lando start\` in between: prune removes the db container, then both volumes it held.
-const prune = yield* context.runCli("lando storage:prune --yes --format=json");
+const approvals = leftover.volumes.flatMap(({ approval }) => {
+  if (!approval) throw new TypeError("Expected approval for both unused db volumes.");
+  return ["--approve", approval];
+});
+const prune = yield* context.runCli(["storage:prune", ...approvals, "--format=json"]);
 expect(prune.exitCode).toBe(0);
 const { result } = yield* decode(prune.stdout);
 expect(result.containersRemoved).toEqual([{ service: "db", container: expect.any(String) }]);

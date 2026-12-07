@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { listAppStorage } from "@lando/engine/operations/storage-list";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { APP_CONFIG_MCP_UNSAFE_IDS } from "@lando/mcp/allowlist";
 import type { McpCommandEntry } from "@lando/mcp/registry";
@@ -31,6 +32,7 @@ import { runCli } from "../../../../src/cli/index.ts";
 import { serviceLayer } from "../../../../src/mcp-command-executor";
 import { CliInvocation } from "../../../../src/runtime/invocation-context";
 import {
+  atApp,
   storageTestApp,
   unusedVolumes,
   withRemovedDbService,
@@ -199,6 +201,44 @@ const pruneMcpLayer = (app: StorageApp, providerRegistry = app.host.providerRegi
     ),
   );
 };
+
+test("an explicitly allowed prune accepts a listed token without MCP elicitation", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const app = yield* storageTestApp;
+        yield* withRemovedDbService(app);
+        const { unused } = yield* atApp(app, listAppStorage());
+        const row = unused.observed ? unused.volumes[0] : undefined;
+        if (!row?.approval) throw new TypeError("Missing listed volume");
+        const approve = [row.approval];
+        yield* Effect.gen(function* () {
+          const service = yield* McpService;
+          const client = yield* startStdioClient(service.serve({ transport: "stdio", allow: [pruneId] }), {
+            elicitation: {},
+          });
+          const response = yield* client.request("tools/call", {
+            name: pruneId,
+            arguments: { flags: { approve } },
+          });
+          expect(response).toMatchObject({
+            result: {
+              isError: false,
+              structuredContent: {
+                result: {
+                  removed: [{ store: row.store }],
+                  skipped: [{ reason: "not-approved" }],
+                },
+              },
+            },
+          });
+          expect((yield* client.messages).filter(({ method }) => method === "elicitation/create")).toEqual(
+            [],
+          );
+        }).pipe(Effect.provide(pruneMcpLayer(app)));
+      }),
+    ),
+  ));
 
 test("storage prune elicitation lists the volumes it would delete, and a decline keeps them", () =>
   Effect.runPromise(

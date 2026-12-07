@@ -2052,7 +2052,6 @@
       "StopAppResult",
       "StorageInput",
       "StorageListResult",
-      "StoragePruneCandidate",
       "StoragePruneResult",
       "StorageResetAppResult",
       "StorageResetApproval",

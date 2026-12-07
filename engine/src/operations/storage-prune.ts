@@ -14,15 +14,9 @@ import { inUseHolders } from "../lifecycle/volume-delete-refusal.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
+import { observePruneTarget } from "./storage-prune-observe.ts";
 import { releaseCandidate } from "./storage-prune-recheck.ts";
-import {
-  type Candidate,
-  type InventoryRow,
-  approvalKey,
-  candidateOf,
-  observePruneTarget,
-  owningEngine,
-} from "./storage-prune-target.ts";
+import type { Candidate, ListedVolume } from "./storage-prune-target.ts";
 
 type Removed = StoragePruneResult["removed"][number];
 type Skipped = StoragePruneResult["skipped"][number];
@@ -41,7 +35,7 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
   options?: { readonly prepare?: true },
 ) {
   const initial = target ?? (yield* resolveDesiredAppTargetReadOnly);
-  const { plan, provider, rows } =
+  const { plan, rows } =
     options?.prepare === true
       ? yield* withAppMutationLock(
           appLockTarget(initial.plan),
@@ -53,8 +47,7 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
           target === undefined ? initial : yield* reloadAppTarget(target, { readOnly: true }),
           "observe",
         );
-  const engine = owningEngine(provider);
-  const volumes = rows.map((row) => ({ listed: row.listed, candidate: candidateOf(row, engine)?.identity }));
+  const volumes: readonly ListedVolume[] = rows.map(({ listed }) => listed);
   return { app: plan.name, target: initial, volumes };
 });
 
@@ -124,8 +117,7 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
 });
 
 /** Why an inventory row is kept without a deletion attempt under the lock. */
-const keptRow = (row: InventoryRow, candidate: Candidate | undefined): Skipped => {
-  const { store, scope, usage } = row.listed;
+const keptRow = ({ store, scope, usage, approval }: ListedVolume): Skipped => {
   const reported = scope === undefined ? { store } : { store, scope };
   switch (usage.kind) {
     case "unproven":
@@ -135,7 +127,7 @@ const keptRow = (row: InventoryRow, candidate: Candidate | undefined): Skipped =
     case "helpers":
     case "removed-service":
     case "unheld":
-      return candidate === undefined
+      return approval === undefined
         ? { ...reported, reason: "unproven", detail: "it is not a volume this Lando created" }
         : { ...reported, reason: "not-approved" };
     default:
@@ -153,18 +145,13 @@ const executePrune = Effect.fnUntraced(function* (input: {
     "prepare",
   );
   const { plan, provider, rows } = owner;
-  const engine = owningEngine(provider);
-  const approvals = input.approved === undefined ? undefined : new Set(input.approved.map(approvalKey));
+  const approvals = input.approved === undefined ? undefined : new Set(input.approved);
   const skipped: Skipped[] = [];
   const candidates: Candidate[] = [];
-  for (const row of rows) {
-    const candidate = candidateOf(row, engine);
-    if (
-      candidate !== undefined &&
-      (approvals === undefined || approvals.has(approvalKey(candidate.identity)))
-    )
+  for (const { candidate, listed } of rows) {
+    if (candidate !== undefined && (approvals === undefined || approvals.has(listed.approval)))
       candidates.push(candidate);
-    else skipped.push(keptRow(row, candidate));
+    else skipped.push(keptRow(listed));
   }
   const removed: Removed[] = [];
   const removedContainers = new Map<string, StoragePruneResult["containersRemoved"][number]>();

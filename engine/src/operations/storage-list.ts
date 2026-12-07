@@ -25,6 +25,7 @@ import {
 import { observeRuntime } from "../providers/runtime-observation.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { type StorageOwner, classifyStorageHolders } from "./storage-holders.ts";
+import { approvalToken, candidateOf, owningEngine } from "./storage-prune-target.ts";
 import { mountedVolumes, selectedStore } from "./storage-reset-planned.ts";
 import { classifyServiceStorageReset, selectStorageReset } from "./storage-reset-selection.ts";
 
@@ -82,7 +83,10 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
           ...(ref.scope === undefined ? {} : { scope: ref.scope }),
           ...(createdAt === undefined ? {} : { createdAt }),
         };
-        const unproven = { volume, listed: { ...listed, usage: { kind: "unproven" } } } as const;
+        const unproven = {
+          candidate: undefined,
+          listed: { ...listed, usage: { kind: "unproven" } },
+        } as const;
         if (identity === undefined || identity.nativeName !== ref.store || identity.ownerRoot !== root)
           return unproven;
         const binding = yield* provider.locateVolume(ref, metadataLookup);
@@ -98,7 +102,11 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
           return unproven;
         const holders = yield* provider.volumeHolders(ref);
         const { usage } = yield* classifyStorageHolders(owner, holders);
-        return { volume, binding, listed: { ...listed, usage } };
+        const entry = { ...listed, usage };
+        const candidate = candidateOf(entry, binding.identity, owningEngine(provider));
+        return candidate === undefined
+          ? { candidate, listed: entry }
+          : { candidate, listed: { ...entry, approval: approvalToken(candidate.identity) } };
       }),
   );
 });

@@ -7,19 +7,23 @@ import { renderStoragePruneResult, storagePruneConfirmation } from "../../../com
 import { canRequestConfirmation, requireConfirmation } from "../../../require-confirmation";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../../spec/command-base";
 import { yesFlag } from "../../../spec/confirmation-flag";
-import { booleanFlag, specFlagsOf } from "../../../spec/input-coercion";
+import { booleanFlag, specFlagsOf, stringArrayFlag } from "../../../spec/input-coercion";
+import { Flags } from "../../../spec/metadata";
 
 const runStoragePruneCommand = Effect.fn("StoragePruneCommand.run")(function* (input: unknown) {
   const signal = extractSpecAbortSignal(input);
   const options = signal === undefined ? {} : { signal };
-  if (booleanFlag(specFlagsOf(input), "yes")) return yield* pruneAppStorage(options);
+  const flags = specFlagsOf(input);
+  if (flags.approve !== undefined)
+    return yield* pruneAppStorage({ ...options, approved: stringArrayFlag(flags, "approve") });
+  if (booleanFlag(flags, "yes")) return yield* pruneAppStorage(options);
   // Only a preview that can end in a prompt may prepare the runtime, and it releases the app
   // lock before the prompt.
   const interactive = yield* canRequestConfirmation;
   const preview = yield* previewStoragePrune(undefined, interactive ? { prepare: true } : undefined);
   if (preview.volumes.length === 0)
     return { app: preview.app, containersRemoved: [], removed: [], skipped: [] };
-  const approved = preview.volumes.flatMap(({ candidate }) => (candidate === undefined ? [] : [candidate]));
+  const approved = preview.volumes.flatMap(({ approval }) => (approval === undefined ? [] : [approval]));
   if (approved.length > 0) {
     const redaction = yield* RedactionService;
     const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
@@ -38,6 +42,11 @@ export const storagePruneSpec = {
   bootstrap: "app",
   summary: "Delete this app's volumes that no service in the Landofile mounts.",
   flags: {
+    approve: Flags.string({
+      description:
+        "Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable).",
+      multiple: true,
+    }),
     yes: yesFlag("Skip confirmation. Lando takes no snapshot; export wanted data first."),
   },
   resultSchema: StoragePruneResult,

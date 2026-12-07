@@ -28,6 +28,7 @@ import {
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
+import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
 import { target as acceleratedTarget, recoveryHarness } from "./accelerated-start-recovery-support.ts";
@@ -68,10 +69,12 @@ const pruneFixture = (options: Parameters<typeof fixture>[0] = {}) => {
     );
   };
   const preview = previewStoragePrune(f.target).pipe(Effect.provide(f.layer));
-  const approve = preview.pipe(
-    Effect.map(({ volumes }) =>
-      volumes.flatMap(({ candidate }) => (candidate === undefined ? [] : [candidate])),
-    ),
+  const approve = listAppStorage(f.target).pipe(
+    Effect.provide(f.layer),
+    Effect.map(({ unused }) => {
+      if (!unused.observed) throw new TypeError(unused.reason);
+      return unused.volumes.flatMap(({ approval }) => (approval === undefined ? [] : [approval]));
+    }),
   );
   const prune = (request?: PruneStorageOptions) =>
     pruneAppStorage(request, f.target).pipe(Effect.provide(f.layer));
@@ -176,13 +179,11 @@ test.each<{
     });
     await f.seedUnheld();
     const preview = await Effect.runPromise(f.preview);
-    expect(preview.volumes).toEqual([
+    expect(preview.volumes).toMatchObject([
       {
-        listed: expect.objectContaining({
-          store: queueStore,
-          usage: { kind: "helpers", holders: ["lando-helper-stale", ...live] },
-        }),
-        candidate: expect.objectContaining({ nativeName: queueStore }),
+        store: queueStore,
+        usage: { kind: "helpers", holders: ["lando-helper-stale", ...live] },
+        approval: expect.any(String),
       },
     ]);
 
@@ -312,7 +313,7 @@ test("approval does not cover a newly unused store, and a store restored to the 
   await f.seedUnheld();
   const before = await f.generations();
   const approved = await Effect.runPromise(f.approve);
-  expect(approved.map(({ nativeName }) => nativeName)).toEqual([queueStore]);
+  expect(approved).toEqual([expect.any(String)]);
 
   const current = without(dbStore);
   const result = await Effect.runPromise(
@@ -339,6 +340,7 @@ test("a volume replaced after preview and before the app lock is not approved", 
   await f.seedUnheld();
   const replacement = await f.generation(queueStore);
   expect(replacement).not.toBe(previous);
+  expect(await Effect.runPromise(f.approve)).not.toEqual(approved);
 
   expect(await Effect.runPromise(f.prune({ approved }))).toMatchObject({
     removed: [],
@@ -655,7 +657,7 @@ test.each(["interactive preview", "execution"] as const)(
       const preview = await Effect.runPromise(
         previewStoragePrune(f.target, { prepare: true }).pipe(Effect.provide(f.layer)),
       );
-      expect(preview.volumes.map(({ candidate }) => candidate?.nativeName)).toEqual([queueStore]);
+      expect(preview.volumes).toMatchObject([{ store: queueStore, approval: expect.any(String) }]);
       expect(await f.generation(queueStore)).toEqual(expect.any(String));
     } else {
       expect((await Effect.runPromise(f.prune())).removed).toEqual([{ store: queueStore, scope: "service" }]);

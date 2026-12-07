@@ -7,7 +7,7 @@ import { DateTime, Effect } from "effect";
 import { userAppRef } from "../landofile/app-resolution.ts";
 import { removalNotice, removeObservedService } from "./start-convergence.ts";
 import { type StorageOwner, classifyStorageHolders } from "./storage-holders.ts";
-import { type Candidate, approvalKey, frozenIdentity, owningEngine } from "./storage-prune-target.ts";
+import { type Candidate, approvalToken, frozenIdentity, owningEngine } from "./storage-prune-target.ts";
 import { proveOwnedVolume } from "./storage-reset.ts";
 
 type Skipped = StoragePruneResult["skipped"][number];
@@ -36,7 +36,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   }
   const frozen = frozenIdentity(owningEngine(provider), proof.identity, candidate.identity.containers);
   if (
-    approvalKey(frozen) !== approvalKey(candidate.identity) ||
+    approvalToken(frozen) !== approvalToken(candidate.identity) ||
     Object.hasOwn(proof.labels, AGENT_SESSION_LABEL)
   )
     return changed;

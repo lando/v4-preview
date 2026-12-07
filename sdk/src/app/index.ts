@@ -119,7 +119,6 @@ import type {
   StartAppResult,
   StopAppResult,
   StorageListResult,
-  StoragePruneCandidate,
   StoragePruneResult,
   StorageResetAppResult,
   StorageResetRequest,
@@ -152,7 +151,6 @@ export type {
   StartedService,
   StopAppResult,
   StorageListResult,
-  StoragePruneCandidate,
   StoragePruneResult,
   StorageResetAppResult,
   StorageResetApproval,
@@ -393,8 +391,8 @@ export type StorageListError =
   | StateStoreError;
 
 export interface PruneStorageOptions {
-  /** Exact approved candidates. When omitted, freeze the current candidates without prompting. */
-  readonly approved?: readonly StoragePruneCandidate[];
+  /** Approval tokens from storage.list(). When omitted, freeze the current candidates without prompting. */
+  readonly approved?: readonly string[];
   readonly signal?: AbortSignal;
 }
 

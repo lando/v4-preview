@@ -75,6 +75,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/cli/storage.mdx",
     sources: [
       "engine/src/operations/storage-prune.ts",
+      "engine/src/operations/storage-prune-observe.ts",
       "engine/src/operations/storage-prune-recheck.ts",
       "engine/src/operations/storage-prune-target.ts",
       "engine/src/operations/storage-holders.ts",

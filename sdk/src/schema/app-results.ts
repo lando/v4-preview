@@ -8,7 +8,6 @@ import { CheckResult } from "./networking.ts";
 import { OwnedResourcesCleanupResult } from "./resource-ownership.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import { ContainerBringDownReceipt, ServiceShutdownObservation } from "./service-shutdown.ts";
-import { VolumeIdentity } from "./volume-identity.ts";
 
 // ==== Lifecycle results
 // Outcomes returned when an App handle changes its services or resources.
@@ -242,6 +241,10 @@ const RemovedServiceContainer = Schema.Struct({
 
 const StorageUnusedVolume = Schema.Struct({
   store: StorageResetStore.store,
+  approval: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Opaque token consenting to attempt deletion of this exact volume and its listed leftover containers. Present only for prune candidates. Prune rechecks under lock and keeps volumes still in use.",
+  }),
   scope: Schema.optionalKey(StorageScope).annotate({
     description: "Scope when present in provider metadata.",
   }),
@@ -304,18 +307,6 @@ export const StorageListResult = Schema.Struct({
 export type StorageListResult = typeof StorageListResult.Type;
 
 // ==== Exact unused-volume removal ====
-
-export const StoragePruneCandidate = Schema.Struct({
-  ownerRoot: VolumeIdentity.fields.ownerRoot,
-  nativeName: VolumeIdentity.fields.nativeName,
-  coordinationKey: VolumeIdentity.fields.coordinationKey,
-  generation: VolumeIdentity.fields.generation,
-  engine: Schema.NonEmptyString.annotate({ description: "Identity of the provider's owning engine." }),
-  containers: Schema.Array(RemovedServiceContainer).annotate({
-    description: "Exact leftover containers of removed services approved for removal with the volume.",
-  }),
-}).annotate({ description: "The exact volume identity frozen before a prune decision." });
-export type StoragePruneCandidate = typeof StoragePruneCandidate.Type;
 
 const PruneVolumeFields = {
   store: StorageResetStore.store,

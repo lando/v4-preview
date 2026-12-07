@@ -1,5 +1,31 @@
 [
   {
+    "fingerprint": "sha256:e7f4d45103ef6ec11a421557cd260c2526a706ea9daeed1ca738a1e9f6dc9ef3",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:storage:list",
+        "path": "$.unused.anyOf"
+      },
+      {
+        "surface": "schema:StorageListResult",
+        "path": "$.unused.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Listing adds an optional approval string to prune candidates in the observed inventory. Other rows and the unavailable-inventory variant are unchanged."
+  },
+  {
+    "fingerprint": "sha256:d486bed2418b72d0d7816d25abe8bf42e58cee385014355b0da86d1df1691f37",
+    "changeKind": "surface-removed",
+    "locations": [
+      {
+        "surface": "schema:StoragePruneCandidate",
+        "path": "$"
+      }
+    ],
+    "justification": "Unreleased. Storage listing now supplies opaque approval tokens directly; callers no longer construct or depend on engine identity records."
+  },
+  {
     "fingerprint": "sha256:49adf3b17d0a204674a20dc06227f25c2b13ce62a1b0dfc11813e2596d616765",
     "changeKind": "unsupported-construct",
     "locations": [
