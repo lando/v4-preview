@@ -324,7 +324,7 @@ test.each(states)("keeps built-ins available and reflects %s metadata in root he
     const metadata = toolingMetadataStatus(receipt);
     const cache = receipt.status === "fresh" ? receipt.payload : null;
     // When
-    const catalog = buildHelpCatalog(commandView(cache), metadata);
+    const catalog = buildHelpCatalog(commandView(cache, undefined), metadata);
     const root = await redactHelpText(renderColdRootHelp(undefined, { style: false }), undefined, metadata);
     const all = await redactHelpText(renderColdAllHelp({ style: false }), undefined, metadata);
     // Then

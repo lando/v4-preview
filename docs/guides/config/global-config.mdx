@@ -87,7 +87,7 @@ Lando reads global config from ordered layers. A later layer wins:
 | 4 | Environment | `LANDO_CONFIG__*`, aliases such as `LANDO_ROUTER_HTTP_PORT`, root vars such as `LANDO_USER_DATA_ROOT`; aliases must agree |
 | 5 | Host `config` option | Embedding hosts only, see [Embed the runtime](../library/embedding-runtime.mdx) |
 
-Maps deep-merge across layers. Arrays and scalars replace. `serviceDefaults.environment` and `serviceDefaults.labels` replace as whole maps. A `LANDO_CONFIG__*` env var maps its SCREAMING_SNAKE_CASE path to the matching camelCase key, for example `LANDO_CONFIG__LOG_LEVEL=debug` or `LANDO_CONFIG__ROUTER__HTTP_PORT=8080`.
+Maps deep-merge across layers. Arrays and scalars replace. `serviceDefaults.environment`, `serviceDefaults.labels`, and `commandAliases.custom` replace as whole maps, so `LANDO_CONFIG__COMMAND_ALIASES__CUSTOM='{}'` clears every binding `config.yml` sets. A `LANDO_CONFIG__*` env var maps its SCREAMING_SNAKE_CASE path to the matching camelCase key, for example `LANDO_CONFIG__LOG_LEVEL=debug` or `LANDO_CONFIG__ROUTER__HTTP_PORT=8080`.
 
 Within the environment layer all spellings of the same setting, including short aliases and root variables, must agree after parsing. No spelling takes precedence over another. A more specific `LANDO_CONFIG__*` variable overrides the matching key inside a JSON object, regardless of the order you set the variables. For example, `LANDO_CONFIG__ROUTER__HTTPS_PORT=8443` overrides `httpsPort` in `LANDO_CONFIG__ROUTER='{"httpPort":8080,"httpsPort":443}'`. If two aliases of the same setting supply different values, or a nested variable tries to set a key under a non-object value, Lando reports a `ConfigError` with an `env-conflict` issue naming every conflicting variable, never their values. Unset or correct those variables before retrying.
 
@@ -167,7 +167,7 @@ expect(JSON.parse(run.stdout).error).toMatchObject({
     </Step>
   </Scenario>
 
-Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a whole JSON object to replace the corresponding map for one invocation. A variable that names one entry, such as `LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT__TEAM`, fails config loading with `ConfigError`. The error names the variable and the whole-value variable to set instead. Set `serviceDefaults.env_file` in the Landofile, not in `config.yml` or the environment. `LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE` fails config loading with remediation pointing to the app's Landofile.
+Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a whole JSON object to replace the corresponding map for one invocation. The environment sets `commandAliases.custom` and `commandAliases.disabled` only as whole JSON values too, such as `LANDO_CONFIG__COMMAND_ALIASES__CUSTOM='{"v4":"meta:version"}'`. A variable that names one entry, such as `LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT__TEAM` or `LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__V4`, fails config loading with `ConfigError`. The error names the variable and the whole-value variable to set instead. A `commandAliases` variable like that, or two `commandAliases` variables that conflict, also fails a command name nothing else owns, such as `lando v4`, with the same `ConfigError` rather than an unknown command; `lando version` and other commands Lando owns still run. Set `serviceDefaults.env_file` in the Landofile, not in `config.yml` or the environment. `LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE` fails config loading with remediation pointing to the app's Landofile.
 
 The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then environment, then config files, then the platform default. Empty root variables count as unset. Commands that need an ambiguous or invalid root refuse instead of falling back to another directory. A valid host or runtime root override still selects its root, but full config validation reports the underlying error.
 
@@ -549,6 +549,48 @@ lando config get router --source raw --format=json
     </Step>
   </Scenario>
 
+### Check global command aliases
+
+`commandAliases` sets top-level command shortcuts for every app and for directories outside an app. Each app's Landofile `commandAliases` layers over it; [Set aliases for every app](../tooling/defaults-and-aliases.mdx#set-aliases-for-every-app) covers the merge rule. A global `custom` target must be a built-in or installed plugin command id. `lando config set` refuses any other target, and `lando config validate` reports one that arrived another way, such as a hand edit or a `LANDO_CONFIG__` variable. A binding to an app's tooling task such as `app:greet` fails at the issue path `commandAliases.custom.hi`, and the remediation names the closest built-in and plugin ids:
+
+```sh
+lando config set commandAliases.custom.hi app:greet
+lando config validate
+```
+
+Other commands keep loading config with such a binding, so removing a plugin doesn't stop Lando. Using the alias fails with `CommandAliasTargetError` instead.
+
+`lando config set` and `lando config validate` also refuse a `custom` key or `disabled` entry for a name no alias setting moves, such as `scratch` or `start`; [Remap a command](../tooling/defaults-and-aliases.mdx#remap-a-command) lists them.
+
+  <Scenario id="validate-command-alias-targets" render>
+    <Step name="accept-a-built-in-target">
+      <Run command="lando config set commandAliases.custom.up app:start" />
+      <Verify command="lando config validate --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="refuse-a-task-target">
+      <Verify command="lando config set commandAliases.custom.hi app:greet --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\"Choose a built-in or installed plugin command id such as [^\"]*\"[\\s\\S]*\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
+    </Step>
+    <Hidden reason="Validate reports a target from any layer; runtime loading tolerates it and the alias refuses">
+      <Step name="validate-reports-unknown-target">
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
+        <Verify command="lando config get logLevel --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} />
+        <Verify command="lando hi --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandAliasTargetError\"" } }} />
+      </Step>
+      <Step name="refuse-a-reserved-global-alias">
+        <Verify command="lando config set commandAliases.custom.scratch meta:version --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"scratch\"\\]" } }} />
+      </Step>
+      <Step name="refuse-a-fixed-global-alias">
+        <Verify command="lando config set commandAliases.custom.start meta:version --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"start\"\\]" } }} />
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"disabled\":[\"destroy\"]}" }} expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"disabled\",0\\]" } }} />
+      </Step>
+      <Step name="refuse-a-per-entry-alias-variable">
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI: "meta:version" }} expectExit={1} expect={{ stdout: { regex: "set LANDO_CONFIG__COMMAND_ALIASES__CUSTOM to the whole JSON object instead\\.\",\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI\"" } }} />
+        <Verify command="lando hi --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI: "meta:version" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"ConfigError\"[\\s\\S]*\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI\"" } }} />
+        <Verify command="lando version --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI: "meta:version" }} expect={{ stdout: { regex: "\"command\":\\s*\"meta:version\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
 ## Repair an invalid global config
 
 Every command that needs global config fails the same way when any layer doesn't decode: one `ConfigError` at exit `1`, raised before the command runs. That covers `lando info`, `lando start`, `lando app:config:lint`, and the resolved `lando config` views. Nothing deletes or rewrites a file for you.
@@ -670,6 +712,8 @@ Broken YAML syntax is the one case `set` and `unset` cannot repair, since there 
 
 JSON errors also carry `error.line` and `error.column`, both starting at 1. These fields identify the syntax error without parsing the message. They are absent when the error has no source location, such as a file read failure.
 
+While a config file can't be read or parsed, Lando can't know your global `commandAliases`. A command name nothing else owns, such as `lando v4`, fails with that file's `ConfigError`, location included, rather than as an unknown command. `lando version` and other commands Lando owns still run.
+
 A duplicate key is also a parse error. Lando names the file and both declarations, without printing either value. In JSON, `error.line` and `error.column` point to the repeated key. `error.cause.key` names the key and `error.cause.first` and `.repeated` each carry a one-based `line` and `column`. Use `lando config edit` for `config.yml`, or open the named drop-in directly. Keep the settings you need under one key, then run `lando config validate`. Until you fix a duplicate in `config.yml`, `set` and `unset` leave the file untouched.
 
 `lando shellenv` reads its data root from these files before anything else loads. It won't print shell code when `config.yml`, `config.d`, or a drop-in can't be read or parsed, because skipping that file could select the wrong data root. It fails with the same `ConfigError` instead of falling back to the default root. A valid root from a later drop-in or an unambiguous environment override still wins for `shellenv`. That override doesn't make the file valid for commands that need the full config. Likewise, `lando uninstall` needs an unambiguous data root and cache root before it can act.
@@ -698,7 +742,7 @@ const cases = [
 ];
 for (const { text, detail, fix, line, column } of cases) {
   yield* Effect.promise(() => fs.writeFile(file, text));
-  for (const command of ["lando config --format=json", "lando config --source raw --format=json", "lando config validate --format=json", "lando shellenv --format=json", "lando uninstall --dry-run --format=json"]) {
+  for (const command of ["lando config --format=json", "lando config --source raw --format=json", "lando config validate --format=json", "lando shellenv --format=json", "lando uninstall --dry-run --format=json", "lando v4 --format=json"]) {
     const run = yield* context.runCli(command, { env: noRoots });
     expect(run.exitCode, command + run.stdout).toBe(1);
     const error = JSON.parse(run.stdout).error;

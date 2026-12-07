@@ -1,7 +1,10 @@
 import { reservedToolingNameOwner } from "@lando/engine/commands/reserved-tokens";
-import { UnknownCommandError } from "@lando/sdk/errors";
-
+import { globalConfigIssuesError } from "@lando/engine/config/global-config-errors";
+import { configRootFailure } from "@lando/engine/config/roots";
+import { rejectedEnvSettingIssue } from "@lando/paths/config-sources";
+import { type ConfigError, UnknownCommandError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import type { AliasPolicyFailure } from "./config-cli-globals";
 
 export const UNKNOWN_COMMAND_FALLBACK = "Run `lando help --all` to list commands.";
 
@@ -41,3 +44,18 @@ export const unknownCommandError = (
     suggestions: [...(guidance.suggestions ?? [])],
     remediation: guidance.remediation ?? UNKNOWN_COMMAND_FALLBACK,
   });
+
+/**
+ * Why a token nothing owns fails when the global `commandAliases` can't be trusted: the alias the
+ * user meant never registered, and the `ConfigError` config loading reports says how to fix it.
+ */
+export const aliasPolicyFailureError = (failure: AliasPolicyFailure): ConfigError => {
+  switch (failure._tag) {
+    case "unreadable":
+      return configRootFailure(failure.error);
+    case "refused":
+      return globalConfigIssuesError(failure.settings.map(rejectedEnvSettingIssue), failure.file);
+    default:
+      return failure satisfies never;
+  }
+};

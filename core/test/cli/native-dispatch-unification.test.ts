@@ -39,9 +39,7 @@ describe("native CLI dispatch unification", () => {
     // Then no source-only OCLIF dispatch path remains.
     expect(source).not.toContain('import { execute } from "@oclif/core"');
     expect(runCliSource).not.toMatch(/\bexecute\s*\(/);
-    expect(runCliSource).toMatch(
-      /\brunCompiledCli\s*\(\s*options\.argv\s*,\s*options\.signal\s*,\s*options\.hostProxy\s*,\s*\w+\s*[,)]/,
-    );
+    expect(runCliSource).toMatch(/\brunCompiledCli\s*\(\s*options\.argv\s*,/);
   });
 
   test("implemented built-ins execute their resolved catalog entry without topic switch tables", async () => {

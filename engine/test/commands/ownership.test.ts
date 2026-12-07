@@ -3,6 +3,7 @@ import type { CommandAliasPolicy } from "../../src/commands/alias-policy.ts";
 import {
   type BuiltInCommandFacts,
   type TokenOwnership,
+  aliasDisabledByPolicy,
   resolveCommandNamespace,
 } from "../../src/commands/ownership.ts";
 import {
@@ -121,6 +122,21 @@ describe("resolveCommandNamespace precedence", () => {
     },
   );
 
+  test.each([
+    { policy: { disabled: ["version"] }, disabled: true },
+    // A binding wins over `disabled`, even before its target is known.
+    { policy: { disabled: ["version"], custom: { version: "app:hello" } }, disabled: false },
+    // With aliases off, the `disabled` list is moot.
+    { policy: { enabled: false, disabled: ["version"] }, disabled: false },
+  ] satisfies ReadonlyArray<{ policy: CommandAliasPolicy; disabled: boolean }>)(
+    "aliasDisabledByPolicy($policy) is $disabled, and lookup agrees",
+    ({ policy, disabled }) => {
+      expect(aliasDisabledByPolicy(policy, "version")).toBe(disabled);
+      const lookup = resolveCommandNamespace({ builtIns, policy }).lookup("version");
+      expect(lookup.kind === "alias-disabled" && policy.enabled !== false).toBe(disabled);
+    },
+  );
+
   test("switching aliases off leaves a reserved name reserved, never a disabled alias", () => {
     const namespace = resolveCommandNamespace({
       builtIns,
@@ -147,6 +163,18 @@ describe("resolveCommandNamespace alias policy", () => {
       policy: { custom: { list: "app:greet" } },
       token: "list",
       expected: "tooling:app:greet:custom",
+    },
+    {
+      label: "a global binding never reaches a task",
+      policy: { custom: { hi: "app:greet" }, globalCustom: ["hi"] },
+      token: "hi",
+      expected: "unowned",
+    },
+    {
+      label: "a global binding reaches a built-in",
+      policy: { custom: { up: "app:start" }, globalCustom: ["up"] },
+      token: "up",
+      expected: "built-in:app:start:custom",
     },
     {
       label: "custom wins over disabled",
@@ -184,7 +212,12 @@ describe("resolveCommandNamespace alias policy", () => {
       token: "version",
       expected: "tooling:app:version:name",
     },
-    ...[{ enabled: false }, { disabled: ["run"] }, { custom: { run: "app:greet" } }].map((policy) => ({
+    ...[
+      { enabled: false },
+      { disabled: ["run"] },
+      { custom: { run: "app:greet" } },
+      { custom: { run: "app:greet" }, globalCustom: ["run"] },
+    ].map((policy) => ({
       label: `a reserved name stays its built-in's under ${JSON.stringify(policy)}`,
       policy,
       token: "run",
@@ -194,6 +227,7 @@ describe("resolveCommandNamespace alias policy", () => {
       { enabled: false },
       { disabled: ["start"] },
       { custom: { start: "app:greet" } },
+      { custom: { start: "meta:version" }, globalCustom: ["start"] },
       { enabled: false, custom: { start: "app:greet" } },
     ].map((policy) => ({
       label: `a fixed alias stays its built-in's under ${JSON.stringify(policy)}`,

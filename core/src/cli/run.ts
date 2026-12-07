@@ -25,6 +25,7 @@ import {
   runCompiledCommand,
   setActiveCommandId,
 } from "./compiled-runtime";
+import { type AliasPolicyFailure, type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
 import {
   type ToolingSelectionOwnership,
   renderAliasResolutionFailure,
@@ -65,7 +66,6 @@ import { runNativeOnlyBuiltIn } from "./native-only-built-in-adapters";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { tryPluginCommandHelp } from "./plugin-command-help";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
-import { readConfigCliGlobals } from "./renderer-mode-resolution";
 import { setActiveLogLevel } from "./renderer-mode-state";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
 import { runBuiltInCommand } from "./run-built-in-command";
@@ -76,7 +76,7 @@ import { refuseToolingInvocation } from "./tooling-refusal";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
-import { unknownCommandError } from "./unknown-command-error";
+import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
 export { normalizeCompiledCommandArgv } from "./compiled-normalize";
 export { compiledCommandInputFromArgv };
@@ -148,14 +148,20 @@ const routedPayloadStdout = (
   }
 };
 
+interface CompiledInvocation {
+  readonly signal: AbortSignal | undefined;
+  readonly hostProxy: HostProxyLandoCall | undefined;
+  readonly context: CliInvocationContext;
+  /** Global settings the entry already read for this invocation; read here when absent. */
+  readonly configGlobals?: ConfigCliGlobals | undefined;
+}
+
 const runCompiledCli = async (
   rawArgv: ReadonlyArray<string>,
-  signal: AbortSignal | undefined,
-  hostProxy: HostProxyLandoCall | undefined,
-  context: CliInvocationContext,
+  invocation: CompiledInvocation,
 ): Promise<void> => {
+  const { signal, hostProxy, context } = invocation;
   if (signal?.aborted) return;
-  const catalog = createPluginCommandCatalog({ signal, context });
   installCompiledDecoders(COMPILED_DECODER_ASTS);
   if (hostProxy !== undefined && rawArgv.some((arg) => arg.startsWith("__internal:")))
     throw hostProxyDenied("cli:internal");
@@ -192,7 +198,14 @@ const runCompiledCli = async (
   }
 
   setActiveTrace(undefined);
-  const configGlobals = await readConfigCliGlobals(context.env);
+  const configGlobals = invocation.configGlobals ?? (await readConfigCliGlobals(context.env));
+  // One global alias policy per invocation: routing, help, and plugin rows all read it from here.
+  const catalog = createPluginCommandCatalog({
+    signal,
+    context,
+    globalAliasPolicy: configGlobals.commandAliases,
+    aliasPolicyFailure: configGlobals.aliasPolicyFailure,
+  });
   const head = resolveInvocationHead(rawArgv);
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head);
   const owner = await resolveInvocationOwner({
@@ -282,9 +295,7 @@ const runCompiledCli = async (
       const targetIndex = tokens.argv.indexOf(target);
       await runCompiledCli(
         [...split.globals, target, "--help", ...tokens.argv.slice(targetIndex + 1), ...split.controls],
-        signal,
-        hostProxy,
-        context,
+        { ...invocation, configGlobals },
       );
       return;
     }
@@ -333,6 +344,17 @@ const runCompiledCli = async (
 
   const failUnknown = (argv: ReadonlyArray<string>, suggest = true) =>
     failUnknownCommand(argv, catalog, suggest, context);
+  // A token nothing owns while the global alias policy is unknown: the alias the user meant never registered.
+  const failAliasPolicy = async (failure: AliasPolicyFailure) => {
+    setActiveCommandId("cli:unknown-command");
+    await renderPreCommandFailure({
+      context,
+      commandId: "cli:unknown-command",
+      error: aliasPolicyFailureError(failure),
+      rendererMode: activeRendererMode(),
+      resultFormat: activeResultFormat(),
+    });
+  };
 
   const runBuiltInOwner = async ({
     entry,
@@ -496,6 +518,11 @@ const runCompiledCli = async (
       const output = applyFailureOutputMode(rawArgv, context.env);
       const payloadStdout = output.rendererMode === "json" && (await inferStdout());
       currentInvocationSession().failureOutput = { ...failureOutput, payloadStdout };
+      // Discovery failed on the config the alias policy comes from: config loading's error says more.
+      if ("unavailable" in owner.row && catalog.aliasPolicyFailure?._tag === "unreadable") {
+        await failAliasPolicy(catalog.aliasPolicyFailure);
+        return;
+      }
       const outcome = await dispatchPluginUnavailable({
         token: owner.token,
         row: owner.row,
@@ -539,6 +566,10 @@ const runCompiledCli = async (
         await dispatchHelpTarget(owner.token, catalog, signal);
         return;
       }
+      if (catalog.aliasPolicyFailure !== undefined) {
+        await failAliasPolicy(catalog.aliasPolicyFailure);
+        return;
+      }
       await failUnknown([owner.token, ...tokens.argv]);
       return;
     }
@@ -554,6 +585,8 @@ export interface RunCliOptions {
   readonly signal?: AbortSignal;
   readonly hostProxy?: HostProxyLandoCall;
   readonly context?: CliInvocationContext;
+  /** Global settings the entry already read for this invocation, so dispatch shares that snapshot. */
+  readonly configGlobals?: ConfigCliGlobals;
 }
 
 export const runCli = (options: RunCliOptions): Promise<void> =>
@@ -576,7 +609,13 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
         cwd: context.cwd,
         resolver: makeAppDiscoveryResolver(undefined, undefined, { env: context.env }),
       },
-      () => runCompiledCli(options.argv, options.signal, options.hostProxy, context),
+      () =>
+        runCompiledCli(options.argv, {
+          signal: options.signal,
+          hostProxy: options.hostProxy,
+          context,
+          configGlobals: options.configGlobals,
+        }),
     );
   } catch (error) {
     await renderInvocationFailure({ error, context, argv: options.argv, signal: options.signal });

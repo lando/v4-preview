@@ -1,5 +1,5 @@
 import { closestKeys } from "@lando/sdk/schema";
-import type { CommandAliasPolicy } from "./alias-policy.ts";
+import { type CommandAliasPolicy, mergeCommandAliasPolicies } from "./alias-policy.ts";
 import { type BuiltInCommandFacts, type ToolingCommandClaim, resolveCommandNamespace } from "./ownership.ts";
 import { commandNamespaceHeads, reservedToolingNameOwner } from "./reserved-tokens.ts";
 import { type UnmovableAliasRule, unmovableAliasFindings } from "./unmovable-aliases.ts";
@@ -19,6 +19,7 @@ export type AliasRegistrationFinding =
     }
   | {
       readonly kind: "custom-alias";
+      readonly layer: AliasBindingLayer;
       readonly alias: string;
       readonly reservedFor: string;
       /** What holds the alias: a canonical id, a reserved built-in name, a fixed alias, or a dispatcher token. */
@@ -26,12 +27,16 @@ export type AliasRegistrationFinding =
     }
   | {
       readonly kind: "custom-target";
+      readonly layer: AliasBindingLayer;
       readonly alias: string;
       readonly target: string;
       readonly closeMatches: ReadonlyArray<string>;
     };
 
 export type CustomAliasHolder = "canonical" | UnmovableAliasRule | "token";
+
+/** The config layer a `custom` binding comes from: the app's Landofile or the global config. */
+export type AliasBindingLayer = "app" | "global";
 
 export interface AliasRegistrationInput {
   readonly builtIns: BuiltInCommandFacts;
@@ -110,33 +115,68 @@ export const aliasRegistrationFindings = (
     const finding = scriptFinding(namespace, claim);
     return finding === undefined ? [] : [finding];
   });
+  const globalCustom = new Set(policy?.globalCustom ?? []);
+  const layerOf = (alias: string): AliasBindingLayer => (globalCustom.has(alias) ? "global" : "app");
   // No policy moves a reserved name or a fixed alias, so a binding of one is refused even while
   // `enabled: false` leaves every other binding inert.
   const unmovable = unmovableAliasFindings({ custom: policy?.custom ?? {} }, builtIns);
   for (const { token, rule, owner } of unmovable)
-    findings.push({ kind: "custom-alias", alias: token, reservedFor: owner, holder: rule });
+    findings.push({
+      kind: "custom-alias",
+      layer: layerOf(token),
+      alias: token,
+      reservedFor: owner,
+      holder: rule,
+    });
   const unbindable = new Set(unmovable.map((entry) => entry.token));
   const customs = Object.entries(policy?.custom ?? {});
   if (policy?.enabled === false) return findings;
   const canonicalIds = [...builtIns.ids, ...tooling.map((claim) => claim.id), ...pluginIds];
+  // A global binding may run only built-in and plugin commands: app tasks differ from app to app.
+  const globalTargetIds = [...builtIns.ids, ...pluginIds];
   const heads = commandNamespaceHeads(builtIns);
   const builtInAliases = new Set(builtIns.aliases.map(([alias]) => alias));
   for (const [alias, target] of customs) {
     if (unbindable.has(alias)) continue;
+    const layer = layerOf(alias);
+    const targetIds = layer === "global" ? globalTargetIds : canonicalIds;
     const head = alias.split(":", 1)[0] ?? alias;
     if (canonicalIds.includes(alias))
-      findings.push({ kind: "custom-alias", alias, reservedFor: alias, holder: "canonical" });
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: alias, holder: "canonical" });
     else if (alias === "help" || alias.startsWith("-"))
-      findings.push({ kind: "custom-alias", alias, reservedFor: alias, holder: "token" });
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: alias, holder: "token" });
     else if (heads.has(head) && !builtInAliases.has(alias))
-      findings.push({ kind: "custom-alias", alias, reservedFor: head, holder: "token" });
-    else if (!canonicalIds.includes(target))
+      findings.push({ kind: "custom-alias", layer, alias, reservedFor: head, holder: "token" });
+    else if (!targetIds.includes(target))
       findings.push({
         kind: "custom-target",
+        layer,
         alias,
         target,
-        closeMatches: closestKeys(target, canonicalIds, Number.POSITIVE_INFINITY, 3),
+        closeMatches: closestKeys(target, targetIds, Number.POSITIVE_INFINITY, 3),
       });
   }
   return findings;
+};
+
+export interface LayeredAliasRegistrationInput extends Omit<AliasRegistrationInput, "policy"> {
+  /** The app's own `commandAliases`, layered over `global`. */
+  readonly app: CommandAliasPolicy | undefined;
+  readonly global: CommandAliasPolicy | undefined;
+  /** The token being routed: a global binding of that very alias refuses it. */
+  readonly token?: string;
+}
+
+/**
+ * The first finding that refuses, under the effective policy. App findings refuse every alias route and
+ * every index rebuild. A global binding that no longer resolves (say its plugin was removed) refuses
+ * only its own alias, so `lando config` and every other command stay usable to repair it.
+ */
+export const blockingAliasRegistrationFinding = (
+  input: LayeredAliasRegistrationInput,
+): AliasRegistrationFinding | undefined => {
+  const { app, global, token, ...claims } = input;
+  return aliasRegistrationFindings({ ...claims, policy: mergeCommandAliasPolicies(global, app) }).find(
+    (finding) => finding.kind === "script" || finding.layer === "app" || finding.alias === token,
+  );
 };

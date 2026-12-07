@@ -49,15 +49,17 @@ export const routeByOwnership = Effect.fnUntraced(function* (
           _tag: "built-in",
           commandId: entry.spec.id,
           entry,
-          resolution: tokenResolution(token, localOwner),
+          resolution: tokenResolution(token, localOwner, view.policy),
         } as const);
   }
   const plugins = yield* listPluginRows(options);
   const catalog = buildCommandCatalog(plugins, view);
   const policyError = commandAliasRegistrationError({
-    app: view.policy,
+    app: view.app,
+    global: view.global,
     entries: view.entries,
     pluginIds: plugins.map((entry) => entry.id),
+    token,
   });
   if (policyError !== undefined) return yield* Effect.fail(policyError);
 
@@ -65,7 +67,7 @@ export const routeByOwnership = Effect.fnUntraced(function* (
   switch (ownership.kind) {
     case "command": {
       const owner = ownership.owner;
-      const resolution = tokenResolution(token, ownership);
+      const resolution = tokenResolution(token, ownership, view.policy);
       switch (owner.source) {
         case "built-in": {
           const entry = canonicalBuiltIn(owner.id);

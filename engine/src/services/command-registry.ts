@@ -36,6 +36,7 @@ import type { CommandIndexEntry } from "../cache/command-index.ts";
 import { readFreshAppCommandCacheForCwd, writeAppCommandCache } from "../cache/command-index-writer.ts";
 import { fingerprintsFromInspection } from "../cache/command-script-freshness.ts";
 import type { CommandAliasPolicy } from "../commands/alias-policy.ts";
+import { globalCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
@@ -73,6 +74,7 @@ const toRegisteredCommands = (entries: ReadonlyArray<CommandIndexEntry>): Readon
 export const layerWith = (
   registrationError: (check: {
     readonly app: CommandAliasPolicy | undefined;
+    readonly global: CommandAliasPolicy | undefined;
     readonly entries: ReadonlyArray<CommandIndexEntry>;
     readonly pluginIds: readonly string[];
   }) => CommandAliasConflictError | CommandAliasTargetError | undefined,
@@ -84,6 +86,7 @@ export const layerWith = (
       const paths = yield* Effect.serviceOption(PathsService);
       const graph = yield* Effect.serviceOption(PluginContributionGraph);
       const pluginCommandIds = graph._tag === "Some" ? graph.value.commands.map((entry) => entry.id) : [];
+      const globalAliases = yield* globalCommandAliasPolicy;
       const cacheOptions = paths._tag === "Some" ? { roots: paths.value.roots } : {};
       return CommandRegistry.of({
         list: Effect.gen(function* () {
@@ -97,6 +100,7 @@ export const layerWith = (
           if (cached !== null) {
             const error = registrationError({
               app: cached.aliasPolicy,
+              global: globalAliases,
               entries: cached.entries,
               pluginIds: pluginCommandIds,
             });
@@ -131,6 +135,7 @@ export const layerWith = (
           });
           const error = registrationError({
             app: landofile.commandAliases,
+            global: globalAliases,
             entries,
             pluginIds: pluginCommandIds,
           });

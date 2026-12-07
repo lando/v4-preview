@@ -4,6 +4,10 @@ import {
   writeAppCommandCacheStrict,
 } from "@lando/engine/cache/command-index-writer";
 import { fingerprintsFromInspection } from "@lando/engine/cache/command-script-freshness";
+import {
+  effectiveCommandAliasPolicy,
+  globalCommandAliasPolicy,
+} from "@lando/engine/commands/global-alias-policy";
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
@@ -145,9 +149,8 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const plan = yield* planner.plan(landofile, capabilities);
   yield* publishHostShellWarnings(plan);
   const manifests = yield* pluginRegistry.list;
-  yield* publishCommandWarnings(
-    toolingNameShadowWarnings(plan, landofile.document.commandAliases, manifests),
-  );
+  const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);
+  yield* publishCommandWarnings(toolingNameShadowWarnings(plan, aliasPolicy, manifests));
 
   const cwd = options.cwd ?? (yield* discoveryCwd());
   const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });
@@ -219,6 +222,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   }
   const aliasError = commandAliasRegistrationError({
     app: landofile.document.commandAliases,
+    global: yield* globalCommandAliasPolicy,
     entries,
     pluginIds: manifests.flatMap((manifest) =>
       (manifest.contributes?.commands ?? []).map((command) => command.id),

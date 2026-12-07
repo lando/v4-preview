@@ -1,5 +1,8 @@
 import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compiler";
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
+import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
+import { resolveCommandNamespace } from "@lando/engine/commands/ownership";
+import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
 import {
@@ -17,12 +20,13 @@ import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { listPluginRows, routeByOwnership } from "./alias-route";
-import { builtInCommandNamespace } from "./built-in-command-facts";
+import { BUILT_IN_COMMAND_FACTS, builtInCommandNamespace } from "./built-in-command-facts";
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
-import { type CommandCatalog, buildCommandCatalog, commandView } from "./command-catalog";
+import { commandAliasRegistrationError } from "./command-alias-policy";
+import { type CommandCatalog, buildCommandCatalog, commandView, indexCommandView } from "./command-catalog";
 import type { HelpTokenResolution } from "./help-command-descriptor";
 import { commandNames } from "./help-names";
-import type { PluginCommandCatalog } from "./plugin-command-catalog";
+import type { PluginCommandCatalog, PluginCommandRow } from "./plugin-command-catalog";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { toolingCacheRecovery } from "./tooling-cache-status";
 import { commandIndexRoots, readCliAppCommandCache } from "./tooling-command-cache";
@@ -43,6 +47,108 @@ export interface ResolveToolingRouteOptions {
   /** The invocation's plugin catalog; routing never acquires a second one. */
   readonly catalog?: PluginCommandCatalog;
 }
+
+const BUILT_IN_IDS: ReadonlySet<string> = new Set(BUILT_IN_COMMAND_FACTS.ids);
+/** Whether `id` is a built-in's canonical id, such as `app:start`, rather than a task's. */
+const isBuiltInId = (id: string): boolean => BUILT_IN_IDS.has(id);
+
+/** The command an active `custom` binding gives `token`, if any. */
+const boundTarget = (token: string, policy: CommandAliasPolicy | undefined): string | undefined =>
+  policy?.enabled === false ? undefined : policy?.custom?.[token];
+
+/**
+ * The last known decision for a token while the app's index isn't fresh, listing plugins only when the
+ * global policy binds the token to a command outside the app: no task can hold such a token, so it
+ * routes now, and a binding to a missing command refuses for that alias alone.
+ */
+const lastKnownRoute = Effect.fnUntraced(function* (
+  token: string,
+  receipt: Parameters<typeof indexCommandView>[0],
+  globalPolicy: CommandAliasPolicy | undefined,
+  options: ResolveToolingRouteOptions,
+) {
+  const policy = indexCommandView(receipt, globalPolicy).policy;
+  const bound = boundTarget(token, policy);
+  // A global binding never targets a task, so it routes now: to a built-in, or to a plugin.
+  const globalBinding = bound !== undefined && policy?.globalCustom?.includes(token) === true;
+  if (!globalBinding || isBuiltInId(bound))
+    return { ...lastKnownOwnership(token, policy, globalPolicy), globalBinding };
+  const plugins = yield* listPluginRows(options);
+  const known = lastKnownOwnership(token, policy, globalPolicy, plugins);
+  if (known.route === undefined) {
+    const error = commandAliasRegistrationError({
+      global: globalPolicy,
+      pluginIds: plugins.map((row) => row.id),
+      token,
+    });
+    if (error !== undefined) return yield* Effect.fail(error);
+  }
+  return { ...known, globalBinding };
+});
+
+/**
+ * What a token comes to while the app's index isn't fresh, under `policy`, the global policy layered with
+ * the app policy the last index recorded: a built-in still runs it only when that policy gives it the token and
+ * no task named by or bound to the token could hold it; a disabled alias stays disabled. Otherwise
+ * `route` is undefined and `task` names the task that could own it, which only the index can route.
+ * With `plugins`, a token the policy binds to a plugin command routes there: a `custom` binding claims
+ * a token before any task's own name. `globalBuiltIn` says the global policy alone would hand the token
+ * to a built-in.
+ */
+export const lastKnownOwnership = (
+  token: string,
+  policy: CommandAliasPolicy | undefined,
+  globalPolicy: CommandAliasPolicy | undefined,
+  plugins: ReadonlyArray<PluginCommandRow> = [],
+): {
+  readonly route?: Extract<ToolingRoute, { readonly _tag: "built-in" | "alias-disabled" | "plugin" }>;
+  readonly task?: string;
+  readonly globalBuiltIn: boolean;
+} => {
+  const id = token.startsWith("app:") ? token : `app:${token}`;
+  const bound = boundTarget(token, policy);
+  const boundTask = bound?.startsWith("app:") === true && !isBuiltInId(bound) ? [bound] : [];
+  const tasks = [...new Set([id, ...boundTask])];
+  const known = resolveCommandNamespace({
+    builtIns: BUILT_IN_COMMAND_FACTS,
+    tooling: tasks.map((task) => ({ id: task, sourceKind: "tooling" as const })),
+    plugins: plugins.map((row) => ({
+      id: row.id,
+      pluginName: row.pluginName,
+      provenance: row.source,
+      aliases: commandDescriptorAliases(row.descriptor),
+    })),
+    ...(policy === undefined ? {} : { policy }),
+  }).lookup(token);
+  const global = builtInCommandNamespace(globalPolicy).lookup(token);
+  const globalBuiltIn = global.kind === "command";
+  if (known.kind === "command") {
+    if (known.owner.source === "tooling") return { task: known.owner.id, globalBuiltIn };
+    if (known.owner.source === "plugin")
+      return {
+        route: {
+          _tag: "plugin",
+          commandId: known.owner.id,
+          token,
+          resolution: tokenResolution(token, known, policy),
+        },
+        globalBuiltIn,
+      };
+    const entry = resolveBuiltInCommand(known.owner.id);
+    if (known.owner.source === "built-in" && entry !== undefined)
+      return {
+        route: {
+          _tag: "built-in",
+          commandId: entry.spec.id,
+          entry,
+          resolution: tokenResolution(token, known, policy),
+        },
+        globalBuiltIn,
+      };
+  }
+  if (known.kind === "alias-disabled") return { route: { _tag: "alias-disabled", token }, globalBuiltIn };
+  return { globalBuiltIn };
+};
 
 export const resolveToolingRoute = Effect.fnUntraced(function* (
   token: string | undefined,
@@ -76,65 +182,81 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
       _tag: "built-in",
       commandId: unmovableBuiltIn.spec.id,
       entry: unmovableBuiltIn,
-      resolution: tokenResolution(token, unmovable),
+      resolution: tokenResolution(token, unmovable, undefined),
     } as const;
   // A reserved name no registered built-in answers (`create`, an unknown `scratch:*`) is nobody's.
   if (unmovable.kind === "reserved" && unmovable.reason === "reserved-name")
     return { _tag: "not-tooling" } as const;
   const name = toolingName(token);
 
+  const globalPolicy = options.catalog?.globalAliasPolicy;
   // The invocation, not the process, says where the command runs: in-process hosts never chdir.
   const invocation = yield* CliInvocation;
   const cwd = options.cwd ?? invocation.cwd;
   const roots = yield* commandIndexRoots(cwd, invocation.env);
-  if (roots === undefined) return { _tag: "not-tooling" } as const;
-  const appRoot = yield* findAppRoot(cwd);
-  if (appRoot === undefined) return { _tag: "not-tooling" } as const;
+  const appRoot = roots === undefined ? undefined : yield* findAppRoot(cwd);
+  if (roots === undefined || appRoot === undefined) {
+    // Outside an app only the global alias policy can move a token off its built-in.
+    if (globalPolicy === undefined) return { _tag: "not-tooling" } as const;
+    const routed = yield* routeByOwnership(token, commandView(null, globalPolicy), options);
+    return routed ?? ({ _tag: "not-tooling" } as const);
+  }
 
   const builtInAlias = resolveBuiltInCommand(token);
-  const receipt = yield* readCliAppCommandCache({
-    cwd: appRoot,
-    roots,
-    // A non-fresh index already yields to a built-in alias below; rebuilding first would only run
-    // app compile side effects (include pinning) ahead of a command that owns its own policy.
-    rebuild: options.rebuild !== false && builtInAlias === undefined,
-    ...(options.rebuildNotice === undefined ? {} : { rebuildNotice: options.rebuildNotice }),
-    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-  }).pipe(
-    // A built-in owns its Landofile policy (teardown tolerates the conflict, start reports it),
-    // so only a tooling token fails here.
-    Effect.catchTag("LandofileFormConflictError", (error) =>
-      builtInAlias === undefined ? Effect.fail(error) : Effect.succeed(null),
-    ),
-  );
+  const readIndex = (rebuild: boolean) =>
+    readCliAppCommandCache({
+      cwd: appRoot,
+      roots,
+      rebuild: options.rebuild !== false && rebuild,
+      ...(options.rebuildNotice === undefined ? {} : { rebuildNotice: options.rebuildNotice }),
+      ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
+    }).pipe(
+      // A built-in owns its Landofile policy (teardown tolerates the conflict, start reports it),
+      // so only a tooling token fails here.
+      Effect.catchTag("LandofileFormConflictError", (error) =>
+        builtInAlias === undefined ? Effect.fail(error) : Effect.succeed(null),
+      ),
+    );
+  // A built-in alias never rebuilds in front of its built-in: the rebuild's include pinning would run
+  // ahead of a command that owns its own Landofile policy. Nor does a token a global binding gives a
+  // command outside the app, which no task can hold.
+  let receipt = yield* readIndex(false);
   if (receipt === null || receipt.status !== "fresh") {
-    if (builtInAlias !== undefined) {
-      const owner = builtInCommandNamespace().lookup(token);
-      return {
-        _tag: "built-in",
-        commandId: builtInAlias.spec.id,
-        entry: builtInAlias,
-        resolution:
-          owner.kind === "command"
-            ? tokenResolution(token, owner)
-            : { typed: token, kind: "alias", fixed: false },
-      } as const;
-    }
-    if (name === undefined) return { _tag: "not-tooling" } as const;
-    const commandId = `app:${name}`;
+    const known = yield* lastKnownRoute(token, receipt, globalPolicy, options);
+    if (known.route !== undefined && (builtInAlias !== undefined || known.globalBinding)) return known.route;
+    // A binding moved the alias, or a task may own it: rebuild, then route from the fresh index.
+    receipt = yield* readIndex(true);
+  }
+  if (receipt === null || receipt.status !== "fresh") {
+    // The rebuild failed or was skipped: the same last-known decision stands, and a token it leaves to
+    // a task fails closed rather than falling back to the built-in the global policy alone names.
+    const known = yield* lastKnownRoute(token, receipt, globalPolicy, options);
+    if (known.route !== undefined) return known.route;
+    // Only a bare name, or a token the global policy alone would give a built-in, waits for a task;
+    // anything else (a plugin id, say) is left to the plugins.
+    if (name === undefined && !known.globalBuiltIn) return { _tag: "not-tooling" } as const;
+    const commandId = known.task ?? `app:${name ?? token}`;
+    const taskName = commandId.slice("app:".length);
     if (receipt?.status === "rebuild-failed") {
       const { sourcePath, error } = receipt;
-      return { _tag: "cache-miss", reason: "rebuild-failed", commandId, name, sourcePath, error } as const;
+      return {
+        _tag: "cache-miss",
+        reason: "rebuild-failed",
+        commandId,
+        name: taskName,
+        sourcePath,
+        error,
+      } as const;
     }
     return {
       _tag: "cache-miss",
       commandId,
-      name,
+      name: taskName,
       ...toolingCacheRecovery(receipt ?? { status: "missing" }),
     } as const;
   }
   const cache = receipt.payload;
-  const view = commandView(cache);
+  const view = indexCommandView(receipt, globalPolicy);
   const routeFor = (catalog: CommandCatalog, entry: CommandIndexEntry, resolution: HelpTokenResolution) => {
     const names = commandNames(entry.id, catalog.namespace.command("tooling", entry.id)?.spellings ?? [], {
       taskName: true,

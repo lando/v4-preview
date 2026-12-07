@@ -68,12 +68,7 @@ export {
   resolveCliDeprecationWarnings,
 } from "./renderer-deprecations";
 export type { StreamOutputFrame } from "./renderer-machine-output";
-export {
-  type ConfigCliGlobals,
-  type ResolveCliRendererModeOptions,
-  readConfigCliGlobals,
-  resolveCliRendererMode,
-} from "./renderer-mode-resolution";
+export { type ResolveCliRendererModeOptions, resolveCliRendererMode } from "./renderer-mode-resolution";
 
 export interface RunWithRendererHandlingOptions<A, R, RE> {
   readonly runtime: Layer.Layer<Exclude<R, EventService | Renderer>, RE>;

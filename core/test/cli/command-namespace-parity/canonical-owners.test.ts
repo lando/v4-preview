@@ -32,6 +32,7 @@ import {
   task,
   unknown,
   via,
+  writeGlobalAliases,
   writeLandofile,
 } from "./fixtures.ts";
 
@@ -121,6 +122,7 @@ let index: NonNullable<Effect.Success<ReturnType<typeof readFreshAppCommandCache
 beforeAll(async () => {
   fixture = await makeParityApp();
   await writeLandofile(fixture, undefined);
+  await writeGlobalAliases(fixture, undefined);
   await rebuildIndex(fixture);
   const context = fixture.context();
   graph = await runDiscoveryOperation({ cwd: fixture.app, resolver: makeAppDiscoveryResolver() }, () =>

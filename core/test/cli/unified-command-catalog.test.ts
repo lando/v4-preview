@@ -33,18 +33,21 @@ test("plugin aliases yield to built-ins, core topics, canonical ids and tooling"
         source: "app",
       },
     ],
-    commandView({
-      entries: [
-        {
-          id: "app:inspect",
-          summary: "Tooling inspect.",
-          _tag: "Ready",
-          sourceKind: "tooling",
-          visibility: "public",
-          input: emptyToolingInput(),
-        },
-      ],
-    }),
+    commandView(
+      {
+        entries: [
+          {
+            id: "app:inspect",
+            summary: "Tooling inspect.",
+            _tag: "Ready",
+            sourceKind: "tooling",
+            visibility: "public",
+            input: emptyToolingInput(),
+          },
+        ],
+      },
+      undefined,
+    ),
   );
   expect(catalog.resolve("start")?.id).toBe("app:start");
   expect(catalog.resolve("inspect")?.id).toBe("app:inspect");
@@ -80,7 +83,10 @@ test("a colon tooling task owns its bare spelling but a nested script leaves it 
         source: "app",
       },
     ],
-    commandView({ entries: [tooling("app:xdebug:worker", "tooling"), tooling("app:db:wait", "bun-script")] }),
+    commandView(
+      { entries: [tooling("app:xdebug:worker", "tooling"), tooling("app:db:wait", "bun-script")] },
+      undefined,
+    ),
   );
   // Then the task keeps its bare spelling and the plugin keeps the script's
   expect(catalog.resolve("xdebug:worker")?.id).toBe("app:xdebug:worker");
@@ -101,18 +107,21 @@ test("a plugin that loses a task's id marks only the plugin, never the reachable
         source: "app",
       },
     ],
-    commandView({
-      entries: [
-        {
-          id: "app:inspect",
-          summary: "Tooling inspect.",
-          _tag: "Ready",
-          sourceKind: "tooling",
-          visibility: "public",
-          input: emptyToolingInput(),
-        },
-      ],
-    }),
+    commandView(
+      {
+        entries: [
+          {
+            id: "app:inspect",
+            summary: "Tooling inspect.",
+            _tag: "Ready",
+            sourceKind: "tooling",
+            visibility: "public",
+            input: emptyToolingInput(),
+          },
+        ],
+      },
+      undefined,
+    ),
   );
   // Then the task owns its id and is not listed as shadowed
   expect(catalog.resolve("app:inspect")?.source).toBe("tooling");

@@ -14,7 +14,13 @@ export interface ToolingRebuildFailure {
 
 export type CliAppCommandCacheReadResult =
   | AppCommandCacheReadResult
-  | { readonly status: "rebuild-failed"; readonly sourcePath: string; readonly error: ToolingRebuildFailure };
+  | {
+      readonly status: "rebuild-failed";
+      readonly sourcePath: string;
+      readonly error: ToolingRebuildFailure;
+      /** The app policy the stale index recorded before the rebuild failed, which routing still applies. */
+      readonly aliasPolicy?: Extract<AppCommandCacheReadResult, { readonly status: "stale" }>["aliasPolicy"];
+    };
 
 type CacheRecovery = {
   readonly reason: ToolingCommandUnavailableError["reason"];

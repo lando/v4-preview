@@ -10,6 +10,7 @@ export * from "./artifact-refresh.ts";
 export * from "./artifacts.ts";
 export * from "./build-plan.ts";
 export * from "./certificate-authority-contribution.ts";
+export * from "./command-aliases.ts";
 export * from "./command-trace.ts";
 export * from "./command-warning-codes.ts";
 export * from "./compiled-landofile.ts";

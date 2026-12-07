@@ -5,6 +5,7 @@ import { runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
+import { readConfigCliGlobals } from "../../../src/cli/config-cli-globals.ts";
 import type { HelpTokenResolution } from "../../../src/cli/help-command-descriptor.ts";
 import { resolveInvocationHead } from "../../../src/cli/invocation.ts";
 import { resolveInvocationOwner } from "../../../src/cli/invocation-owner.ts";
@@ -16,7 +17,7 @@ import { CliInvocation, type CliInvocationContext } from "../../../src/runtime/i
 
 const repo = resolve(import.meta.dirname, "../../../..");
 
-/** A `commandAliases` policy as a Landofile authors it. */
+/** A `commandAliases` layer as authored, in a Landofile or the global config. */
 export interface AliasLayer {
   readonly enabled?: boolean;
   readonly disabled?: ReadonlyArray<string>;
@@ -65,6 +66,7 @@ export const via = {
   fixed: (typed: string): HelpTokenResolution => ({ typed, kind: "alias", fixed: true }),
   name: (typed: string): HelpTokenResolution => ({ typed, kind: "name", fixed: false }),
   app: (typed: string): HelpTokenResolution => ({ typed, kind: "custom", layer: "app", fixed: false }),
+  global: (typed: string): HelpTokenResolution => ({ typed, kind: "custom", layer: "global", fixed: false }),
 };
 
 /** Targeted help renders a disabled alias as the unknown command it now is; everything else as dispatch. */
@@ -175,6 +177,12 @@ const installAppPlugin = async (app: string) => {
   );
 };
 
+export const writeGlobalAliases = async (fixture: ParityApp, global: AliasLayer | undefined) =>
+  writeFile(
+    join(fixture.env.LANDO_USER_CONF_ROOT ?? "", "config.yml"),
+    global === undefined ? "" : `${aliasesYaml(global).join("\n")}\n`,
+  );
+
 export const writeLandofile = (fixture: ParityApp, appAliases: AliasLayer | undefined) =>
   writeFile(join(fixture.app, ".lando.yml"), landofileYaml(appAliases));
 
@@ -220,12 +228,13 @@ export const rebuildIndex = async (fixture: ParityApp): Promise<string> => {
 /** The invocation's owner of `token`, as CLI dispatch decides it. */
 export const dispatchOwner = async (fixture: ParityApp, token: string): Promise<InvocationOwner> => {
   const context = fixture.context();
+  const globals = await readConfigCliGlobals(fixture.env);
   // As in every CLI invocation, discovery (app plugins included) runs from the invocation's directory.
   const owner = await runDiscoveryOperation({ cwd: context.cwd, resolver: makeAppDiscoveryResolver() }, () =>
     resolveInvocationOwner({
       head: resolveInvocationHead([token]),
       rawArgv: [token],
-      catalog: createPluginCommandCatalog({ context }),
+      catalog: createPluginCommandCatalog({ context, globalAliasPolicy: globals.commandAliases }),
       context,
       hostProxy: false,
       precheckLeadingFlags: async () => false,

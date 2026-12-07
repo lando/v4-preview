@@ -2,6 +2,7 @@ import {
   type AppCommandCacheReadResult,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
+import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
@@ -15,7 +16,8 @@ import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help-rows";
-import { buildCommandCatalog, commandView } from "./command-catalog";
+import { buildCommandCatalog, indexCommandView } from "./command-catalog";
+import type { AliasPolicyFailure } from "./config-cli-globals";
 import { loadPluginSpec } from "./event-command-target";
 import type { HelpTokenResolution } from "./help-command-descriptor";
 import { interruptOnAbort } from "./interrupt-on-abort";
@@ -53,6 +55,10 @@ export interface PluginCommandCatalogOptions {
   readonly signal?: AbortSignal | undefined;
   readonly acquireGraph?: () => Effect.Effect<PluginContributionGraphShape, unknown>;
   readonly context?: CliInvocationContext | undefined;
+  /** The invocation's global alias policy; routing and help layer each app's policy over it. */
+  readonly globalAliasPolicy?: CommandAliasPolicy | undefined;
+  /** Why the global `commandAliases` can't be trusted, which turns an unknown token into config loading's `ConfigError`. */
+  readonly aliasPolicyFailure?: AliasPolicyFailure | undefined;
 }
 
 /** One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. */
@@ -60,6 +66,8 @@ export const createPluginCommandCatalog = ({
   signal,
   acquireGraph = acquirePluginCommandMetadata,
   context,
+  globalAliasPolicy,
+  aliasPolicyFailure,
 }: PluginCommandCatalogOptions = {}) => {
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
     const operation =
@@ -95,9 +103,9 @@ export const createPluginCommandCatalog = ({
   };
   const specs = new Map<string, Promise<PluginCommandRow>>();
   // A fresh index stays fresh for this invocation; a miss is re-read because a rebuild may follow it.
-  let freshCache: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }>["payload"] | undefined;
-  const freshAppCommandCache = async () => {
-    if (freshCache !== undefined) return freshCache;
+  let freshRead: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }> | undefined;
+  const appIndexRead = async (): Promise<AppCommandCacheReadResult | undefined> => {
+    if (freshRead !== undefined) return freshRead;
     const env = context?.env ?? process.env;
     let roots: ReturnType<typeof resolveLandoRoots>;
     try {
@@ -119,10 +127,10 @@ export const createPluginCommandCatalog = ({
         cacheRoot: roots.userCacheRoot,
       }),
     );
-    if (receipt.status === "fresh") freshCache = receipt.payload;
-    return freshCache;
+    if (receipt.status === "fresh") freshRead = receipt;
+    return receipt;
   };
-  const appView = async () => commandView(await freshAppCommandCache());
+  const appView = async () => indexCommandView(await appIndexRead(), globalAliasPolicy);
   const index = async (result: Extract<Awaited<ReturnType<typeof graph>>, { status: "available" }>) =>
     buildCommandCatalog(
       result.graph.commands.map((candidate) => ({
@@ -167,6 +175,8 @@ export const createPluginCommandCatalog = ({
   };
   return {
     context,
+    globalAliasPolicy,
+    aliasPolicyFailure,
     async list(namespace?: string): Promise<PluginCommandListing> {
       const result = await graph();
       if (result.status === "unavailable") return { rows: [], metadata: result };
@@ -206,7 +216,9 @@ export const createPluginCommandCatalog = ({
       if (candidate === undefined) return undefined;
       const ownership = catalog.namespace.lookup(id);
       const resolution =
-        ownership.kind === "command" ? tokenResolution(id, ownership) : canonicalResolution(entry.id);
+        ownership.kind === "command"
+          ? tokenResolution(id, ownership, (await appView()).policy)
+          : canonicalResolution(entry.id);
       return { ...(await load(candidate)), tokens: entry.tokens, resolution };
     },
     async topic(token: string) {
