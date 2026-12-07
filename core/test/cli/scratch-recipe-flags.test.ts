@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { ScratchAppService } from "@lando/core/services";
-import { MalformedCliFlagValueError } from "@lando/sdk/errors";
+import { type ScratchAcquireInput, ScratchAppService } from "@lando/core/services";
+import { MalformedCliFlagValueError, ScratchAppError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { appsScratchStartSpec } from "../../src/cli/command-specs/apps/scratch/start.ts";
 import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -126,5 +127,67 @@ describe("apps:scratch:start --mount-cwd / --share-global-storage flag mapping",
     expect(parseScratchStartArgv(["--fork"]).cwdMountTarget).toBeUndefined();
     expect(parseScratchStartArgv(["--fork", "--share-global-storage"]).shareGlobalStorage).toBe(true);
     expect(parseScratchStartArgv(["--fork"]).shareGlobalStorage).toBeUndefined();
+  });
+});
+
+describe("apps:scratch:start --trust", () => {
+  // Records what the command hands the scratch service, then stops before any runtime work.
+  const acquireInputFor = async (input: unknown): Promise<ScratchAcquireInput | undefined> => {
+    let captured: ScratchAcquireInput | undefined;
+    const service = ScratchAppService.of({
+      kind: "scratch",
+      root: Effect.die("unexpected root"),
+      ensureRoot: Effect.die("unexpected ensureRoot"),
+      synthesizeId: () => Effect.die("unexpected synthesizeId"),
+      paths: () => Effect.die("unexpected paths"),
+      acquire: (acquireInput) => {
+        captured = acquireInput;
+        return Effect.fail(new ScratchAppError({ message: "stop", remediation: "None." }));
+      },
+      resolveById: () => Effect.die("unexpected resolveById"),
+      info: () => Effect.die("unexpected info"),
+      list: () => Effect.die("unexpected list"),
+      start: () => Effect.die("unexpected start"),
+      stop: () => Effect.die("unexpected stop"),
+      destroy: () => Effect.die("unexpected destroy"),
+      gc: () => Effect.die("unexpected gc"),
+    });
+    await Effect.runPromise(
+      (appsScratchStartSpec.run(input) as Effect.Effect<unknown, unknown, ScratchAppService>).pipe(
+        Effect.provideService(ScratchAppService, service),
+        Effect.result,
+      ),
+    );
+    return captured;
+  };
+
+  test("lets the native CLI authorize a local recipe.ts", async () => {
+    const input = compiledCommandInputFromArgv("apps:scratch:start", [
+      "--from",
+      "./tool-runner-ts",
+      "--detach",
+      "--trust",
+    ]);
+    expect((await acquireInputFor(input))?.recipeTs).toBe("trusted");
+  });
+
+  test("grants nothing without --trust when the invocation cannot ask", async () => {
+    const input = compiledCommandInputFromArgv("apps:scratch:start", [
+      "--from",
+      "./tool-runner-ts",
+      "--detach",
+      "--yes",
+    ]);
+    const acquired = await acquireInputFor(input);
+    expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
+    expect(acquired?.recipeTs).toBeUndefined();
+  });
+
+  test("ignores a trust flag from a caller without host-terminal authority", async () => {
+    const acquired = await acquireInputFor({
+      flags: { from: "./tool-runner-ts", detach: true, trust: true },
+    });
+    expect(acquired?.source).toEqual({ kind: "recipe", ref: "./tool-runner-ts" });
+    expect(acquired?.recipeTs).toBeUndefined();
   });
 });

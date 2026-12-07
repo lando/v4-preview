@@ -106,6 +106,7 @@ import { applyScratchStartup } from "./startup.ts";
 export { isUnsafeScratchId, scratchProjectRoot } from "./identity.ts";
 
 export interface ScratchInitAppInput {
+  /** The invocation's working directory; a relative local recipe ref resolves against it. */
   readonly cwd: string;
   readonly destination: string;
   readonly full: boolean;
@@ -114,9 +115,11 @@ export interface ScratchInitAppInput {
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
 }
 
 export interface ScratchInitAppPortShape {
+  /** Rejects with a ScratchAppError when it already explains the failure, e.g. a refused recipe.ts. */
   readonly initApp: (input: ScratchInitAppInput) => Promise<unknown>;
 }
 
@@ -251,6 +254,7 @@ const mapInitError = (
   input: ScratchAcquireInput,
   cause: unknown,
 ): ScratchSourceUnresolvedError | ScratchAppError => {
+  if (cause instanceof ScratchAppError) return cause;
   const tag = causeTag(cause);
   if (tag !== undefined && RECIPE_RESOLUTION_ERROR_TAGS.has(tag)) {
     return scratchSourceUnresolvedError(input);
@@ -797,7 +801,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         yield* Effect.tryPromise({
           try: () =>
             initAppPort.initApp({
-              cwd: scratchPaths.instanceRoot,
+              cwd: hostCwd,
               destination: scratchPaths.root,
               full: false,
               recipe: ref,
@@ -805,6 +809,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),
+              ...(input.recipeTs === undefined ? {} : { recipeTs: input.recipeTs }),
             }),
           catch: (cause) => mapInitError(input, cause),
         });

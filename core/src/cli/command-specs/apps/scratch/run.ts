@@ -2,6 +2,7 @@ import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { CliInvocation } from "../../../../runtime/invocation-context";
+import { cliRecipeTsGrant, recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
 import {
   type ScratchRunError,
   type ScratchRunResult,
@@ -42,6 +43,7 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
       default: false,
     }),
     answer: Flags.string({ description: "Recipe answer in key=value form (repeatable).", multiple: true }),
+    trust: recipeTrustFlag(),
     keep: Flags.boolean({
       description: "Keep the scratch app after the command exits and print its id.",
       default: false,
@@ -50,12 +52,16 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
   streaming: StreamFrame,
   streamingMode: "live",
   run: Effect.fn("ScratchRunCommand.run")(function* (input: unknown) {
-    const options = scratchRunOptionsFromInput(input);
     const nonInteractive =
       typeof input === "object" &&
       input !== null &&
       "interaction" in input &&
       input.interaction === "non-interactive";
+    const recipeTs = yield* cliRecipeTsGrant(input, { nonInteractive });
+    const options = {
+      ...scratchRunOptionsFromInput(input),
+      ...(recipeTs === undefined ? {} : { recipeTs }),
+    };
     if (!execInputUsesCliHostIo(input) || nonInteractive) return yield* scratchRun(options);
     const invocation = yield* CliInvocation;
     const machineFormat = isMachineResultFormat(commandResultFormat(input));

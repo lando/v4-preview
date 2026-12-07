@@ -1,4 +1,6 @@
 import { IsolateMode } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { cliRecipeTsGrant, recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
 import {
   type ScratchStartResult,
   ScratchStartResultSchema,
@@ -36,6 +38,7 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
     }),
     answers: Flags.string({ description: "Path to a JSON answers file." }),
     yes: yesFlag("Accept every recipe prompt's default without asking."),
+    trust: recipeTrustFlag(),
     interactive: Flags.boolean({
       description: "Force interactive prompting even when stdin or stderr is not a terminal.",
       default: false,
@@ -85,6 +88,11 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
       multiple: true,
     }),
   },
-  run: (input) => scratchStart(scratchStartOptionsFromInput(input)),
+  run: (input) => {
+    const options = scratchStartOptionsFromInput(input);
+    return Effect.flatMap(cliRecipeTsGrant(input, options), (recipeTs) =>
+      scratchStart(recipeTs === undefined ? options : { ...options, recipeTs }),
+    );
+  },
   render: (result) => renderScratchStartResult(result),
 };

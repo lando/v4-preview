@@ -54,6 +54,7 @@ export interface ScratchStartOptions {
   readonly answersFile?: string;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
   readonly isolate?: IsolateMode;
   readonly cwdMountTarget?: string;
   readonly shareGlobalStorage?: boolean;
@@ -317,6 +318,7 @@ export const scratchStartWithSource = Effect.fn("Scratch.start")(function* (
     ...(Object.keys(answers).length === 0 ? {} : { answers }),
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+    ...(options.recipeTs === undefined ? {} : { recipeTs: options.recipeTs }),
     ...(options.isolate === undefined ? {} : { isolate: options.isolate }),
     ...(options.cwdMountTarget === undefined ? {} : { cwdMountTarget: options.cwdMountTarget }),
     ...(options.shareGlobalStorage === undefined ? {} : { shareGlobalStorage: options.shareGlobalStorage }),

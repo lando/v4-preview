@@ -37,6 +37,11 @@ export interface ScratchAcquireInput {
   readonly answers?: Record<string, string>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  /**
+   * How a local `recipe.ts` source may run on the host: `trusted` evaluates it and
+   * `confirm` asks in the terminal first. When omitted, a local recipe.ts is refused.
+   */
+  readonly recipeTs?: "trusted" | "confirm";
   /** Isolation mode. Defaults to full for forks and baked for recipes. */
   readonly isolate?: IsolateMode;
   /** Add one writable cwd bind at an absolute container path in the primary service. */

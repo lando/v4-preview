@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppPlan, type ProviderCapabilities, ProviderId } from "@lando/core/schema";
@@ -89,7 +89,7 @@ const capabilities: ProviderCapabilities = {
 };
 
 const withTempEnv = async <T>(
-  run: (roots: { readonly dataRoot: string; readonly cacheRoot: string }) => Promise<T>,
+  run: (roots: { readonly dataRoot: string; readonly cacheRoot: string; readonly cwd: string }) => Promise<T>,
 ): Promise<T> => {
   const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-recipe-cache-")));
   const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-recipe-data-")));
@@ -104,7 +104,7 @@ const withTempEnv = async <T>(
     process.env.LANDO_USER_CACHE_ROOT = cacheRoot;
     process.env.LANDO_USER_DATA_ROOT = dataRoot;
     process.env.LANDO_USER_CONF_ROOT = confRoot;
-    return await run({ dataRoot, cacheRoot });
+    return await run({ dataRoot, cacheRoot, cwd });
   } finally {
     process.chdir(previousCwd);
     if (previousCacheRoot === undefined) delete process.env.LANDO_USER_CACHE_ROOT;
@@ -344,6 +344,95 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
       expect((await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin")).toEqual(
         [],
       );
+    });
+  });
+});
+
+const toolsConfig = {
+  runtime: 4,
+  services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } },
+};
+
+const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") => {
+  await mkdir(join(cwd, id));
+  const metadata = { id, title: id, description: `Local ${id} recipe.`, version: "1.0.0" };
+  await writeFile(
+    join(cwd, id, `recipe.${format}`),
+    format === "ts"
+      ? `export default ${JSON.stringify({ ...metadata, config: toolsConfig })};\n`
+      : [
+          ...Object.entries(metadata).map(([key, value]) => `${key}: ${value}`),
+          "config:",
+          "  runtime: 4",
+          "  services:",
+          "    tools:",
+          "      type: lando",
+          "      image: busybox:1.37",
+          "      command: sleep infinity",
+          "",
+        ].join("\n"),
+  );
+};
+
+const acquireLocal = (input: { readonly ref: string; readonly recipeTs?: "trusted" | "confirm" }) => {
+  const appliedPlans: AppPlan[] = [];
+  return Effect.flatMap(ScratchAppService, (service) =>
+    Effect.scoped(
+      service.acquire({
+        source: { kind: "recipe", ref: input.ref },
+        detached: true,
+        nonInteractive: true,
+        ...(input.recipeTs === undefined ? {} : { recipeTs: input.recipeTs }),
+      }),
+    ),
+  ).pipe(
+    Effect.provide(makeScratchRecipeLayer(appliedPlans)),
+    Effect.result,
+    Effect.map((outcome) => ({ outcome, appliedPlans })),
+  );
+};
+
+describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
+  test("resolves a relative local recipe against the invocation directory", async () => {
+    await withTempEnv(async ({ cwd }) => {
+      await writeLocalRecipe(cwd, "tool-runner", "yml");
+      const { outcome, appliedPlans } = await Effect.runPromise(acquireLocal({ ref: "./tool-runner" }));
+      expect(outcome._tag).toBe("Success");
+      const appliedPlan = appliedPlans.at(0);
+      if (appliedPlan === undefined) throw new Error("scratch recipe acquire did not apply a plan");
+      expect(await readFile(join(appliedPlan.root, ".lando.yml"), "utf8")).toContain("image: busybox:1.37");
+    });
+  });
+
+  test("refuses an unauthorized local recipe.ts with the trust remediation", async () => {
+    await withTempEnv(async ({ cwd, dataRoot }) => {
+      await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+      const { outcome } = await Effect.runPromise(acquireLocal({ ref: "./tool-runner-ts" }));
+      expect(outcome._tag).toBe("Failure");
+      if (outcome._tag === "Failure") {
+        expect(outcome.failure._tag).toBe("ScratchAppError");
+        expect(outcome.failure.message).toBe(
+          "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
+        );
+        expect(outcome.failure.remediation).toContain("--trust");
+        expect(outcome.failure.remediation).not.toContain("--answer");
+      }
+      expect((await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin")).toEqual(
+        [],
+      );
+    });
+  });
+
+  test("materializes a trusted local recipe.ts", async () => {
+    await withTempEnv(async ({ cwd }) => {
+      await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+      const { outcome, appliedPlans } = await Effect.runPromise(
+        acquireLocal({ ref: "./tool-runner-ts", recipeTs: "trusted" }),
+      );
+      expect(outcome._tag).toBe("Success");
+      const appliedPlan = appliedPlans.at(0);
+      if (appliedPlan === undefined) throw new Error("scratch recipe acquire did not apply a plan");
+      expect(await readFile(join(appliedPlan.root, ".lando.yml"), "utf8")).toContain("image: busybox:1.37");
     });
   });
 });

@@ -825,6 +825,7 @@ Flags:
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
 | `--service` | Service to run the command in (default: the app's primary service). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando apps:scratch:start`
 
@@ -854,6 +855,7 @@ Flags:
 | `--option` | Alias for --answer in key=value form (repeatable). |
 | `--share-global-storage` | Join the shared cross-app network and expose the global app's storage scope. |
 | `--source` | Directory to discover the app to fork from. Requires --fork; defaults to the current directory. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--yes, -y` | Accept every recipe prompt's default without asking. |
 
 Examples:

@@ -57,6 +57,15 @@ export const cliRecipeTsAuthorityFromInput = Effect.fnUntraced(function* (
   return confirm ? ("confirm" as const) : undefined;
 });
 
+/** The recipe.ts authority a native CLI invocation hands to a runtime that builds its own authorization. */
+export const cliRecipeTsGrant = (
+  input: unknown,
+  options: { readonly yes?: boolean; readonly nonInteractive?: boolean } = {},
+) =>
+  Effect.map(cliRecipeTsAuthorityFromInput(input, options), (authority) =>
+    authority === "machine" ? undefined : authority,
+  );
+
 export const recipeInspectionOptions = Effect.fnUntraced(function* (input: unknown) {
   const { cwd } = yield* CliInvocation;
   const authority = yield* cliRecipeTsAuthorityFromInput(input);

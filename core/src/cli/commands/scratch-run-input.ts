@@ -1,4 +1,5 @@
 import type { ExecAppRuntimeOptions } from "@lando/engine/operations/exec";
+import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { parseAnswerFlags } from "../prompts/answer-flags";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { extractSpecAbortSignal } from "../spec/command-spec";
@@ -12,6 +13,7 @@ export interface ScratchRunOptions
   readonly mount: boolean;
   readonly answers: Record<string, string>;
   readonly keep: boolean;
+  readonly recipeTs?: ScratchAcquireInput["recipeTs"];
   readonly signal?: AbortSignal;
   readonly hostIo?: "cli";
   readonly machineFormat?: boolean;
