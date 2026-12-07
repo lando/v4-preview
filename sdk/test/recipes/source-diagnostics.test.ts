@@ -107,8 +107,8 @@ test("reports the authored secret declaration a disposition failure names", () =
       reason: "secret-invalid",
       issues: [
         {
-          path: ["options", "token", "disposition"],
-          message: "Secret disposition does not resolve to a matching sink.",
+          path: ["options", "token", "disposition", "field"],
+          message: "Secret-store field must not be blank.",
         },
       ],
     },
@@ -264,12 +264,12 @@ test("reports every independent secret declaration failure at its authored path"
       reason: "secret-invalid",
       issues: [
         {
-          path: ["options", "a", "disposition"],
-          message: "Secret disposition does not resolve to a matching sink.",
+          path: ["options", "a", "disposition", "field"],
+          message: "Secret-store field must not be blank.",
         },
         {
-          path: ["options", "b", "disposition"],
-          message: "Secret disposition does not resolve to a matching sink.",
+          path: ["options", "b", "disposition", "field"],
+          message: "Secret-store field must not be blank.",
         },
       ],
     },

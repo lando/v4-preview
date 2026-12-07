@@ -29,7 +29,7 @@ export const validateRecipeSecretPrompts = (
     const disposition = prompt.disposition;
     switch (disposition.kind) {
       case "secret-store":
-        return disposition.field.trim().length === 0 ? { reason: "sink-unresolved" } : { disposition };
+        return disposition.field.trim().length === 0 ? { reason: "blank-field" } : { disposition };
       default:
         return disposition.kind satisfies never;
     }
@@ -57,7 +57,7 @@ export const validateRecipeSecretPrompts = (
 };
 
 /**
- * Re-decode only approved reference/sink envelopes at the decomposer boundary.
+ * Re-decode only approved stored-secret references at the decomposer boundary.
  * Unknown fields are rejected rather than stripped so raw bytes cannot hitchhike
  * alongside an approved discriminator. Parse errors are never echoed to callers.
  */

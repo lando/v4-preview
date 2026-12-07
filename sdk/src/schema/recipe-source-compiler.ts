@@ -35,10 +35,8 @@ const secretIssue = (error: RecipeSecretDispositionError): RecipeCompileIssue =>
       return issue(path, "Secret option has conflicting dispositions.");
     case "default-value":
       return issue(["options", error.promptName, "default"], "Secret option cannot have a default.");
-    case "sink-unresolved":
-      return issue(path, "Secret disposition does not resolve to a matching sink.");
-    case "sink-ambiguous":
-      return issue(path, "Secret disposition matches more than one action sink.");
+    case "blank-field":
+      return issue([...path, "field"], "Secret-store field must not be blank.");
     default:
       return error.reason satisfies never;
   }

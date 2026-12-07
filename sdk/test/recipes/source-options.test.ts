@@ -178,7 +178,7 @@ test("excludes secret-store declarations from persistable options", () => {
 test.each([
   { type: { kind: "secret" }, default: "private-value", disposition: { kind: "secret-store", field: "db" } },
   { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } },
-])("rejects secret defaults or unresolved sinks %#", (token) => {
+])("rejects secret defaults and retired init-only dispositions %#", (token) => {
   // Given / When
   const result = compileRecipeSource({ ...source, options: { token } }, context);
   // Then

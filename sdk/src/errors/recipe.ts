@@ -2,11 +2,7 @@ import { Effect, Schema } from "effect";
 
 import { ValidationIssue } from "../schema/validation-issue.ts";
 
-import {
-  choicesUnavailableFields,
-  interactionRequiredFields,
-  promptValidationFields,
-} from "./interaction.ts";
+import { interactionRequiredFields, promptValidationFields } from "./interaction.ts";
 
 export class RecipeError extends Schema.TaggedError<RecipeError>()("RecipeError", {
   message: Schema.String,
@@ -118,10 +114,6 @@ export class RecipePromptValidationError extends Schema.TaggedError<RecipePrompt
   { ...promptValidationFields },
 ) {}
 
-export class RecipeChoicesError extends Schema.TaggedError<RecipeChoicesError>()("RecipeChoicesError", {
-  ...choicesUnavailableFields,
-}) {}
-
 /**
  * Reports a recipe decomposition failure when options, secret references, or
  * generated fragments are invalid, or the requested recipe is missing.
@@ -228,7 +220,7 @@ export class RecipeMigrationChainError extends Schema.TaggedError<RecipeMigratio
 
 /**
  * Reports an invalid recipe secret disposition when a prompt has no unique
- * disposition, declares a default value, or cannot resolve a unique sink.
+ * disposition, declares a default value, or names a blank secret-store field.
  */
 export class RecipeSecretDispositionError extends Schema.TaggedError<RecipeSecretDispositionError>()(
   "RecipeSecretDispositionError",
@@ -237,6 +229,6 @@ export class RecipeSecretDispositionError extends Schema.TaggedError<RecipeSecre
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     recipeId: Schema.String,
     promptName: Schema.String,
-    reason: Schema.Literals(["missing", "multiple", "default-value", "sink-unresolved", "sink-ambiguous"]),
+    reason: Schema.Literals(["missing", "multiple", "default-value", "blank-field"]),
   },
 ) {}

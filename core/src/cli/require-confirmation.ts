@@ -64,7 +64,6 @@ export const requireConfirmation = Effect.fnUntraced(function* (options: {
           return Effect.fail(unavailable());
         case "InteractionCancelledError":
         case "PromptValidationError":
-        case "ChoicesUnavailableError":
           return Effect.succeed(false);
         default:
           return error satisfies never;

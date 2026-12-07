@@ -45,7 +45,7 @@ test("reports every independent secret failure, once per prompt name", () => {
   ).toEqual([
     { promptName: "missing", reason: "missing" },
     { promptName: "duplicated", reason: "multiple" },
-    { promptName: "stored", reason: "sink-unresolved" },
+    { promptName: "stored", reason: "blank-field" },
   ]);
 });
 test("secret-store requires a non-empty field and accepts a named reference", () => {
@@ -56,7 +56,7 @@ test("secret-store requires a non-empty field and accepts a named reference", ()
     manifest([{ ...prompt, disposition: { kind: "secret-store", field: "services.app.token" } }]),
   );
   expect(Result.isFailure(invalid) && invalid.failure.map((failure) => failure.reason)).toEqual([
-    "sink-unresolved",
+    "blank-field",
   ]);
   expect(Result.isSuccess(valid)).toBe(true);
 });

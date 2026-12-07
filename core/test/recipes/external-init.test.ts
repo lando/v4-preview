@@ -27,7 +27,6 @@ const fixture = async () => {
       name: "snapshot-app",
       destination: join(root, "app"),
       nonInteractive: true,
-      runPostInit: false,
       userDataRoot: join(root, "data"),
     },
   };

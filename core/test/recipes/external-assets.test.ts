@@ -22,7 +22,6 @@ const fixture = async () => {
       name: "external-app",
       destination: join(root, "app"),
       nonInteractive: true,
-      runPostInit: false,
       userDataRoot: join(root, "data"),
     },
   };

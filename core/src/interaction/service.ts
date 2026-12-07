@@ -18,12 +18,10 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { RendererHost, writePromptToHost } from "@lando/renderer/io";
 import {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
   PromptValidationError,
-  RecipeChoicesError,
   RecipeMissingAnswerError,
   RecipePromptValidationError,
   causeMessage,
@@ -150,16 +148,6 @@ const mapInteractionError = (cause: unknown, serviceId: string): InteractionErro
       promptType: cause.promptType,
       issue: cause.issue,
       remediation: cause.remediation,
-    });
-  }
-  if (cause instanceof RecipeChoicesError) {
-    return new ChoicesUnavailableError({
-      message: cause.message,
-      promptName: cause.promptName,
-      command: cause.command,
-      kind: cause.kind,
-      remediation: cause.remediation,
-      ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
     });
   }
   if (isCancellation(cause)) {

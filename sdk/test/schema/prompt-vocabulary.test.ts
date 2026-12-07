@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
   PromptValidationError,
-  RecipeChoicesError,
   RecipeMissingAnswerError,
   RecipePromptValidationError,
 } from "@lando/sdk/errors";
@@ -110,15 +108,6 @@ describe("generalized interaction errors", () => {
       new InteractionCancelledError({ message: "m", remediation: "Run lando init and complete its prompts." })
         ._tag,
     ).toBe("InteractionCancelledError");
-    expect(
-      new ChoicesUnavailableError({
-        message: "m",
-        promptName: "p",
-        command: "c",
-        kind: "empty",
-        remediation: "r",
-      })._tag,
-    ).toBe("ChoicesUnavailableError");
     expect(new InteractionUnavailableError({ message: "m", remediation: "r" })._tag).toBe(
       "InteractionUnavailableError",
     );
@@ -137,15 +126,6 @@ describe("generalized interaction errors", () => {
         remediation: "r",
       })._tag,
     ).toBe("RecipePromptValidationError");
-    expect(
-      new RecipeChoicesError({
-        message: "m",
-        promptName: "p",
-        command: "c",
-        kind: "command-failed",
-        remediation: "r",
-      })._tag,
-    ).toBe("RecipeChoicesError");
   });
 });
 

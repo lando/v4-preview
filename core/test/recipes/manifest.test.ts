@@ -213,7 +213,7 @@ version: 0.0.1
     expect(exit.value.prompts?.[0]?.type).toBe("editor");
   });
 
-  test("select with neither `choices:` nor `choicesFrom:` is rejected", async () => {
+  test("select without `choices:` is rejected", async () => {
     const yaml = `${baseHeader}prompts:
   - name: phpVersion
     type: select
