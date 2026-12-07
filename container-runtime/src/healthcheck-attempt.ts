@@ -9,6 +9,8 @@ import {
 } from "@lando/sdk/schema";
 import type { ApplyOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { ContainerPlanError } from "./container-plan-error.ts";
+import { containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
 export const unsupportedHealthcheckTarget = (
@@ -69,6 +71,22 @@ export const validateHealthcheckExecution = Effect.fnUntraced(function* (
             }),
         });
     }
+    // The native create request carries healthcheck durations as integer nanoseconds.
+    yield* Effect.try({
+      try: () => {
+        nativeStartIntervalNs(service);
+        containerHealthcheck(service.healthcheck, plan, service);
+      },
+      catch: (cause) => {
+        if (!(cause instanceof ContainerPlanError)) throw cause;
+        return new ProviderConfigError({
+          providerId: String(plan.provider),
+          operation: "healthcheck.preflight",
+          message: `Service ${service.name} has a healthcheck timing the container engine cannot accept.`,
+          remediation: cause.message,
+        });
+      },
+    });
   }
 });
 

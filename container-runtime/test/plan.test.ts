@@ -13,7 +13,15 @@ import {
   mountSuffix,
   serviceContainerName,
 } from "@lando/container-runtime/plan";
-import { AbsolutePath, type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  HealthcheckInput,
+  PortablePath,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { Schema } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 
 const plan = {
@@ -551,6 +559,80 @@ describe("container plan helpers", () => {
     expect(body.Healthcheck).toMatchObject({
       StartInterval: 2_000_000_000,
     });
+  });
+
+  test("sends authored Compose healthcheck durations as the integer nanoseconds the Engine API takes (#3040)", () => {
+    // Given Compose durations whose seconds are not exact binary fractions.
+    const authored = Schema.decodeUnknownSync(HealthcheckInput)({
+      test: ["CMD", "true"],
+      interval: "67ms",
+      timeout: "1001ms",
+      start_period: "1.001s",
+    });
+    if (authored === false) throw new TypeError("Expected an enabled healthcheck");
+    const timed = {
+      ...service,
+      healthcheck: {
+        kind: "command",
+        command: ["true"],
+        intervalSeconds: authored.intervalSeconds ?? 10,
+        timeoutSeconds: authored.timeoutSeconds ?? 5,
+        retries: 3,
+        startPeriodSeconds: authored.startPeriodSeconds,
+      },
+      extensions: { compose: { healthcheck: { start_interval: "1001ms" } } },
+    } as ServicePlan;
+    // When
+    const body = containerCreateBodyFragment(plan, timed);
+    // Then
+    expect(body.Healthcheck).toEqual({
+      Test: ["CMD", "true"],
+      Interval: 67_000_000,
+      Timeout: 1_001_000_000,
+      Retries: 3,
+      StartPeriod: 1_001_000_000,
+      StartInterval: 1_001_000_000,
+    });
+  });
+
+  test("keeps omitted, explicit-zero, and disabled healthcheck timing distinct", () => {
+    // Given
+    const timing = { kind: "command", command: ["true"], timeoutSeconds: 1, retries: 0 } as const;
+    const omitted = { ...service, healthcheck: { ...timing, intervalSeconds: 0 } };
+    const explicitZero = {
+      ...service,
+      healthcheck: { ...timing, intervalSeconds: 0, startPeriodSeconds: 0 },
+    };
+    const disabled = {
+      ...service,
+      healthcheck: { ...timing, kind: "none", intervalSeconds: 0 },
+    } as ServicePlan;
+    // When / Then
+    expect(containerCreateBodyFragment(plan, omitted).Healthcheck).not.toHaveProperty("StartPeriod");
+    expect(containerCreateBodyFragment(plan, omitted).Healthcheck).not.toHaveProperty("StartInterval");
+    expect(containerCreateBodyFragment(plan, explicitZero).Healthcheck).toMatchObject({
+      Interval: 0,
+      StartPeriod: 0,
+    });
+    expect(containerCreateBodyFragment(plan, disabled).Healthcheck).toEqual({ Test: ["NONE"] });
+  });
+
+  test.each([
+    { case: "a 500us interval", healthcheck: { intervalSeconds: 0.0005 } },
+    { case: "a 1ns start period", healthcheck: { startPeriodSeconds: 1e-9 } },
+    { case: "an interval past the safe nanosecond range", healthcheck: { intervalSeconds: 1e8 } },
+    { case: "a numeric 100ns start interval", startInterval: 1e-7 },
+    { case: "an unparseable start interval", startInterval: "soon" },
+  ])("refuses $case instead of sending 0, a float, or nothing", ({ healthcheck, startInterval }) => {
+    // Given
+    const refused = {
+      ...service,
+      healthcheck: { ...service.healthcheck, ...healthcheck },
+      extensions:
+        startInterval === undefined ? {} : { compose: { healthcheck: { start_interval: startInterval } } },
+    } as ServicePlan;
+    // When / Then
+    expect(() => containerCreateBodyFragment(plan, refused)).toThrow(ContainerPlanError);
   });
 
   test.each(["web", "web_1", "a".repeat(70)])("uses the container name as hostname for %s", (name) => {
