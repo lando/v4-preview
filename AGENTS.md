@@ -136,7 +136,7 @@ Keep this file compact: add only repo-specific facts an agent would likely miss.
 
 ## Working Tree Discipline
 
-- `main` uses a merge queue: `gh pr merge --squash` enqueues; never use `--admin` to bypass it.
+- `main` uses GitHub's merge queue: enqueue reviewed PRs with passing required checks using `gh pr merge --squash`. The `merge_group` CI checks the cumulative integration with current `main` and preceding queue entries. Do not rebase or merge `main` into a PR just to refresh its ancestry; resolve real conflicts, review and test the result again, then enqueue. Preserve queue order and all required checks; never use `--admin` to bypass the queue.
 - Parallel agent work: give each track its own worktree, bootstrapped (`bun run bootstrap`) before the agent starts, and confirm the agent actually started before treating the worktree as owned. Tracks run only focused tests; run full shards once, serially, on the merged tree, because concurrent shard runs on one host cause spurious timeouts. Review every track's diff before merging it, and land the result as one commit per lifecycle or behavior change, with behavior changes named in the PR.
 - Generated outputs and `dist/`/`.tsbuildinfo` can appear after typecheck/build/codegen; clean with `bun run clean` when needed.
 - Do not commit or stage unrelated generated drift. If a generator change is intentional, include the generator and its emitted outputs in the same change.
