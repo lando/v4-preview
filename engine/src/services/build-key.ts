@@ -19,12 +19,7 @@ interface StableBuildInput {
     readonly name: string;
     readonly type: string;
     readonly artifact: unknown;
-    readonly command: unknown;
-    readonly entrypoint: unknown;
-    readonly environment: ReadonlyArray<readonly [string, unknown]>;
     readonly user: string | undefined;
-    readonly workingDirectory: string | undefined;
-    readonly mounts: ReadonlyArray<unknown>;
     readonly buildSteps: ReadonlyArray<unknown>;
     readonly configSources: ReadonlyArray<unknown>;
   };
@@ -201,6 +196,9 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
     }));
 };
 
+// Only what reaches the provider build is hashed here. Environment, command, entrypoint, working
+// directory, and mounts are applied when the container is created, so two apps that differ only there
+// share one image.
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
@@ -213,13 +211,7 @@ const stableBuildInput = (
         name: String(service.name),
         type: service.type,
         artifact,
-        command: service.command,
-        entrypoint: service.entrypoint,
-        environment: providerEnvironment(service.environment),
         user: service.user,
-        workingDirectory:
-          service.workingDirectory === undefined ? undefined : String(service.workingDirectory),
-        mounts: service.mounts.filter((mount) => mount.type === "bind").map(mountBuildInput),
         buildSteps: artifactBuildStepsFor(service),
         configSources: configSourcesFor(service),
       },

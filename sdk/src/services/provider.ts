@@ -157,6 +157,14 @@ export interface ArtifactBuildContextFile {
   readonly sha256: string;
 }
 
+/**
+ * One service's image build. The engine reuses a built image for every service, in any app, whose
+ * image inputs match `buildKey`, so the image MUST depend only on those inputs: the base reference and
+ * resolved digest or the build context, spec, args, and target; the service's ordered `build`-phase
+ * steps with their users, acquisitions, and CA files; and the final `user`. The service's environment,
+ * command, entrypoint, working directory, and mounts apply when the container is created and MUST NOT
+ * reach image construction, although `plan` carries them.
+ */
 export interface ArtifactBuildRequest {
   readonly app: AppId;
   readonly service: ServiceName;

@@ -56,6 +56,10 @@
       }
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-runtime-settings",
+      "digest": "621cbd2dffc27d274fe031378f04d8285856a8d0c8f0285e5de6e2ec34388813"
+    },
+    {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-disabled",
       "digest": "f9d3464426058740ff91a7998d78b7395b5f67becf4a982e56093ebd99a23589"
     },
