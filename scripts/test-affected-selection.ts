@@ -5,7 +5,8 @@ import type ts from "@typescript/typescript6";
 import { loadWorkspacePackages, resolveFile, resolveWorkspaceSpecifier } from "./boundary/graph.ts";
 import { scanLiterals } from "./boundary/literals.ts";
 import { readFileAtCommit, resolveMergeBase } from "./git-changes.ts";
-import { scanModuleEdgesFromSource } from "./module-edge-scan.ts";
+import { type ModuleEdgeUse, scanModuleEdgesFromSource } from "./module-edge-scan.ts";
+import * as bindings from "./test-affected-bindings.ts";
 import { blindManifestImports, classifyConfigChanges } from "./test-affected-manifest.ts";
 import { modelPreloads } from "./test-affected-preload.ts";
 import {
@@ -20,6 +21,7 @@ import {
   relativePath,
   sorted,
   sourceFiles,
+  staticSpecifierStarts,
 } from "./test-affected-sources.ts";
 import { collectShardedTestFiles } from "./test-shards.ts";
 
@@ -61,6 +63,7 @@ export const selectAffectedTests = async (options: {
   for (const path of changed) if (SOURCE.test(path)) files.add(resolve(root, path));
   const preloads = await configuredPreloads(root, files, packages);
   const reverse = new Map<string, Set<string>>();
+  const uses = new Map<string, ModuleEdgeUse[]>();
   const fixtureSources = new Map<string, string[]>();
   const resourcePaths = changed.filter((path) => !SOURCE.test(path) || fixtureApp(path));
   const priorEdges = new Set<string>();
@@ -69,10 +72,12 @@ export const selectAffectedTests = async (options: {
     broadReason = `test preload configuration uncertain: ${preloads.error}`;
     uncertain.add(`test preload configuration: ${preloads.error}`);
   }
-  const addEdge = (from: string, to: string): void => {
+  const addEdge = (from: string, to: string, use?: ModuleEdgeUse): void => {
     const incoming = reverse.get(to) ?? new Set<string>();
     incoming.add(from);
     reverse.set(to, incoming);
+    const key = `${from}\0${to}`;
+    uses.set(key, [...(uses.get(key) ?? []), use ?? { kind: "module" }]);
   };
   for (const test of eligible) {
     for (const preload of preloads.roots) addEdge(resolve(root, test), preload);
@@ -118,8 +123,10 @@ export const selectAffectedTests = async (options: {
     }
     const targets: string[] = [];
     if (!prior) sources.set(file, source);
+    // A static import's specifier is a module edge below, with the names it takes.
+    const specifiers = staticSpecifierStarts(source);
     for (const value of [
-      ...literals.map((literal) => literal.value),
+      ...literals.filter((literal) => !specifiers.has(literal.start)).map((literal) => literal.value),
       ...(prior ? [] : joinedLiterals(source)),
     ]) {
       const target = entryReference(file, norm(value));
@@ -151,7 +158,7 @@ export const selectAffectedTests = async (options: {
       }
       const target = resolveFile(targetBase, files);
       if (target) {
-        addEdge(file, target);
+        addEdge(file, target, edge.use);
         if (prior) priorEdges.add(`${file}\0${target}`);
         targets.push(target);
       } else if (!SOURCE.test(targetBase) && extname(targetBase) && existsSync(targetBase)) {
@@ -173,6 +180,7 @@ export const selectAffectedTests = async (options: {
     const blob = Bun.file(file);
     if (await blob.exists()) pending.push(...scan(file, await blob.text()));
   }
+  const priorSources = new Map<string, ts.SourceFile>();
   if (options.baseRef) {
     uncertain.add(
       "history: prior edges reconstructed only for supplied changed source paths; omitted rewritten importers may hide dependencies",
@@ -180,7 +188,9 @@ export const selectAffectedTests = async (options: {
     const mergeBase = await resolveMergeBase(root, options.baseRef, "HEAD");
     for (const path of changed.filter((path) => SOURCE.test(path))) {
       const content = await readFileAtCommit(root, mergeBase, path);
-      if (content !== undefined) scan(resolve(root, path), content, true);
+      if (content === undefined) continue;
+      scan(resolve(root, path), content, true);
+      priorSources.set(path, parseSource(path, content));
     }
   }
   const preloadModel = modelPreloads({ roots: preloads.roots, sources, resolveImport });
@@ -195,44 +205,36 @@ export const selectAffectedTests = async (options: {
   const eligibleSet = new Set(eligible);
   const crosses = (witness: readonly string[], edges: ReadonlySet<string>): boolean =>
     witness.some((entry, index) => index > 0 && edges.has(`${entry}\0${witness[index - 1]}`));
+  const graph = bindings.bindingGraph({ reverse, uses, sources, lazyImports: preloadModel.lazyImports });
+  const rootState = async (path: string, file: string): Promise<bindings.Affected> => {
+    const source = SOURCE.test(path) && Bun.file(file);
+    const current = source && (await source.exists()) ? parseSource(file, await source.text()) : undefined;
+    const baseKnown = options.baseRef !== undefined && SOURCE.test(path);
+    return bindings.changedRoot([current, priorSources.get(path)], baseKnown);
+  };
   for (const changedPath of changed) {
     const rootPath = resolve(root, changedPath);
-    const queue: string[][] = [[rootPath]];
-    const reached = new Set<string>();
-    for (let head = 0; head < queue.length; head++) {
-      const witness = queue[head];
-      if (!witness) continue;
-      const node = witness[witness.length - 1];
-      if (!node || reached.has(node)) continue;
-      reached.add(node);
+    const reached = bindings.reachedModules(graph, {
+      root: rootPath,
+      state: await rootState(changedPath, rootPath),
+      seeds: fixtureSources.get(changedPath) ?? [],
+    });
+    for (const [node, witness] of reached) {
       const path = norm(relative(root, node));
-      if (eligibleSet.has(path)) {
-        matched.add(changedPath);
-        if (!witnesses.has(path)) {
-          witnesses.set(
-            path,
-            witness.map((entry) => norm(relative(root, entry))),
-          );
-          const first = witness[1];
-          if (
-            first &&
-            !reverse.get(rootPath)?.has(first) &&
-            fixtureSources.get(changedPath)?.includes(first)
-          ) {
-            fixtureTests.add(path);
-          }
-          if (crosses(witness, priorEdges)) priorTests.add(path);
-          if (crosses(witness, preloadModel.globalEdges)) preloadGlobalTests.add(path);
-          if (preloads.roots.includes(witness[witness.length - 2] ?? "")) {
-            sharedPreloadTests.add(path);
-          }
-        }
+      if (!eligibleSet.has(path)) continue;
+      matched.add(changedPath);
+      if (witnesses.has(path)) continue;
+      witnesses.set(
+        path,
+        witness.map((entry) => norm(relative(root, entry))),
+      );
+      const first = witness[1];
+      if (first && !reverse.get(rootPath)?.has(first) && fixtureSources.get(changedPath)?.includes(first)) {
+        fixtureTests.add(path);
       }
-      for (const importer of sorted(reverse.get(node) ?? [])) {
-        if (!preloadModel.lazyImports.has(`${importer}\0${node}`)) queue.push([...witness, importer]);
-      }
-      // Literal references come after import edges so an import witness wins.
-      if (head === 0) queue.push(...(fixtureSources.get(changedPath) ?? []).map((file) => [rootPath, file]));
+      if (crosses(witness, priorEdges)) priorTests.add(path);
+      if (crosses(witness, preloadModel.globalEdges)) preloadGlobalTests.add(path);
+      if (preloads.roots.includes(witness[witness.length - 2] ?? "")) sharedPreloadTests.add(path);
     }
   }
   if (broadReason) {

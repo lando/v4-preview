@@ -13,6 +13,21 @@ import ts from "@typescript/typescript6";
 
 export type ModuleEdgeKind = "import" | "dynamic-import" | "require" | "re-export";
 
+/**
+ * What an edge takes from the target module. `module` covers every edge that
+ * depends on the whole module: namespace and side-effect imports, `import()`,
+ * and `require()`. Names are module-side; a default import is `default`.
+ */
+export type ModuleEdgeUse =
+  | { readonly kind: "module" }
+  | { readonly kind: "bindings"; readonly names: ReadonlyArray<string> }
+  | {
+      readonly kind: "re-export";
+      readonly bindings: ReadonlyArray<{ readonly imported: string; readonly exported: string }>;
+    }
+  | { readonly kind: "re-export-all" }
+  | { readonly kind: "re-export-namespace"; readonly exported: string };
+
 export interface ModuleEdge {
   readonly kind: ModuleEdgeKind;
   readonly typeOnly: boolean;
@@ -31,6 +46,7 @@ export interface ModuleEdge {
    * `re-export` edges. Empty for namespace/star/dynamic/require edges.
    */
   readonly names: ReadonlyArray<string>;
+  readonly use: ModuleEdgeUse;
 }
 
 /**
@@ -164,6 +180,30 @@ const namedReExportNames = (exportClause: ts.NamedExportBindings | undefined): R
   return exportClause.elements.map((element) => element.propertyName?.text ?? element.name.text);
 };
 
+const WHOLE_MODULE: ModuleEdgeUse = { kind: "module" };
+
+const importUse = (importClause: ts.ImportClause | undefined): ModuleEdgeUse => {
+  const namedBindings = importClause?.namedBindings;
+  if (namedBindings && !ts.isNamedImports(namedBindings)) return WHOLE_MODULE;
+  const names = [...(importClause?.name ? ["default"] : []), ...namedImportNames(importClause)];
+  return names.length > 0 ? { kind: "bindings", names } : WHOLE_MODULE;
+};
+
+const reExportUse = (exportClause: ts.NamedExportBindings | undefined): ModuleEdgeUse => {
+  if (!exportClause) return { kind: "re-export-all" };
+  if (ts.isNamespaceExport(exportClause))
+    return { kind: "re-export-namespace", exported: exportClause.name.text };
+  // `export {} from "x"` takes no binding but still loads the module.
+  if (exportClause.elements.length === 0) return WHOLE_MODULE;
+  return {
+    kind: "re-export",
+    bindings: exportClause.elements.map((element) => ({
+      imported: element.propertyName?.text ?? element.name.text,
+      exported: element.name.text,
+    })),
+  };
+};
+
 const isTypeOnlyImport = (importClause: ts.ImportClause | undefined): boolean => {
   if (importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword) return true;
   const bindings = importClause?.namedBindings;
@@ -206,6 +246,7 @@ export const scanModuleEdgesFromSource = (source: ts.SourceFile): ReadonlyArray<
         specifier: node.moduleSpecifier.text,
         line: lineOf(node),
         names: namedImportNames(node.importClause),
+        use: importUse(node.importClause),
       });
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) {
       if (ts.isStringLiteral(node.moduleSpecifier)) {
@@ -215,6 +256,7 @@ export const scanModuleEdgesFromSource = (source: ts.SourceFile): ReadonlyArray<
           specifier: node.moduleSpecifier.text,
           line: lineOf(node),
           names: namedReExportNames(node.exportClause),
+          use: reExportUse(node.exportClause),
         });
       }
     } else if (ts.isCallExpression(node)) {
@@ -230,6 +272,7 @@ export const scanModuleEdgesFromSource = (source: ts.SourceFile): ReadonlyArray<
             specifier,
             line: lineOf(node),
             names: [],
+            use: WHOLE_MODULE,
           });
         }
       }
