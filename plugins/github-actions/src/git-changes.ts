@@ -25,13 +25,35 @@ const gitSettings = {
 };
 type Environment = Readonly<Record<string, string>>;
 /**
- * The host environment without any `GIT_*` variable, plus the settings above. Git hooks export
- * `GIT_DIR` and friends, which would otherwise make git read another repository than `root`.
+ * Variables that select or redirect the repository, object store, or history git reads. Git hooks
+ * export `GIT_DIR` and friends, which would otherwise make git compare another repository than
+ * `root`. This follows `git rev-parse --local-env-vars` (what git clears when it switches
+ * repositories) plus the discovery variables, but keeps that list's `GIT_CONFIG`,
+ * `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`: they configure git (CI images pass
+ * `safe.directory` that way) rather than choose the repository.
  */
+const repositorySelectors = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+  "GIT_CEILING_DIRECTORIES",
+  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+  "GIT_GRAFT_FILE",
+  "GIT_SHALLOW_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+]);
+/** The host environment without repository selectors, plus the settings above. */
 const gitEnvironment = Effect.fnUntraced(function* () {
   const host = (yield* HostEnvironment) ?? process.env;
   const kept = Object.entries(host).flatMap(([name, value]): [string, string][] =>
-    value === undefined || (process.platform === "win32" ? name.toUpperCase() : name).startsWith("GIT_")
+    value === undefined || repositorySelectors.has(process.platform === "win32" ? name.toUpperCase() : name)
       ? []
       : [[name, value]],
   );

@@ -161,6 +161,29 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     });
   });
 
+  it("passes configuration from the environment through to git", async () => {
+    await using box = await sandbox();
+    const repo = await forkedRepository(box, { "feature.txt": "x\n" });
+    await git(box, repo, ["update-ref", "refs/remotes/upstream/main", "main"]);
+    // `upstream/main` names a branch only when git knows the remote, here only from the environment.
+    const configured = {
+      ...process.env,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "remote.upstream.url",
+      GIT_CONFIG_VALUE_0: "https://example.test/upstream.git",
+    };
+    const branch = (env: Readonly<Record<string, string | undefined>>) =>
+      Effect.runPromise(
+        readGitChanges({ root: repo, base: "upstream/main" }).pipe(
+          Effect.map((comparison) => comparison.base.branch),
+          Effect.provide(processRunnerLayer),
+          Effect.provideService(HostEnvironment, env),
+        ),
+      );
+
+    expect([await branch(process.env), await branch(configured)]).toEqual([undefined, "main"]);
+  });
+
   it("keeps a byte order mark that starts the first changed path", async () => {
     await using box = await sandbox();
     const repo = await forkedRepository(box, { "\uFEFFbom.txt": "x\n" });
