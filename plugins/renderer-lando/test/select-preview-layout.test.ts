@@ -129,16 +129,41 @@ describe("resolveSelectDescriptionWindow", () => {
     });
     expect(resolveSelectDescriptionWindow(side, "Choice", multiline, -1)).toEqual(first);
   });
-  test("long repeated titles leave body space in the side pane", () => {
-    const tiny = { ...side, previewRows: 2 };
+  test("keeps paging possible at the minimum actual side pane height", () => {
+    const tiny = resolveSelectPreviewLayout({
+      cols: 80,
+      rows: 8,
+      hasPreview: true,
+      optionCount: 1,
+      issueRows: 0,
+      searchRows: 0,
+    });
+    expect(tiny).toMatchObject({ mode: "side", listRows: 2, previewRows: 2 });
     expect(resolveSelectDescriptionWindow(tiny, "A very long title ".repeat(10), multiline, 0)).toMatchObject(
       {
         title: [],
         body: ["one", "PgUp/Dn 1-1/6"],
         height: 2,
         pageSize: 1,
+        maxOffset: 5,
       },
     );
+    expect(resolveSelectDescriptionWindow(tiny, "One", multiline, 5)).toMatchObject({
+      title: [],
+      body: ["six", "PgUp/Dn 6-6/6"],
+      offset: 5,
+    });
+  });
+  test("pages a one-row description even when there is no room for a hint", () => {
+    const oneRow = { ...side, previewRows: 1 };
+    expect(resolveSelectDescriptionWindow(oneRow, "Choice", multiline, 99)).toEqual({
+      title: [],
+      body: ["six"],
+      height: 1,
+      offset: 5,
+      pageSize: 1,
+      maxOffset: 5,
+    });
   });
   test("counts explicit title and body lines and measures wide text in terminal cells", () => {
     const narrow = { ...side, previewCols: 12, previewRows: 6 };

@@ -138,12 +138,13 @@ export const resolveSelectDescriptionWindow = (
   if (descriptionLines.length > height - titleRows && height >= 2)
     titleRows = Math.min(titleRows, height - 2);
   const bodyRows = height - titleRows;
-  const overflow = bodyRows > 1 && descriptionLines.length > bodyRows;
-  const pageSize = overflow ? bodyRows - 1 : bodyRows;
+  const overflow = bodyRows > 0 && descriptionLines.length > bodyRows;
+  const showHint = overflow && bodyRows > 1;
+  const pageSize = showHint ? bodyRows - 1 : bodyRows;
   const maxOffset = overflow ? descriptionLines.length - pageSize : 0;
   const offset = clamp(0, requestedOffset, maxOffset);
   const visible = descriptionLines.slice(offset, offset + pageSize);
-  const hint = overflow
+  const hint = showHint
     ? truncateToWidth(`PgUp/Dn ${offset + 1}-${offset + visible.length}/${descriptionLines.length}`, width)
     : undefined;
   return {

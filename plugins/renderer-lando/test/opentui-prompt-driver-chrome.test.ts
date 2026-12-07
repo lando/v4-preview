@@ -281,6 +281,47 @@ describe("prompt chrome", () => {
     await expect(answer).resolves.toBe("2");
   });
 
+  test("keeps a single long titled choice pageable when the preview shrinks and expands", async () => {
+    const testSetup = await makeSetup(80, 24);
+    const driver = await makeDriver(testSetup);
+    const answer = driver.readRaw({
+      prompt: { ...basePrompt, type: "select" },
+      mode: "normal",
+      choices: [
+        {
+          label: "First title line\nSecond title line\nThird title line",
+          description: "body-one\nbody-two\nbody-three\nbody-four",
+        },
+      ],
+    });
+    await waitForBuild(testSetup);
+    const frame = () => testSetup.captureCharFrame();
+    expect(frame()).toContain("body-one");
+    expect(frame()).toContain("PgUp/Dn 1-1/4");
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("body-two");
+
+    testSetup.resize(80, 8);
+    await testSetup.renderOnce();
+    expect(frame()).toContain("body-two");
+    expect(frame()).toContain("PgUp/Dn 2-2/4");
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("body-three");
+
+    testSetup.resize(80, 24);
+    await testSetup.renderOnce();
+    expect(frame()).toContain("body-three");
+    expect(frame()).toContain("PgUp/Dn 3-3/4");
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("body-four");
+    testSetup.mockInput.pressEnter();
+    await flushInput(testSetup);
+    await expect(answer).resolves.toBe("1");
+  });
+
   test("side preview repeats a list-clipped title above the description", async () => {
     const longTitle = "Node + programmatic Landofile";
     const testSetup = await makeSetup(80, 24);
