@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus } from "@lando/sdk/test";
 import { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
+import { parse } from "yaml";
 
 test("quoteYamlScalar always double-quotes with JSON escapes", () => {
   // Given: strings with quotes, whitespace, backslashes, and a control character.
@@ -95,6 +96,13 @@ test("isYamlPlainSafe keeps the fixture-critical plain set", () => {
   const values = ["8080:80", ":host", "./x", "/abs", "docker.io/n:1", "--", "a-b_c.d"];
   // When / Then: each spelling stays plain.
   for (const value of values) expect(isYamlPlainSafe(value), value).toBe(true);
+});
+
+test.each([".", "+.", "-.", ".e1", ".e+1"])("preserves %j as a string under YAML 1.1", (value) => {
+  const document = `k: ${yamlScalarText(value)}`;
+  expect(parse(document, { version: "1.1" })).toEqual({ k: value });
+  expect(parse(document)).toEqual({ k: value });
+  expect(Bun.YAML.parse(document)).toEqual({ k: value });
 });
 
 test("yamlScalarText emits plain iff Bun.YAML.parse returns the identical string", () => {
