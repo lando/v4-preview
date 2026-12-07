@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 
-/** The outcome of merging an edited buffer with changes another writer made to the same file. */
 export type ConfigTextMerge =
   | { readonly kind: "clean"; readonly text: string }
   | { readonly kind: "conflict" };
@@ -77,13 +76,15 @@ export const mergeConfigText = Effect.fnUntraced(function* (input: {
   let text = "";
   let position = 0;
   let index = 0;
-  while (index < hunks.length) {
-    const first = hunks[index] as Hunk;
+  while (true) {
+    const first = hunks[index];
+    if (first === undefined) break;
     const group = [first];
     let end = first.end;
     index += 1;
-    while (index < hunks.length && (hunks[index] as Hunk).start <= end) {
-      const next = hunks[index] as Hunk;
+    while (true) {
+      const next = hunks[index];
+      if (next === undefined || next.start > end) break;
       group.push(next);
       end = Math.max(end, next.end);
       index += 1;

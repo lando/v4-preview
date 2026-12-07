@@ -25,7 +25,6 @@ interface ConfigStoreFields<ERead, EWrite, RRead> {
   readonly ready: Effect.Effect<void, ERead, RRead>;
   readonly readFailure: (cause: unknown) => ERead;
   readonly writeFailure: (cause: unknown) => EWrite;
-  /** Where an `edit` keeps a buffer it could not merge: `configEditRecoveryDir` under the user data root. */
   readonly recoveryDir: Effect.Effect<string, ERead, RRead>;
 }
 
@@ -65,7 +64,6 @@ const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, u
     remediation: `Edit the file the link points to directly, or replace the link at ${store.file} with a regular file.`,
   });
 
-// An `edit` never surfaces this: it merges again, then keeps the buffer in a recovery file.
 const conflict = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
   new ConfigWriteConflictError({
     file: store.file,
@@ -145,12 +143,10 @@ export interface ConfigEditAttempt<ERead, EWrite, RRead> extends ConfigWriteAtte
   readonly edited: EditorRunResult | undefined;
 }
 
-// An edit merges again when the file changes once more while the merged text validates.
 const EDIT_ATTEMPTS = 3;
 
 type EditRefusal = "overlap" | "changing";
 
-/** Keep the edited buffer owner-only under the recovery directory and return its path. */
 const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
   content: string,
@@ -158,7 +154,7 @@ const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRea
   const dir = yield* store.recoveryDir;
   const stamp = DateTime.formatIso(yield* DateTime.now).replaceAll(":", "-");
   const file = join(dir, `${stamp}-${randomUUID().slice(0, 8)}-${basename(store.file).replace(/^\.+/u, "")}`);
-  const kept = yield* PrivateFileAccessService.pipe(
+  return yield* PrivateFileAccessService.pipe(
     Effect.flatMap((access) =>
       Effect.tryPromise(() => mkdir(dir, { recursive: true, mode: 0o700 })).pipe(
         Effect.andThen(
@@ -176,7 +172,6 @@ const keepEditedBuffer = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRea
     Effect.as(file),
     Effect.catch((cause) => Effect.succeed({ unsaved: cause })),
   );
-  return kept;
 });
 
 const refuseEdit = Effect.fnUntraced(function* <ERead, EWrite, ELock, RRead, RLock>(
@@ -243,22 +238,20 @@ export const editConfig = Effect.fnUntraced(function* <
   const buffer = edited.content;
   type Saved = EditRefusal | (A & { readonly merged: boolean });
   const once = readStore(store, "edit").pipe(
-    Effect.flatMap((current) => {
-      const attempt = attemptFor(store, current, "edit");
-      if (configSnapshotsMatch(snapshot, current))
-        return run({ ...attempt, edited }).pipe(
-          Effect.map((outcome): Saved => ({ ...outcome, merged: false })),
-        );
-      return mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text }).pipe(
-        Effect.flatMap((merge) =>
-          merge.kind === "conflict"
-            ? Effect.succeed<Saved>("overlap")
-            : run({ ...attempt, edited: { kind: "edited", content: merge.text } }).pipe(
-                Effect.map((outcome): Saved => ({ ...outcome, merged: true })),
-              ),
-        ),
-      );
-    }),
+    Effect.flatMap((current) =>
+      Effect.gen(function* () {
+        const attempt = attemptFor(store, current, "edit");
+        const merged = !configSnapshotsMatch(snapshot, current);
+        let nextEdited = edited;
+        if (merged) {
+          const merge = yield* mergeConfigText({ base: opened, ours: buffer, theirs: attempt.text });
+          if (merge.kind === "conflict") return yield* Effect.succeed<Saved>("overlap");
+          nextEdited = { kind: "edited", content: merge.text };
+        }
+        const outcome = yield* run({ ...attempt, edited: nextEdited });
+        return { ...outcome, merged };
+      }),
+    ),
   );
   const attempt = (remaining: number): typeof once =>
     once.pipe(
