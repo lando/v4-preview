@@ -359,7 +359,7 @@ The first run prints `created .env`. Run it again and it prints `.env already ex
 
 Lando lowercases each path segment, turns anything outside `a-z`, `0-9`, `_`, and `-` into `-`, collapses repeated `-` into one, and trims `-` from both ends.
 
-A script whose canonical command or active top-level name collides with a built-in command fails the rebuild with `CommandAliasConflictError`, and the invalid command index is not written. For example, `info.bun.sh` collides with `app:info`, while `version.bun.sh` collides with the default `version` alias. A built-in canonical id such as `app:info` can only be renamed: disabling or remapping aliases doesn't free it, so the error's remediation offers only the rename. An alias collision has two more fixes, and the remediation names them: map the name to the script with `commandAliases.custom.version: app:version`, or list `version` under `commandAliases.disabled` to turn the built-in alias off. `lando app:config:lint` reports the same collision before any rebuild, as a `script.front-matter` error at the script with `reason` `built-in-command-id` or `built-in-alias`. Typing a built-in name such as `lando version` never rebuilds the app's commands, so run `lando app:cache:refresh`, or let `lando start` refresh them, once after the change. With the name mapped, `lando version` then runs the script. With the alias disabled, `lando version` fails as an unknown command, and the script answers only to `lando app:version`.
+A script whose canonical command or active top-level name collides with a built-in command fails the rebuild with `CommandAliasConflictError`, and the invalid command index is not written. For example, `info.bun.sh` collides with `app:info`, while `version.bun.sh` collides with the default `version` alias. A built-in canonical id such as `app:info` can only be renamed: disabling or remapping aliases doesn't free it, so the error's remediation offers only the rename. An alias collision has two more fixes, and the remediation names them: map the name to the script with `commandAliases.custom.version: app:version`, or list `version` under `commandAliases.disabled` to turn the built-in alias off. `lando app:config:lint` reports the same collision before any rebuild, as a `script.front-matter` error at the script with `reason` `built-in-command-id` or `built-in-alias`. Either change takes effect on the next command, with no refresh. With the name mapped, `lando version` runs the script. With the alias disabled, `lando version` fails as an unknown command, and the script answers only to `lando app:version`.
 
 A script named after a scratch command, such as `run.bun.sh` or `scratch/clean.bun.sh`, doesn't fail the rebuild, so your other commands keep working. Running that script, as `lando app:run` or `lando app:scratch:clean`, fails with `CommandAliasConflictError` and tells you to rename it; no `commandAliases` setting frees a scratch name.
 
@@ -916,12 +916,10 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
     </Step>
     <Step name="remap-alias-to-script">
       <UseFixture name="alias-conflict-remapped" />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*script version" } }} />
     </Step>
     <Step name="disable-alias-for-script">
       <UseFixture name="alias-conflict-disabled" />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "script version" } }} />
       <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCommandError\"" } }} />
     </Step>

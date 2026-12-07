@@ -1221,6 +1221,8 @@ describe("ci workflow", () => {
     expect(perfBudget).toContain("        run: bun run bench:tooling-hot-path -- --binary dist/lando");
     expect(perfBudget).toContain("      - name: Run OpenTUI startup benchmark");
     expect(perfBudget).toContain("        run: bun run bench:opentui-startup -- --binary dist/lando");
+    expect(perfBudget).toContain("      - name: Run command alias routing benchmark");
+    expect(perfBudget).toContain("        run: bun run bench:command-alias-routing -- --binary dist/lando");
 
     expect(perfBudget.indexOf("Download Linux x64 binary artifact")).toBeLessThan(
       perfBudget.indexOf("Restore binary executable bit"),
@@ -1230,6 +1232,9 @@ describe("ci workflow", () => {
     );
     expect(perfBudget.indexOf("Run OpenTUI startup benchmark")).toBeLessThan(
       perfBudget.indexOf("Run tooling hot-path benchmark"),
+    );
+    expect(perfBudget.indexOf("Run tooling hot-path benchmark")).toBeLessThan(
+      perfBudget.indexOf("Run command alias routing benchmark"),
     );
   });
 

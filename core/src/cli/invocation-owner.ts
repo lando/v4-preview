@@ -160,11 +160,15 @@ export const resolveInvocationOwner = async (
   }
 
   // A route that does not claim the token leaves a built-in alias (bun, x, run)
-  // as the owner; a failed route still renders its own diagnostic.
+  // as the owner; a failed route still renders its own diagnostic. A cache miss never falls back to
+  // the built-in: routing only misses on an alias token whose policy remaps it to a task.
   if (route?._tag === "built-in")
-    return { kind: "built-in", entry: route.entry, resolution: route.resolution };
-  // A cache miss never falls back to the built-in: routing misses only on a token the last known
-  // policy leaves to a task, which the index alone can route.
+    return {
+      kind: "built-in",
+      entry: route.entry,
+      resolution: route.resolution,
+      ...(route.routedPolicy === undefined ? {} : { routedPolicy: route.routedPolicy }),
+    };
   if (route === undefined || route._tag === "not-tooling") {
     const owner = globalAliasOwner();
     if (owner !== undefined) return owner;

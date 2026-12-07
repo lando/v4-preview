@@ -7,6 +7,7 @@ import { Effect, Layer } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { rejectBuiltInCliInput } from "./built-in-cli-validation";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
+import { hostProxyAliasPolicy } from "./built-in-help-names";
 import { runMetaVersion } from "./cli-adapters/meta-plugin";
 import { isHelpTopic } from "./cold-help-rows";
 import { commandRequestsPayloadStdout } from "./command-stdout-request";
@@ -73,6 +74,7 @@ import { dispatchHelpTarget, rejectUnknownHelpFlags } from "./run-help";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { refuseToolingInvocation } from "./tooling-refusal";
+import type { BuiltInReach } from "./tooling-route";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
@@ -356,10 +358,13 @@ const runCompiledCli = async (
     });
   };
 
-  const runBuiltInOwner = async ({
-    entry,
-    resolution,
-  }: Extract<InvocationOwner, { kind: "built-in" }>): Promise<void> => {
+  const runBuiltInOwner = async (owner: Extract<InvocationOwner, { kind: "built-in" }>): Promise<void> => {
+    const { entry } = owner;
+    // A host-proxy call never reads the Landofile, so help names the built-in by the index's policy.
+    const helpReach = async (): Promise<BuiltInReach> =>
+      hostProxy === undefined || owner.routedPolicy !== undefined
+        ? owner
+        : { ...owner, routedPolicy: await hostProxyAliasPolicy(context, catalog.globalAliasPolicy) };
     if (entry.spec.id === "meta:mcp") {
       const terminator = tokens.argv.indexOf("--");
       const beforeTerminator = terminator === -1 ? tokens.argv : tokens.argv.slice(0, terminator);
@@ -371,12 +376,12 @@ const runCompiledCli = async (
       const separator = tail.indexOf("--");
       const beforeSeparator = separator === -1 ? tail : tail.slice(0, separator);
       if (beforeSeparator.length > 0 && beforeSeparator.every((arg) => arg === "-h" || arg === "--help")) {
-        await dispatchHelpTarget(entry.spec.id, catalog, signal, resolution);
+        await dispatchHelpTarget(entry.spec.id, catalog, signal, await helpReach());
         return;
       }
     }
     if (split.help) {
-      await dispatchHelpTarget(entry.spec.id, catalog, signal, resolution);
+      await dispatchHelpTarget(entry.spec.id, catalog, signal, await helpReach());
       return;
     }
     if (split.version) {

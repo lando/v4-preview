@@ -767,6 +767,7 @@
       "ColorSelectionError",
       "CommandAliasConflictError",
       "CommandAliasTargetError",
+      "CommandAliasUnresolvedError",
       "CommandInputValidationError",
       "CommandStdioError",
       "ComposeKeyRejectedError",

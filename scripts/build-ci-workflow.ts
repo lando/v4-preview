@@ -376,6 +376,9 @@ ${setupBunSteps}
       - name: Run tooling hot-path benchmark
         run: bun run bench:tooling-hot-path -- --binary dist/lando
 
+      - name: Run command alias routing benchmark
+        run: bun run bench:command-alias-routing -- --binary dist/lando
+
 ${timingNoticeStep("perf-budget-linux-x64", 10)}
 `;
 

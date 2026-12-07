@@ -57,7 +57,7 @@ test("help for a built-in that owns a reserved name never evaluates the cwd app"
     );
     // When
     const names = await Effect.runPromise(
-      builtInHelpNames("apps:scratch:start", undefined).pipe(
+      builtInHelpNames("apps:scratch:start", undefined, undefined).pipe(
         Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: root }),
       ),
     );

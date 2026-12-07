@@ -903,6 +903,51 @@ test("plugin alias routing reuses the invocation catalog", async () => {
   });
 });
 
+const remappingLandofile = (alias: string, target: string, extra = ""): string =>
+  [
+    "name: router-test",
+    extra,
+    "commandAliases:",
+    "  custom:",
+    `    ${alias}: ${target}`,
+    "tooling:",
+    "  hello:",
+    '    service: ":host"',
+    "    cmd: echo hello",
+    "",
+  ].join("\n");
+
+test("Given a colon-form built-in alias the Landofile remaps to a task, when the index rebuild fails, then the route reports the failure for the task", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given an app that loads but does not plan, with sources:gc bound to its task and no index
+    await writeFile(
+      join(root, ".lando.yml"),
+      remappingLandofile("sources:gc", "app:hello", "services:\n  web:\n    type: nope:1"),
+    );
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("sources:gc", { cwd: root, cacheRoot }));
+    // Then the selected task's rebuild failure answers, never the built-in the alias used to run
+    expect(route).toMatchObject({
+      _tag: "cache-miss",
+      reason: "rebuild-failed",
+      commandId: "app:hello",
+      error: { _tag: "LandofileValidationError" },
+    });
+  });
+});
+
+test("Given a custom shortcut to a built-in and no command index, when resolving it, then it routes to the built-in without rebuilding", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given
+    await writeFile(join(root, ".lando.yml"), remappingLandofile("tunnels", "app:share:list"));
+    // When
+    const route = await Effect.runPromise(resolveToolingRoute("tunnels", { cwd: root, cacheRoot }));
+    // Then
+    expect(route).toMatchObject({ _tag: "built-in", commandId: "app:share:list" });
+    expect(await Bun.file(appToolingCompilationCachePath(cacheRoot, root)).exists()).toBe(false);
+  });
+});
+
 test("Given a fresh index whose script an active built-in alias now claims, when routing another built-in alias, then the built-in still runs", async () => {
   await withApp(async (root, cacheRoot) => {
     // Given a version script indexed while the alias was free, which refuses every other route now
@@ -984,6 +1029,32 @@ test("Given a stale index that recorded enabled false, when a task named version
     const route = await Effect.runPromise(resolveToolingRoute("version", { cwd: root, cacheRoot }));
     // Then `enabled: false` removes the alias, never the task's own name
     expect(route).toMatchObject({ _tag: "tooling", commandId: "app:version" });
+  });
+});
+
+test("Given no command index and an app binding to a plugin beside an invalid binding, when routing the plugin alias, then the rebuild refuses it", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given dump bound to the bundled db:export, and ship bound to a command no one provides
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: router-test",
+        "commandAliases:",
+        "  custom:",
+        "    dump: db:export",
+        "    ship: nope:thing",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const route = await Effect.runPromise(
+      Effect.result(resolveToolingRoute("dump", { cwd: root, cacheRoot })),
+    );
+    // Then the app's broken binding refuses the plugin route, as it does once the index is fresh
+    expect(route).toMatchObject({
+      _tag: "Success",
+      success: { _tag: "cache-miss", reason: "rebuild-failed", error: { _tag: "CommandAliasTargetError" } },
+    });
   });
 });
 

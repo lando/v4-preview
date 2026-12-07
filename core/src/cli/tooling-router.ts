@@ -1,7 +1,7 @@
 import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compiler";
 import type { CommandIndexEntry } from "@lando/engine/cache/command-index";
-import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
-import { resolveCommandNamespace } from "@lando/engine/commands/ownership";
+import { type CommandAliasPolicy, mergeCommandAliasPolicies } from "@lando/engine/commands/alias-policy";
+import { aliasDisabledByPolicy, resolveCommandNamespace } from "@lando/engine/commands/ownership";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
@@ -11,6 +11,7 @@ import {
   type CacheError,
   type CommandAliasConflictError,
   type CommandAliasTargetError,
+  type CommandAliasUnresolvedError,
   type ConfigError,
   type LandofileFormConflictError,
   type NotImplementedError,
@@ -22,15 +23,28 @@ import { CliInvocation } from "../runtime/invocation-context";
 import { listPluginRows, routeByOwnership } from "./alias-route";
 import { BUILT_IN_COMMAND_FACTS, builtInCommandNamespace } from "./built-in-command-facts";
 import { builtInCommandEntries, resolveBuiltInCommand } from "./built-in-command-registry";
-import { commandAliasRegistrationError } from "./command-alias-policy";
-import { type CommandCatalog, buildCommandCatalog, commandView, indexCommandView } from "./command-catalog";
+import {
+  type CommandCatalog,
+  buildCommandCatalog,
+  commandView,
+  indexCommandView,
+  indexedAppAliasPolicy,
+} from "./command-catalog";
 import type { HelpTokenResolution } from "./help-command-descriptor";
 import { commandNames } from "./help-names";
 import type { PluginCommandCatalog, PluginCommandRow } from "./plugin-command-catalog";
+import { aliasIntent } from "./routed-alias-policy";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { toolingCacheRecovery } from "./tooling-cache-status";
 import { commandIndexRoots, readCliAppCommandCache } from "./tooling-command-cache";
-import { type ToolingRoute, bunScriptRoute, normalizedToolingRoute, toolingName } from "./tooling-route";
+import {
+  type ToolingRoute,
+  bunScriptRoute,
+  indexDependentTaskId,
+  normalizedToolingRoute,
+  toolingName,
+} from "./tooling-route";
+import { routeUnindexedToken } from "./unindexed-alias-route";
 
 export {
   type NormalizedToolingRoute,
@@ -55,36 +69,6 @@ const isBuiltInId = (id: string): boolean => BUILT_IN_IDS.has(id);
 /** The command an active `custom` binding gives `token`, if any. */
 const boundTarget = (token: string, policy: CommandAliasPolicy | undefined): string | undefined =>
   policy?.enabled === false ? undefined : policy?.custom?.[token];
-
-/**
- * The last known decision for a token while the app's index isn't fresh, listing plugins only when the
- * global policy binds the token to a command outside the app: no task can hold such a token, so it
- * routes now, and a binding to a missing command refuses for that alias alone.
- */
-const lastKnownRoute = Effect.fnUntraced(function* (
-  token: string,
-  receipt: Parameters<typeof indexCommandView>[0],
-  globalPolicy: CommandAliasPolicy | undefined,
-  options: ResolveToolingRouteOptions,
-) {
-  const policy = indexCommandView(receipt, globalPolicy).policy;
-  const bound = boundTarget(token, policy);
-  // A global binding never targets a task, so it routes now: to a built-in, or to a plugin.
-  const globalBinding = bound !== undefined && policy?.globalCustom?.includes(token) === true;
-  if (!globalBinding || isBuiltInId(bound))
-    return { ...lastKnownOwnership(token, policy, globalPolicy), globalBinding };
-  const plugins = yield* listPluginRows(options);
-  const known = lastKnownOwnership(token, policy, globalPolicy, plugins);
-  if (known.route === undefined) {
-    const error = commandAliasRegistrationError({
-      global: globalPolicy,
-      pluginIds: plugins.map((row) => row.id),
-      token,
-    });
-    if (error !== undefined) return yield* Effect.fail(error);
-  }
-  return { ...known, globalBinding };
-});
 
 /**
  * What a token comes to while the app's index isn't fresh, under `policy`, the global policy layered with
@@ -142,6 +126,7 @@ export const lastKnownOwnership = (
           commandId: entry.spec.id,
           entry,
           resolution: tokenResolution(token, known, policy),
+          routedPolicy: { policy },
         },
         globalBuiltIn,
       };
@@ -163,6 +148,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
   | NotImplementedError
+  | CommandAliasUnresolvedError
 > {
   if (token === undefined) return { _tag: "not-tooling" } as const;
   if (builtInCommandEntries.some((entry) => entry.spec.id === token)) return { _tag: "not-tooling" } as const;
@@ -217,33 +203,70 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
         builtInAlias === undefined ? Effect.fail(error) : Effect.succeed(null),
       ),
     );
-  // A built-in alias never rebuilds in front of its built-in: the rebuild's include pinning would run
-  // ahead of a command that owns its own Landofile policy. Nor does a token a global binding gives a
-  // command outside the app, which no task can hold.
+  // The task a binding selected, which a rebuild failure is reported for whatever the token's shape, and
+  // the policy that forced the rebuild, which judges what a task could own if the rebuild fails.
+  let bound: string | undefined;
   let receipt = yield* readIndex(false);
-  if (receipt === null || receipt.status !== "fresh") {
-    const known = yield* lastKnownRoute(token, receipt, globalPolicy, options);
-    if (known.route !== undefined && (builtInAlias !== undefined || known.globalBinding)) return known.route;
-    // A binding moved the alias, or a task may own it: rebuild, then route from the fresh index.
+  const lastKnown = indexedAppAliasPolicy(receipt);
+  let rebuildPolicy = indexCommandView(receipt, globalPolicy).policy;
+  // A host-proxy call never rebuilds or reads the Landofile, and admits only built-ins: a built-in
+  // alias routes by the last index's policy, and anything else stays an index miss the proxy denies.
+  if (options.rebuild === false && (receipt === null || receipt.status !== "fresh")) {
+    const knownPolicy = indexCommandView(receipt, globalPolicy).policy;
+    const known = builtInCommandNamespace(knownPolicy).lookup(token);
+    if (known.kind === "command") {
+      const entry = resolveBuiltInCommand(known.owner.id);
+      if (entry !== undefined)
+        return {
+          _tag: "built-in",
+          commandId: entry.spec.id,
+          entry,
+          resolution: tokenResolution(token, known, knownPolicy),
+          routedPolicy: { policy: knownPolicy },
+        } as const;
+    }
+    if (known.kind === "alias-disabled" && aliasDisabledByPolicy(knownPolicy, token))
+      return { _tag: "alias-disabled", token } as const;
+  }
+  // Never rebuild in front of a built-in: the rebuild's include pinning would run ahead of a command
+  // that owns its own Landofile policy. The composed alias policy says whether a built-in owns the token.
+  if ((receipt === null || receipt.status !== "fresh") && options.rebuild !== false) {
+    const unindexed = yield* routeUnindexedToken({
+      token,
+      entry: builtInAlias,
+      appRoot,
+      lastKnown,
+      ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
+    });
+    if (unindexed._tag !== "rebuild") return unindexed;
+    bound = unindexed.target;
+    rebuildPolicy = unindexed.policy;
     receipt = yield* readIndex(true);
   }
   if (receipt === null || receipt.status !== "fresh") {
-    // The rebuild failed or was skipped: the same last-known decision stands, and a token it leaves to
-    // a task fails closed rather than falling back to the built-in the global policy alone names.
-    const known = yield* lastKnownRoute(token, receipt, globalPolicy, options);
-    if (known.route !== undefined) return known.route;
-    // Only a bare name, or a token the global policy alone would give a built-in, waits for a task;
-    // anything else (a plugin id, say) is left to the plugins.
-    if (name === undefined && !known.globalBuiltIn) return { _tag: "not-tooling" } as const;
-    const commandId = known.task ?? `app:${name ?? token}`;
-    const taskName = commandId.slice("app:".length);
+    // Without the index, only a token no task could own routes on: a host-proxy call reads no plugins,
+    // and admits only the built-ins routed above.
+    // The policy that forced the rebuild still decides a token no task could own: a built-in it gives
+    // the token to runs, a disabled alias stays disabled, never the global policy alone.
+    // A plugin a binding gives the token runs too; a binding the app layer made waits for the index,
+    // which validates it.
+    const plugins = options.rebuild === false ? [] : yield* listPluginRows(options);
+    const appMoved =
+      bound !== undefined &&
+      aliasIntent(rebuildPolicy, token) !==
+        aliasIntent(mergeCommandAliasPolicies(globalPolicy, undefined), token);
+    const known = lastKnownOwnership(token, rebuildPolicy, globalPolicy, plugins);
+    if (!appMoved && known.route !== undefined) return known.route;
+    const commandId = (appMoved ? bound : undefined) ?? indexDependentTaskId(token, plugins, rebuildPolicy);
+    if (commandId === undefined) return { _tag: "not-tooling" } as const;
+    const selectedName = commandId.startsWith("app:") ? commandId.slice("app:".length) : commandId;
     if (receipt?.status === "rebuild-failed") {
       const { sourcePath, error } = receipt;
       return {
         _tag: "cache-miss",
         reason: "rebuild-failed",
         commandId,
-        name: taskName,
+        name: selectedName,
         sourcePath,
         error,
       } as const;
@@ -251,7 +274,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
     return {
       _tag: "cache-miss",
       commandId,
-      name: taskName,
+      name: selectedName,
       ...toolingCacheRecovery(receipt ?? { status: "missing" }),
     } as const;
   }

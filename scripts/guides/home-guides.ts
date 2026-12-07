@@ -636,6 +636,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "unindexed-alias-routing",
+    guide: "docs/guides/cli/cache-refresh.mdx",
+    sources: [
+      "core/src/cli/alias-route.ts",
+      "core/src/cli/composed-alias-policy.ts",
+      "core/src/cli/routed-alias-policy.ts",
+      "core/src/cli/unindexed-alias-route.ts",
+    ],
+  },
+  {
     feature: "user-app-info",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: ["engine/src/operations/info.ts", "core/src/cli/commands/info-render.ts"],

@@ -19,7 +19,7 @@ import type { PluginCommandListing } from "./plugin-command-catalog";
 import { PluginMetadata } from "./plugin-command-diagnostic";
 import { moreRows } from "./root-help-topics";
 import type { ToolingMetadataStatus } from "./tooling-cache-status";
-import type { ToolingAvailability } from "./tooling-route";
+import { type ToolingAvailability, spellingsRoutedWithoutIndex } from "./tooling-route";
 
 const HELP_CATALOG_COMMAND = "cli:help" as const;
 
@@ -164,10 +164,19 @@ export const buildHelpCatalog = (
           extras: entry.extras,
           summary: entry.summary,
         };
-        if (entry.plugin !== undefined)
+        if (entry.plugin !== undefined) {
+          const [typeable, ...extras] = spellingsRoutedWithoutIndex(
+            [entry.primary, ...entry.extras],
+            metadata,
+            plugins?.rows ?? [],
+            view?.policy,
+          );
+          if (typeable === undefined) return [];
           return [
             {
               ...row,
+              typeable,
+              extras,
               source: "plugin",
               plugin: entry.plugin.pluginName,
               provenance: entry.plugin.source,
@@ -175,6 +184,7 @@ export const buildHelpCatalog = (
               ...(entry.plugin.loadError === undefined ? {} : { loadError: entry.plugin.loadError }),
             },
           ];
+        }
         return [{ ...row, source: "built-in" }];
       }),
       ...tooling,

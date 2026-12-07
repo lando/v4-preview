@@ -18,6 +18,7 @@ import {
   landofileYaml,
   makeParityApp,
   plugin,
+  rebuildFailed,
   rebuildIndex,
   refused,
   rootHelpRows,
@@ -98,15 +99,37 @@ interface PolicyCase {
   readonly name: string;
   readonly app?: AliasLayer;
   readonly global?: AliasLayer;
+  /** What rebuilding the index from the Landofile comes to. */
+  readonly index: "fresh" | "rebuild-failed";
   readonly expected: Readonly<Record<string, Expected>>;
 }
 
+/** An app policy error fails every rebuild, so tasks report it; built-ins and plugin ids still answer. */
+const unbuildable = (error: string): Readonly<Record<string, Expected>> => ({
+  deploy: unlisted(rebuildFailed(error)),
+  "app:deploy": unlisted(rebuildFailed(error)),
+  "app:version": unlisted(rebuildFailed(error)),
+  hidden: unlisted(rebuildFailed(error)),
+  "app:hidden": unlisted(rebuildFailed(error)),
+  off: unlisted(rebuildFailed(error)),
+  "app:off": unlisted(rebuildFailed(error)),
+  broken: unlisted(rebuildFailed(error)),
+  "app:broken": unlisted(rebuildFailed(error)),
+  // A bare name may be a task's, which only the failed rebuild could say.
+  hey: unlisted(rebuildFailed(error)),
+  ship: unlisted(rebuildFailed(error)),
+  ver: unlisted(rebuildFailed(error)),
+  dump: unlisted(rebuildFailed(error)),
+  nope: unlisted(rebuildFailed(error)),
+});
+
 const cases: ReadonlyArray<PolicyCase> = [
-  { name: "no alias policy", expected: base },
-  { name: "app custom bindings", app: appCustom, expected: appCustomExpected },
+  { name: "no alias policy", index: "fresh", expected: base },
+  { name: "app custom bindings", app: appCustom, index: "fresh", expected: appCustomExpected },
   {
     name: "app disabled aliases",
     app: { disabled: ["version", "poweroff", "hey"] },
+    index: "fresh",
     expected: {
       version: unlisted(aliasDisabled),
       poweroff: unlisted(aliasDisabled),
@@ -116,6 +139,7 @@ const cases: ReadonlyArray<PolicyCase> = [
   {
     name: "global custom bindings",
     global: { custom: { ver: "meta:version", dump: "db:export" } },
+    index: "fresh",
     expected: {
       ver: listed(builtIn("meta:version", via.global("ver"))),
       dump: listed(plugin("db:export", via.global("dump"))),
@@ -124,17 +148,20 @@ const cases: ReadonlyArray<PolicyCase> = [
   {
     name: "global disabled aliases",
     global: { disabled: ["version"] },
+    index: "fresh",
     expected: { version: unlisted(aliasDisabled) },
   },
   {
     name: "an app binding over a global binding of the same alias",
     global: { custom: { ver: "meta:version" } },
     app: { custom: { ver: "app:deploy" } },
+    index: "fresh",
     expected: { ver: listed(task("app:deploy", via.app("ver"))) },
   },
   {
     name: "aliases switched off in the app",
     app: { enabled: false, custom: { ship: "app:deploy" } },
+    index: "fresh",
     expected: {
       ship: unlisted(aliasDisabled),
       poweroff: unlisted(aliasDisabled),
@@ -146,21 +173,37 @@ const cases: ReadonlyArray<PolicyCase> = [
   {
     name: "omitted policy fields",
     app: { custom: { ship: "app:deploy" } },
+    index: "fresh",
     expected: shipToDeploy,
   },
   {
     name: "explicit defaults: enabled true and disabled []",
     app: { enabled: true, disabled: [], custom: { ship: "app:deploy" } },
+    index: "fresh",
     expected: shipToDeploy,
   },
   {
     name: "a custom binding of a disabled alias",
     app: { disabled: ["version"], custom: { version: "app:version" } },
+    index: "fresh",
     expected: { version: listedAs(task("app:version", via.app("version")), task("app:version")) },
+  },
+  {
+    name: "an app binding of a fixed alias",
+    app: { custom: { start: "app:deploy" } },
+    index: "rebuild-failed",
+    expected: unbuildable("LandofileValidationError"),
+  },
+  {
+    name: "an app binding of a reserved name",
+    app: { custom: { run: "app:deploy" } },
+    index: "rebuild-failed",
+    expected: unbuildable("LandofileValidationError"),
   },
   {
     name: "a global binding to no command",
     global: { custom: { ship: "nope:thing" } },
+    index: "fresh",
     // Only its own alias refuses, so every other command stays usable to repair it.
     expected: { ship: unlisted(refused("CommandAliasTargetError")) },
   },
@@ -183,11 +226,11 @@ interface Observed {
 
 test.each(cases)(
   "dispatch, targeted help, and root help agree on every token under $name",
-  async ({ app, global, expected }) => {
+  async ({ app, global, index, expected }) => {
     // Given the app under this policy, its index rebuilt from the Landofile
     await writeLandofile(fixture, app);
     await writeGlobalAliases(fixture, global);
-    expect(await rebuildIndex(fixture)).toBe("fresh");
+    expect(await rebuildIndex(fixture)).toBe(index);
     const rows = await rootHelpRows(fixture);
     const rowsExpected = { ...base, ...expected };
 
@@ -281,15 +324,12 @@ test("on a stale index whose Landofile no longer loads, every consumer follows t
       row: advertisedOwner(rows, token),
     };
 
-  // Then root help hides the alias exactly where dispatch refuses it
+  // Then root help hides the alias exactly where dispatch refuses it: the app moved it when Lando last
+  // read the Landofile, which now won't load, so Lando can't tell what it runs
   const poweroff = builtIn("apps:poweroff", via.alias("poweroff"));
+  const unresolved = refused("CommandAliasUnresolvedError");
   expect(observed).toEqual({
-    version: {
-      dispatch: aliasDisabled,
-      help: helpVerdict(aliasDisabled),
-      helpFlag: helpVerdict(aliasDisabled),
-      row: undefined,
-    },
+    version: { dispatch: unresolved, help: unresolved, helpFlag: unresolved, row: undefined },
     poweroff: { dispatch: poweroff, help: poweroff, helpFlag: poweroff, row: rowVerdict(poweroff) },
   });
 });
@@ -298,8 +338,9 @@ test.each([
   {
     name: "aliases switched off, so the task named version may own it",
     recorded: { enabled: false } satisfies AliasLayer,
-    // The rebuild that would decide between the task and nothing fails, and Lando refuses with its error.
-    version: { cacheMiss: "rebuild-failed", error: "LandofileParseError" } satisfies Verdict,
+    // The app moved version when Lando last read the Landofile, which now won't load, so Lando can't
+    // tell what it runs and refuses rather than run the built-in.
+    version: refused("CommandAliasUnresolvedError"),
   },
   {
     name: "no alias policy, so the built-in still owns it",

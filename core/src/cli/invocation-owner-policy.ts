@@ -4,6 +4,7 @@ import type {
   CacheError,
   CommandAliasConflictError,
   CommandAliasTargetError,
+  CommandAliasUnresolvedError,
   ConfigError,
   LandofileFormConflictError,
   NotImplementedError,
@@ -19,6 +20,7 @@ import type { HelpTokenResolution } from "./help-command-descriptor";
 import type { ResolvedPluginCommandRow } from "./plugin-command-catalog";
 import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
+import type { BuiltInReach } from "./tooling-route";
 import type { NormalizedToolingRoute, ToolingRoute } from "./tooling-router";
 import type { unavailableToolingError } from "./tooling-unavailable";
 
@@ -32,6 +34,7 @@ type AliasResolutionFailure =
   | LandofileFormConflictError
   | CommandAliasConflictError
   | CommandAliasTargetError
+  | CommandAliasUnresolvedError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
   | NotImplementedError;
@@ -44,12 +47,10 @@ export type LoadedPluginRow = ResolvedPluginCommandRow & { readonly spec: Execut
 export type InvocationOwner =
   | { readonly kind: "none" }
   | { readonly kind: "help" }
-  | {
+  | ({
       readonly kind: "built-in";
       readonly entry: BuiltInCommandEntry;
-      /** How the typed token reached the built-in. */
-      readonly resolution: HelpTokenResolution;
-    }
+    } & BuiltInReach)
   | {
       readonly kind: "tooling";
       readonly route: NormalizedToolingRoute;
