@@ -16,7 +16,7 @@ import { appCommandCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { CacheError, LandofileValidationError } from "@lando/sdk/errors";
 import { ValidationIssue } from "@lando/sdk/schema";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Layer, Result, Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -264,17 +264,20 @@ describe("lando app:cache:refresh", () => {
     });
   });
 
-  test("asks the provider for capabilities only when it declares none offline", async () => {
+  test("asks the Landofile's provider, not the host provider, when it declares no capabilities offline", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(join(dir, ".lando.yml"), "name: undeclared-cache-refresh\n");
       const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
+      const appProvider = ProviderId.make("undeclared-engine");
+      const appCapabilities: ProviderCapabilities = { ...capabilities, serviceHealth: "native" };
       const validation = new LandofileValidationError({
         message: "Landofile has invalid values.",
         file: join(dir, ".lando.yml"),
         issues: [],
         remediation: "Fix the Landofile and retry.",
       });
-      let liveReads = 0;
+      const declarationsAsked: ProviderId[] = [];
+      const selected: Array<ProviderId | undefined> = [];
       let plannedWith: ProviderCapabilities | undefined;
 
       try {
@@ -283,7 +286,10 @@ describe("lando app:cache:refresh", () => {
             LandofileService,
             LandofileService.of({
               discover: Effect.succeed(
-                literalLandofile({ name: "undeclared-cache-refresh", services: {} }, dir),
+                literalLandofile(
+                  { name: "undeclared-cache-refresh", provider: appProvider, services: {} },
+                  dir,
+                ),
               ),
             }),
           ),
@@ -300,7 +306,10 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
-              declaredProviderCapabilities: () => undefined,
+              declaredProviderCapabilities: (id) => {
+                declarationsAsked.push(id);
+                return id === appProvider ? undefined : capabilities;
+              },
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -310,12 +319,16 @@ describe("lando app:cache:refresh", () => {
           Layer.succeed(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              list: Effect.succeed([providerId]),
-              capabilities: Effect.sync(() => {
-                liveReads += 1;
-                return capabilities;
-              }),
-              select: () => Effect.die("provider must not be selected"),
+              list: Effect.succeed([providerId, appProvider]),
+              capabilities: Effect.die("the host provider's live capabilities must not be read"),
+              select: (target) => {
+                selected.push(typeof target === "string" ? target : target?.provider);
+                return Effect.succeed({
+                  ...makeTestRuntimeProvider(),
+                  id: appProvider,
+                  capabilities: appCapabilities,
+                });
+              },
             }),
           ),
         );
@@ -325,8 +338,9 @@ describe("lando app:cache:refresh", () => {
         );
 
         expect(failure).toBe(validation);
-        expect(liveReads).toBe(1);
-        expect(plannedWith).toBe(capabilities);
+        expect(declarationsAsked).toEqual([appProvider]);
+        expect(selected).toEqual([appProvider]);
+        expect(plannedWith).toBe(appCapabilities);
       } finally {
         await rm(cacheRoot, { recursive: true, force: true });
       }
