@@ -2,10 +2,10 @@ import { plugin } from "@lando/lando4";
 import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import type { RecipeDecomposeResult, RecipeOptionValue } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { lookupRecipeDecomposer } from "../../src/recipes/builtin/decomposers.ts";
-import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
 import { previewRecipeLandofile } from "../../src/recipes/init-pipeline.ts";
 
 export const bundledManifest = (recipeId: string) => {

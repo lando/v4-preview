@@ -102,6 +102,7 @@
     "@lando/redaction": "workspace:*",
     "@lando/renderer": "workspace:*",
     "@lando/sdk": "workspace:*",
+    "@lando/scaffold": "workspace:*",
     "@lando/source-acquisition": "workspace:*",
     "@lando/state-store": "workspace:*",
     "@lando/telemetry": "workspace:*",

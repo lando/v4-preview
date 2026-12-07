@@ -825,7 +825,7 @@ jobs:
       fail-fast: false
       matrix:
         runs-on: [ubuntu-26.04]
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 30
     steps:
@@ -986,6 +986,7 @@ jobs:
           pull_image docker.io/library/httpd:2.4-alpine
           pull_image docker.io/library/redis:7
           pull_image docker.io/library/ruby:3.3-slim
+          pull_image docker.io/library/python:3.12-slim
           pull_image docker.io/library/busybox:1.37
           pull_image docker.io/library/golang:1.22
           pull_image docker.elastic.co/elasticsearch/elasticsearch:8.19.25
@@ -1013,7 +1014,7 @@ jobs:
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
-        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/2
+        run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3
 
       - name: Teardown guide e2e provider
         if: always()
@@ -2363,6 +2364,7 @@ jobs:
             docker.io/library/httpd:2.4-alpine
             docker.io/library/redis:7
             docker.io/library/ruby:3.3-slim
+            docker.io/library/python:3.12-slim
             docker.io/library/busybox:1.37
             docker.io/library/golang:1.22
             docker.elastic.co/elasticsearch/elasticsearch:8.19.25

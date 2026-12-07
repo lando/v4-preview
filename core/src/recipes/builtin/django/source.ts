@@ -1,8 +1,10 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { defaultRoutes, postgresUrl } from "../source-web.ts";
 
+// Keep DJANGO_SETTINGS_MODULE out of the container environment so manage.py,
+// pytest.ini / pyproject.toml, and config/celery.py select the settings module
+// instead of shadowing non-`config` projects or dedicated test settings.
 const environment = {
-  DJANGO_SETTINGS_MODULE: "config.settings",
   DATABASE_URL: postgresUrl,
   REDIS_URL: "redis://cache:6379",
 } as const;

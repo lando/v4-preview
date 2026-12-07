@@ -8,7 +8,13 @@
  * which is what the ordered stages produce. An introducer with nothing after it
  * is an open construct; a prose word leaves the text as written.
  */
-import { type SecretConstruct, maskedSpan, openIntroducer, renderConstruct } from "./secret-constructs.ts";
+import {
+  type ScanContext,
+  type SecretConstruct,
+  maskedSpan,
+  openIntroducer,
+  renderConstruct,
+} from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
 import { SENTINEL, isNameCode, isSpaceCode, isWordCode } from "./secret-lexeme.ts";
 
@@ -72,7 +78,14 @@ export const bearerTokenEnd = (text: string, from: number): number => {
   return end;
 };
 
-export const matchBearer = (text: string, at: number): SecretConstruct | undefined => {
+export const matchBearer = (text: string, at: number, context?: ScanContext): SecretConstruct | undefined => {
+  // Fast O(1) rejection: a Bearer token or open introducer requires whitespace
+  // (or EOF) immediately after `Bearer`. Grammar constructs never insert
+  // whitespace before their separator, so any non-space byte here rules out
+  // `Bearer` without scanning the rest of the line.
+  const afterIntro = at + BEARER_LENGTH;
+  if (afterIntro < text.length && !isSpaceCode(text.charCodeAt(afterIntro))) return undefined;
+
   const chunks: string[] = [];
   let introSeen = 0;
   let phase = 0; // 0 introducer, 1 whitespace after it, 2 token units
@@ -90,8 +103,10 @@ export const matchBearer = (text: string, at: number): SecretConstruct | undefin
       }
       if (phase === 0) phase = 1;
       if (phase === 1) {
-        if (!isSpaceCode(rendered.charCodeAt(index))) phase = 2;
-        else {
+        if (!isSpaceCode(rendered.charCodeAt(index))) {
+          if (blanks === 0) return -1;
+          phase = 2;
+        } else {
           blanks += 1;
           index += 1;
           continue;
@@ -107,12 +122,32 @@ export const matchBearer = (text: string, at: number): SecretConstruct | undefin
     return index;
   };
   while (position < text.length) {
-    const runStart = position === at || !isNameCode(text.charCodeAt(position - 1));
-    const piece = runStart ? grammarAt(text, position) : undefined;
+    const runStart =
+      position === at
+        ? at === 0 || !isNameCode(text.charCodeAt(at - 1))
+        : !isNameCode(text.charCodeAt(position - 1));
+    const piece = runStart ? grammarAt(text, position, undefined, context) : undefined;
+    if (piece !== undefined && piece.open !== undefined) {
+      const { maskEnd: _ignoredMaskEnd, ...baseOpen } = piece.open;
+      return {
+        start: at,
+        end: baseOpen.valueStart,
+        spanStart: baseOpen.valueStart,
+        spanEnd: baseOpen.valueStart,
+        replacement: undefined,
+        open: {
+          ...baseOpen,
+          start: at,
+          maskStart: at,
+          maskReplacement: `${text.slice(at, afterIntro)} ${SENTINEL}`,
+        },
+      };
+    }
     const sentinel = piece === undefined && text.startsWith(SENTINEL, position);
     const rendered =
       piece === undefined ? (sentinel ? SENTINEL : text.charAt(position)) : renderConstruct(text, piece);
     const consumed = consume(rendered);
+    if (consumed < 0) return undefined;
     if (consumed < rendered.length) {
       if (consumed > 0) {
         chunks.push(rendered.slice(0, consumed));
@@ -128,7 +163,7 @@ export const matchBearer = (text: string, at: number): SecretConstruct | undefin
     rawEnd = position;
   }
   const composed = chunks.join("");
-  if (!composed.startsWith(text.slice(at, at + BEARER_LENGTH))) return undefined;
+  if (!composed.startsWith(text.slice(at, afterIntro))) return undefined;
   const tail = composed.slice(BEARER_LENGTH);
   let whitespaceOnly = true;
   for (let index = 0; index < tail.length; index += 1) {

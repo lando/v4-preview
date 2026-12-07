@@ -152,6 +152,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/rails-database-env.ts"],
   },
   {
+    feature: "framework-env-shadow",
+    guide: "docs/guides/recipes/django-workflow.mdx",
+    sources: ["engine/src/operations/framework-env-shadow.ts"],
+  },
+  {
     feature: "service-dotenv",
     guide: "docs/guides/services/dotenv-files.mdx",
     sources: [

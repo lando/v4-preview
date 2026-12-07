@@ -1518,6 +1518,8 @@
       "ComposeUlimit",
       "ComposeUlimitsField",
       "ComposedCompiledLandofile",
+      "ComposedTemplateFileStep",
+      "ComposedTemplateMessageStep",
       "ConfigKeyDescription",
       "ConfigLintResult",
       "ConfigLintRuleDescriptor",

@@ -169,6 +169,40 @@ export const CONFIG_LINT_RULES = {
       "services.database.creds.database",
     ],
   },
+  "service.framework-env": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A service exports a framework or test-selector environment variable that shadows project or test-runner defaults: `DJANGO_SETTINGS_MODULE` on a Python service when `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, or `manage.py` selects settings; `FLASK_APP` on a Python service when `.flaskenv` sets it or `FLASK_APP=app` disagrees with `wsgi.py`; `NODE_ENV=development` on a Node service; or `DATABASE_URL` on a PHP service when `.env.test` or `.env.test.local` sets `DATABASE_URL`.",
+    examplePaths: [
+      "services.web.environment.DJANGO_SETTINGS_MODULE",
+      "services.web.environment.FLASK_APP",
+      "services.api.environment.NODE_ENV",
+      "services.appserver.environment.DATABASE_URL",
+    ],
+    reasons: [
+      {
+        id: "django-settings-module",
+        summary:
+          "A Python service exports `DJANGO_SETTINGS_MODULE`, shadowing `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, or `manage.py`.",
+      },
+      {
+        id: "flask-app",
+        summary:
+          "A Python service exports `FLASK_APP`, shadowing `.flaskenv` or Flask's `wsgi.py` auto-discovery.",
+      },
+      {
+        id: "node-env-development",
+        summary:
+          "A Node service exports `NODE_ENV=development`, preventing test runners from defaulting `NODE_ENV` to `test`.",
+      },
+      {
+        id: "php-test-database-url",
+        summary:
+          "A PHP service exports `DATABASE_URL`, overriding `DATABASE_URL` in `.env.test` or `.env.test.local`.",
+      },
+    ],
+  },
   "service.system-database": {
     stages: ["planning"],
     severities: ["error"],
