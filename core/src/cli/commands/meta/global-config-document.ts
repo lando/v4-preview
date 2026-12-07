@@ -1,5 +1,10 @@
 import { dirname, join } from "node:path";
-import { writeFileAtomicViaRename } from "@lando/engine/cache/atomic";
+import {
+  type ConfigSnapshot,
+  configSnapshotText,
+  publishIfUnchanged,
+  readConfigSnapshotBytes,
+} from "@lando/engine/config-write/publish";
 import { assertConfigReadable } from "@lando/engine/config-write/readiness";
 import { emitConfigYaml, writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
 import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
@@ -7,32 +12,41 @@ import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
 import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
-import { ConfigError, NotImplementedError } from "@lando/sdk/errors";
+import { ConfigError, LandofileWriteValidationError, NotImplementedError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect, Predicate, Result } from "effect";
 
-export const readGlobalText = (filePath: string): Effect.Effect<string, ConfigError> =>
-  Effect.tryPromise({
-    try: async () => ((await Bun.file(filePath).exists()) ? Bun.file(filePath).text() : ""),
-    catch: (cause) =>
-      new ConfigError({
-        message: `Failed to read ${filePath}`,
-        path: filePath,
-        cause,
-        remediation: `Fix permissions on ${filePath} or recreate it with \`lando config set\`.`,
-      }),
-  });
+type GlobalConfigVerb = "set" | "unset" | "edit";
 
-export const writeGlobalText = (filePath: string, content: string): Effect.Effect<void, ConfigError> =>
-  Effect.tryPromise({
-    try: () => writeFileAtomicViaRename(filePath, content),
-    catch: (cause) =>
-      new ConfigError({
-        message: `Failed to write ${filePath}`,
-        path: filePath,
-        cause,
-        remediation: `Make ${filePath} writable, then retry the config write.`,
+/** Readiness-checked bytes of the global Landofile, or `undefined` when it is absent. */
+export const readGlobalSnapshot = (filePath: string) =>
+  assertConfigReadable(dirname(filePath)).pipe(
+    Effect.andThen(
+      Effect.tryPromise({
+        try: () => readConfigSnapshotBytes(filePath),
+        catch: (cause) =>
+          new ConfigError({
+            message: `Failed to read ${filePath}`,
+            path: filePath,
+            cause,
+            remediation: `Fix permissions on ${filePath} or recreate it with \`lando config set\`.`,
+          }),
       }),
+    ),
+  );
+
+export const staleGlobalConfig = (filePath: string, verb: GlobalConfigVerb) =>
+  new LandofileWriteValidationError({
+    file: filePath,
+    message:
+      verb === "edit"
+        ? "The global Landofile changed while the editor was open."
+        : `The global Landofile changed during global:config ${verb}.`,
+    issues: [validationIssue([], "The current global Landofile no longer matches the original source.")],
+    remediation:
+      verb === "edit"
+        ? "Reopen `lando global:config edit` and apply your changes to the current file."
+        : `Review the current file, then retry \`lando global:config ${verb}\`.`,
   });
 
 export const parseGlobalTree = Effect.fnUntraced(function* (filePath: string, content: string) {
@@ -118,10 +132,9 @@ export const decodeGlobalConfigDocument = (filePath: string) => (next: unknown) 
     Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
   );
 
-export const globalConfigDocument = (file: string, verb: "set" | "unset" | "edit") => ({
+export const globalConfigDocument = (file: string, verb: GlobalConfigVerb, snapshot: ConfigSnapshot) => ({
   file,
-  readText: assertConfigReadable(dirname(file)).pipe(
-    Effect.andThen(readGlobalText(file)),
+  readText: Effect.succeed(configSnapshotText(snapshot)).pipe(
     Effect.flatMap((content) =>
       verb !== "edit" && detectTemplateDirective(content) !== undefined
         ? Effect.fail(
@@ -144,5 +157,18 @@ export const globalConfigDocument = (file: string, verb: "set" | "unset" | "edit
       Effect.map(Result.succeed),
       Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
     ),
-  writeText: writeGlobalText,
+  writeText: (path: string, content: string) =>
+    publishIfUnchanged({
+      file: path,
+      content,
+      snapshot,
+      stale: () => staleGlobalConfig(path, verb),
+      writeFailure: (cause) =>
+        new ConfigError({
+          message: `Failed to write ${path}`,
+          path,
+          cause,
+          remediation: `Make ${path} writable, then retry the config write.`,
+        }),
+    }),
 });

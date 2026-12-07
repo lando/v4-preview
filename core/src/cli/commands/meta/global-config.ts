@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
+import { configSnapshotsMatch } from "@lando/engine/config-write/publish";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
@@ -17,7 +18,9 @@ import { renderConfigWriteResult } from "../config-write-render";
 import {
   compileGlobalConfigDocument,
   globalConfigDocument,
+  readGlobalSnapshot,
   requireMutableGlobalLandofile,
+  staleGlobalConfig,
 } from "./global-config-document";
 import type {
   GlobalConfigResult,
@@ -88,7 +91,7 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(
       );
     }
     const outcome = yield* runSetVerb({
-      ...globalConfigDocument(filePath, "set"),
+      ...globalConfigDocument(filePath, "set", yield* readGlobalSnapshot(filePath)),
       key,
       raw,
       type: options.type,
@@ -121,7 +124,7 @@ export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(
       );
     }
     const outcome = yield* runUnsetVerb({
-      ...globalConfigDocument(filePath, "unset"),
+      ...globalConfigDocument(filePath, "unset", yield* readGlobalSnapshot(filePath)),
       key,
       dryRun: options.dryRun === true,
     });
@@ -150,7 +153,8 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
         ? { env }
         : { env: { ...env, EDITOR: options.editor, VISUAL: options.editor } },
     );
-  const document = globalConfigDocument(filePath, "edit");
+  const snapshot = yield* readGlobalSnapshot(filePath);
+  const document = globalConfigDocument(filePath, "edit", snapshot);
   const source = yield* document.readText;
   const edited = yield* Effect.promise(() =>
     runner({
@@ -161,19 +165,10 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
   );
   const outcome = yield* withGlobalMutation(
     Effect.gen(function* () {
-      const current = yield* document.readText;
-      if (current !== source)
-        return yield* Effect.fail(
-          new LandofileWriteValidationError({
-            file: filePath,
-            message: "The global Landofile changed while the editor was open.",
-            issues: [validationIssue([], "Another command changed the global Landofile.")],
-            remediation: "Reopen `lando global:config edit` and apply your changes to the current file.",
-          }),
-        );
+      if (!configSnapshotsMatch(snapshot, yield* readGlobalSnapshot(filePath)))
+        return yield* Effect.fail(staleGlobalConfig(filePath, "edit"));
       return yield* runEditVerb({
         ...document,
-        readText: Effect.succeed(source),
         dryRun: options.dryRun === true,
         openEditor: () => Effect.succeed(edited),
       });
