@@ -18,7 +18,9 @@ describe("parseScalar", () => {
   });
 
   test("still rejects a flow-looking value that is not valid JSON", () => {
-    expect(() => parseScalar("[this is not valid yaml subset")).toThrow(MinimalYamlError);
+    expect(() => parseScalar("[this is not valid yaml subset")).toThrow(
+      expect.objectContaining({ constructor: MinimalYamlError, line: undefined, column: undefined }),
+    );
   });
 });
 
@@ -63,6 +65,8 @@ describe("parseMinimalYaml", () => {
     expect(() => parseMinimalYaml(yaml)).toThrow(
       expect.objectContaining({
         key,
+        line: repeated[0],
+        column: repeated[1],
         first: { line: first[0], column: first[1] },
         repeated: { line: repeated[0], column: repeated[1] },
         message: expect.not.stringContaining("secret-"),
@@ -103,6 +107,7 @@ describe("parseMinimalYaml", () => {
       parse();
     } catch (error) {
       if (!(error instanceof MinimalYamlError)) throw error;
+      expect(error).toMatchObject({ line: 3, column: 14 });
       expect(String(error)).not.toContain("opaque-canary-parser");
     }
   });

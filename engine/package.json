@@ -42,6 +42,7 @@
     "./config-write/write-core": "./src/config-write/write-core.ts",
     "./config/agent-env": "./src/config/agent-env.ts",
     "./config/agent-env-policy": "./src/config/agent-env-policy.ts",
+    "./config/config-file-error": "./src/config/config-file-error.ts",
     "./config/global-config": "./src/config/global-config.ts",
     "./config/proxy-default-domain": "./src/config/proxy-default-domain.ts",
     "./config/roots": "./src/config/roots.ts",
