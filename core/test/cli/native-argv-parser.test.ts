@@ -323,6 +323,7 @@ describe("native argv parser seam", () => {
       isolate: "cwd",
       cwdMountTarget: "/srv/site",
       shareGlobalStorage: true,
+      recipeTsConsent: "ask",
     });
   });
 
