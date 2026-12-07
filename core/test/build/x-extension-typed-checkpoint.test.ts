@@ -30,6 +30,7 @@ import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { evolveSchemaParity } from "./x-extension-schema-parity-proof.ts";
 import { evolveHistoricalServiceCreds } from "./x-extension-service-creds-proof.ts";
@@ -201,11 +202,13 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalPrimary(
-      evolveHistoricalMountCreateHostPath(
-        evolveHistoricalPackageCache(
-          evolveHistoricalDotenv(
-            evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalScheduleOverlap(
+      evolveHistoricalPrimary(
+        evolveHistoricalMountCreateHostPath(
+          evolveHistoricalPackageCache(
+            evolveHistoricalDotenv(
+              evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+            ),
           ),
         ),
       ),

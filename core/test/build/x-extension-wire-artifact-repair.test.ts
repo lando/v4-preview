@@ -30,6 +30,7 @@ import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { evolveSchemaParity } from "./x-extension-schema-parity-proof.ts";
 import { evolveHistoricalServiceCreds } from "./x-extension-service-creds-proof.ts";
@@ -153,16 +154,18 @@ const evolvedTyped = (source: keyof typeof typedCaptured) => {
     evolveHistoricalEndpointKind(beforeEndpointKind, "wire"),
     source === "fragment" ? "landofile" : source,
   );
-  const expected = evolveHistoricalPrimary(
-    evolveHistoricalMountCreateHostPath(
-      evolveHistoricalPackageCache(
-        evolveHistoricalDotenv(
-          evolveHistoricalRouteMembers(
-            evolveSchemaParity(
-              evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
-              source,
+  const expected = evolveHistoricalScheduleOverlap(
+    evolveHistoricalPrimary(
+      evolveHistoricalMountCreateHostPath(
+        evolveHistoricalPackageCache(
+          evolveHistoricalDotenv(
+            evolveHistoricalRouteMembers(
+              evolveSchemaParity(
+                evolveHistoricalExtraArgs(evolveHistoricalRouteText(evolved, "authoring")),
+                source,
+              ),
+              "authoring",
             ),
-            "authoring",
           ),
         ),
       ),
@@ -251,11 +254,13 @@ describe("embedded wire closed x-* artifact repair", () => {
         "authoring",
       ),
     );
-    const repaired = evolveHistoricalPrimary(
-      evolveHistoricalMountCreateHostPath(
-        evolveHistoricalPackageCache(
-          evolveHistoricalDotenv(
-            evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+    const repaired = evolveHistoricalScheduleOverlap(
+      evolveHistoricalPrimary(
+        evolveHistoricalMountCreateHostPath(
+          evolveHistoricalPackageCache(
+            evolveHistoricalDotenv(
+              evolveHistoricalRouteMembers(evolveSchemaParity(historicalRepair, "services"), "authoring"),
+            ),
           ),
         ),
       ),
