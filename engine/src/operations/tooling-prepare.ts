@@ -5,6 +5,7 @@ import { ToolingCompileError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
 import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
+import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
@@ -42,7 +43,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       value === ""
     )
       return;
-    const token = String(value);
+    const token = typeof value === "number" ? numberText(value) : String(value);
     redactionTokens.push(token);
     if (Option.isSome(redaction)) yield* redaction.value.registerValues([token]);
   });

@@ -36,7 +36,6 @@ const makeService = (
   name: ServiceName.make(name),
   type: "test",
   provider: providerId,
-  primary: true,
   artifact,
   environment: {},
   mounts: [],

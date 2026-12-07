@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { compareArtifactSets, skippedFamilyNotices } from "../../../scripts/check-schema-compatibility.ts";
 import {
@@ -35,6 +38,33 @@ const reviewed = (
     justification,
   };
 };
+
+test("unsorted exceptions name the fix command, which produces byte-stable fingerprint order", async () => {
+  const first = {
+    fingerprint: `sha256:${"0".repeat(64)}`,
+    changeKind: "property-added",
+    locations: [{ surface: "schema:Config", path: "$.port" }],
+    justification: "The port is optional.",
+  };
+  const last = { ...first, fingerprint: `sha256:${"f".repeat(64)}`, justification: "Reviewed separately." };
+  const unsorted = JSON.stringify([last, first]);
+  expect(() => parseCompatibilityExceptions(unsorted, "fixture")).toThrow("bun run fix:compat-exceptions");
+
+  const root = await mkdtemp(join(tmpdir(), "lando-sort-exceptions-"));
+  try {
+    const path = join(root, "sdk/compatibility-exceptions.json");
+    await Bun.write(path, unsorted);
+    const script = resolve(import.meta.dir, "../../../scripts/schema-compatibility/exceptions.ts");
+    const expected = `${JSON.stringify([first, last], null, 2)}\n`;
+    for (let run = 0; run < 2; run++) {
+      const result = Bun.spawnSync([process.execPath, script], { cwd: root });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(await Bun.file(path).text()).toBe(expected);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 describe("schema compatibility classifier", () => {
   test.each([false, true, { type: "string" }] satisfies readonly (boolean | JsonSchema)[])(

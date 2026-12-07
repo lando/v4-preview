@@ -70,6 +70,20 @@ test("materializes beside an escaped braced form once", async () => {
   expect(result.document).toEqual({ cmd: "dcms-demo ${VAR}" });
 });
 
+test("renders a whole numeric expression at a planner text site as decimal text", async () => {
+  const compiled = await compile({ configs: [{ content: "{{ app.ratio }}" }] });
+  const resolved = success(
+    consumeSites({
+      document: compiled.value,
+      pendingSites: compiled.pendingSites,
+      context: { app: { ratio: 1e-7 } },
+      scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
+      renderText: true,
+    }),
+  );
+  expect(resolved.document).toEqual({ configs: [{ content: "0.0000001" }] });
+});
+
 test("preserves recipe provenance even when other sites change", async () => {
   const compiled = await compile({ recipe: { options: { name: "{{ app.name }}" } }, cmd: "{{ app.name }}" });
   const result = success(

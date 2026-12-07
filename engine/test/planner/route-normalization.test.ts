@@ -256,6 +256,7 @@ test("rejects expression-produced template text instead of evaluating it again",
     expect(result.failure).toMatchObject({
       issues: [{ path: ["services", "web", "routes", 0, "hostname"] }],
     });
-    expect(result.failure.message).toContain("{{ app.name }}");
+    if (!(result.failure instanceof LandofileValidationError)) throw result.failure;
+    expect(result.failure.issues[0]?.message).toContain("{{ app.name }}");
   }
 });

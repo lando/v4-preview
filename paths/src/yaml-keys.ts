@@ -5,24 +5,38 @@ export interface YamlLocation {
 }
 
 export class MinimalYamlError extends Error {
-  constructor(message: string) {
-    super(message);
+  readonly line: number | undefined;
+  readonly column: number | undefined;
+  readonly remediation: string;
+
+  constructor(
+    category: string,
+    at: YamlLocation | undefined,
+    options: { readonly remediation?: string | undefined; readonly detail?: string } = {},
+  ) {
+    super(
+      `${category.replace(/\.$/, "")}${at === undefined ? "" : ` at line ${at.line}, column ${at.column}`}${options.detail ?? ""}`,
+    );
     this.name = "MinimalYamlError";
+    this.line = at?.line;
+    this.column = at?.column;
+    this.remediation =
+      options.remediation ?? "Fix the YAML syntax with `lando config edit` or edit the file directly.";
   }
 }
 
 export class DuplicateYamlKeyError extends MinimalYamlError {
   readonly _tag = "DuplicateYamlKeyError";
-  readonly remediation = "Keep one entry for the key, combining its settings if needed.";
 
   constructor(
     readonly key: string,
     readonly first: YamlLocation,
     readonly repeated: YamlLocation,
   ) {
-    super(
-      `Duplicate key ${JSON.stringify(key)} at line ${repeated.line}, column ${repeated.column} (first declared at line ${first.line}, column ${first.column}).`,
-    );
+    super(`Duplicate key ${JSON.stringify(key)}`, repeated, {
+      remediation: "Keep one entry for the key, combining its settings if needed.",
+      detail: ` (first declared at line ${first.line}, column ${first.column}).`,
+    });
     this.name = this._tag;
   }
 }

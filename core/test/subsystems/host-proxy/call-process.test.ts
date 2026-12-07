@@ -193,7 +193,45 @@ test("malformed child input fails with a fixed diagnostic without reflecting its
   expect(stdout + stderr).toContain("Invalid host-proxy call input.");
 });
 
-test.each([false, true])("child rejects an open alias routed to tooling (help=%s)", async (help) => {
+test.each([false, true])("child rejects an alias routed to tooling (help=%s)", async (help) => {
+  const { call, paths } = await fixture();
+  await writeFile(
+    join(call.app.root, ".lando.yml"),
+    "name: demo\ncommandAliases:\n  custom:\n    version: app:greet\n",
+  );
+  await mkdir(join(call.app.root, ".lando/scripts"), { recursive: true });
+  await writeFile(
+    join(call.app.root, ".lando/scripts/greet.bun.sh"),
+    "# ---\n# desc: Greet\n# ---\necho escaped\n",
+  );
+  await Effect.runPromise(
+    writeAppCommandCacheStrict({
+      env: hostProxyChildEnv(process.env, paths, {}, call.depth),
+      landofile: { name: "demo", commandAliases: { custom: { version: "app:greet" } } },
+      entries: [
+        {
+          id: "app:greet",
+          summary: "Greet",
+          _tag: "Ready",
+          sourceKind: "bun-script",
+          visibility: "public",
+          input: emptyToolingInput(),
+        },
+      ],
+      cwd: call.app.root,
+      cacheRoot: paths.userCacheRoot,
+    }),
+  );
+  const result = await invoke(
+    { ...call, argv: ["version", "--format=json", ...(help ? ["--help"] : [])] },
+    paths,
+  );
+  expect(result.exitCode).not.toBe(0);
+  expect(JSON.parse(result.stdout).error._tag).toBe("HostProxyCommandNotAllowedError");
+  expect(result.stdout).not.toContain("escaped");
+});
+
+test("child answers the fixed open alias with app:open even when the app remaps it", async () => {
   const { call, paths } = await fixture();
   await writeFile(
     join(call.app.root, ".lando.yml"),
@@ -222,12 +260,9 @@ test.each([false, true])("child rejects an open alias routed to tooling (help=%s
       cacheRoot: paths.userCacheRoot,
     }),
   );
-  const result = await invoke(
-    { ...call, argv: ["open", "--format=json", ...(help ? ["--help"] : [])] },
-    paths,
-  );
-  expect(result.exitCode).not.toBe(0);
-  expect(JSON.parse(result.stdout).error._tag).toBe("HostProxyCommandNotAllowedError");
+  const result = await invoke({ ...call, argv: ["open", "--format=json", "--help"] }, paths);
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).result.target.canonicalId).toBe("app:open");
   expect(result.stdout).not.toContain("escaped");
 });
 

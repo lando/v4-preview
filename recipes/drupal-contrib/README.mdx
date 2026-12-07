@@ -31,6 +31,10 @@ takes a few minutes while Composer downloads Drupal. `lando info` shows the app
 URL. The site lives in a named volume at `/app`, and your extension is mounted
 at `/app/web/modules/custom/<project>` (or `themes` / `profiles`). Drupal core
 and `vendor/` stay in that volume, so your repository holds only your extension.
+Host IDEs do not index those volume-only files from the checkout alone.
+For extension breakpoints, map the local checkout to its nested container
+path in the IDE's server settings, not `/app`. Lando does not create a separate
+host copy for indexing.
 
 Run tests from the extension root. Paths are relative to where you run them:
 

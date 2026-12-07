@@ -94,7 +94,8 @@ const visitRenameSites = (
     } else if (isPlainRecord(value)) {
       for (const [key, entry] of Object.entries(value)) visit(entry, [...segments, key]);
     } else if (typeof value === "string") {
-      const isReference = segments.at(-1) === "service";
+      const isReference =
+        segments.at(-1) === "service" || (segments.length === 1 && segments[0] === "primary");
       if (isReference || value.includes("{{")) visitors.scalar(value, segments, isReference);
     }
   };

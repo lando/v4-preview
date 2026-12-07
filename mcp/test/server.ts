@@ -18,6 +18,7 @@ export const serverLayer = (
           McpRuntimeConfig.of({
             cwd: process.cwd(),
             env: { ...process.env },
+            builtInCommands: TEST_BUILT_IN_COMMANDS,
             commandEntries: [],
             defaultAllowlist: [],
             apps: testAppGenerations(),
@@ -90,4 +91,4 @@ export const toolErrorObject = (message: Schema.JsonObject) => {
 };
 
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
-import { testAppGenerations } from "../src/testing.ts";
+import { TEST_BUILT_IN_COMMANDS, testAppGenerations } from "../src/testing.ts";

@@ -1,4 +1,11 @@
-import type { RecipeConfigLayer, RecipeContentDigest, RecipeFile, RecipeSource } from "@lando/sdk/schema";
+import type {
+  RecipeConfigLayer,
+  RecipeContentDigest,
+  RecipeFile,
+  RecipeMessage,
+  RecipeSource,
+  RecipeSourceOption,
+} from "@lando/sdk/schema";
 import type { RecipeDeclaration } from "./manifest/origins";
 
 export type RecipeTransportEvidence =
@@ -18,11 +25,27 @@ export interface ResolvedRecipeDeclaration<Value> extends RecipeDeclaration<Valu
 
 export type ResolvedAuthoredSource = ResolvedRecipeDeclaration<RecipeSource>;
 
+export interface ResolvedRecipeEntry<Value> extends ResolvedRecipeDeclaration<Value> {
+  readonly declaration: ResolvedAuthoredSource;
+  readonly prefix: readonly ["files" | "messages", number];
+}
+
 export interface ResolvedRecipeSource {
   readonly sources: readonly ResolvedAuthoredSource[];
   readonly source: RecipeSource;
-  readonly files: readonly ResolvedRecipeDeclaration<RecipeFile>[];
-  readonly configLayers: readonly RecipeConfigLayer[];
+  /** Composed options in `source.options` order, each with the recipe that declared it. */
+  readonly options: readonly {
+    readonly value: RecipeSourceOption;
+    readonly declaration: ResolvedAuthoredSource;
+    readonly prefix: readonly ["options", string];
+  }[];
+  readonly files: readonly ResolvedRecipeEntry<RecipeFile>[];
+  readonly messages: readonly ResolvedRecipeEntry<RecipeMessage>[];
+  readonly configLayers: readonly {
+    readonly value: RecipeConfigLayer;
+    readonly declaration: ResolvedAuthoredSource;
+    readonly prefix: readonly (string | number)[];
+  }[];
   /** All sources are declarative; not evidence of published versions or migration edges. */
   readonly historyEligible: boolean;
 }

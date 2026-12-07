@@ -160,6 +160,8 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
         name: result.landofile.name ?? "",
         root: (yield* findAppRoot(options.cwd)) ?? (yield* discoveryCwd()),
         services: result.landofile.services ?? {},
+        primary: result.landofile.primary,
+        uncertainPaths: "pendingPaths" in inspected ? inspected.pendingPaths : undefined,
         ...(result.landofile.events === undefined ? {} : { events: result.landofile.events }),
       });
       return { ...result, ...(hostEvents.length === 0 ? {} : { hostEvents }) };

@@ -59,10 +59,10 @@ describe("backdrop decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
           framework: "backdrop",
           uploadDirs: ["files"],
           webroot: "{{ recipe.webroot }}",

@@ -151,11 +151,11 @@ An optional input with no supplied value or default has an empty-string environm
 
 Named input preserves the difference between omission, an empty string, and boolean false. MCP and library callers can supply a later optional argument by name while leaving an earlier optional argument absent. Scripts read those maps directly; Lando does not create command-line tokens from them. An argv-only Landofile task instead rejects an interior positional gap before execution.
 
-For a CLI call, `$1` through `$9` retain the original physical tokens after Lando's global-option handling, not a reordered or default-filled list. In `lando greet prod release -n team --loud`, `$1` is `prod`. Defaults exist in the named inputs, not in those numeric parameters. Prefer named environment variables or `LANDO_INPUT` for declared inputs so the script also works for named-map callers. Without declarations, the JSON maps are empty; see [Pass arguments](#pass-arguments) for raw CLI tokens.
+For a CLI call, `$1` through `$9` receive the command's tokens after Lando handles its own flags and splits short bundles for declared inputs. In `lando greet prod release -nteam`, `$1` is `prod` and `$3` is `-n=team`. Lando does not reorder tokens or insert defaults. Prefer named environment variables or `LANDO_INPUT` for declared inputs so the script also works for named-map callers. Without declarations, the JSON maps are empty and bundles stay unchanged; see [Pass arguments](#pass-arguments) for raw CLI tokens.
 
 ### Use a flag name Lando also has
 
-Lando's own flags are `--format`, `--json`, `-j`, `--jq`, `--renderer`, `--verbose`, `--debug`, `--log-level`, and `--trace`. Before the command name they're always Lando's. After the name, a flag your script declares is the script's, even when the spelling matches. Save this as `.lando/scripts/report.bun.sh`:
+Lando's own flags are `--format`, `--json`, `-j`, `--jq`, `--renderer`, `--color`, `--verbose`, `--debug`, `--log-level`, and `--trace`. Before the command name they're always Lando's. After the name, a flag your script declares is the script's, even when the spelling matches. Save this as `.lando/scripts/report.bun.sh`:
 
 ```sh
 # ---
@@ -359,7 +359,7 @@ The first run prints `created .env`. Run it again and it prints `.env already ex
 
 Lando lowercases each path segment, turns anything outside `a-z`, `0-9`, `_`, and `-` into `-`, collapses repeated `-` into one, and trims `-` from both ends.
 
-A script whose canonical command or active top-level name collides with a built-in command fails the rebuild with `CommandAliasConflictError`, and the invalid command index is not written. For example, `info.bun.sh` collides with `app:info`, while `version.bun.sh` collides with the default `version` alias. A built-in canonical id such as `app:info` can only be renamed: disabling or remapping aliases doesn't free it, so the error's remediation offers only the rename. An alias collision has two more fixes, and the remediation names them: map the name to the script with `commandAliases.custom.version: app:version`, or list `version` under `commandAliases.disabled` to turn the built-in alias off. Typing a built-in name such as `lando version` never rebuilds the app's commands, so run `lando app:cache:refresh`, or let `lando start` refresh them, once after the change. With the name mapped, `lando version` then runs the script. With the alias disabled, `lando version` fails as an unknown command, and the script answers only to `lando app:version`.
+A script whose canonical command or active top-level name collides with a built-in command fails the rebuild with `CommandAliasConflictError`, and the invalid command index is not written. For example, `info.bun.sh` collides with `app:info`, while `version.bun.sh` collides with the default `version` alias. A built-in canonical id such as `app:info` can only be renamed: disabling or remapping aliases doesn't free it, so the error's remediation offers only the rename. An alias collision has two more fixes, and the remediation names them: map the name to the script with `commandAliases.custom.version: app:version`, or list `version` under `commandAliases.disabled` to turn the built-in alias off. `lando app:config:lint` reports the same collision before any rebuild, as a `script.front-matter` error at the script with `reason` `built-in-command-id` or `built-in-alias`. Either change takes effect on the next command, with no refresh. With the name mapped, `lando version` runs the script. With the alias disabled, `lando version` fails as an unknown command, and the script answers only to `lando app:version`.
 
 A script named after a scratch command, such as `run.bun.sh` or `scratch/clean.bun.sh`, doesn't fail the rebuild, so your other commands keep working. Running that script, as `lando app:run` or `lando app:scratch:clean`, fails with `CommandAliasConflictError` and tells you to rename it; no `commandAliases` setting frees a scratch name.
 
@@ -681,6 +681,17 @@ lando stamp abc1234
     </Step>
   </Scenario>
 
+  <Scenario id="declared-script-short-args" render={false} reason="A newly discovered declared script receives the normalized short option in numeric parameters">
+    <Step name="short-alias-and-numeric-parameter">
+      <UseFixture name="declared-inputs" />
+      <Verify command="lando greet prod release -nteam --format=json" expect={{ stdout: { regex: "Hello team: target=prod label=release" } }} />
+      <Verify file="declared-inputs/last-third-arg.txt" expect={{ regex: "^-n=team\\n$" }} />
+    </Step>
+    <Step name="cleanup-declared-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="declared-flag-shares-a-lando-flag-name" render>
     <Step name="prepare-report-script">
       <UseFixture name="declared-inputs" />
@@ -723,6 +734,7 @@ lando stamp abc1234
     </Step>
     <Step name="read-redacted-output">
       <Verify command="lando show-note dev --note=guide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify command="lando show-note dev -nguide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
       <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^ran\\n$" }} />
     </Step>
     <Step name="cleanup-sensitive-script">
@@ -736,6 +748,7 @@ lando stamp abc1234
     </Step>
     <Step name="reject-invalid-target-with-sensitive-note">
       <Verify command="lando show-note staging --note=guide-canary-note --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*ToolingInputError" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify command="lando show-note staging -nguide-canary-note --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*ToolingInputError" }, stderr: { not: { regex: "guide-canary-note" } } }} />
       <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
     </Step>
     <Step name="cleanup-sensitive-validation">
@@ -892,21 +905,21 @@ expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="CommandAliasConflictError" expect={{ regex: "app:info" }} />
       <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"Rename the \\.bun\\.sh script", not: { regex: "commandAliases\\.(custom|disabled)" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\",\\s*\"reason\":\\s*\"built-in-command-id\"[^}]*app:info" } }} />
     </Step>
     <Step name="reject-alias-script-with-alias-fixes">
       <UseFixture name="alias-conflict" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="CommandAliasConflictError" expect={{ regex: "meta:version" }} />
       <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"[^\"]*commandAliases\\.custom\\.version: app:version[^\"]*commandAliases\\.disabled" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\",\\s*\"reason\":\\s*\"built-in-alias\"[^}]*meta:version" } }} />
     </Step>
     <Step name="remap-alias-to-script">
       <UseFixture name="alias-conflict-remapped" />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*script version" } }} />
     </Step>
     <Step name="disable-alias-for-script">
       <UseFixture name="alias-conflict-disabled" />
-      <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "script version" } }} />
       <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCommandError\"" } }} />
     </Step>

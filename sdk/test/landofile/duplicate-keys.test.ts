@@ -77,6 +77,15 @@ describe("duplicate mapping keys", () => {
     expect(error.message).not.toContain("a\nb");
   });
 
+  test("reports explicit duplicate keys on the key lines, not the value lines", async () => {
+    const key = "k".repeat(1025);
+    const error = await parseFailure(`items:\n  - ? ${key}\n    : one\n    ? ${key}\n    : two\n`);
+    expect(error.duplicateKey).toMatchObject({
+      first: { line: 2, column: 7 },
+      repeated: { line: 4, column: 7 },
+    });
+  });
+
   test("reports the repeated key before parsing its value", async () => {
     const error = await parseFailure("key: &shared one\nkey: &shared two\n");
     expect(error).toBeInstanceOf(LandofileParseError);

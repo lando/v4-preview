@@ -27,9 +27,15 @@ describe("one secret-named-field rule", () => {
     expect(output.note).toBe(typeof value === "string" ? secrets.redactString(value) : REDACTED);
   });
 
-  test("keeps booleans and null as typed facts under secret-named keys", () => {
+  test("keeps booleans, null, and empty strings as typed facts under secret-named keys", () => {
     // Given
-    const input = { secretRedaction: true, tokenAvailable: false, password: null, apiToken: undefined };
+    const input = {
+      secretRedaction: true,
+      tokenAvailable: false,
+      password: null,
+      apiToken: undefined,
+      emptySecret: "",
+    };
     // When
     const output = secrets.redactValue(input) as Record<string, unknown>;
     // Then
@@ -38,6 +44,7 @@ describe("one secret-named-field rule", () => {
       tokenAvailable: false,
       password: null,
       apiToken: undefined,
+      emptySecret: "",
     });
   });
 

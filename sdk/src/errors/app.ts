@@ -1,6 +1,15 @@
 import { Schema } from "effect";
 import { AppRef } from "../schema/networking.ts";
 
+/** An implicit start must not resume an unfinished attempt for a different scope. */
+export class PendingStartScopeError extends Schema.TaggedError<PendingStartScopeError>()(
+  "PendingStartScopeError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export class AppDataIdentityError extends Schema.TaggedError<AppDataIdentityError>()("AppDataIdentityError", {
   appRoot: Schema.String.annotate({
     description: "Canonical app folder whose durable data identity could not be established.",

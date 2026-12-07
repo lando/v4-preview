@@ -9,9 +9,14 @@ tags: [docs, scratch, mount, storage]
 # Mount the working directory into a scratch
 
 Use `--mount-cwd=<path>` when a scratch needs the files in your current host
-directory. It bind-mounts `$PWD` at that container path in the scratch's primary
-service, so this is shared access to your files, not an isolated copy. The
-separate `--share-global-storage` flag joins the shared cross-app network.
+directory. It bind-mounts `$PWD` at that container path in the scratch's
+[primary service](../landofile/your-landofile.mdx#choose-the-default-service):
+the one `primary:` names, otherwise the only service, otherwise `web`. This is
+shared access to your files, not an isolated copy. A scratch with several
+services, none of them named `web`, and no `primary:` has no target, so
+`--mount-cwd` fails with `ScratchAppError` before anything starts. Set
+`primary: <service>` at the top level of the recipe or Landofile.
+The separate `--share-global-storage` flag joins the shared cross-app network.
 
 ```sh
 lando scratch:start --from lamp --yes --detach --mount-cwd=/srv/site
@@ -211,7 +216,7 @@ expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, result: [] });
       <Run runtime="library" displayCode={'lando scratch --fork --source app --mount-cwd=/caller --detach'} code={`
 const { join } = yield* Effect.promise(() => import("node:path"));
 const caller = context.testDir;
-yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n    primary: true\n    home: false\n    appMount: /app\n"));
+yield* Effect.promise(() => Bun.write(join(caller, "app", ".lando.yml"), "name: targeted-mount\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: compose\n    image: alpine\n    home: false\n    appMount: /app\n"));
 const cases = [
   { flags: ["--mount-cwd=/caller"], target: "/caller", appMount: "copy" },
   { flags: ["--isolate=full", "--mount-cwd=/caller"], target: "/caller", appMount: "copy" },

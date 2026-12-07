@@ -1,8 +1,8 @@
 name: bound-password-helper
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       DB_PASSWORD_UPPER: "{{ upper(services.database.creds.password) }}"
   database:

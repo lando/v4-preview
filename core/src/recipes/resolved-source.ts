@@ -28,8 +28,9 @@ export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
           jailRoot: resolved.acquisitionRoot,
         }),
   });
-  for (const { value, origin } of resolution.files) {
-    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, value.src);
+  for (const { value, origin, prefix } of resolution.files) {
+    if (origin.kind === "directory")
+      yield* resolveRecipeDeclarationPath(origin, value.src, [...prefix, "src"]);
   }
   return resolution;
 });

@@ -1,3 +1,4 @@
+import { YAML_ESCAPES } from "../../yaml/scalar-codec.ts";
 import type { LegacyScalarNode } from "./contract.ts";
 import type { LegacyScanner } from "./scanner.ts";
 
@@ -5,26 +6,6 @@ const trimTrailing = (text: string, chars: string): string => {
   let end = text.length;
   while (end > 0 && chars.includes(text[end - 1] ?? "")) end -= 1;
   return end === text.length ? text : text.slice(0, end);
-};
-
-const ESCAPES: Readonly<Record<string, string>> = {
-  "\\": "\\",
-  '"': '"',
-  "/": "/",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  b: "\b",
-  f: "\f",
-  "0": "\0",
-  a: "\x07",
-  v: "\v",
-  e: "\x1b",
-  N: "\u0085",
-  _: "\u00a0",
-  L: "\u2028",
-  P: "\u2029",
-  " ": " ",
 };
 
 const foldBreak = (scan: LegacyScanner, escaped: boolean): string => {
@@ -71,7 +52,7 @@ export const parseQuotedScalar = (scan: LegacyScanner): LegacyScalarNode => {
         text += String.fromCodePoint(code);
       } else {
         text +=
-          ESCAPES[escapedChar] ??
+          YAML_ESCAPES[escapedChar] ??
           scan.fail(
             `Unknown YAML escape \\${escapedChar}.`,
             escapeStart,

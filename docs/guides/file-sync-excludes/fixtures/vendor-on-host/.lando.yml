@@ -1,5 +1,5 @@
 name: vendor-on-host-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true

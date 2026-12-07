@@ -3,6 +3,7 @@ import { dual } from "effect/Function";
 import { LandoInternalError } from "../errors/internal.ts";
 import type { FailureRole } from "../schema/failure-role.ts";
 import { internalErrorReportGuidance, isDiagnosticError, normalizeDefect } from "./diagnostic.ts";
+import { storageWorkRecovery } from "./storage-recovery.ts";
 
 /** Reason-local metadata, never inferred from cause ordering. */
 export class FailureRoleAnnotation extends Context.Service<FailureRoleAnnotation, FailureRole>()(
@@ -18,30 +19,6 @@ export class ConvertedDefectAnnotation extends Context.Service<ConvertedDefectAn
 ) {}
 
 type FailureContext = Readonly<Record<string, string | readonly string[]>>;
-
-/** Failure-context keys a storage reset writes once it deleted, created, or may have deleted a store. */
-export const STORAGE_RESET_CONTEXT_KEYS = [
-  "storageDeleted",
-  "storageCreated",
-  "storageDeleteUnconfirmed",
-] as const;
-
-/** Recovery once `storage:reset` changed or may have changed storage. */
-export const storageResetStartRemediation =
-  "Do not repeat the storage reset. Run `lando start` to recreate the services from your Landofile after resolving the reported error.";
-
-/**
- * Whether a failure context records storage work a rerun would repeat: a store was deleted, created,
- * or its delete was attempted without an answer.
- */
-export const failureContextHasStorageWork = (
-  context: Readonly<Record<string, unknown>> | undefined,
-): boolean =>
-  context !== undefined &&
-  STORAGE_RESET_CONTEXT_KEYS.some((key) => {
-    const value = context[key];
-    return Array.isArray(value) ? value.length > 0 : typeof value === "string" && value.length > 0;
-  });
 
 const FailureContextAnnotation = Context.Service<FailureContext>("@lando/sdk/FailureContextAnnotation");
 
@@ -218,13 +195,12 @@ export const failureOutcomeFromCause = <E>(
       if (typed === "elected")
         return { _tag: "failure", kind: "typed", source: "elected", error: reason.defect, ...extras };
       const error = projectDefect(reason.defect);
+      const recovery = storageWorkRecovery(context);
       const presentation =
-        failureContextHasStorageWork(context) &&
-        error !== reason.defect &&
-        error instanceof LandoInternalError
+        recovery !== undefined && error !== reason.defect && error instanceof LandoInternalError
           ? new LandoInternalError({
               message: error.message,
-              remediation: `${storageResetStartRemediation} To collect diagnostics during recovery, use \`lando start --debug --trace\`. ${internalErrorReportGuidance}`,
+              remediation: `${recovery.remediation} ${recovery.diagnostics} ${internalErrorReportGuidance}`,
             })
           : error;
       return { _tag: "failure", kind: "defect", error: presentation, ...extras };

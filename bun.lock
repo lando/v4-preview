@@ -49,6 +49,7 @@
         "@lando/paths": "workspace:*",
         "@lando/redaction": "workspace:*",
         "@lando/renderer": "workspace:*",
+        "@lando/scaffold": "workspace:*",
         "@lando/sdk": "workspace:*",
         "@lando/source-acquisition": "workspace:*",
         "@lando/state-store": "workspace:*",
@@ -96,6 +97,7 @@
         "github-slugger": "2.0.0",
         "htmlparser2": "12.0.0",
         "linkinator": "8.1.0",
+        "playwright-core": "1.64.1",
         "remark-frontmatter": "5.0.0",
         "remark-gfm": "4.0.1",
         "remark-mdx": "3.1.1",
@@ -129,6 +131,7 @@
       "devDependencies": {
         "@lando/service-lando": "workspace:*",
         "@types/semver": "^7.8.0",
+        "yaml": "2.9.1",
       },
     },
     "http-client": {
@@ -300,6 +303,9 @@
         "@lando/state-store": "workspace:*",
         "effect": "catalog:",
       },
+      "devDependencies": {
+        "yaml": "2.9.1",
+      },
     },
     "plugins/renderer-lando": {
       "name": "@lando/renderer-lando",
@@ -404,6 +410,14 @@
         "effect": "catalog:",
       },
     },
+    "scaffold": {
+      "name": "@lando/scaffold",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lando/sdk": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
     "sdk": {
       "name": "@lando/sdk",
       "version": "0.0.0",
@@ -414,6 +428,7 @@
       "devDependencies": {
         "@types/semver": "^7.8.0",
         "ajv": "^8.20.0",
+        "yaml": "2.9.1",
       },
       "peerDependencies": {
         "@typescript/typescript6": "^6.0.2",
@@ -711,6 +726,8 @@
     "@lando/renderer": ["@lando/renderer@workspace:renderer"],
 
     "@lando/renderer-lando": ["@lando/renderer-lando@workspace:plugins/renderer-lando"],
+
+    "@lando/scaffold": ["@lando/scaffold@workspace:scaffold"],
 
     "@lando/schedule": ["@lando/schedule@workspace:plugins/schedule"],
 
@@ -1415,6 +1432,8 @@
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 
     "picomatch": ["picomatch@4.0.7", "", {}, "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="],
+
+    "playwright-core": ["playwright-core@1.64.1", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ=="],
 
     "postcss": ["postcss@8.5.26", "", { "dependencies": { "nanoid": "^3.3.17", "picocolors": "^1.1.1", "source-map-js": "^1.2.1" } }, "sha512-u82N74LFzG8ca+dD8puPnplTXoGH4fTPpVGuIbt36G3qvNlkvfD0lEAZSxaly3KX8TS/L1A1gsCEmvKmBcVbkQ=="],
 

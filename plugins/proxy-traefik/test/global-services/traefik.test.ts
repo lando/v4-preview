@@ -33,7 +33,7 @@ describe("traefik global service ServiceConfig", () => {
   test("uses a pinned Traefik v3 image", async () => {
     const config = await decodeConfig();
     expect(config.image).toBe(TRAEFIK_IMAGE);
-    expect(TRAEFIK_IMAGE.startsWith("traefik:v3")).toBe(true);
+    expect(TRAEFIK_IMAGE).toMatch(/^traefik:v3\.\d+$/);
   });
 
   test("opts out of the per-app source mount", async () => {

@@ -56,7 +56,7 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
         remediation: "Use --isolate=cwd to share app-relative mounts, or --mount-cwd=<path> to add one bind.",
       },
       description:
-        "Add one writable bind of your working directory at a path in the primary service, without changing isolation.",
+        "Add one writable bind of your working directory in the app's primary service, without changing isolation.",
     }),
     "share-global-storage": Flags.boolean({
       default: false,

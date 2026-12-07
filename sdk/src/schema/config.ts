@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { withDefaultKey } from "./default-key.ts";
 import { BindAddress } from "./endpoint.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
@@ -308,7 +309,9 @@ export type InstallationRouterConfig = typeof InstallationRouterConfig.Type;
  * `renderer` selects the CLI output mode (`lando`/`json`/`plain`/`verbose`)
  * with precedence flag > env > config > default.
  * `logLevel` is an optional string (`none`/`error`/`warn`/`info`/`debug`/`trace`).
- * Both stay strings here so presentation can fall back to defaults; the global
+ * `color` selects the color mode (`auto`/`always`/`never`) with precedence
+ * flag > env > config > host conventions.
+ * All three stay strings here so presentation can fall back to defaults; the global
  * config decoder reports values outside those sets as issues.
  */
 export const GlobalConfig = Schema.Struct({
@@ -375,6 +378,10 @@ export const GlobalConfig = Schema.Struct({
     description:
       "Diagnostic log level: none, error, warn, info, debug, or trace. Config validation reports other values, and logging falls back to the default level.",
   }),
+  color: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Default CLI color mode: auto, always, or never. Config validation reports other values, and output falls back to the host's color conventions.",
+  }),
   allowLoadOutsideRoot: Schema.Boolean.pipe(
     withDefaultKey(false, {
       description: "Allow Landofile load/import paths outside the app root (default false).",
@@ -430,6 +437,10 @@ export const GlobalConfig = Schema.Struct({
   notify: Schema.optionalKey(NotifyConfig).annotate({
     description: "Global desktop-notification policy (global notify).",
   }),
+  commandAliases: Schema.optionalKey(CommandAliasesShape).annotate({
+    description:
+      "Top-level command alias policy for every app and outside apps (global commandAliases). A Landofile's commandAliases layers over it: enabled overrides, custom merges per alias, and disabled replaces the inherited list. Custom targets must be built-in or plugin command ids.",
+  }),
   events: Schema.optionalKey(
     Schema.Struct({
       deliveryQueueCapacity: Schema.optionalKey(
@@ -453,5 +464,10 @@ export const GlobalConfig = Schema.Struct({
   tracing: Schema.optionalKey(TracingConfig).annotate({
     description: "Global tracing export policy (global tracing).",
   }),
-}).pipe(Schema.annotateEncoded({ landoAuthoredInput: "GlobalConfig" }));
+})
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "GlobalConfig" }))
+  .annotate({
+    description:
+      "Lando-wide configuration for user preferences, service defaults and providers, paths and command presentation. App-specific configuration is declared separately in a Landofile.",
+  });
 export type GlobalConfig = typeof GlobalConfig.Type;

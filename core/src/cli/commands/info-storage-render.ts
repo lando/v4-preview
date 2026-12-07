@@ -1,8 +1,7 @@
 import type { SummaryField } from "@lando/renderer/summary";
 import type { InfoAppService } from "@lando/sdk/app";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ServiceInfoMount } from "@lando/sdk/schema";
-
-import { escapeDiagnosticText } from "../diagnostic-text";
 
 /**
  * Storage presentation for `lando info`: one field per storage lifetime so the

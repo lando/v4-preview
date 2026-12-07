@@ -183,7 +183,7 @@ describe("loadUserLandofile version-constraint enforcement", () => {
     try {
       const rootPath = join(appRoot, ".lando.yml");
       const fragmentPath = join(appRoot, "fragment.yml");
-      await writeFile(fragmentPath, "lando: >=4.5\n", "utf8");
+      await writeFile(fragmentPath, "lando: '>=4.5'\n", "utf8");
 
       const authored = { lando: ">=4.1", includes: ["fragment.yml"] };
       const loadScope = await Effect.runPromise(

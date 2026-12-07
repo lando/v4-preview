@@ -56,11 +56,11 @@ describe("wordpress decomposition", () => {
       provenance,
       fragment: {
         runtime: 4,
+        primary: "appserver",
         recipe: provenance,
         services: {
           appserver: {
             type: "php:{{ recipe.php }}",
-            primary: true,
             framework: "wordpress",
             uploadDirs: ["wp-content/uploads"],
             port: 80,

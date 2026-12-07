@@ -1,5 +1,5 @@
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ToolingRunSummary, ToolingRunTarget } from "@lando/sdk/schema";
-import { escapeDiagnosticText } from "./diagnostic-text";
 
 const targetText = (target: ToolingRunTarget): string => {
   switch (target.kind) {

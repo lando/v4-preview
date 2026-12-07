@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { buildConfig } from "../../../core/build.config.ts";
 import { BUNDLED_RECIPE_SOURCES } from "../../src/recipes/builtin/source-catalog.ts";
-import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
 
 describe("BUNDLED_RECIPES — generated bundled-recipes table", () => {
   test("contains exactly the recipes declared in core/build.config.ts", () => {

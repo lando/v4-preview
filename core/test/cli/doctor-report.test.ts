@@ -192,7 +192,7 @@ describe("meta:doctor combined report", () => {
       const text = stripAnsi(
         renderDoctorReport(
           report,
-          { mode: "lando", format: "text", isTTY: true, columns, noColor: false },
+          { mode: "lando", format: "text", isTTY: true, columns, colorMode: "auto" },
           { all: true },
         ),
       );
@@ -611,7 +611,7 @@ describe("meta:doctor combined report", () => {
   test("doctor --app reports an unsatisfied lando version constraint", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-")));
-    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: >=99\n");
+    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: '>=99'\n");
     try {
       const report = await withCwd(dir, () =>
         Effect.runPromise(doctorReport({ app: true, env: {} }).pipe(Effect.provide(buildLayers(provider)))),
@@ -733,7 +733,7 @@ describe("meta:doctor combined report", () => {
         metaDoctorSpec.render?.(
           report,
           { flags: { format: "text" } },
-          { mode: "plain", format: "text", columns: 80, isTTY: false, noColor: false },
+          { mode: "plain", format: "text", columns: 80, isTTY: false, colorMode: "auto" },
         ) ?? "";
       expect(text).toContain("app-version-constraint: fail");
       expect(text).toContain("Fix the Landofile syntax or `lando:` range");
@@ -772,7 +772,7 @@ describe("meta:doctor combined report", () => {
         metaDoctorSpec.render?.(
           report,
           { flags: { format: "text" } },
-          { mode: "plain", format: "text", columns: 80, isTTY: false, noColor: false },
+          { mode: "plain", format: "text", columns: 80, isTTY: false, colorMode: "auto" },
         ) ?? "";
       expect(text).toContain("app-version-constraint: fail");
       expect(text).toContain("each layer accepts exactly one form");
@@ -787,7 +787,7 @@ describe("meta:doctor combined report", () => {
   test("doctor --app reports the invocation-scoped version-constraint skip", async () => {
     const provider = { ...TestRuntimeProvider, id: "lando" };
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-doctor-version-skip-")));
-    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: >=99\n");
+    await writeFile(join(dir, ".lando.yml"), "name: doctor-app\nlando: '>=99'\n");
     try {
       const report = await withEnvVar("LANDO_SKIP_VERSION_CONSTRAINT", "1", () =>
         withCwd(dir, () =>
@@ -813,7 +813,7 @@ describe("meta:doctor combined report", () => {
     const secret = ">=99.0.0";
     await writeFile(
       join(dir, ".lando.yml"),
-      ["template: lando", "name: doctor-app", "lando: {{ env.LANDO_SECRET_VERSION_RANGE }}", ""].join("\n"),
+      ["template: lando", "name: doctor-app", 'lando: "{{ env.LANDO_SECRET_VERSION_RANGE }}"', ""].join("\n"),
     );
     try {
       const report = await withEnvVar("LANDO_SECRET_VERSION_RANGE", secret, () =>
@@ -826,7 +826,7 @@ describe("meta:doctor combined report", () => {
         metaDoctorSpec.render?.(
           report,
           { flags: { format: "text" } },
-          { mode: "plain", format: "text", columns: 80, isTTY: false, noColor: false },
+          { mode: "plain", format: "text", columns: 80, isTTY: false, colorMode: "auto" },
         ) ?? "";
       const io = createBufferedRendererIO();
       await runWithRendererHandling(Effect.succeed(report), {
@@ -1191,7 +1191,7 @@ describe("meta:doctor combined report", () => {
     expect(text).toContain("env-file.literal: warn");
     expect(text).toContain("Literal env warning");
     const decorated = renderDoctorReport(report, {
-      noColor: false,
+      colorMode: "auto",
       mode: "lando",
       format: "text",
       isTTY: true,
@@ -1251,7 +1251,7 @@ describe("meta:doctor combined report", () => {
       format: "yaml",
       columns: undefined,
       isTTY: false,
-      noColor: false,
+      colorMode: "auto",
     } as const;
     expect(metaDoctorSpec.render?.(report, { flags: { format: "yaml" } }, ctx)).toBe(
       renderDoctorReport(report, ctx),

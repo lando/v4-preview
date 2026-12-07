@@ -69,4 +69,46 @@ describe("tooling live status", () => {
     expect(strip(footers[0]?.[0] ?? "")).toContain("executing composer");
     expect(cleared).toBeGreaterThan(0);
   });
+  test("closing does not acquire or restart tooling status while draining", async () => {
+    const start = TaskTreeStartEvent.make({
+      parentId: "tooling:composer",
+      label: "composer",
+      children: [],
+      timestamp: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+    });
+    let closing = true;
+    let acquisitions = 0;
+    let cleared = 0;
+    let paints = 0;
+    const painter = createToolingStatusPainter(
+      false,
+      () => 0,
+      () => closing,
+    );
+    const acquire = Effect.sync(() => {
+      acquisitions += 1;
+      closing = true; // teardown starts during acquisition
+      return {
+        controller: {
+          setFooter: () => {
+            paints += 1;
+          },
+          clearFooter: () => {
+            cleared += 1;
+          },
+        },
+      };
+    });
+    try {
+      expect(await Effect.runPromise(painter.consume(start, acquire))).toBe(true);
+      expect(acquisitions).toBe(0);
+      closing = false;
+      expect(await Effect.runPromise(painter.consume(start, acquire))).toBe(true);
+      expect(acquisitions).toBe(1);
+      expect(paints).toBe(0);
+    } finally {
+      painter.stop();
+    }
+    expect(cleared).toBe(0); // No handle or timer was retained after closing.
+  });
 });

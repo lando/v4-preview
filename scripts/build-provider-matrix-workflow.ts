@@ -6,6 +6,7 @@ import {
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
+import { allowReadyPullRequest, pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { landoRootlessPrereqSteps } from "./build-ci-workflow.ts";
 import { renderInstallDockerCeLatestStep } from "./ci-docker-install.ts";
@@ -308,6 +309,7 @@ on:
     - cron: '0 8 * * 1'
   workflow_dispatch:
   pull_request:
+${pullRequestActivities}
     paths:
       - container-runtime/**
       - core/test/live/nginx-route-cli-live.integration.test.ts
@@ -332,7 +334,7 @@ permissions:
   contents: read
 
 jobs:
-${renderContainerHelperJob()}
+${renderContainerHelperJob(allowReadyPullRequest)}
 ${dockerFallbackSmoke}
 ${renderProviderContractsJob({
   id: "provider-contracts",

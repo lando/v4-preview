@@ -33,7 +33,7 @@ export interface BaseSeed {
   readonly type: ServicePlan["type"];
   readonly serviceTypeId?: string;
   readonly provider: ServicePlan["provider"];
-  readonly primary: ServicePlan["primary"];
+  readonly primary: boolean;
   readonly environment?: Environment;
   readonly connection?: DatabaseConnection;
   readonly nonSqlCreds?: ServiceCreds;

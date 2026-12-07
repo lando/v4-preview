@@ -1,8 +1,8 @@
 name: node-vite
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 5173
     routes:
       - hostname: vite.node-vite.test

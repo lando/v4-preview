@@ -2,6 +2,8 @@ import type { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { JsonProjectionError } from "../errors/command.ts";
 import { emitYamlDocument } from "../yaml/document.ts";
+import { YamlEmitError } from "../yaml/error.ts";
+import { toWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import { type CommandEnvelopeOptions, encodeCommandEnvelope, fallbackEnvelope } from "./envelope.ts";
 import { projectStreamResultFrame } from "./frames.ts";
 import { commandResultEnvelopePolicy } from "./output-policies.ts";
@@ -30,11 +32,9 @@ export {
   type FailureOutcome,
   FailureRoleAnnotation,
   type ProjectedFailure,
-  STORAGE_RESET_CONTEXT_KEYS,
   annotateFailureContext,
   annotateFailureRole,
   commandFailureCause,
-  failureContextHasStorageWork,
   failureDefectCause,
   failureOutcomeFromCause,
   mapDefectCause,
@@ -45,7 +45,6 @@ export {
   orDieWithRole,
   primaryFailureReason,
   raceJoined,
-  storageResetStartRemediation,
   unscopedFailureReason,
   withDeadline,
 } from "./failure.ts";
@@ -60,6 +59,13 @@ export {
 export { commandResultEnvelopePolicy } from "./output-policies.ts";
 export { listSelectableResultKeys, projectEncodedResult } from "./project-result.ts";
 export { redactStableString } from "./redacted-json.ts";
+export {
+  STORAGE_PRUNE_CONTEXT_KEYS,
+  STORAGE_RESET_CONTEXT_KEYS,
+  storagePruneRetryRemediation,
+  storageResetStartRemediation,
+  storageWorkRecovery,
+} from "./storage-recovery.ts";
 export {
   type StructuralRedactionInput,
   type StructuralRedactionNode,
@@ -107,11 +113,38 @@ export const encodeCommandResult = (
     Effect.flatMap((envelope) =>
       Effect.try({ try: () => encodeEnvelopeLine(envelope, options), catch: (error) => error }),
     ),
-    Effect.catch((error) =>
-      error instanceof JsonProjectionError
-        ? Effect.fail(error)
-        : Effect.succeed(encodeEnvelopeLine(fallbackEnvelope(options), options)),
-    ),
+    Effect.catch((error) => {
+      if (error instanceof JsonProjectionError) return Effect.fail(error);
+      const fallback = fallbackEnvelope(options);
+      const yamlFailure = (failure: YamlEmitError) => ({
+        _tag: "CommandResultEncodeError",
+        message: failure.message,
+        remediation: "Use --format=json or correct the result data.",
+      });
+      try {
+        return Effect.succeed(
+          encodeEnvelopeLine(
+            error instanceof YamlEmitError ? { ...fallback, error: yamlFailure(error) } : fallback,
+            options,
+          ),
+        );
+      } catch (fallbackError) {
+        if (!(fallbackError instanceof YamlEmitError)) throw fallbackError;
+        // A malformed warning or trace may make even the fallback unencodable.
+        const { trace: _trace, ...safeFallback } = fallback;
+        return Effect.succeed(
+          encodeEnvelopeLine(
+            {
+              ...safeFallback,
+              command: toWellFormedUtf16(options.command),
+              warnings: [],
+              error: yamlFailure(fallbackError),
+            },
+            { ...options, omitted: (options.omitted ?? 0) + (options.warnings?.length ?? 0) },
+          ),
+        );
+      }
+    }),
   );
 
 export const encodeStreamResultFrame = (

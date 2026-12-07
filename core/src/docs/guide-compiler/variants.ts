@@ -141,3 +141,21 @@ export const selectScenario = (
 
 export const variantDetail = (variant: GuideVariant | undefined): { readonly variant?: GuideVariant } =>
   variant === undefined ? {} : { variant };
+
+/** Every authored step, including hidden, skipped, and unselected tab steps. */
+export const scenarioBodySteps = (scenario: GuideScenarioNode): ReadonlyArray<GuideStepNode> =>
+  scenario.body.flatMap((item) => {
+    switch (item.kind) {
+      case "step":
+        return [item.step];
+      case "hidden":
+      case "skip":
+        return item.steps;
+      case "tabs":
+        return item.tabs.flatMap((tab) => tab.steps);
+      default: {
+        const exhaustive: never = item;
+        return exhaustive;
+      }
+    }
+  });

@@ -1,4 +1,4 @@
-import { type JsonSchema, type JsonValue, isJsonObject, jsonValueKey } from "./model.ts";
+import { type JsonSchema, type JsonValue, isJsonObject, memoizedJsonValueKey } from "./model.ts";
 import { normalizeStructure } from "./structural-normalize.ts";
 
 const annotations = new Set([
@@ -30,6 +30,7 @@ const schemaValues = new Set([
 
 /** Compare reachable constraints, not the generator's definition names or prose. */
 export const normalizeJsonSchema = (root: JsonSchema): JsonSchema => {
+  const jsonValueKey = memoizedJsonValueKey();
   const resolve = (ref: string): JsonValue | undefined => {
     if (!ref.startsWith("#/")) return undefined;
     let value: JsonValue | undefined = root;
@@ -102,6 +103,7 @@ export const normalizeJsonSchema = (root: JsonSchema): JsonSchema => {
     return normalizeStructure(
       result,
       ancestors.some((parent) => parent.unevaluatedProperties !== undefined),
+      jsonValueKey,
     );
   };
   return visit(root, []);

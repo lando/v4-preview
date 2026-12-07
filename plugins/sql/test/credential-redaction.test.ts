@@ -160,7 +160,6 @@ test("authored whole-token password masks whole tokens only, not compound paths"
         name: ServiceName.make("database"),
         type: "mysql:8.0",
         provider,
-        primary: true,
         connection: {
           family: "mysql",
           port: PortNumber.make(3306),

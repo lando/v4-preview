@@ -28,7 +28,6 @@ const plan = {
       name: service,
       type: "node",
       provider,
-      primary: true,
       artifact: { kind: "ref" as const, ref: "node:22" },
       environment: {},
       mounts: [],

@@ -53,10 +53,10 @@ describe("jekyll decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "builder",
       services: {
         builder: {
           type: "ruby:3.3",
-          primary: true,
           framework: "none",
           build: {
             artifact: [
@@ -68,7 +68,6 @@ describe("jekyll decomposition", () => {
         },
         web: {
           type: "static:nginx",
-          primary: false,
           appMount: { target: "/app" },
           webroot: "_site",
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],

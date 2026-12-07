@@ -754,6 +754,96 @@ describe("ScenarioContextFactory", () => {
     }
   });
 
+  test("in-process env paths resolve against testDir after cwd changes", async () => {
+    const result = await withTempCwd(async (root) => {
+      await mkdir(join("docs", "guides", "node-postgres", "fixtures", "app"), { recursive: true });
+      return await Effect.runPromise(
+        withScenarioContext(
+          { guideId: "node-postgres", scenarioId: "env-in-process", repositoryRoot: root },
+          (context) =>
+            Effect.gen(function* () {
+              yield* context.fixtures.use("app");
+              const run = yield* context.runCli(["config", "get", "defaultProviderId", "--format=json"], {
+                env: { LANDO_CONFIG__DEFAULT_PROVIDER_ID: "./docker-context" },
+              });
+              return {
+                value: JSON.parse(run.stdout).result.value,
+                expected: join(context.testDir, "docker-context"),
+              };
+            }),
+        ),
+      );
+    });
+
+    expect(result.value).toBe(result.expected);
+  });
+
+  test("e2e step env resolves paths without changing the binary", async () => {
+    const stubDir = await mkdtemp(join(tmpdir(), "lando-e2e-env-"));
+    const stub = join(stubDir, "lando-stub.sh");
+    await writeFile(
+      stub,
+      ["#!/bin/sh", 'printf "%s|%s|%s" "$DOCKER_CONFIG" "$UP" "$NO_COLOR"', ""].join("\n"),
+    );
+    await chmod(stub, 0o755);
+    try {
+      const result = await withEnvVar("LANDO_SCENARIO_E2E_BINARY", stub, () =>
+        Effect.runPromise(
+          ScenarioContextFactory.e2e({ guideId: "node-postgres", scenarioId: "e2e-env" }, (context) =>
+            Effect.gen(function* () {
+              const run = yield* context.runCli(["doctor"], {
+                env: {
+                  DOCKER_CONFIG: "./docker-context",
+                  UP: "../shared",
+                  NO_COLOR: "1",
+                  LANDO_SCENARIO_E2E_BINARY: join(stubDir, "not-the-binary"),
+                },
+              });
+              return {
+                exitCode: run.exitCode,
+                stdout: run.stdout,
+                expected: `${join(context.testDir, "docker-context")}|${join(context.testDir, "..", "shared")}|1`,
+              };
+            }),
+          ),
+        ),
+      );
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(result.expected);
+    } finally {
+      await rm(stubDir, { recursive: true, force: true });
+    }
+  });
+
+  test("e2e step env replaces inherited spellings that differ only by case", async () => {
+    const stubDir = await mkdtemp(join(tmpdir(), "lando-e2e-env-case-"));
+    const stub = join(stubDir, "lando-stub.sh");
+    await writeFile(
+      stub,
+      ["#!/bin/sh", 'printf "%s|%s" "$SCENARIO_CASE_PROBE" "$scenario_case_probe"', ""].join("\n"),
+    );
+    await chmod(stub, 0o755);
+    try {
+      const stdout = await withEnvVar("LANDO_SCENARIO_E2E_BINARY", stub, () =>
+        withEnvVar("SCENARIO_CASE_PROBE", "inherited", () =>
+          Effect.runPromise(
+            ScenarioContextFactory.e2e({ guideId: "node-postgres", scenarioId: "e2e-env-case" }, (context) =>
+              Effect.map(
+                context.runCli(["doctor"], { env: { scenario_case_probe: "override" } }),
+                (run) => run.stdout,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(stdout).toBe("|override");
+    } finally {
+      await rm(stubDir, { recursive: true, force: true });
+    }
+  });
+
   test("e2e layer reports a missing compiled binary as a 127 exit result", async () => {
     const previous = process.env.LANDO_SCENARIO_E2E_BINARY;
     process.env.LANDO_SCENARIO_E2E_BINARY = join(tmpdir(), "definitely-not-a-lando-binary-xyz");

@@ -42,7 +42,6 @@ const planService = (environment: Record<string, string>, extensions: ServicePla
     name: WEB,
     type: "node:22",
     provider: ProviderId.make("lando"),
-    primary: true,
     environment,
     mounts: [],
     endpoints: [],

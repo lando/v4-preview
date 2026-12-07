@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import {
+  PATTERN_CLASSES,
   createRedactor,
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,
+  nameSegments,
 } from "@lando/sdk/secrets";
 
 const oldParts = [
@@ -95,6 +97,15 @@ test.each([
   "AUTHToken",
 ])("recognizes structural name %s", (name) => expect(isSecretStructuralName(name)).toBe(true));
 test.each([
+  ["NEXT_PUBLIC_API_TOKEN", ["next", "public", "api", "token"]],
+  ["stripePublishableKey", ["stripe", "publishable", "key"]],
+  ["KCBootstrapAdmin", ["kc", "bootstrap", "admin"]],
+  ["mongo.initdb-root", ["mongo", "initdb", "root"]],
+] as const)("splits %s into name segments", (name, expected) => {
+  expect(nameSegments(name)).toEqual([...expected]);
+});
+
+test.each([
   "defaultSecretStore",
   "tokenFile",
   "cacheKey",
@@ -111,28 +122,22 @@ test.each([
   "APIKeyFile",
 ])("rejects structural metadata %s", (name) => expect(isSecretStructuralName(name)).toBe(false));
 
-test("field recognition keeps the broad original pattern and adds qualified key names", () => {
-  const old =
-    /password|passwd|secret|token|credential|bearer|apikey|api[_-]?key|^authorization$|^auth(?:token|orization)?$/iu;
-  // `authkey` is a qualified key the original pattern missed; it is also a structural name.
-  const qualifiedKeys = new Set(["authkey", "authkeys", "AUTHKEY", "AUTHKEYS"]);
+test("field recognition keeps broad substring matching for strong words", () => {
+  const old = /password|passwd|secret|token|credential|bearer|apikey|^auth(?:token|orization)?$/iu;
   const corpus = [
-    ...oldParts,
+    ...oldParts.filter((name) => name !== "authkey" && name !== "authkeys"),
     "auth",
     "authorization",
     "authToken",
-    "api-key",
-    "api_key",
     "tokenFile",
     "defaultSecretStore",
     "stripeSecretKey",
     "key",
     "certs.key",
-    "AUTHKEY",
     "notauthorization",
   ].flatMap((name) => [name, name.toUpperCase(), `prefix${name}Suffix`]);
   for (const name of corpus) {
-    const secret = old.test(name) || qualifiedKeys.has(name);
+    const secret = old.test(name);
     expect(isSecretFieldName(name), name).toBe(secret);
     expect(createRedactor("secrets").redactValue({ [name]: "canary" })).toEqual({
       [name]: secret ? "[redacted]" : "canary",
@@ -140,7 +145,7 @@ test("field recognition keeps the broad original pattern and adds qualified key 
   }
 });
 
-test("every structural name is also a field name", () => {
+test("the catalog recognizes the same field names and covers every structural name", () => {
   // Given qualified and unqualified `key` names in every spelling the recognizers split.
   const words = ["api", "auth", "secret", "private", "access", "signing", "encryption", "master"];
   const others = ["public", "primary", "cache", "ssh", "storage", "build", "db", "authorized"];
@@ -152,10 +157,17 @@ test("every structural name is also a field name", () => {
       `${word}${last[0]?.toUpperCase()}${last.slice(1)}`,
       `${word.toUpperCase()}_${last.toUpperCase()}`,
       `${word.toUpperCase()}${last[0]?.toUpperCase()}${last.slice(1)}`,
+      `db${word[0]?.toUpperCase()}${word.slice(1)}${last[0]?.toUpperCase()}${last.slice(1)}`,
+      `DB${word[0]?.toUpperCase()}${word.slice(1)}_${last}`,
+      `db${word}_${last}`,
+      `${word.slice(0, 1)}${word.slice(1).toUpperCase()}_${last}`,
     ]),
   );
   // When / Then the colon grammar's vocabulary never exceeds the broad one.
   expect(names.filter((name) => isSecretStructuralName(name) && !isSecretFieldName(name))).toEqual([]);
+  expect(names.filter((name) => PATTERN_CLASSES.secretKeyedField?.pattern.test(name))).toEqual(
+    names.filter(isSecretFieldName),
+  );
 });
 
 test.each([
@@ -164,9 +176,12 @@ test.each([
   "privateKey",
   "PrivateKey",
   "access-key",
+  "signing-keys",
   "signing.keys",
   "master_key",
   "auth_key",
+  "api-key",
+  "api_key",
   "api.key",
   "encryptionKeys",
   "gcp.private_key",
@@ -189,9 +204,47 @@ test.each([
   "authorized_keys",
   "keyboard",
   "monkey",
+  "oauth_key",
+  "oauthKey",
+  "unauth_key",
+  "accesskey",
+  "oauthkey",
+  "capi_key",
+  "grandmaster_key",
 ])("keeps key-shaped field %s readable", (name) => {
   expect(isSecretFieldName(name)).toBe(false);
+  expect(isSecretStructuralName(name)).toBe(false);
+  expect(PATTERN_CLASSES.secretKeyedField?.pattern.test(name)).toBe(false);
   expect(createRedactor("secrets").redactValue({ [name]: "canary" })).toEqual({ [name]: "canary" });
+});
+
+test.each([
+  ["authkey", true],
+  ["AUTHKEY", true],
+  ["TAILSCALE_AUTHKEY", true],
+  ["TS_AUTHKEY", true],
+  ["vpnAuthkeys", true],
+  ["api-key-file", false],
+  ["api_keyboard", false],
+  ["api_key_prod", false],
+  ["STRIPE_API_KEY_LIVE", false],
+  ["OPENAI_API_KEY_2", false],
+  ["apiKeyValue", false],
+  ["API_KEY_BACKUP", false],
+  ...["privatekey", "encryptionkey", "masterkey", "signingkey"].flatMap((word) =>
+    [word, `${word}s`].flatMap((name) =>
+      [name, name.toUpperCase(), `prefix_${name}`, `PREFIX_${name.toUpperCase()}`].map(
+        (spelling) => [spelling, false] as const,
+      ),
+    ),
+  ),
+] as const)("keeps masking the established credential field %s", (name, structural) => {
+  const redactor = createRedactor("secrets");
+  expect(PATTERN_CLASSES.secretKeyedField?.pattern.test(name)).toBe(true);
+  expect(redactor.redactString(`${name}=abc`)).toBe(`${name}=[redacted]`);
+  expect(redactor.redactString(`${name}: abc`)).toBe(`${name}: ${structural ? "[redacted]" : "abc"}`);
+  expect(redactor.redactString(`{"${name}":"abc"}`)).toBe(`{"${name}":"[redacted]"}`);
+  expect(redactor.redactValue({ [name]: "abc" })).toEqual({ [name]: "[redacted]" });
 });
 
 test.each([
@@ -222,4 +275,7 @@ test("transcript masks nested query secrets and its distinct command grammar", (
   expect(
     createRedactor("transcript").redactString('password = "private tail" token \'x y\' -t "short value"'),
   ).toBe("password=[redacted] token [redacted] -t [redacted]");
+  expect(createRedactor("transcript").redactString("capi_key=public-metadata")).toBe(
+    "capi_key=public-metadata",
+  );
 });

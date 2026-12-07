@@ -1,11 +1,11 @@
 import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { RecipeExtendsError, RecipeManifestValidationError, type RecipeSourceError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import type { SourceSession } from "@lando/source-acquisition";
 import { Effect } from "effect";
-import { BUNDLED_RECIPES } from "../bundled";
 import type {
   RecipeTransportEvidence,
   ResolvedAuthoredSource,
@@ -99,6 +99,7 @@ const flattenRaw = Effect.fnUntraced(function* (
         return {
           kind: "directory" as const,
           root,
+          file: join(root, basename(source)),
           ...(acquisitionRoot === undefined ? {} : { acquisitionRoot }),
         };
       },
@@ -111,7 +112,7 @@ const flattenRaw = Effect.fnUntraced(function* (
       new RecipeManifestValidationError({
         source,
         message: "Remote recipe trees cannot evaluate TypeScript.",
-        issues: [validationIssue([], "remote extends hops load YAML only")],
+        issues: [validationIssue(["extends"], "Remote extends hops load YAML only.")],
       }),
     );
   const { extends: _extends, ...portableSource } = value;

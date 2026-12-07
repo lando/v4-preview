@@ -14,7 +14,7 @@ tags: [docs, cli, cache]
 lando sources:gc
 ```
 
-Every remote tree Lando fetches lands in one source store under your user cache root at `sources/`: git includes and git recipes by commit under `git/<commit>/`, npm packages and tarball recipes by the SHA-256 of their download under `archive/<sha256>/`. The store never cleans itself. Entries stay until you run this command with `--prune`.
+Every remote source Lando fetches lands in one source store under your user cache root at `sources/`: git includes and git recipes by commit under `git/<commit>/`, npm packages and tarball recipes by the SHA-256 of their download under `archive/<sha256>/`, and the pinned files an image build needs, such as [Composer for a stock PHP service](../tooling/php-composer-workflows.mdx#where-composer-comes-from), by their SHA-256 under `file/<sha256>/`. The store never cleans itself. Entries stay until you run this command with `--prune`.
 
 ## Report what the cache holds
 
@@ -62,7 +62,7 @@ Removed 1 source-cache entry (262 B).
 
 The command does not prompt. `--yes` is accepted so scripts can pass it to every destructive command uniformly, but it changes nothing here. Before each removal Lando rechecks the entry under the store lock, so an entry that another Lando process started using between the report and the removal is reported `busy` instead of deleted. Removal is atomic: the entry is renamed aside under the lock and deleted afterwards, so a concurrent reader sees either a whole entry or none.
 
-A removed entry is not lost data. The next `lando start` on an app whose lockfile pins it fetches exactly the pinned commit or package version again, as long as the network is reachable. Only the download is repeated.
+A removed entry is not lost data. The next `lando start` on an app whose lockfile pins it fetches exactly the pinned commit or package version again, as long as the network is reachable. A removed build file is downloaded and verified again by the next image build that needs it. Only the download is repeated.
 
 ## What is never removed
 
@@ -71,11 +71,13 @@ Two kinds of entries survive every prune, whatever their age:
 - **Pinned entries.** Each app whose `.lando.lock.yml` resolved a remote include registers that lockfile with the store. Every git commit the lockfile pins, and every npm package version it pins, is `protected` for as long as the lockfile exists and can be read. Deleting an app directory (or its lockfile) is what releases its entries.
 - **Entries in use.** A running Lando process holds a lease on the entries its session opened. Those entries are reported `busy` and skipped. Rerun after that process finishes.
 
+A lockfile never pins a `file` entry. Like an archive no lockfile points at, a pinned build file becomes eligible once it has been unused for the threshold, unless a running Lando process holds it.
+
 Lockfiles that have been deleted stop protecting anything. On `--prune`, the store forgets a registration whose lockfile is gone.
 
 ## Fix an incomplete reachability report
 
-When the text report ends with `Reachability is incomplete (unreadable/corrupt lockfiles: ...)`, one of the registered lockfiles exists but could not be read or decoded, for example after a merge conflict left markers in `.lando.lock.yml`. Lando can't tell which entries that lockfile pins, so it withholds every git entry and every npm package from pruning rather than guess. Only archives that no npm package record points at (tarball recipes) stay eligible.
+When the text report ends with `Reachability is incomplete (unreadable/corrupt lockfiles: ...)`, one of the registered lockfiles exists but could not be read or decoded, for example after a merge conflict left markers in `.lando.lock.yml`. Lando can't tell which entries that lockfile pins, so it withholds every git entry and every npm package from pruning rather than guess. Only archives that no npm package record points at (tarball recipes) and `file` entries stay eligible.
 
 `lando app:includes:update` can't repair a lockfile it can't decode; it fails with `LandofileParseError` instead of dropping your pins. For a `corrupt` root, restore `.lando.lock.yml` from version control or remove it, then run `lando app:includes:update` from that app directory with network access. For an `unreadable` root, fix the file's permissions. Then run `lando sources:gc` again; the report should return to `complete`. See [Pin a remote include](../landofile/includes-and-lockfile.mdx#pin-a-remote-include) for lockfile recovery details.
 
@@ -99,7 +101,7 @@ The fields under `result` that matter when you script:
 | `olderThanDays`, `cutoff` | The threshold you asked for and the ISO timestamp it resolves to. Entries last used before `cutoff` are old enough. |
 | `reachability` | `complete`, or `incomplete` when a registered lockfile could not be read. |
 | `roots` | One row per registered lockfile: its path and `status` (`ok`, `missing`, `unreadable`, or `corrupt`) plus a `detail` message for the two failure states. This is where to find the file to repair. |
-| `entries[]` | One row per `git` or `archive` entry with `id` (commit or digest), `bytes`, `lastUsedAt`, the `valid`, `protected`, `leased`, and `eligible` booleans, an `outcome`, and a `reason`. npm packages also list the `name`, `version`, and registry they were recorded under in `npm`. |
+| `entries[]` | One row per entry with its `kind` (`git`, `archive`, or `file`), `id` (the commit for `git`, the SHA-256 for `archive` and `file`), `bytes`, `lastUsedAt`, the `valid`, `protected`, `leased`, and `eligible` booleans, an `outcome`, and a `reason`. npm packages also list the `name`, `version`, and registry they were recorded under in `npm`. |
 | `entries[].outcome` | `kept` (nothing happened, see `reason`: `recent`, `referenced`, or `eligible`), `removed`, `busy` (leased by a live process, or used again between the report and the prune recheck), `withheld` (reachability incomplete), or `failed` (the filesystem operation errored; `reason` carries the message). |
 | `leftovers[]` | Housekeeping rows for things that are not entries: lease files, index records (`npm-index`, `ref`, `root`) that point at nothing, and staging or aside directories abandoned by a Lando process that died. They carry the same `outcome` values. |
 | `totals` | Counts and byte sums: `entries`, `bytes`, `eligible`, `eligibleBytes`, `removed`, `removedBytes`, `busy`, `withheld`, and `failed`. |

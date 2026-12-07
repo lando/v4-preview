@@ -1,8 +1,8 @@
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Option, Predicate } from "effect";
 import type { RecipeTsAuthorization } from "../../recipes/ts-loader";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { escapeDiagnosticText } from "../diagnostic-text";
 import { isMachineResultFormat, isResultFormat } from "../format-flags";
 import { booleanFlag, specFlagsOf } from "../spec/input-coercion";
 import { Flags } from "../spec/metadata";

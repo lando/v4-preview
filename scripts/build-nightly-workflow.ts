@@ -29,7 +29,6 @@ import {
   isWindowsCiPlatform,
 } from "./ci-platforms.ts";
 import { testSelectionCommand } from "./test-selections.ts";
-import { TEST_TIMINGS_FILE } from "./test-shards.ts";
 
 const linuxArm64 = CI_PLATFORMS.find((platform) => platform.id === "linux-arm64");
 if (linuxArm64 === undefined) {
@@ -298,32 +297,6 @@ ${containerHelperDownloadStep}
       - name: Run nightly-tier unit tests
         run: ${testSelectionCommand("nightly-tier")}`;
 
-const refreshTestTimingsJob = `
-  refresh-test-timings-linux-x64:
-    needs: [${CONTAINER_HELPER_JOB_ID}]
-    runs-on: ${LINUX_X64_TEST_RUNNER}
-    timeout-minutes: 60
-    steps:
-      - uses: ${pinnedAction("actions/checkout")}
-${bunSetupStep}
-
-${regenerateDerivedSourcesStep}
-
-${containerHelperDownloadStep}
-
-      - name: Refresh unit-test timings
-        run: bun run scripts/update-test-timings.ts
-
-      - name: Upload refreshed timings
-        if: success()
-        uses: ${pinnedAction("actions/upload-artifact")}
-        with:
-          name: bun-test-timings
-          path: ${TEST_TIMINGS_FILE}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14`;
-
 const runtimeBundleManifestLiveJob = `
   runtime-bundle-manifest-live:
     runs-on: ${LINUX_X64_TEST_RUNNER}
@@ -590,7 +563,6 @@ export const renderNightlyWorkflow = (): string => {
     mysqlArmClientLinuxArm64Job,
     ...sourceStoreAcceptanceJobs,
     nightlyTierUnitTestsJob,
-    refreshTestTimingsJob,
     runtimeBundleManifestLiveJob,
     distributionRehearsalJob,
   ].join("\n");

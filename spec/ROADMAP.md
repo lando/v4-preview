@@ -107,7 +107,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | `<Run shell>` | §19.3 | Contract only | The harness fails it with `NotImplementedError`; build or remove it in #2527. |
 | Multi-provider apps | §5.9 | Not started | One provider per app. |
 | Whole-app storage reset | §6.5.2, §6.15 | Not started | `lando storage:reset` requires named services. `lando destroy --volumes` followed by `lando start` is the whole-app path. |
-| `storage:*` commands | §6.5.2 | Not started | Listing and pruning volumes no plan mounts (#2315). The reset is keyed by store, so these commands can call it. |
+| `storage:*` commands | §6.15 | Shipped | `storage:list`, `storage:prune`, and doctor `unused-volumes` report and remove volumes no plan mounts (#2315); no former-service attribution. |
 | Recovery snapshot before a storage reset | §6.5.2, §10.11.2 | Not started | The reset takes no snapshot; the follow-up is #2898. A design must settle: capture that fails closed, including with no container to prove the mount; a retention budget that does not evict SQL recovery points; seeding judged against the server version observed on the fresh volume; which credentials win after a physical seed; and stores with no series contract. |
 | §14.2 extension constraints: OS-keychain store, persistent agent, explicit `global:` dependencies, service-type `topLevelAlias` | §14.2 | Not started | Each has its trigger condition in §14.2. |
 | Install surfaces beyond GitHub Releases and `get.lando.dev` | §17.7 | Not started | Outside the current install contract; adding one extends §17.7 and §17.8. |

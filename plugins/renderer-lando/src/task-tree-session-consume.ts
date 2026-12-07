@@ -89,7 +89,9 @@ export const routeSessionEvent = Effect.fnUntraced(function* <E>(
     case "commit":
       return { session: yield* commitOpenSession(boundary.session, active, recordFailure) };
     case "clear":
-      if (active !== undefined) active.controller.setFooter([]);
+      // A provisional title is not a completed task tree: erase it rather than
+      // releasing the inline rows into scrollback.
+      if (active !== undefined) active.controller.clearFooter();
       return { session: boundary.session };
     case "ignore":
       return { session: boundary.session };

@@ -11,6 +11,7 @@ import { ConfigService, type LandoPaths, PathsService } from "@lando/sdk/service
 import { Context, Effect, Layer, Option, Result } from "effect";
 import { type ConfigDecoderInputs, configCommandIds } from "../config/config-command-ids.ts";
 import { decodeGlobalConfigSources } from "../config/global-config.ts";
+import { withConfigRootResolution } from "../config/roots.ts";
 
 export class GlobalConfigSources extends Context.Service<
   GlobalConfigSources,
@@ -71,10 +72,9 @@ export const layerFromSources = Layer.effectContext(
               remediation: "Run `lando config validate` and repair the reported keys, then retry.",
             }),
     });
-    const commandIds = yield* configCommandIds(sources, captured);
     const decoded = decodeGlobalConfigSources(sources, {
       excessKeys: "warn",
-      ...(commandIds === undefined ? {} : { commandIds }),
+      ...(yield* configCommandIds(sources, captured, "warn")),
     });
     if (Result.isFailure(decoded)) return yield* Effect.fail(decoded.failure);
     const { config: loaded, warnings } = decoded.success;
@@ -88,7 +88,9 @@ export const layerFromSources = Layer.effectContext(
     const snapshot = GlobalConfigSnapshot.of({
       config: loaded,
       inputs: captured,
-      paths: makeLandoPathsFromRoots(resolveLandoRootsFromSources(sources), platform),
+      paths: yield* withConfigRootResolution(() =>
+        makeLandoPathsFromRoots(resolveLandoRootsFromSources(sources), platform),
+      ),
       warnings,
       takeWarnings: Effect.sync(() => {
         if (!warningsPending) return [];

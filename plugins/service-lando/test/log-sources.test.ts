@@ -30,7 +30,6 @@ const resolveSources = async (
       service: serviceFor(type, via),
       appRoot: "/srv/apps/myapp",
       appName: "myapp",
-      primary: true,
       metadata: {
         resolvedAt: "2026-05-18T08:00:00Z",
         source: "/srv/apps/myapp/.lando.yml",

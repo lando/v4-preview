@@ -1,8 +1,8 @@
 name: dotenv-secret-value
+primary: web
 services:
   web:
     type: "php:8.4"
-    primary: true
     dotenv:
       values:
         API_TOKEN: '${secret:API_TOKEN}'

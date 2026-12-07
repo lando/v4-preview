@@ -1,8 +1,8 @@
 name: wait-disabled
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     command:
       - node
       - server.mjs

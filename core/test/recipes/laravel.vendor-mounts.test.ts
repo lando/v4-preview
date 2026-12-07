@@ -86,14 +86,12 @@ test.each([
     expect(node).toMatchObject({
       type: "node:22",
       artifact: { kind: "ref", ref: "node:22" },
-      primary: false,
       workingDirectory: "/app",
       endpoints: [],
       routes: [],
     });
     expect(landofile.services?.[ServiceName.make("node")]).toEqual({
       type: "node:22",
-      primary: false,
       endpoints: [],
     });
     expect(node?.healthcheck).toBeUndefined();

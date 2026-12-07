@@ -16,7 +16,6 @@ const base: ServicePlan = {
   name: ServiceName.make("web"),
   type: "node",
   provider: ProviderId.make("test"),
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

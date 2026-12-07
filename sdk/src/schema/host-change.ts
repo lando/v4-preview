@@ -31,7 +31,7 @@ export type HostChangeRequirement = typeof HostChangeRequirement.Type;
 
 export const HostChangeStepId = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/u));
 
-export const HostChangeStep = Schema.Struct({
+const hostChangeStepFields = {
   id: HostChangeStepId,
   summary: Schema.String,
   argv: Schema.NonEmptyArray(Schema.String).annotate({
@@ -70,6 +70,15 @@ export const HostChangeStep = Schema.Struct({
   when: Schema.Literals(["always", "if-needed"]).annotate({
     description: "`if-needed`: runs only when an earlier step left the change incomplete.",
   }),
+};
+
+export const HostChangeStep = Schema.Struct({
+  ...hostChangeStepFields,
+  timeoutMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+      description: "Time limit in milliseconds for an unprivileged command.",
+    }),
+  ),
 });
 export type HostChangeStep = typeof HostChangeStep.Type;
 
@@ -77,7 +86,8 @@ export const HostChangeUndo = Schema.Union([
   Schema.TaggedStruct("steps", {
     consent: HostChangeConsent,
     summary: Schema.String,
-    steps: Schema.NonEmptyArray(HostChangeStep),
+    // Undo steps are persisted in receipts. A forward execution timeout is not an undo setting.
+    steps: Schema.NonEmptyArray(Schema.Struct(hostChangeStepFields)),
   }),
   Schema.TaggedStruct("manual", { detail: Schema.String }),
   Schema.TaggedStruct("none", { detail: Schema.String }),

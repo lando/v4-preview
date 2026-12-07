@@ -264,7 +264,7 @@ describe("composed Landofile provenance invariant", () => {
     // Given: an app composed from two authored layers.
     const root = join(scratch, "carried-provenance");
     await Bun.write(join(root, ".lando.yml"), "name: carried\nservices:\n  web:\n    type: node\n");
-    await Bun.write(join(root, ".lando.local.yml"), "services:\n  web:\n    primary: true\n");
+    await Bun.write(join(root, ".lando.local.yml"), "primary: web\n");
     // When: composition and finalization both hand back a value with its provenance.
     const composed = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
     const compiled = await Effect.runPromise(loadLandofileLayers(root, join(root, ".lando.yml"), inputs));
@@ -276,12 +276,12 @@ describe("composed Landofile provenance invariant", () => {
         join(root, ".lando.local.yml"),
       ]);
       expect(
-        ["type", "primary"].map(
-          (field) => exactOriginAt(provenance?.origins, ["services", "web", field]).source,
+        [["services", "web", "type"], ["primary"]].map(
+          (path) => exactOriginAt(provenance?.origins, path).source,
         ),
       ).toEqual([
         { file: join(root, ".lando.yml"), layer: "canonical", path: ["services", "web", "type"] },
-        { file: join(root, ".lando.local.yml"), layer: "local", path: ["services", "web", "primary"] },
+        { file: join(root, ".lando.local.yml"), layer: "local", path: ["primary"] },
       ]);
     }
     expect(provenanceIn({ ...composed.merged })).toBe(composed.merged.provenance);

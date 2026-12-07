@@ -43,7 +43,7 @@ lando npm --version
 lando node --version
 ```
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 <Guide>
   <Scenario id="reader-path" render>
@@ -53,6 +53,7 @@ lando node --version
     </Step>
     <Step name="start">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"api\":\\s*\\{[^}]*\"command\":\\s*\\[\\s*\":node-install-run\",\\s*\"start\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"NODE_ENV\")[\\s\\S]*$" } }} />
       <Run command="lando start" />
       <Verify event="post-start" />
     </Step>

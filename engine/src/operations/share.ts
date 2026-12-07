@@ -111,7 +111,8 @@ const resolvePlan = Effect.fnUntraced(function* (
  */
 export const defaultTunnelTarget = (plan: AppPlan): TunnelTargetType => {
   const routes = routerEnabled(plan) ? plan.routes : [];
-  const primary = Object.values(plan.services).find((service) => service.primary);
+  const name = plan.primaryService;
+  const primary = Object.values(plan.services).find((service) => service.name === name);
   const preferred = primary === undefined ? [] : primaryRouteCandidates(routes, primary);
   const candidates = preferred.length > 0 ? preferred : routes;
   // A tunnelled public authority is one hostname and path, regardless of how many

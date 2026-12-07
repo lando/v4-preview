@@ -18,9 +18,9 @@ const writeFakeBinary = async (dir: string, name = "fake-lando"): Promise<string
     `#!/usr/bin/env bash
 set -euo pipefail
 if [[ -n "\${LANDO_FAKE_LOG:-}" ]]; then printf '%s\\n' '${name}' >> "$LANDO_FAKE_LOG"; fi
-if [[ "$*" == "version --renderer=lando" ]] && test -t 1; then sleep "\${LANDO_FAKE_TTY_SECONDS:-0.001}"; fi
 sleep "\${LANDO_FAKE_FIRST_OUTPUT_SECONDS:-0.001}"
 printf 'fake startup output\\n'
+if [[ "$*" == "version --renderer=lando" ]] && test -t 1; then sleep "\${LANDO_FAKE_TTY_SECONDS:-0.001}"; fi
 sleep "\${LANDO_FAKE_EXIT_SECONDS:-0.001}"\n`,
   );
   await chmod(path, 0o755);
@@ -376,6 +376,14 @@ describe("bench-opentui-startup", () => {
         overheadBudgetMs: 150,
       });
       expect(summary.ttyRendererOverhead.overheadMs).toBeGreaterThan(150);
+      expect(summary.ttyRendererOverhead.outputTiming.tty.lastOutputToExitMedianMs).toBeGreaterThan(150);
+      for (const mode of ["piped", "tty"]) {
+        expect(summary.ttyRendererOverhead.samples[mode]).toHaveLength(2);
+        for (const sample of summary.ttyRendererOverhead.samples[mode]) {
+          expect(sample.firstOutputMs).toBeGreaterThanOrEqual(0);
+          expect(sample.lastOutputToExitMs).toBeGreaterThanOrEqual(0);
+        }
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -415,6 +423,8 @@ describe("bench-opentui-startup", () => {
       expect(result.stdout).toContain("startup p95");
       expect(result.stdout).toContain("budget 1000ms");
       expect(result.stdout).toContain("TTY renderer overhead passed");
+      expect(result.stdout).toContain("median first output:");
+      expect(result.stdout).toContain("last output to exit:");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

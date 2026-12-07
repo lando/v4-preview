@@ -88,10 +88,17 @@ const failureRemediation = (
   const identities = attempts.map((attempt) =>
     JSON.stringify([...new Set(attempt.issues.map(issueIdentity))].sort()),
   );
+  const issues = attempts.flatMap((attempt) => attempt.issues);
+  // The key's summary explains a value the decoder rejects (any issue with a `kind`). A check past the
+  // decoder, such as an unknown command id, says what fits itself; "takes text" would blame the type.
+  const schemaRejected = issues.some((issue) => issue.kind !== undefined);
   const summary = schema === undefined ? undefined : configKeySummary(schema, selector.path);
+  const suggestion = issues.find((issue) => issue.suggestion !== undefined)?.suggestion;
   const takes = summary === undefined ? "" : `\`${selector.key}\` takes ${summary}. `;
+  const fix = suggestion === undefined ? "" : `${suggestion} `;
+  const lead = schemaRejected ? takes : fix;
   const typeHint = new Set(identities).size > 1 ? ", or pass `--type` to force how the value is parsed" : "";
-  return `${takes}Fix the reported issue(s)${typeHint}, then retry the write. The file was left unchanged.`;
+  return `${lead}Fix the reported issue(s)${typeHint}, then retry the write. The file was left unchanged.`;
 };
 
 export const runSetVerb = Effect.fnUntraced(function* <

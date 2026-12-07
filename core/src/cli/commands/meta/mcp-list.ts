@@ -1,3 +1,4 @@
+import type { BuiltInCommandFacts } from "@lando/engine/commands/ownership";
 import { isMcpDestructiveCommand } from "@lando/mcp/allowlist";
 import { computeEffectiveAllowlist, selectMcpOwners } from "@lando/mcp/catalog";
 import type { McpCommandEntry } from "@lando/mcp/registry";
@@ -50,6 +51,10 @@ interface McpListEntry {
 }
 
 export interface BuildMcpListResultInput {
+  /** The host dispatcher's built-in ids and aliases. */
+  readonly builtInCommands: BuiltInCommandFacts;
+  /** Every task id the app's index holds, including internal and disabled ones; read only with `tooling`. */
+  readonly toolingClaims?: ReadonlyArray<string> | undefined;
   readonly defaultAllowlist: ReadonlyArray<string>;
   readonly commandEntries: ReadonlyArray<McpListEntry>;
   readonly toolingEntries?: ReadonlyArray<McpListEntry> | undefined;
@@ -70,7 +75,17 @@ const sourceFor = (id: string, input: BuildMcpListResultInput, toolingIds: Reado
 
 export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResult => {
   const toolingEntries = input.tooling === true ? (input.toolingEntries ?? []) : [];
-  const toolingIds = new Set(toolingEntries.map((entry) => entry.spec.id));
+  const owners = selectMcpOwners(
+    [
+      ...input.commandEntries.map((entry) => ({ ...entry, kind: "command" as const })),
+      ...toolingEntries.map((entry) => ({ ...entry, kind: "tooling" as const })),
+    ],
+    {
+      builtInCommands: input.builtInCommands,
+      toolingClaims: input.tooling === true ? input.toolingClaims : [],
+    },
+  );
+  const toolingIds = new Set(owners.flatMap((entry) => (entry.kind === "tooling" ? [entry.spec.id] : [])));
   const effective = computeEffectiveAllowlist({
     defaults: [...input.defaultAllowlist, ...toolingIds],
     allow: input.allow,
@@ -78,10 +93,7 @@ export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResul
   });
   const toolsById = new Map<string, McpListTool>();
 
-  for (const entry of selectMcpOwners([
-    ...input.commandEntries.map((entry) => ({ ...entry, kind: "command" as const })),
-    ...toolingEntries.map((entry) => ({ ...entry, kind: "tooling" as const })),
-  ])) {
+  for (const entry of owners) {
     const id = entry.spec.id;
     if (effective.ids.has(id)) {
       toolsById.set(id, {

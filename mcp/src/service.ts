@@ -1,3 +1,4 @@
+import type { BuiltInCommandFacts } from "@lando/engine/commands/ownership";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { RedactionService } from "@lando/redaction/service";
 import type { McpTransportError } from "@lando/sdk/errors";
@@ -15,6 +16,7 @@ import {
 } from "./apps";
 import {
   type McpAllowPolicy,
+  type McpOwnershipFacts,
   computeEffectiveAllowlist,
   isMcpEntryAuthorized,
   makeMcpAllowPolicy,
@@ -42,9 +44,16 @@ export { DEFAULT_MCP_MAX_CONCURRENT } from "./stdio-limits";
 export interface McpRuntimeConfigShape {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
+  /**
+   * The host dispatcher's built-in ids and aliases. A plugin command whose id spells one of them is
+   * never a tool and never callable, whether or not a built-in entry is served for that id.
+   */
+  readonly builtInCommands: BuiltInCommandFacts;
   readonly commandEntries: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "command" }>>;
   readonly toolingEntries?: ReadonlyArray<Extract<McpCommandEntry, { readonly kind: "tooling" }>>;
   readonly toolingUnavailable?: readonly McpDiagnostic[];
+  /** Every task id the app's index holds, including internal and disabled ones (see `McpToolingCatalog`). */
+  readonly toolingClaims?: readonly string[];
   readonly toolingCatalog?: (generation: McpAppGeneration) => Effect.Effect<McpToolingCatalog, unknown>;
   readonly defaultAllowlist: ReadonlyArray<string>;
   readonly resources?: ReadonlyArray<McpResourceEntry>;
@@ -79,8 +88,21 @@ const sessionAllowPolicy = (
     deny: options?.deny,
   });
 
-const catalogOf = (entries: ReadonlyArray<McpCommandEntry>, policy: McpAllowPolicy): McpCatalog => ({
-  tools: selectMcpOwners(entries)
+/** Ownership facts for `options`: indexed tasks claim their ids only when tooling is on. */
+const sessionOwnership = (
+  config: McpRuntimeConfigShape,
+  options: McpCatalogOptions | undefined,
+): McpOwnershipFacts => ({
+  builtInCommands: config.builtInCommands,
+  toolingClaims: options?.tooling === true ? (config.toolingClaims ?? []) : [],
+});
+
+const catalogOf = (
+  entries: ReadonlyArray<McpCommandEntry>,
+  ownership: McpOwnershipFacts,
+  policy: McpAllowPolicy,
+): McpCatalog => ({
+  tools: selectMcpOwners(entries, ownership)
     .filter((entry) => isMcpEntryAuthorized(policy, entry))
     .map((entry) => toDescriptor(entry.spec))
     .sort((left, right) => left.toolId.localeCompare(right.toolId)),
@@ -131,7 +153,11 @@ export class McpService extends Context.Service<McpService, McpServiceShape>()("
           generationCatalogs.set(generation, cache);
           const hit = cache.get(key);
           if (hit !== undefined) return hit;
-          const value = catalogOf([...entries, ...generationEntries(generation, sessionIds)], policy);
+          const value = catalogOf(
+            [...entries, ...generationEntries(generation, sessionIds)],
+            sessionOwnership(config, options),
+            policy,
+          );
           cache.set(key, value);
           return value;
         });
@@ -170,7 +196,12 @@ export class McpService extends Context.Service<McpService, McpServiceShape>()("
           payloadValues,
           handleMemoryPressure: onMemoryPressure,
           deps: {
-            registry: new Map(selectMcpOwners(entries).map((entry) => [entry.spec.id, entry])),
+            registry: new Map(
+              selectMcpOwners(entries, sessionOwnership(config, options)).map((entry) => [
+                entry.spec.id,
+                entry,
+              ]),
+            ),
             effective: allowlist.ids,
             allowlistSource: options.tooling === true ? `${allowlist.source}+tooling` : allowlist.source,
             redactor,

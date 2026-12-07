@@ -33,7 +33,7 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
   const scanned = scanYamlLines(input.source);
   if (Result.isFailure(scanned)) return Result.fail(scanned.failure);
   const segments = input.path;
-  const located = locateYamlEdit(scanned.success, segments, { flowComments: input.operation === "append" });
+  const located = locateYamlEdit(scanned.success, segments);
   if (Result.isFailure(located)) return Result.fail(located.failure);
   const { entry, parent, remaining, entries, indent, emptyFlowParent } = located.success;
   const ending = input.source.match(/\r\n|\n|\r/)?.[0] ?? "\n";

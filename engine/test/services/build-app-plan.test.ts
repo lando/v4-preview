@@ -17,7 +17,6 @@ const planWithSteps = (buildSteps: ReadonlyArray<unknown>): AppPlan => {
         name,
         type: "node",
         provider,
-        primary: true,
         artifact: { kind: "ref", ref: "node:22", digest: "sha256:first" },
         environment: {},
         mounts: [],

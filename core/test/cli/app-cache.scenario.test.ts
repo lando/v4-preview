@@ -118,7 +118,6 @@ describe("lando app:cache:refresh", () => {
                 name: ServiceName.make("web"),
                 type: "node",
                 provider: providerId,
-                primary: true,
                 artifact: { kind: "ref", ref: "node:22-alpine", digest: "sha256:abc", origin: "build" },
                 command: ["node"],
                 environment: {},
@@ -303,7 +302,7 @@ import { currentTestPlan, literalLandofile } from "../_support/value-contracts.t
 
 describe("node package-manager planning", () => {
   const landofile = (type: string) =>
-    `name: node-package-manager\nservices:\n  app:\n    type: "${type}"\n    primary: true\n    endpoints: []\n`;
+    `name: node-package-manager\nprimary: app\nservices:\n  app:\n    type: "${type}"\n    endpoints: []\n`;
 
   test("refreshes the cache for an explicit Node type with a devEngines-only pin", async () => {
     await withTempCwd(async (dir) => {
@@ -365,7 +364,7 @@ describe("node package-manager planning", () => {
         ],
       });
       expect(envelope.error.message).toStartWith("Landofile has invalid values");
-      expect(envelope.error.message).toContain("package.json packageManager pins pnpm@9.15.0");
+      expect(envelope.error.issues[0]?.message).toContain("package.json packageManager pins pnpm@9.15.0");
     });
   });
 });

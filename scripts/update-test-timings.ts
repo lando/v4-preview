@@ -8,28 +8,15 @@
 import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import {
-  SHARD_RUNTIME_FLAGS,
-  TEST_TIMINGS_FILE,
-  collectShardedTestFiles,
-  runUnitTestCommand,
-  testFileArguments,
-} from "./test-shards.ts";
+import { collectShardedTestFiles, localUnitTestCommand, runUnitTestCommand } from "./test-shards.ts";
+import { TEST_TIMINGS_FILE, parseTestTimings } from "./test-timing-data.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
 export const timingRefreshCommand = (
   files: readonly string[],
   timingsFile: string = TEST_TIMINGS_FILE,
-): readonly string[] => [
-  process.execPath,
-  "--no-orphans",
-  "test",
-  ...SHARD_RUNTIME_FLAGS,
-  `--timings=${timingsFile}`,
-  "--update-timings",
-  ...testFileArguments(files),
-];
+): readonly string[] => localUnitTestCommand(files, timingsFile);
 
 interface RefreshOptions {
   readonly files: ReadonlyArray<string>;
@@ -38,32 +25,11 @@ interface RefreshOptions {
 }
 
 const validateCandidate = (contents: string, files: ReadonlyArray<string>): void => {
-  let candidate: unknown;
-  try {
-    candidate = JSON.parse(contents);
-  } catch {
-    throw new Error("update-test-timings produced invalid JSON");
-  }
-  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
-    throw new Error("update-test-timings produced an invalid timing document");
-  }
-  const document = candidate as Record<string, unknown>;
-  const timings = document.files;
-  if (document.version !== 1 || typeof timings !== "object" || timings === null || Array.isArray(timings)) {
-    throw new Error("update-test-timings produced an invalid timing document");
-  }
-  const entries = Object.entries(timings);
-  const expected = new Set(files);
+  const timings = parseTestTimings(JSON.parse(contents), "local timing candidate");
   if (
-    expected.size !== files.length ||
-    entries.length !== expected.size ||
-    entries.some(
-      ([path, duration]) =>
-        !expected.has(path) ||
-        typeof duration !== "number" ||
-        !Number.isSafeInteger(duration) ||
-        duration < 0,
-    )
+    timings.size !== files.length ||
+    new Set(files).size !== files.length ||
+    files.some((file) => !timings.has(file))
   ) {
     throw new Error("update-test-timings produced incomplete or invalid file timings");
   }

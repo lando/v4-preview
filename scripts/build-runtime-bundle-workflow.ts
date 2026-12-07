@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
+import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 
 import { RUNTIME_BUNDLE_TARGETS } from "./build-runtime-bundle.ts";
@@ -66,13 +67,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+${setupBunSteps}
 
       - id: classify
         name: Classify runtime bundle release state
@@ -156,13 +151,7 @@ ${matrixInclude}
         with:
           persist-credentials: false
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+${setupBunSteps}
 
       - name: Assemble \${{ matrix.hostKey }} runtime bundle from pinned sources
         run: bun run scripts/assemble-runtime-bundle.ts --platform \${{ matrix.hostKey }}
@@ -187,10 +176,7 @@ ${matrixInclude}
         with:
           persist-credentials: false
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
+${setupBunStep}
 
       - name: Download assembled bundles
         if: needs.classify.outputs.state == 'publish_new'

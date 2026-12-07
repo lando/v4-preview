@@ -1,18 +1,14 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { RecipeManifestValidationError } from "@lando/sdk/errors";
 import { type CompiledRecipeManifest, compileRecipeSource } from "@lando/sdk/recipes";
-import {
-  type RecipeFile,
-  type RecipeProducer,
-  type RecipeSnapshot,
-  validationIssue,
-} from "@lando/sdk/schema";
+import type { RecipeFile, RecipeProducer, RecipeSnapshot } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { type ObservedRecipeContent, makeRecipeContentObserver } from "./compiled-source-assets.ts";
 import { composeRecipeSources } from "./manifest/merge.ts";
-import type { ResolvedRecipeDeclaration, ResolvedRecipeSource } from "./resolved-source-types.ts";
+import type { ResolvedRecipeEntry, ResolvedRecipeSource } from "./resolved-source-types.ts";
 
-export type CompiledRecipeFile = ResolvedRecipeDeclaration<RecipeFile> & ObservedRecipeContent;
+export type CompiledRecipeFile = Omit<ResolvedRecipeEntry<RecipeFile>, "declaration"> & ObservedRecipeContent;
 
 export interface CompiledRecipe {
   readonly manifest: CompiledRecipeManifest;
@@ -39,8 +35,8 @@ export const compileResolvedRecipe = Effect.fn("RecipeSource.compileResolved")(f
   const parents: RecipeProducer[] = [];
   const compile = Effect.fnUntraced(function* (current: ResolvedRecipeSource) {
     const files: CompiledRecipeFile[] = [];
-    for (const entry of current.files) {
-      const observed = yield* observe(entry.origin, entry.value);
+    for (const { declaration: _declaration, ...entry } of current.files) {
+      const observed = yield* observe(entry.origin, entry.value, [...entry.prefix, "src"]);
       files.push(
         Object.freeze({
           ...freezeRecipeData(structuredClone(entry)),
@@ -68,20 +64,10 @@ export const compileResolvedRecipe = Effect.fn("RecipeSource.compileResolved")(f
             ? `@lando/recipe-${current.source.id}`
             : (current.source.package ?? "local"),
         assets: files.map(({ value, digest }) => ({ dest: value.dest, digest })),
-        configLayers: current.configLayers,
+        configLayers: current.configLayers.map(({ value }) => value),
         parents,
       }),
-    ).pipe(
-      mapFailures(
-        (error) =>
-          new RecipeManifestValidationError({
-            source: current.source.id,
-            message: error.message,
-            issues: [validationIssue(error.path, error.message)],
-            remediation: error.remediation,
-          }),
-      ),
-    );
+    ).pipe(mapFailures((error) => compileDiagnostic(current, error)));
     return {
       manifest: freezeRecipeData(manifest),
       snapshot: manifest.snapshot,

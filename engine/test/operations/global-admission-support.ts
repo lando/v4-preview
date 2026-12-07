@@ -74,7 +74,6 @@ export const makeGlobalAdmissionFixture = (options: {
           name: ServiceName.make(id),
           type: "compose",
           provider: template.provider,
-          primary: false,
           artifact: { kind: "ref" as const, ref: "alpine:3.22" },
           environment: {},
           mounts: [],

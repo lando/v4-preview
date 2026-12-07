@@ -314,7 +314,6 @@ describe("API-4 service lowering", () => {
       type: "lando",
       user: "www",
       working_dir: "/app",
-      primary: true,
       hostnames: ["app.test"],
       labels: { x: "y" },
       environment: { A: "x=y" },

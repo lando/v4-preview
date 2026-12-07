@@ -8,6 +8,7 @@ import {
   LandofileLoadOutsideRootError,
 } from "../errors/index.ts";
 import { type EnvironmentValue, normalizeEnvironmentValue } from "../schema/environment-value.ts";
+import { numberText } from "../yaml/index.ts";
 import type { ExpressionNode, ExpressionTemplate, PathSegment, ShellParamSegment } from "./ast.ts";
 import {
   bindingExpressionError,
@@ -753,8 +754,8 @@ const stringifyForTemplate = (value: ResolvedValue, state: EvaluationState): str
     );
   if (value === null) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint")
-    return String(value);
+  if (typeof value === "number") return numberText(value);
+  if (typeof value === "boolean" || typeof value === "bigint") return String(value);
 
   try {
     const encoded = JSON.stringify(value);
@@ -926,7 +927,11 @@ const buildUrl = (value: Record<string, unknown>, state: EvaluationState): strin
   const hostname = typeof value.hostname === "string" ? value.hostname : undefined;
   const host = typeof value.host === "string" ? value.host : undefined;
   const port =
-    typeof value.port === "string" || typeof value.port === "number" ? String(value.port) : undefined;
+    typeof value.port === "number"
+      ? numberText(value.port)
+      : typeof value.port === "string"
+        ? value.port
+        : undefined;
   const pathname = typeof value.pathname === "string" ? value.pathname : "";
   const hash = typeof value.hash === "string" ? value.hash : "";
   let search = typeof value.search === "string" ? value.search : "";
@@ -939,7 +944,7 @@ const buildUrl = (value: Record<string, unknown>, state: EvaluationState): strin
         typeof queryValue === "number" ||
         typeof queryValue === "boolean"
       ) {
-        params.set(key, String(queryValue));
+        params.set(key, typeof queryValue === "number" ? numberText(queryValue) : String(queryValue));
       }
     }
     const encoded = params.toString();

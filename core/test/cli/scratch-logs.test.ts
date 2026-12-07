@@ -33,7 +33,6 @@ const serviceAt = (name: string): ServicePlan => ({
   name: ServiceName.make(name),
   type: "lando",
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: `${name}:test` },
   environment: {},
   mounts: [],

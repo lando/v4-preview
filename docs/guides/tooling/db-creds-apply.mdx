@@ -81,7 +81,7 @@ Lando doesn't restart a waiting service that's already running and isn't being r
 
 ## Check credentials for a custom image or launcher
 
-When Lando starts or replaces a typed database service it can't manage, or its connection settings change, Lando checks the configured login without changing the database. `LANDO_DATABASE_CREDENTIALS_REJECTED` means the server rejected the login. Restore the previous credentials or update the account in your image. For `LANDO_DATABASE_MISSING`, restore the previous database name or make the configured database accessible in your image. `lando db:creds:apply` does not manage custom images or launchers. Follow [custom-image opt-in support](https://github.com/AaronFeledy/core4/issues/2619) for updates.
+When Lando starts or replaces a typed database service it can't manage, or its connection settings change, Lando checks the configured login without changing the database. `LANDO_DATABASE_CREDENTIALS_REJECTED` means the server rejected the login. Restore the previous credentials or update the account in your image. For `LANDO_DATABASE_MISSING`, restore the previous database name or make the configured database accessible in your image. `lando db:creds:apply` does not manage custom images or launchers. Follow [custom-image opt-in support](https://github.com/lando/v4-preview/issues/2619) for updates.
 
 ## Preview and apply a repair if start can't authenticate
 

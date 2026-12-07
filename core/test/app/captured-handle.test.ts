@@ -13,7 +13,7 @@ test("public captured handle reuses configuration until resolution while emergen
   const root = await mkdtemp(join(tmpdir(), "captured-library-"));
   const file = join(root, ".lando.yml");
   const document = (enabled: boolean) =>
-    `name: captured-library\nprovider: test\nagentEnv: ${enabled}\nservices:\n  web:\n    type: node:lts\n    primary: true\ntooling:\n  probe:\n    service: web\n    cmd: "echo {{ app.name }}"\n`;
+    `name: captured-library\nprovider: test\nagentEnv: ${enabled}\nprimary: web\nservices:\n  web:\n    type: node:lts\ntooling:\n  probe:\n    service: web\n    cmd: "echo {{ app.name }}"\n`;
   await writeFile(file, document(true));
   const forwarded: (string | undefined)[] = [];
   let discoveries = 0;

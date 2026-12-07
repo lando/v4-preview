@@ -93,7 +93,6 @@ export const appliedClientFixture = (
     type: "postgres",
     serviceTypeId: "postgres",
     provider: ProviderId.make("test"),
-    primary: true,
     environment: {},
     connection: desired,
     mounts: [],

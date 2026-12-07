@@ -138,7 +138,15 @@ test("rejects a mistyped default without copying its value into diagnostics", ()
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { reason: "option-default", path: ["options", "enabled", "default"] },
+    failure: {
+      reason: "option-default",
+      issues: [
+        {
+          path: ["options", "enabled", "default"],
+          message: "Default does not match the option type and constraints.",
+        },
+      ],
+    },
   });
   expect(JSON.stringify(result)).not.toContain("private-value");
 });
@@ -217,6 +225,6 @@ test("rejects action sinks bound to undeclared or nonsecret options", () => {
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { reason: "source-invalid", path: ["source"] },
+    failure: { reason: "source-invalid", issues: [{ path: ["postInit"] }] },
   });
 });

@@ -49,6 +49,7 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
       appserver: {
         ...phpAppserver("laravel"),
@@ -60,7 +61,7 @@ export const source = {
         routes: defaultRoutes,
       },
       cache: { type: "redis" },
-      node: { type: "node:22", primary: false, endpoints: [] },
+      node: { type: "node:22", endpoints: [] },
     },
     tooling: {
       artisan: {
@@ -143,5 +144,9 @@ export const source = {
       ];
     }),
   ],
-  messages: [{ text: "Run 'lando start' inside the new app directory to bring Laravel up." }],
+  messages: [
+    {
+      text: "Run 'lando start' inside the new app directory to bring Laravel up. With a queue worker, run 'lando create-project laravel/laravel' before that start so the worker does not start before the code exists.",
+    },
+  ],
 } as const satisfies RecipeSource;

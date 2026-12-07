@@ -53,7 +53,6 @@ export const planWith = (
           name,
           type: "test",
           provider: providerId,
-          primary: rawName === "web",
           artifact: { kind: "ref" as const, ref: `test/${rawName}:latest` },
           environment: {},
           mounts: [],

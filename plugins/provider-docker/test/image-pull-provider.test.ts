@@ -29,7 +29,6 @@ const makeService = (name: string, ref: string, compose?: Record<string, unknown
   name: ServiceName.make(name),
   type: "test",
   provider: providerId,
-  primary: name === "mailpit",
   artifact: { kind: "ref", ref },
   environment: {},
   mounts: [],
@@ -285,6 +284,29 @@ describe("provider-docker pullArtifact", () => {
     expect(fake.requests).toContain(`POST ${buildImagePullRequest(mailpitRef, dockerPullDialect).path}`);
     expect(fake.requests.some((entry) => entry.startsWith("POST /images/create?"))).toBe(true);
     expect(fake.requests.some((entry) => entry.includes("/libpod/images/pull"))).toBe(false);
+  });
+
+  test("publishes pull progress events through eventService", async () => {
+    const fake = makeFakeApi({
+      pullBody: '{"status":"Downloading","id":"layer1"}\n{"status":"Pull complete","id":"layer1"}\n',
+    });
+    const published: unknown[] = [];
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        platform: "linux",
+        dockerApi: fake.api,
+        eventService: {
+          publish: (event) =>
+            Effect.sync(() => {
+              published.push(event);
+            }),
+        },
+      }),
+    );
+
+    await Effect.runPromise(provider.pullArtifact({ ref: mailpitRef, policy: "always" }));
+
+    expect(published.length).toBeGreaterThan(0);
   });
 
   test("treats HTTP 200 NDJSON with error/errorDetail as a pull failure", async () => {

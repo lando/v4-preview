@@ -24,9 +24,18 @@ describe("@lando/sdk package exports", () => {
     // Then: the shared lexer remains available alongside the emitter.
     expect(Object.keys(yaml).sort()).toEqual([
       "YamlEmitError",
+      "YamlScalarSyntaxError",
+      "decimalNumberText",
+      "decodeYamlDoubleQuoted",
+      "decodeYamlQuotedScalar",
+      "decodeYamlSingleQuoted",
       "emitYamlDocument",
       "isYamlPlainSafe",
+      "numberText",
+      "plainYamlScalarProblem",
       "quoteYamlScalar",
+      "resolveYamlPlainKey",
+      "resolveYamlPlainScalar",
       "stripYamlLineComment",
       "yamlMappingKeyText",
       "yamlScalarText",

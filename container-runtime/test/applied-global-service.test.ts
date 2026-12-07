@@ -28,7 +28,6 @@ test("a global container is owned by the root its labels were written with, not 
         name: ServiceName.make("traefik"),
         type: "compose",
         provider: ProviderId.make("lando"),
-        primary: true,
         artifact: { kind: "ref", ref: "traefik:3" },
         environment: {},
         mounts: [],

@@ -1,7 +1,7 @@
 import { decodeOrFail } from "@lando/landofile/decode";
 import { RecipeManifestValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { RecipeSource, formatValidationIssueLine, validationIssuesFromCause } from "@lando/sdk/schema";
+import { RecipeSource, type ValidationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Predicate } from "effect";
 import { parseRecipeYaml } from "./manifest/parser";
 
@@ -29,12 +29,20 @@ const sourceRemediation = (value: unknown): string | undefined => {
   return hints.length === 0 ? undefined : hints.join(" ");
 };
 
+/**
+ * The summary names the count only. Renderers print each issue from
+ * `issues`, redacting its path and message apart, so a composed
+ * `<path>: <message>` copy here would be rescanned as free text.
+ */
+export const invalidRecipeMessage = (label: string, issues: ReadonlyArray<ValidationIssue>): string =>
+  `${label} is invalid (${issues.length} ${issues.length === 1 ? "issue" : "issues"}).`;
+
 export const validateRecipeSourceObject = (source: string, value: unknown) =>
   decodeOrFail(RecipeSource, (cause) => {
     const issues = validationIssuesFromCause(cause);
     return new RecipeManifestValidationError({
       source,
-      message: `${source.split(/[\\/]/).at(-1) ?? source} is invalid: ${issues.map(formatValidationIssueLine).join(", ")}.`,
+      message: invalidRecipeMessage(source.split(/[\\/]/).at(-1) ?? source, issues),
       issues,
       remediation:
         sourceRemediation(value) ?? "Correct the reported fields in the recipe manifest source file.",

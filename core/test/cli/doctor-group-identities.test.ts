@@ -65,7 +65,13 @@ test.each(cases)(
     expect(
       rows?.[0]?.fields?.some((field) => ["port", "journalPath", "statePath"].includes(field.label)),
     ).toBe(false);
-    const tty: RenderContext = { mode: "lando", format: "text", isTTY: true, columns: 120, noColor: true };
+    const tty: RenderContext = {
+      mode: "lando",
+      format: "text",
+      isTTY: true,
+      columns: 120,
+      colorMode: "never",
+    };
     for (const surface of [undefined, tty]) {
       const text = renderDoctorReport(report, surface);
       for (const identity of identities.split("; ")) expect(text).toContain(identity);

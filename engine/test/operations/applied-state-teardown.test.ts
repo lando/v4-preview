@@ -1407,7 +1407,7 @@ describe("Landofile events on applied-state teardown", () => {
   > => (operation === "stop" ? stopApp() : destroyApp());
   const withWeb = (plan: AppPlan): AppPlan => ({
     ...plan,
-    services: { [web.name]: { ...web, primary: true } },
+    services: { [web.name]: { ...web } },
   });
 
   test.each(["stop", "destroy"] as const)(

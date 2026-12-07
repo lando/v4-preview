@@ -103,10 +103,10 @@ describe("LandofileService layer", () => {
           "  type: node:22",
           "  environment:",
           "    MODE: shared",
+          "primary: web",
           "services:",
           "  web:",
           "    <<: *service-defaults",
-          "    primary: true",
         ].join("\n"),
       );
       process.chdir(dir);
@@ -114,11 +114,11 @@ describe("LandofileService layer", () => {
       const resolved = await discover();
 
       expect(resolved).toMatchObject({
+        primary: "web",
         services: {
           web: {
             type: "node:22",
             environment: { MODE: "shared" },
-            primary: true,
           },
         },
       });
@@ -631,7 +631,7 @@ describe("LandofileService layer — reserved section rejection (US-014)", () =>
         {
           path: ["services", "web", "environment", "APP_HOST"],
           source: expect.objectContaining({ path: ["services", "web", "environment", "APP_HOST"] }),
-          message: expect.stringContaining('Unsupported shell parameter operator ".HOST"'),
+          message: expect.stringContaining('Unsupported shell parameter operator "."'),
         },
       ],
     });
@@ -933,7 +933,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
           "commandAliases:",
           "  enabled: true",
           "  disabled:",
-          "    - stop",
+          "    - version",
           "  custom:",
           "    hi: app:greet",
           "",
@@ -947,7 +947,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
       // Then
       expect(landofile.commandAliases).toEqual({
         enabled: true,
-        disabled: ["stop"],
+        disabled: ["version"],
         custom: { hi: "app:greet" },
       });
     });

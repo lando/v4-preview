@@ -80,7 +80,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).not.toContain("via:");
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
 
       const landofile = await discoverFrom(result.directory);
@@ -109,7 +109,7 @@ describe("recipe option parity", () => {
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).not.toContain("via:");
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       const expected = await previewBuiltinRecipe("lamp", "option-parity-lamp", {
         name: "option-parity-lamp",
@@ -327,6 +327,42 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("wordpress-plugin init writes a nested app mount, /app site volume, and helper tooling", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        full: false,
+        recipe: "wordpress-plugin",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "plugin-defaults", slug: "example" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.webroot).toBe(PortablePath.make("/app"));
+      expect(appserver?.framework).toBe("wordpress");
+      expect(appserver?.mounts).toEqual(["site:/app"]);
+      expect(appserver?.appMount).toEqual({
+        target: "/app/wp-content/plugins/example",
+      });
+      expect(landofile.events).toEqual({ "post-start": [{ task: "wordpress-plugin-sync" }] });
+      expect(landofile.tooling?.["wordpress-plugin-sync"]).toMatchObject({
+        arguments: false,
+        cmd: [
+          "/run/lando/helper/engines/lando-container-helper",
+          "wordpress-plugin-sync",
+          "plugin",
+          "example",
+          "latest",
+        ],
+      });
+      expect(landofile.tooling?.phpunit).toMatchObject({
+        wrapper: true,
+        cmd: [":php-local", "phpunit"],
+      });
+    });
+  });
+
   test("composer false emits a boolean and drops composer tooling", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
@@ -504,7 +540,7 @@ describe("recipe option parity", () => {
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain("framework: backdrop");
       expect(yaml).toContain("allowOverride: true");
@@ -539,7 +575,7 @@ describe("recipe option parity", () => {
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
+      expect(yaml).toContain('webroot: "."');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain("framework: joomla");
       expect(yaml).toContain("joomla:");

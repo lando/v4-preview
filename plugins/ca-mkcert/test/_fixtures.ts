@@ -303,6 +303,7 @@ export const makeCa = (
       windowsTrustPaths: overrides.windowsTrustPaths ?? {
         interop: [join(harness.root, "no-wsl-interop")],
         certutil: join(harness.root, "no-certutil.exe"),
+        powershell: join(harness.root, "no-powershell.exe"),
       },
       exists: overrides.exists ?? (() => false),
     }),

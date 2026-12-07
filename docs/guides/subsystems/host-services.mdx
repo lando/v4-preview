@@ -18,12 +18,12 @@ Create an empty app directory and save this as `.lando.yml`:
 
 ```yaml
 name: host-reach-demo
+primary: web
 services:
   web:
     type: compose
     image: alpine:3
     command: ["sleep", "infinity"]
-    primary: true
     extra_hosts:
       - "api.test:host-gateway"
 ```

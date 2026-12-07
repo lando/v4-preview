@@ -1,8 +1,8 @@
 name: ssh-login-path
+primary: go
 services:
   go:
     type: "go:1.23"
-    primary: true
   tools:
     type: compose
     image: alpine:3.20

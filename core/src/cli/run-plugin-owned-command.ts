@@ -20,6 +20,8 @@ import {
   commandStdioRequestError,
   grantCommandStdio,
 } from "./command-stdio";
+import { commandRequestsPayloadStdout } from "./command-stdout-request";
+import { type CommandTokens, splitCommandTokens } from "./command-tokens";
 import {
   activeRendererMode,
   activeResultFormat,
@@ -31,13 +33,12 @@ import {
 } from "./compiled-runtime";
 import { validateEventCommandInput } from "./event-command-input";
 import { specOwnerPolicy } from "./flag-claims";
-import { type CommandTokens, splitCommandTokens } from "./invocation";
 import {
   type PluginCommandCatalog,
-  type PluginCommandDiagnostic,
   type PluginCommandRow,
   createPluginCommandCatalog,
 } from "./plugin-command-catalog";
+import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
 
@@ -271,16 +272,12 @@ const runPluginOwnedCommand = (
     options.signal === undefined ? {} : { signal: options.signal },
   );
 
-/** Whether parsed argv requests the command's stdout payload grant, decided from its declarations alone. */
-export const pluginRequestsPayloadStdout = (spec: ExecutableCommandSpec, tokens: CommandTokens): boolean =>
-  commandStdioRequest(spec, pluginOwnedCommandInputFromArgv(spec, tokens).args).stdout === true;
-
 const dispatchPluginOwnedCommand = async (
   row: PluginCommandRow,
   token: string,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<"dispatched" | "not-found"> => {
   if (signal?.aborted) return "dispatched";
   const spec = row.spec;
@@ -291,7 +288,7 @@ const dispatchPluginOwnedCommand = async (
   });
   // A plugin-owned command honors the universal set plus `ndjson` when it
   // streams live. Refuse before --json key listing can report success.
-  const payloadStdout = pluginRequestsPayloadStdout(spec, tokens);
+  const payloadStdout = commandRequestsPayloadStdout(spec, tokens, pluginFlagDefinitions(spec));
   if (
     await rejectUnsupportedResultFormat(spec.id, spec, {
       payloadStdout,
@@ -321,18 +318,21 @@ const dispatchPluginOwnedCommand = async (
 };
 
 /** Discovery unavailable or a failed load: report it, unless a close spelling belongs to a command. */
-export const dispatchPluginUnavailable = async (
-  token: string,
-  row: PluginCommandRow | { readonly unavailable: PluginCommandDiagnostic },
-  tokens: CommandTokens,
-  catalog: PluginCommandCatalog,
-): Promise<"unknown" | "dispatched"> => {
+export const dispatchPluginUnavailable = async (input: {
+  readonly token: string;
+  readonly row: PluginCommandRow | { readonly unavailable: PluginCommandDiagnostic };
+  readonly tokens: CommandTokens;
+  readonly catalog: PluginCommandCatalog;
+  readonly payloadStdout?: boolean;
+}): Promise<"unknown" | "dispatched"> => {
+  const { token, row, tokens, catalog, payloadStdout } = input;
   // Failed discovery cannot claim a typo of a command that does not need plugins.
   if ("unavailable" in row && (await catalog.hasCloseSpelling([token, ...tokens.argv]))) return "unknown";
+  setActiveCommandId("unavailable" in row ? token : row.id);
   await renderPluginOwnedPreCommandFailure(
     "unavailable" in row ? row.unavailable : row.loadError,
     catalog.context?.io,
-    false,
+    payloadStdout,
     catalog.context,
   );
   return "dispatched";
@@ -349,6 +349,6 @@ export const tryPluginOwnedCommand = async (
   row: PluginCommandRow,
   tokens: CommandTokens,
   signal?: AbortSignal,
-  catalog: PluginCommandCatalog = createPluginCommandCatalog(signal),
+  catalog: PluginCommandCatalog = createPluginCommandCatalog({ signal }),
 ): Promise<boolean> =>
   (await dispatchPluginOwnedCommand(row, token, tokens, signal, catalog)) === "dispatched";

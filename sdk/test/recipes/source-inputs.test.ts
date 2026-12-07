@@ -53,7 +53,7 @@ test.each(["/host/root/setup.bun.sh", "C:\\host\\setup.bun.sh", ""])(
     // Then
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { reason: "source-invalid", path: ["context"] },
+      failure: { reason: "source-invalid", issues: [{ path: ["context", "inputs", id] }] },
     });
   },
 );

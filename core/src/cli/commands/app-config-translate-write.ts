@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
+import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { type TransactionOptions, makeManagedFileTransactions } from "@lando/managed-file/transaction";
 import { resolveLandoRoots } from "@lando/paths";
@@ -95,8 +96,9 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
     ]),
   );
   const env = (yield* CliInvocation).env;
+  const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env }));
   const transactions = makeManagedFileTransactions({
-    journalRoot: () => resolveLandoRoots({ env }).userDataRoot,
+    journalRoot: () => roots.userDataRoot,
     privateFileAccess,
     ...(transactionCheckpoint === undefined ? {} : { checkpoint: transactionCheckpoint }),
   });

@@ -13,7 +13,6 @@ const service = (name: string, dotenv?: ServicePlan["dotenv"]): EncodedServicePl
   name: name as ServicePlan["name"],
   type: "php:8.3",
   provider: "lando" as ServicePlan["provider"],
-  primary: name === "appserver",
   environment: {},
   mounts: [],
   endpoints: [],

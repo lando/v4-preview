@@ -7,10 +7,10 @@ toolingDefaults:
     APP_ENV: development
   vars:
     MODE: default
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
   worker:
     type: node:lts
 tooling:

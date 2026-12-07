@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import type { CliInvocationSnapshot } from "./command-lifecycle";
+import type { InvocationFailureOutput } from "./failure-output";
 import { DEFAULT_RESULT_FORMAT, JSON_CONTROL_OFF, type JsonControl, type ResultFormat } from "./format-flags";
 import type { TraceSelection } from "./trace-selection";
 
@@ -12,6 +13,7 @@ interface InvocationSession {
   commandId: string;
   invocation: CliInvocationSnapshot | undefined;
   trace: TraceSelection | undefined;
+  failureOutput: InvocationFailureOutput | undefined;
 }
 
 const defaults: Readonly<InvocationSession> = {
@@ -22,6 +24,7 @@ const defaults: Readonly<InvocationSession> = {
   commandId: "cli:unknown",
   invocation: undefined,
   trace: undefined,
+  failureOutput: undefined,
 };
 const baseline = { ...defaults };
 const storage = new AsyncLocalStorage<InvocationSession>();

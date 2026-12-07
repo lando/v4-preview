@@ -14,6 +14,9 @@ export const PreAppStartEvent = Schema.TaggedStruct("pre-app-start", {
   appRef: AppRef,
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Opening event for the runtime start of an application, identifying the application and its selected provider.",
 });
 export type PreAppStartEvent = typeof PreAppStartEvent.Type;
 
@@ -22,6 +25,9 @@ export const PostAppStartEvent = Schema.TaggedStruct("post-app-start", {
   appRef: AppRef,
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Completion event for the runtime start of an application, identifying the application and its provider after readiness.",
 });
 export type PostAppStartEvent = typeof PostAppStartEvent.Type;
 
@@ -30,6 +36,9 @@ export const PreAppStopEvent = Schema.TaggedStruct("pre-app-stop", {
   appRef: AppRef,
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Opening event for the runtime stop of an application, identifying the application and its provider.",
 });
 export type PreAppStopEvent = typeof PreAppStopEvent.Type;
 
@@ -38,6 +47,9 @@ export const PostAppStopEvent = Schema.TaggedStruct("post-app-stop", {
   appRef: AppRef,
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Completion event for the runtime stop of an application, identifying the application and its provider.",
 });
 export type PostAppStopEvent = typeof PostAppStopEvent.Type;
 
@@ -47,6 +59,9 @@ export const PreServiceStartEvent = Schema.TaggedStruct("pre-service-start", {
   serviceName: ServiceName,
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Opening event for starting a named service, carrying the app, service name and provider identifiers.",
 });
 export type PreServiceStartEvent = typeof PreServiceStartEvent.Type;
 
@@ -56,6 +71,9 @@ export const PostServiceStartEvent = Schema.TaggedStruct("post-service-start", {
   serviceName: ServiceName,
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Completion event for starting a named service, carrying the app, service name and provider identifiers.",
 });
 export type PostServiceStartEvent = typeof PostServiceStartEvent.Type;
 
@@ -65,6 +83,9 @@ export const PreServiceStopEvent = Schema.TaggedStruct("pre-service-stop", {
   serviceName: Schema.optional(ServiceName),
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Opening event for runtime service stop, identifying the app and provider, and the service name when supplied.",
 });
 export type PreServiceStopEvent = typeof PreServiceStopEvent.Type;
 
@@ -74,6 +95,9 @@ export const PostServiceStopEvent = Schema.TaggedStruct("post-service-stop", {
   serviceName: Schema.optional(ServiceName),
   providerId: ProviderId,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Completion event for runtime service stop, identifying the app and provider, and the service name when supplied.",
 });
 export type PostServiceStopEvent = typeof PostServiceStopEvent.Type;
 

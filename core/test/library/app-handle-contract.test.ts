@@ -52,7 +52,7 @@ const testProviderLayers = [
 // A single `redis` service keeps the plan route-free (tcp endpoint), so
 // `app.start()` performs no global-service auto-start and no file-sync work.
 const landofileYaml = (name = "embedded-app"): string =>
-  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  cache:\n    type: redis\n    primary: true\n`;
+  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: cache\nservices:\n  cache:\n    type: redis\n`;
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-06-22T00:00:00Z"),
@@ -64,7 +64,6 @@ const cacheService: ServicePlan = {
   name: ServiceName.make("cache"),
   type: "redis",
   provider: ProviderId.make(TestRuntimeProvider.id),
-  primary: true,
   artifact: { kind: "ref", ref: "redis:latest" },
   command: [],
   environment: {},

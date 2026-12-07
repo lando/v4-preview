@@ -1,8 +1,8 @@
 import { RedactionService } from "@lando/redaction/service";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Renderer } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { escapeDiagnosticText } from "../diagnostic-text";
 import { renderAgentSkillsResult } from "./agent-skills";
 import type { InitAppResult } from "./init";
 import { renderInitReviewNext } from "./init-review";

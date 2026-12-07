@@ -10,7 +10,7 @@ tags: [docs, cli, exec]
 
 `lando exec` runs a one-off command inside a running service. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
 
-Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the primary service. Everything after `--` belongs to the command inside the service, including its flags. Replace `appserver`, `db`, the user, and the working directory with values from your app.
+Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the [primary service](../landofile/your-landofile.mdx#choose-the-default-service). If your app has no primary service, name one. Replace `appserver`, `db`, the user, and the working directory with values from your app.
 
 ```sh
 lando exec -- echo hello world
@@ -22,7 +22,9 @@ lando exec --user www-data -- whoami
 lando exec --cwd /srv/app -- pwd
 ```
 
-Put Lando's own flags (`-s`, `-i`, `--user`, `--cwd`) before `--`. Without `--`, the command starts at the first other word, and every token from there on is the command's, including flags such as `--help`. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs. A service name followed directly by a flag, as in `lando exec web -c 'echo hi'`, fails with `ToolingExecError` because Lando can't tell where the command starts; write `lando exec -s web -- sh -c 'echo hi'` instead.
+Put Lando's own flags (`-s`, `-i`, `--user`, `--cwd`) before the command. Lando consumes `--` only before the command starts, so `lando exec app cat -- -n` passes `cat -- -n` and reads the file named `-n` instead of enabling line numbers. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs. A service name followed directly by a flag, as in `lando exec web -c 'echo hi'`, fails with `ToolingExecError` because Lando can't tell where the command starts; write `lando exec -s web -- sh -c 'echo hi'` instead.
+
+You can combine short flags in front of the command: `lando exec -ij -- cat` reads `-i` and `-j`. Lando's `-h`, `-v`, and `-V` controls must stand alone. A flag that takes a value uses the rest of the token, so `-sweb` means `--service web`, and `-sj` asks for a service named `j`, not for JSON. If one letter isn't a flag `exec` knows, Lando rejects the whole token and names that letter. After `--`, or from the first command word on, a token such as `-ij` reaches the command as typed.
 
 Open a shell with `lando ssh` or `lando shell --service <name>`.
 
@@ -41,7 +43,7 @@ printf 'hello\n' | lando exec -- cat
 lando exec db -- mysql -u lando -plando myapp < dump.sql
 ```
 
-The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text.
+The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text. Lando doesn't pass `--color=always` or `FORCE_COLOR` into the service, because piped output is usually data. To keep a tool's color in a pipe, ask the tool, as in `lando exec web -- env FORCE_COLOR=1 npm test | tee test.log`. See [Color from tools inside a service](./verbosity-and-debug.mdx#color-from-tools-inside-a-service).
 
 ## Back up and restore service files
 
@@ -89,6 +91,14 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       <Run command="lando exec -i -- cat" />
       <Verify command="lando exec -i -- cat" expect={{ stdout: "cat\n", stderr: "" }} />
     </Step>
+    <Hidden reason="Short options select JSON before the command tail and stay literal inside it">
+      <Step name="short-options-and-command-tail">
+        <Verify command="lando exec -ij -- true" expect={{ stdout: { regex: "\"_tag\":\"result\",\"envelope\":\\{\"apiVersion\":\"v4\",\"command\":\"app:exec\",\"ok\":true" } }} />
+        <Verify command="lando exec -- true -ij" expect={{ stdout: "true -ij\n", stderr: "" }} />
+        <Verify command="lando exec -sapp -- true" expect={{ stdout: "true\n", stderr: "" }} />
+        <Verify command="lando exec -ijX -- true" expectExit={2} expect={{ stdout: "", stderr: { regex: "Nonexistent flag: -X\\n" } }} />
+      </Step>
+    </Hidden>
     <Step name="exec-positional-service">
       <Run command="lando exec app -- echo hello world" />
       <Verify command="lando exec app -- echo hello world" expect={{ stdout: "echo hello world\n", stderr: "" }} />
@@ -99,6 +109,11 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       </Step>
       <Step name="exec-positional-service-flags-keep-command-separator">
         <Verify command="lando exec app --user www-data -- -- -n" expect={{ stdout: "-- -n\n", stderr: "" }} />
+      </Step>
+      <Step name="exec-keeps-command-separator">
+        <Verify command="lando exec app cat -- -n" expect={{ stdout: "cat -- -n\n", stderr: "" }} />
+        <Verify command="lando exec app node -v -- x" expect={{ stdout: "node -v -- x\n", stderr: "" }} />
+        <Verify command="lando exec app printf --format=inner -- x" expect={{ stdout: "printf --format=inner -- x\n", stderr: "" }} />
       </Step>
     </Hidden>
     <Step name="exec-as-user">
@@ -120,7 +135,7 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
   </Scenario>
 </Guide>
 
-The fixture's `app` service is `node:22` and marked `primary: true`, so it is the default target when no service name is given.
+The fixture's `app` service is `node:22`, and the Landofile sets `primary: app`, so it is the default target when no service name is given.
 
 ## Exit codes
 

@@ -223,18 +223,18 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         answers: { name: "discovered-ts-app" },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: undefined, NODE_ENV: undefined }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
         const landofile = await discoverFrom(result.directory);
         expect(landofile.document.name).toBe("discovered-ts-app");
         const web = landofile.document.services?.[ServiceName.make("web")];
         expect(web).toBeDefined();
         expect(web?.type).toBe("node:lts");
-        expect(web?.environment).toEqual({ NODE_ENV: "development" });
+        expect(web?.environment).toEqual({ LOG_LEVEL: "info" });
       });
     });
   });
 
-  test("respects LANDO_NODE_VERSION at LandofileService load time", async () => {
+  test("respects LANDO_NODE_VERSION and LOG_LEVEL at LandofileService load time", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -244,11 +244,11 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         answers: { name: "env-driven-ts-app" },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: "22", NODE_ENV: "production" }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: "22", LOG_LEVEL: "debug" }, async () => {
         const landofile = await discoverFrom(result.directory);
         const web = landofile.document.services?.[ServiceName.make("web")];
         expect(web?.type).toBe("node:22");
-        expect(web?.environment).toEqual({ NODE_ENV: "production" });
+        expect(web?.environment).toEqual({ LOG_LEVEL: "debug" });
       });
     });
   });
@@ -263,7 +263,7 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         answers: { name: "plannable-ts-app" },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: undefined, NODE_ENV: undefined }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
         const landofile = await discoverFrom(result.directory);
         const appPlan = await planLandofile(landofile);
         expect(appPlan.name).toBe("plannable-ts-app");

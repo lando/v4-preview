@@ -10,10 +10,10 @@ export const source = {
   tags: ["eleventy", "static", "node"],
   config: {
     runtime: 4,
+    primary: "builder",
     services: {
       builder: {
         type: "node:lts",
-        primary: true,
         command: [":node-install-run", "start"],
         port: 8080,
       },

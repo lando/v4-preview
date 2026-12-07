@@ -13,6 +13,7 @@ import type {
 } from "@lando/engine/services/global-services";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
+import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { GlobalAppError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { LandofileShape, type PluginManifest, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
@@ -101,7 +102,7 @@ describe("bundled-first global service loader", () => {
       ),
     );
     expect(config.type).toBe("compose");
-    expect(config.image).toBe("traefik:v3.3");
+    expect(config.image).toBe(TRAEFIK_IMAGE);
   });
 
   test("fails with GlobalAppError when a bundled plugin lacks the requested static entry", async () => {

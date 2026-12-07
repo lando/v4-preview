@@ -1,12 +1,21 @@
 import { Result, Schema } from "effect";
 import { canonicalJson, sha256Hex } from "../digest/index.ts";
+import type { RecipeSecretDispositionError } from "../errors/recipe.ts";
+import type { ExpressionNode } from "../expressions/ast.ts";
 import { validateRecipeSecretPrompts } from "../recipes/secret-disposition.ts";
-import { validateSnapshotTemplate } from "../recipes/snapshot-template.ts";
+import { SNAPSHOT_RENDER_BUDGET, validateSnapshotTemplate } from "../recipes/snapshot-template.ts";
 import type { RecipeManifest } from "./recipe.ts";
 import { RecipeContentDigest } from "./recipe-identity.ts";
 import type { RecipeSnapshot } from "./recipe-snapshot.ts";
 import { RecipeSource, RecipeSourceCompileContext } from "./recipe-source.ts";
-import { type RecipeSourceCompileError, recipeSourceFailure } from "./recipe-source-error.ts";
+import {
+  type RecipeCompileIssue,
+  type RecipeSourceCompileError,
+  collectedIssues,
+  recipeCompileError,
+  recipeIssue,
+  recipeSchemaIssues,
+} from "./recipe-source-error.ts";
 import { compileSourceCondition, compileSourceLayers } from "./recipe-source-layers.ts";
 import { compileSourceOptions } from "./recipe-source-options.ts";
 
@@ -15,27 +24,123 @@ export { RecipeSourceCompileError } from "./recipe-source-error.ts";
 export { RECIPE_SOURCE_VARIANT_BUDGET } from "./recipe-source-layers.ts";
 export type CompiledRecipeManifest = RecipeManifest & { readonly snapshot: RecipeSnapshot };
 
-/** Pure boundary compiler. Acquisition supplies portable evidence, never roots or runtime answers. */
+const secretIssue = (error: RecipeSecretDispositionError): RecipeCompileIssue => {
+  const issue = (path: readonly (string | number)[], message: string) =>
+    recipeIssue("secret-invalid", path, message);
+  const path = ["options", error.promptName, "disposition"];
+  switch (error.reason) {
+    case "missing":
+      return issue(path, "Secret option requires a disposition.");
+    case "multiple":
+      return issue(path, "Secret option has conflicting dispositions.");
+    case "default-value":
+      return issue(["options", error.promptName, "default"], "Secret option cannot have a default.");
+    case "sink-unresolved":
+      return issue(path, "Secret disposition does not resolve to a matching sink.");
+    case "sink-ambiguous":
+      return issue(path, "Secret disposition matches more than one action sink.");
+    default:
+      return error.reason satisfies never;
+  }
+};
+
+const conditionIssues = (source: RecipeSource): RecipeCompileIssue[] =>
+  (["files", "messages"] as const).flatMap((collection) =>
+    (source[collection] ?? []).flatMap((entry, index) => {
+      if ("drop" in entry || entry.when === undefined) return [];
+      const condition = compileSourceCondition(source, entry.when, [collection, index, "when"]);
+      return Result.isFailure(condition) ? [condition.failure] : [];
+    }),
+  );
+
+const assetIssues = (source: RecipeSource, assets: RecipeSourceCompileContext["assets"]) => {
+  const issues: RecipeCompileIssue[] = [];
+  const destinations = new Set<string>();
+  for (const [index, asset] of assets.entries()) {
+    if (destinations.has(asset.dest))
+      issues.push(
+        recipeIssue(
+          "asset-invalid",
+          ["context", "assets", index, "dest"],
+          "Asset destination is duplicated.",
+        ),
+      );
+    destinations.add(asset.dest);
+  }
+  const fileDestinations = new Set<string>();
+  for (const [index, file] of (source.files ?? []).entries()) {
+    if ("drop" in file) continue;
+    if (!destinations.has(file.dest))
+      issues.push(
+        recipeIssue("asset-invalid", ["files", index, "dest"], "File has no observed asset digest."),
+      );
+    else if (fileDestinations.has(file.dest))
+      issues.push(recipeIssue("asset-invalid", ["files", index, "dest"], "File destination is duplicated."));
+    fileDestinations.add(file.dest);
+  }
+  return issues;
+};
+
+const snapshotIssue = (source: RecipeSource, expression: ExpressionNode): RecipeCompileIssue | undefined => {
+  const validation = validateSnapshotTemplate(source.id, { expression });
+  if (Result.isSuccess(validation)) return undefined;
+  return recipeIssue(
+    "template-invalid",
+    ["config"],
+    validation.failure.reason === "depth-exceeded"
+      ? `Composed configuration exceeds the snapshot expression depth limit of ${SNAPSHOT_RENDER_BUDGET.maxDepth}.`
+      : "Composed configuration contains an expression not supported by snapshot templates.",
+  );
+};
+
+/**
+ * Pure boundary compiler. Acquisition supplies portable evidence, never roots or runtime answers.
+ * Decoding the source and its context are prerequisites; after them every independent check runs
+ * and the error lists all of their issues. Secret checks need cleanly compiled options and the
+ * snapshot needs cleanly compiled layers, so each runs only when its input compiled.
+ */
 export const compileRecipeSource = (
   input: unknown,
   context: RecipeSourceCompileContext,
 ): Result.Result<CompiledRecipeManifest, RecipeSourceCompileError> => {
-  const parsed = Schema.decodeUnknownResult(RecipeSource)(input, { onExcessProperty: "error" });
-  if (Result.isFailure(parsed)) return Result.fail(recipeSourceFailure("", "source-invalid", ["source"]));
+  const parsed = Schema.decodeUnknownResult(RecipeSource)(input, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
+  if (Result.isFailure(parsed))
+    return Result.fail(
+      recipeCompileError(
+        undefined,
+        recipeSchemaIssues(
+          "source-invalid",
+          parsed.failure.issue,
+          input,
+          (path) => path,
+          "Recipe source is invalid.",
+        ),
+      ),
+    );
   const source = parsed.success;
   const evidence = Schema.decodeUnknownResult(RecipeSourceCompileContext)(context, {
     onExcessProperty: "error",
+    errors: "all",
   });
   if (Result.isFailure(evidence))
-    return Result.fail(recipeSourceFailure(source.id, "source-invalid", ["context"]));
+    return Result.fail(
+      recipeCompileError(
+        source,
+        recipeSchemaIssues(
+          "source-invalid",
+          evidence.failure.issue,
+          context,
+          (path) => ["context", ...path],
+          "Recipe compilation context is invalid.",
+        ),
+      ),
+    );
   const options = compileSourceOptions(source);
-  if (Result.isFailure(options)) return Result.fail(options.failure);
   const layers = evidence.success.configLayers ?? [{ config: source.config }, ...(source.variants ?? [])];
-  const expression = compileSourceLayers(source, layers);
-  if (Result.isFailure(expression)) return Result.fail(expression.failure);
-  const template = { expression: expression.success };
-  if (Result.isFailure(validateSnapshotTemplate(source.id, template)))
-    return Result.fail(recipeSourceFailure(source.id, "template-invalid", ["config"]));
+  const expression = compileSourceLayers(source, layers, evidence.success.configLayers !== undefined);
   const {
     config: _config,
     variants: _variants,
@@ -48,39 +153,21 @@ export const compileRecipeSource = (
   const manifest = {
     ...metadata,
     ...(files === undefined ? {} : { files }),
-    prompts: options.success.prompts,
+    prompts: options.prompts,
   };
-  const secrets = validateRecipeSecretPrompts(manifest);
-  if (Result.isFailure(secrets))
-    return Result.fail(
-      recipeSourceFailure(source.id, "secret-invalid", ["options", secrets.failure.promptName]),
-    );
-  for (const [key, entries] of [
-    ["files", declaredFiles ?? []],
-    ["messages", source.messages ?? []],
-  ] as const) {
-    for (const [index, entry] of entries.entries()) {
-      if (
-        "when" in entry &&
-        entry.when !== undefined &&
-        Result.isFailure(compileSourceCondition(source, entry.when))
-      )
-        return Result.fail(recipeSourceFailure(source.id, "condition-invalid", [key, index, "when"]));
-    }
-  }
-  const destinations = new Set<string>();
-  for (const asset of evidence.success.assets) {
-    if (destinations.has(asset.dest))
-      return Result.fail(recipeSourceFailure(source.id, "asset-invalid", ["assets"]));
-    destinations.add(asset.dest);
-  }
-  const fileDestinations = new Set<string>();
-  for (const file of files ?? []) {
-    const asset = evidence.success.assets.find((entry) => entry.dest === file.dest);
-    if (asset === undefined || fileDestinations.has(file.dest))
-      return Result.fail(recipeSourceFailure(source.id, "asset-invalid", ["files", file.dest]));
-    fileDestinations.add(file.dest);
-  }
+  const secrets = options.issues.length === 0 ? validateRecipeSecretPrompts(manifest) : undefined;
+  const independent = [
+    ...options.issues,
+    ...conditionIssues(source),
+    ...assetIssues(source, evidence.success.assets),
+    ...(secrets !== undefined && Result.isFailure(secrets) ? secrets.failure.map(secretIssue) : []),
+  ];
+  if (Result.isFailure(expression))
+    return Result.fail(recipeCompileError(source, [...expression.failure, ...independent]));
+  const snapshot = snapshotIssue(source, expression.success);
+  const issues = collectedIssues([...independent, ...(snapshot === undefined ? [] : [snapshot])]);
+  if (issues !== undefined) return Result.fail(recipeCompileError(source, issues));
+  const template = { expression: expression.success };
   const assets = evidence.success.assets
     .map((asset) => {
       const file = files?.find((entry) => entry.dest === asset.dest);
@@ -98,8 +185,8 @@ export const compileRecipeSource = (
       canonicalJson({
         source: { ...source, extends: undefined, config: undefined, variants: undefined },
         configLayers: layers,
-        optionTypes: options.success.optionTypes,
-        defaults: options.success.defaults,
+        optionTypes: options.optionTypes,
+        defaults: options.defaults,
         assets,
         ...(evidence.success.inputs === undefined ? {} : { inputs: evidence.success.inputs }),
         parents: evidence.success.parents ?? [],
@@ -116,8 +203,8 @@ export const compileRecipeSource = (
         manifestVersion: source.version,
         contentDigest,
       },
-      optionTypes: options.success.optionTypes,
-      defaults: options.success.defaults,
+      optionTypes: options.optionTypes,
+      defaults: options.defaults,
       template,
       assets,
     },

@@ -1,8 +1,8 @@
 name: events-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 events:
   pre-start:
     - cmd: echo preparing-start

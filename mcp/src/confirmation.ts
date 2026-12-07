@@ -51,7 +51,7 @@ export const confirmationPrompt = Effect.fnUntraced(function* (
   const capabilities = yield* McpServer.clientCapabilities;
   const session = yield* Effect.serviceOption(McpServerClient);
   if (capabilities.elicitation === undefined || Option.isNone(session)) {
-    return ConfirmationPrompt.of({ confirm: () => Effect.succeed("unavailable") });
+    return ConfirmationPrompt.of({ canPresent: false, confirm: () => Effect.succeed("unavailable") });
   }
   const prefix = Array.from(
     redactor.redactString(`${target.toolId} on the app at ${target.app}: `),
@@ -63,6 +63,7 @@ export const confirmationPrompt = Effect.fnUntraced(function* (
     },
   ).join("");
   return ConfirmationPrompt.of({
+    canPresent: true,
     confirm: ({ message }) =>
       elicitConfirmation(`${prefix}${redactor.redactString(message)}`).pipe(
         Effect.provideService(McpServerClient, session.value),

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readGlobalConfigSources } from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -55,6 +56,65 @@ test("attributes dotted label keys to their environment override", async () => {
   expect(result.failure.remediation).not.toContain("lando config set");
 });
 
+test("appends conflicts with explicit env provenance alongside independently invalid file settings", async () => {
+  await writeFile(join(root, "config.yml"), "router:\n  httpPort: 99999\n");
+  process.env.LANDO_CONFIG__ROUTER__HTTPS_PORT = "8443";
+  process.env.LANDO_CONFIG__ROUTER____HTTPS_PORT = "9443";
+  process.env.LANDO_ROUTER_HTTPS_PORT = "443";
+  const result = await load();
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  expect(result.failure.issues).toMatchObject([
+    { path: ["router", "httpPort"], source: { layer: "config-file", file: join(root, "config.yml") } },
+    {
+      reason: "env-conflict",
+      path: ["router", "httpsPort"],
+      source: { layer: "env", variable: "LANDO_CONFIG__ROUTER__HTTPS_PORT", path: ["router", "httpsPort"] },
+      related: [
+        {
+          path: ["router", "httpsPort"],
+          source: {
+            layer: "env",
+            variable: "LANDO_CONFIG__ROUTER____HTTPS_PORT",
+            path: ["router", "httpsPort"],
+          },
+        },
+        {
+          path: ["router", "httpsPort"],
+          source: { layer: "env", variable: "LANDO_ROUTER_HTTPS_PORT", path: ["router", "httpsPort"] },
+        },
+      ],
+    },
+  ]);
+  expect(result.failure.remediation).not.toContain(
+    "Unset or fix the environment override for router.httpsPort",
+  );
+});
+
+test.each([
+  { value: "42", reason: undefined },
+  { value: "/different", reason: "env-conflict" },
+])("host override does not hide invalid env roots: $value", ({ value, reason }) => {
+  const stack = readGlobalConfigSources({
+    env: {
+      ...process.env,
+      LANDO_CONFIG__USER_DATA_ROOT: value,
+      ...(reason === undefined ? { LANDO_USER_DATA_ROOT: undefined } : {}),
+    },
+    host: { userDataRoot: join(root, "host") },
+    sources: { user: true, env: true },
+  });
+  const result = decodeGlobalConfigSources(stack, { excessKeys: "error" });
+  expect(result._tag).toBe("Failure");
+  if (result._tag !== "Failure") return;
+  expect(result.failure.issues).toMatchObject([
+    {
+      path: ["userDataRoot"],
+      source: { layer: "env", variable: "LANDO_CONFIG__USER_DATA_ROOT" },
+      ...(reason === undefined ? {} : { reason }),
+    },
+  ]);
+});
 test.each([
   {
     host: "hostEvents:\n  pre-start:\n    - echo container\n",
@@ -80,8 +140,7 @@ test.each([
   if (result._tag !== "Failure") return;
   expect(result.failure).toBeInstanceOf(ConfigError);
   expect(result.failure.issues?.map((issue) => issue.path)).toEqual([hostPath, ["router", "httpPort"]]);
-  expect(result.failure.message).toContain(hostPath.length === 1 ? "hostEvents:" : "hostEvents.pre-start[0]");
-  expect(result.failure.message).toContain("(and 1 more issues)");
+  expect(result.failure.message).toContain("2 validation issues.");
   expect(result.failure.remediation).toContain("Edit hostEvents");
   expect(result.failure.remediation).toContain(env ? "environment override" : "lando config unset");
   if (env) expect(result.failure.remediation).not.toContain("lando config set");
@@ -145,6 +204,7 @@ test("attributes unknown notify command ids and suggests the closest registered 
         layer: "env",
         tree: { notify: { commands: ["app:strat"] } },
         variables: new Map([[JSON.stringify(["notify", "commands"]), variable]]),
+        rejected: [],
       },
     ],
     { excessKeys: "error", commandIds: new Set(["app:start", "example:release"]) },
@@ -172,6 +232,48 @@ test("accepts plugin-contributed notify command ids", () => {
   expect(result._tag).toBe("Success");
 });
 
+test("authoring validation accepts only built-in and plugin ids as global alias targets", () => {
+  // Given a target catalog of built-in and plugin ids; an app task id is in no global catalog.
+  const aliasTargetIds = new Set(["app:start", "meta:version", "db:export"]);
+  const commandAliases = { custom: { up: "app:start", dump: "db:export", hi: "app:greet" } };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When authoring and runtime decoders read the same policy
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds });
+  const runtime = decodeGlobalConfigSources(stack, { excessKeys: "warn", aliasTargetIds });
+  // Then authoring reports the task target at its alias, and runtime config loading still succeeds.
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([["commandAliases", "custom", "hi"]]);
+  expect(runtime._tag).toBe("Success");
+});
+
+test("authoring validation refuses a global policy that remaps or disables a reserved name or fixed alias", () => {
+  // Given reserved names and fixed aliases under custom (with valid targets) and under disabled,
+  // beside ordinary entries
+  const aliasTargetIds = new Set(["app:start", "app:destroy", "meta:version"]);
+  const builtInAliases = [
+    ["start", "app:start"],
+    ["destroy", "app:destroy"],
+    ["version", "meta:version"],
+  ] as const;
+  const commandAliases = {
+    custom: { up: "app:start", scratch: "meta:version", start: "meta:version" },
+    disabled: ["version", "init", "destroy"],
+  };
+  const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
+  // When
+  const authored = decodeGlobalConfigSources(stack, { excessKeys: "error", aliasTargetIds, builtInAliases });
+  // Then only the reserved and fixed entries are issues
+  expect(authored._tag).toBe("Failure");
+  if (authored._tag !== "Failure") return;
+  expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([
+    ["commandAliases", "custom", "scratch"],
+    ["commandAliases", "custom", "start"],
+    ["commandAliases", "disabled", 1],
+    ["commandAliases", "disabled", 2],
+  ]);
+});
+
 test("strict validation flags hostEvents ${NAME}, which Lando never expands, and :host text Bun Shell can't run", () => {
   // Given a step Bun Shell rejects, one with ${NAME}, and one whose $${NAME} reaches Bun Shell
   const hostEvents = {
@@ -191,7 +293,9 @@ test("strict validation flags hostEvents ${NAME}, which Lando never expands, and
     "hostEvents.post-start.1.cmd",
     "hostEvents.post-start.2.cmd",
   ]);
-  expect(result.failure.message).toContain("Column 9: Bun Shell needs an explicit source descriptor in >&2.");
+  expect(result.failure.issues?.[0]?.message).toContain(
+    "Column 9: Bun Shell needs an explicit source descriptor in >&2.",
+  );
   expect(result.failure.issues?.[1]).toMatchObject({
     message: "Lando does not expand ${NAME} in hostEvents.",
     suggestion:

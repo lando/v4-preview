@@ -24,10 +24,10 @@ export const source = {
   },
   config: {
     runtime: 4,
+    primary: "api",
     services: {
       api: {
         type: "node:{{ recipe.node }}",
-        primary: true,
         port: 3000,
         environment: { API_FRAMEWORK: "{{ recipe.framework }}" },
         routes: defaultRoutes,

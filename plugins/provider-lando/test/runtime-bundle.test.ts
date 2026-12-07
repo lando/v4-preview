@@ -111,7 +111,7 @@ describe("RUNTIME_BUNDLE_MANIFEST", () => {
 
   test("the static-imported manifest pins real published artifacts (no placeholders)", () => {
     const version = RUNTIME_BUNDLE_MANIFEST.runtimeVersion;
-    const releaseBase = `https://github.com/AaronFeledy/core4/releases/download/runtime-v${version}/`;
+    const releaseBase = `https://github.com/lando/v4-preview/releases/download/runtime-v${version}/`;
     const entries = Object.entries(RUNTIME_BUNDLE_MANIFEST.bundles);
     expect(entries.length).toBeGreaterThan(0);
     for (const [key, entry] of entries) {

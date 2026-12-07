@@ -2,6 +2,7 @@
 # desc: Demonstrate protected input
 # flags:
 #   note:
+#     alias: n
 #     sensitive: true
 #     required: true
 # args:

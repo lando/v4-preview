@@ -12,10 +12,10 @@ export const source = {
   options: { php: phpOption, redis: redisOption },
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
       appserver: {
         type: "php:{{ recipe.php }}",
-        primary: true,
         framework: "wordpress",
         uploadDirs: ["wp-content/uploads"],
         port: 80,

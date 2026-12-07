@@ -29,6 +29,15 @@ test.each([
         select: () =>
           Effect.succeed({
             ...TestRuntimeProvider,
+            // Tooling starts an idle target. This test only checks the alias argv and cwd.
+            inspect: (target) =>
+              Effect.succeed({
+                app: target.app,
+                service: target.service,
+                providerId: ProviderId.make("lando"),
+                status: "running" as const,
+                publications: { status: "unknown" as const },
+              }),
             execStream: (target, spec) =>
               Stream.suspend(() => {
                 calls.push({ service: target.service, cmd: spec.command, cwd: spec.cwd });

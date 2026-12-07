@@ -4,7 +4,8 @@ import { dirname, resolve } from "node:path";
 
 import type { BuiltInCommandEntry } from "../core/src/cli/built-in-command-registry.ts";
 import { COMMAND_TOPICS } from "../core/src/cli/command-topics.ts";
-import { advertisedOptInFormats, formatFlagDefsForCommand } from "../core/src/cli/format-flags.ts";
+import { formatFlagDefsForCommand } from "../core/src/cli/format-flag-metadata.ts";
+import { advertisedOptInFormats } from "../core/src/cli/format-flags.ts";
 import { resolveTopLevelAliases } from "../core/src/cli/spec/command-spec.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 

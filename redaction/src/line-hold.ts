@@ -41,6 +41,7 @@
  * once that deadline passes.
  */
 import {
+  type ContinuationBoundary,
   type OpenSecretConstruct,
   type Redactor,
   type SecretContinuation,
@@ -84,11 +85,21 @@ export interface LineStreamRedactor {
    * Release a producer fragment that is not a complete line. Any active
    * suppression consumes it first; the surviving text is prefix-redacted, and a
    * construct it still opens is masked fail-closed while suppression starts for
-   * the following pieces. The result is one safe chunk.
+   * the following pieces. The result is one safe chunk. Set `final: true` at
+   * end of stream so an open fragment continuation (such as a `Bearer` token
+   * ending at EOF) closes and emits its sentinel.
    */
-  readonly releaseFragment: (text: string) => string;
+  readonly releaseFragment: (text: string, options?: { readonly final?: boolean }) => string;
   /** True while a released value's continuation is still being suppressed. */
   readonly suppressing: () => boolean;
+  /**
+   * Pure preview of what survives the active suppression on `text`, or
+   * `undefined` when suppression stays active across all of `text` (or is
+   * desynchronized). Does not mutate suppression state.
+   */
+  readonly afterSuppression: (text: string, boundary?: ContinuationBoundary) => string | undefined;
+  /** Enter continuation suppression for an externally detected open construct. */
+  readonly beginSuppression: (text: string, open: OpenSecretConstruct) => void;
   /** Deadline of the current hold, or `undefined` when nothing is held. */
   readonly deadline: () => number | undefined;
   /**
@@ -108,6 +119,14 @@ export interface LineStreamRedactorOptions {
 }
 
 const encoder = new TextEncoder();
+
+const staysInsideYamlBlock = (line: string, keyIndent: number): boolean => {
+  const content = line.endsWith("\r") ? line.slice(0, -1) : line;
+  let indent = 0;
+  while (indent < content.length && (content.charCodeAt(indent) === 32 || content.charCodeAt(indent) === 9))
+    indent += 1;
+  return indent === content.length || indent > keyIndent;
+};
 
 /**
  * Create a line-stream redactor. `redactor.redactPrefix` is the canonical
@@ -130,8 +149,10 @@ export const createLineStreamRedactor = (
   let held: string[] = [];
   let heldBytes = 0;
   let heldTruncated = false;
-  // Quote character of the leftmost open construct; undefined for `Bearer`.
+  // Quote character of the leftmost open construct; undefined for `Bearer` or YAML block.
   let heldQuote: string | undefined;
+  // Key column indentation when the leftmost open construct is a YAML block scalar.
+  let heldYamlIndent: number | undefined;
   // Set by the push that began the hold; later pushes never reset it.
   let holdStart: number | undefined;
   // Set when a fail-closed release left an unresolved value: the following
@@ -145,11 +166,19 @@ export const createLineStreamRedactor = (
     heldBytes = 0;
     heldTruncated = false;
     heldQuote = undefined;
+    heldYamlIndent = undefined;
     holdStart = undefined;
   };
 
   const holdDeadline = (): number | undefined =>
     holdStart === undefined || timeBound === undefined ? undefined : holdStart + timeBound.maxHeldMillis;
+
+  const beginSuppression = (text: string, open: OpenSecretConstruct): void => {
+    const continuation = startSecretContinuation(text, open);
+    if (continuation !== undefined) {
+      suppression = { continuation, lines: 0, bytes: 0, desynchronized: false };
+    }
+  };
 
   const failClosed = (output: string, open: OpenSecretConstruct): readonly string[] => {
     const masked = maskOpenSecretConstruct(output, open);
@@ -171,6 +200,7 @@ export const createLineStreamRedactor = (
     heldTruncated ||= pushOptions.truncated === true;
     const overBound = heldTruncated || held.length > maxHeldLines || heldBytes > maxHeldBytes;
     if (heldQuote !== undefined && !overBound && !line.includes(heldQuote)) return [];
+    if (heldYamlIndent !== undefined && !overBound && staysInsideYamlBlock(line, heldYamlIndent)) return [];
 
     const output = redactedBlock();
     const open = findOpenSecretConstruct(output);
@@ -180,6 +210,7 @@ export const createLineStreamRedactor = (
     }
     if (overBound) return failClosed(output, open);
     heldQuote = open.quote;
+    heldYamlIndent = open.yamlBlockIndent;
     holdStart ??= pushOptions.heldSince ?? timeBound?.now();
     return [];
   };
@@ -245,12 +276,12 @@ export const createLineStreamRedactor = (
   };
 
   /** Consume a fragment through an active suppression, or return it unchanged. */
-  const suppressFragment = (text: string): string => {
+  const suppressFragment = (text: string, final: boolean): string => {
     const state = suppression;
     if (state === undefined) return text;
     state.bytes += encoder.encode(text).length;
     if (!state.desynchronized) {
-      const step = continueSecretValue(state.continuation, text, "fragment");
+      const step = continueSecretValue(state.continuation, text, final ? "line" : "fragment");
       state.continuation = step.state;
       if (step.prose) {
         suppression = undefined;
@@ -269,8 +300,8 @@ export const createLineStreamRedactor = (
     return "";
   };
 
-  const releaseFragment = (text: string): string => {
-    const survivor = suppressFragment(text);
+  const releaseFragment: LineStreamRedactor["releaseFragment"] = (text, fragmentOptions) => {
+    const survivor = suppressFragment(text, fragmentOptions?.final === true);
     if (survivor.length === 0) return "";
     const redacted = redactor.redactPrefix(survivor);
     const open = findOpenSecretConstruct(redacted);
@@ -282,11 +313,24 @@ export const createLineStreamRedactor = (
     return maskOpenSecretConstruct(redacted, open);
   };
 
+  const afterSuppression: LineStreamRedactor["afterSuppression"] = (text, boundary = "line") => {
+    const state = suppression;
+    if (state === undefined) return text;
+    if (state.desynchronized) return undefined;
+    const step = continueSecretValue(state.continuation, text, boundary);
+    if (step.prose) return text;
+    if (step.closedAt < 0) return undefined;
+    const content = text.endsWith("\r") ? text.slice(0, -1) : text;
+    return `${step.replacement}${content.slice(step.closedAt)}`;
+  };
+
   return {
     push,
     flush,
     releaseFragment,
     suppressing: () => suppression !== undefined,
+    afterSuppression,
+    beginSuppression,
     deadline: holdDeadline,
     expire,
     retainedBytes: () => heldBytes,

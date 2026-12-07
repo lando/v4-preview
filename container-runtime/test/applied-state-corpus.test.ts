@@ -76,7 +76,10 @@ type PersistedPlan = {
   readonly id: string;
   readonly root: string;
   readonly services: Readonly<
-    Record<string, { readonly endpoints: readonly { kind?: string; _tag?: string }[] }>
+    Record<
+      string,
+      { readonly endpoints: readonly { kind?: string; _tag?: string }[]; readonly primary?: boolean }
+    >
   >;
   readonly routes: readonly { readonly filters?: readonly { kind?: string; type?: string }[] }[];
   readonly extensions?: { readonly opaque?: unknown };
@@ -516,8 +519,26 @@ for (const fixture of additiveCases) {
         data: Record<string, PersistedPlan> | PersistedPlan;
       };
       expect(envelope.version).toBe(APPLIED_STATE_VERSION);
-      const source = JSON.parse(before.toString("utf8")) as { data: unknown };
-      expect(envelope.data).toEqual(source.data as Record<string, PersistedPlan> | PersistedPlan);
+      const source = JSON.parse(before.toString("utf8")) as {
+        data: PersistedPlan | Record<string, PersistedPlan>;
+      };
+      const expected = (plan: PersistedPlan) => ({
+        ...plan,
+        primaryService: "web",
+        services: Object.fromEntries(
+          Object.entries(plan.services).map(([name, { primary: _primary, ...rest }]) => [name, rest]),
+        ),
+      });
+      expect(envelope.data).toEqual(
+        fixture.layout === "per-app"
+          ? expected(source.data as PersistedPlan)
+          : Object.fromEntries(
+              Object.entries(source.data as Record<string, PersistedPlan>).map(([id, plan]) => [
+                id,
+                expected(plan),
+              ]),
+            ),
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

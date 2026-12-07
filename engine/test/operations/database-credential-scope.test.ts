@@ -32,7 +32,6 @@ const dbService = (overrides: Partial<DatabaseConnection["creds"]> = {}, port = 
   type: "postgres",
   serviceTypeId: "postgres",
   provider: plan.provider,
-  primary: true,
   artifact: { kind: "ref", ref: "postgres:16" },
   environment: {},
   mounts: [

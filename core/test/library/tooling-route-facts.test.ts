@@ -18,10 +18,10 @@ test("an embedded app.tooling call resolves a script's route facts from the app 
       [
         "name: library-route-facts",
         `provider: ${TestRuntimeProvider.id}`,
+        "primary: web",
         "services:",
         "  web:",
         "    image: node:lts",
-        "    primary: true",
         "    routes:",
         "      - hostname: library-route-facts.lndo.site",
         "        scheme: https",

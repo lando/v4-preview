@@ -710,10 +710,18 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       ),
     ],
   },
+  {
+    pattern: ["services", "*", "primary"],
+    disposition: "target",
+    owner: "lower-primary",
+    golden: [
+      output(api4("primary: true"), ["primary"], "s"),
+      diagnostic(api4("primary: yes"), "unsupported", ["services", "s", "primary"]),
+    ],
+  },
   ...(
     [
       ["image", "'nginx:1.27'", "image", "nginx:1.27"],
-      ["primary", "true", "primary", true],
       ["working_dir", "/tmp", "working_dir", "/tmp"],
       ["hostnames", "[example.test]", "hostnames", ["example.test"]],
       ["certs", "false", "certs", false],

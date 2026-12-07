@@ -10,10 +10,14 @@
  *
  * Resolution order, per root:
  *   explicit `RootOverrides` field
- *     → `LANDO_USER_CONF_ROOT` / `LANDO_USER_CACHE_ROOT` / `LANDO_USER_DATA_ROOT`
+ *     → agreeing environment aliases: `LANDO_CONFIG__<ROOT>` and
+ *       `LANDO_USER_CONF_ROOT` / `LANDO_USER_CACHE_ROOT` / `LANDO_USER_DATA_ROOT`
  *       / `LANDO_SYSTEM_PLUGIN_ROOT`
  *     → value from `config.yml`, then lexical `config.d/*.yml` overlays
  *     → platform default.
+ * Empty root variables are absent. Roots with conflicting aliases or
+ * invalid values never fall back to a lower layer; an explicit override still
+ * selects its root, without making the environment valid for full decoding.
  *
  * The `userConfRoot` self-reference rule holds: `config.yml` is located from the
  * conf root that was fixed by option/env/default, and a `userConfRoot` value
@@ -31,12 +35,16 @@ import type { HostPlatform } from "@lando/sdk/schema";
 import type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
 
 import {
-  AmbiguousConfigFile,
   type ConfigLayer,
   type ConfigSourceInputs,
+  InvalidConfigRoot,
+  type MergedConfigSources,
+  RejectedEnvRoot,
   mergeGlobalConfigSources,
   readGlobalConfigSources,
+  usableRoot,
 } from "./config-sources.ts";
+import { rejectedEnvSettingAffects } from "./overlay.ts";
 import { joinFor, normalizeHostPlatform } from "./paths-platform.ts";
 
 export type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
@@ -65,34 +73,72 @@ export const resolveLandoRootsFromSources = (
   layers: readonly ConfigLayer[],
   required?: readonly (keyof LandoRoots)[],
 ): LandoRoots => {
-  const { tree: merged, originAt } = mergeGlobalConfigSources(layers);
-  // A rejected file contributes no tree. A consumer that will act on a root must
-  // not mistake that for an absent setting, unless a later layer fixes the root.
-  if (required !== undefined) {
-    for (const [index, layer] of layers.entries()) {
-      if (!("error" in layer) || !(layer.error instanceof AmbiguousConfigFile)) continue;
-      for (const key of required) {
-        if (key === "userConfRoot") continue; // Fixed before discovering any file.
-        if (typeof merged[key] !== "string" || layers.indexOf(originAt([key]).layer) <= index)
-          throw layer.error;
-      }
-    }
-  }
-  const defaults = layers[0]?.tree ?? {};
-  const root = (key: keyof LandoRoots): string => {
-    const value = merged[key];
-    const fallback = defaults[key];
-    return typeof value === "string" && value !== "" ? value : typeof fallback === "string" ? fallback : "";
-  };
-  return {
+  const merged = mergeGlobalConfigSources(layers);
+  const root = checkedRootReader(layers, merged, [
+    "userConfRoot",
+    "userCacheRoot",
+    "userDataRoot",
+    "systemPluginRoot",
+  ]);
+  const roots = {
     userConfRoot: root("userConfRoot"),
     userCacheRoot: root("userCacheRoot"),
     userDataRoot: root("userDataRoot"),
     systemPluginRoot: root("systemPluginRoot"),
   };
+  // A rejected file contributes no tree. A consumer that will act on a root must
+  // not mistake that for an absent setting, unless a later layer fixes the root.
+  if (required !== undefined) {
+    for (const [index, layer] of layers.entries()) {
+      if (!("error" in layer) || layer.error === undefined) continue;
+      for (const key of required) {
+        if (key === "userConfRoot") continue; // Fixed before discovering any file.
+        if (layers.indexOf(merged.originAt([key]).layer) <= index) throw layer.error;
+      }
+    }
+  }
+  return roots;
+};
+
+const checkedRootReader = <K extends keyof LandoRoots>(
+  layers: readonly ConfigLayer[],
+  { tree, originAt }: MergedConfigSources,
+  keys: readonly K[],
+): ((key: K) => string) => {
+  const unresolved = keys.filter((key) => !usableRoot(tree[key]) || originAt([key]).layer.layer !== "host");
+  for (const layer of layers) {
+    if (layer.layer !== "env") continue;
+    const rejected = layer.rejected.filter((setting) =>
+      unresolved.some((key) => rejectedEnvSettingAffects(setting, [key])),
+    );
+    if (rejected.length > 0) throw new RejectedEnvRoot(rejected);
+  }
+  return (key) => {
+    const value = tree[key];
+    if (!usableRoot(value)) throw new InvalidConfigRoot(originAt([key]));
+    return value;
+  };
 };
 
 export type PathInputs = RootOverrides & Pick<Partial<ConfigSourceInputs>, "host" | "sources">;
+
+/** Locate configuration for inspection or repair without selecting other roots or reading user files. */
+export const resolveConfigDiscovery = (
+  overrides: PathInputs = {},
+): { readonly userConfRoot: string; readonly configFile: string } => {
+  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
+  const layers = readGlobalConfigSources({
+    env: overrides.env ?? process.env,
+    sources: { user: false, env: overrides.sources?.env ?? true },
+    host: overrides.host,
+    rootOverrides: { ...overrides, platform },
+    platform,
+  });
+  const userConfRoot = checkedRootReader(layers, mergeGlobalConfigSources(layers), ["userConfRoot"])(
+    "userConfRoot",
+  );
+  return { userConfRoot, configFile: joinFor(platform)(userConfRoot, "config.yml") };
+};
 
 export const resolveLandoRoots = (
   overrides: PathInputs = {},
@@ -187,9 +233,12 @@ export const networkTrustCaBundlePath = (
  * App-scoped builders sanitize app names and fingerprint the app root so two
  * apps sharing a `name:` never collide.
  */
-export const makeLandoPaths = (overrides: PathInputs = {}): LandoPaths => {
+export const makeLandoPaths = (
+  overrides: PathInputs = {},
+  required?: readonly (keyof LandoRoots)[],
+): LandoPaths => {
   const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
-  const roots = resolveLandoRootsForPlatform(overrides, platform);
+  const roots = resolveLandoRootsForPlatform(overrides, platform, required);
   return makeLandoPathsFromRoots(roots, platform);
 };
 

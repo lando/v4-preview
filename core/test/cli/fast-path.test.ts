@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -259,6 +259,142 @@ describe("exhaustive level-none fast paths", () => {
       expect(stdout).toStartWith("Bundled recipes (");
     } finally {
       await rm(appRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("outside an app, the global alias policy decides the alias tokens the fast path intercepts", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], { LANDO_USER_CONF_ROOT: confRoot });
+    try {
+      await Bun.write(
+        join(confRoot, "config.yml"),
+        "commandAliases:\n  disabled:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
+      );
+      const [version, recipes, shellenv, control, canonical] = await Promise.all([
+        run(["version"]),
+        run(["recipes"]),
+        run(["shellenv"]),
+        run(["--version"]),
+        run(["meta:recipes:list"]),
+      ]);
+      // A disabled alias is unknown; a rebound one runs its new target.
+      expect(version.exitCode).not.toBe(0);
+      expect(version.stderr).toContain('Unknown command "version"');
+      expect(recipes.exitCode).not.toBe(0);
+      expect(recipes.stderr).toContain('Unknown command "recipes"');
+      expect({ exitCode: shellenv.exitCode, stdout: shellenv.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: corePackage.version,
+      });
+      // Control flags and canonical ids never consult alias policy.
+      expect(control.stdout.trim()).toBe(corePackage.version);
+      expect(canonical.stdout).toStartWith("Bundled recipes (");
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("a per-entry commandAliases variable fails a token nothing owns with its ConfigError, and version still runs", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const variable = "LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__V";
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], {
+        LANDO_USER_CONF_ROOT: confRoot,
+        [variable]: "meta:version",
+      });
+    try {
+      const [alias, help, version, canonical] = await Promise.all([
+        run(["v", "--format=json"]),
+        run(["help", "v", "--format=json"]),
+        run(["version"]),
+        run(["meta:version", "--format=json"]),
+      ]);
+      // The binding the variable meant never registered; the refusal says how to set it.
+      for (const refused of [alias, help]) {
+        expect(refused.exitCode).toBe(1);
+        const { error } = JSON.parse(refused.stdout);
+        expect(error).toMatchObject({
+          _tag: "ConfigError",
+          issues: [{ path: ["commandAliases", "custom", "v"], source: { layer: "env", variable } }],
+        });
+        expect(error.remediation).toContain(
+          "set LANDO_CONFIG__COMMAND_ALIASES__CUSTOM to the whole JSON object",
+        );
+      }
+      // Tokens Lando owns still run, as they do with a malformed config.yml.
+      expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: corePackage.version,
+      });
+      expect(canonical.exitCode).toBe(0);
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("conflicting commandAliases variables fail a token nothing owns with their env-conflict ConfigError", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], {
+        LANDO_USER_CONF_ROOT: confRoot,
+        LANDO_CONFIG__COMMAND_ALIASES: '"off"',
+        LANDO_CONFIG__COMMAND_ALIASES__ENABLED: "false",
+      });
+    try {
+      const [alias, version] = await Promise.all([run(["v", "--format=json"]), run(["version"])]);
+      expect(alias.exitCode).toBe(1);
+      expect(JSON.parse(alias.stdout).error).toMatchObject({
+        _tag: "ConfigError",
+        issues: [
+          {
+            reason: "env-conflict",
+            path: ["commandAliases"],
+            source: { layer: "env", variable: "LANDO_CONFIG__COMMAND_ALIASES" },
+          },
+        ],
+      });
+      expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: corePackage.version,
+      });
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("a config.yml that does not parse fails a token nothing owns with its located ConfigError, and version still runs", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const file = join(confRoot, "config.yml");
+    await writeFile(
+      file,
+      "commandAliases:\n  custom:\n    v: meta:version\n  custom:\n    w: meta:version\n",
+    );
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], { LANDO_USER_CONF_ROOT: confRoot });
+    try {
+      const [alias, help, version] = await Promise.all([
+        run(["v", "--format=json"]),
+        run(["help", "v", "--format=json"]),
+        run(["version"]),
+      ]);
+      // The global aliases can't be read, so the file's own error explains the token, at the repeated key.
+      for (const unreadable of [alias, help]) {
+        expect(unreadable.exitCode).toBe(1);
+        expect(JSON.parse(unreadable.stdout).error).toMatchObject({
+          _tag: "ConfigError",
+          path: file,
+          line: 4,
+          column: 3,
+          cause: { _tag: "DuplicateYamlKeyError", key: "custom" },
+        });
+      }
+      expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: corePackage.version,
+      });
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
     }
   });
 

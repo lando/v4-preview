@@ -13,10 +13,10 @@ Lando starts a shared router for every app that has routes and, once the app is 
 name: router-and-scanner-demo
 router:
   enabled: false
+primary: web
 services:
   web:
     type: "nginx"
-    primary: true
     scanner:
       path: /healthz
 proxy:
@@ -158,10 +158,10 @@ after the first attempt, with a 20-second deadline per URL. Change those setting
 under `services.<name>.scanner`:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     scanner:
       path: /healthz
       okCodes: [200, 204]

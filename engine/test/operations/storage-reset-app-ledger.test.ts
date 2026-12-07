@@ -28,7 +28,7 @@ import {
 } from "./storage-reset-app-support.ts";
 
 test.each([false, true])(
-  "a definitive holder refusal leaves the volume even with a cleanup defect (%s)",
+  "only a sole holder refusal clears the pending reset delete (cleanup defect: %s)",
   async (cleanupDefect) => {
     const provider = resetProvider();
     const holder = { id: "race", name: "foreign-reader" };
@@ -56,12 +56,13 @@ test.each([false, true])(
     const outcome = failureOutcomeFromCause(exit.cause);
     const error = taggedErrorJson(outcome.error);
     expect(error).toMatchObject({ _tag: "VolumeOperationError", inUseBy: [holder.name] });
-    expect(error.remediation).toContain(holder.name);
+    if (cleanupDefect) expect(error.remediation).toContain(storageResetStartRemediation);
+    else expect(error.remediation).toContain(holder.name);
     expect(error.remediation).toContain("`lando start`");
     expect(outcome.failureContext).toEqual({
       storageDeleted: [],
       storageCreated: [],
-      storageDeleteUnconfirmed: [],
+      storageDeleteUnconfirmed: cleanupDefect ? [dbStore] : [],
     });
     expect(outcome.additionalErrors).toHaveLength(cleanupDefect ? 1 : 0);
     expect(await app.generation(dbStore)).toBe(previous);

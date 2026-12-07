@@ -1,10 +1,10 @@
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { compileRecipeSource } from "@lando/sdk/recipes";
 import type { RecipeManifest, RecipeProducer } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { lookupRecipeDecomposer } from "../../src/recipes/builtin/decomposers.ts";
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
 import { BUNDLED_RECIPE_SOURCES } from "../../src/recipes/builtin/source-catalog.ts";
-import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
 import { resolveBundledRecipeSource } from "../../src/recipes/bundled-resolution.ts";
 import { observedRecipeContent } from "../../src/recipes/compiled-source-assets.ts";
 
@@ -42,7 +42,7 @@ export const recompiledBundledDigest = async (manifest: RecipeManifest) => {
         packageName: `@lando/recipe-${source.value.id}`,
         assets,
         parents,
-        configLayers: current.configLayers,
+        configLayers: current.configLayers.map(({ value }) => value),
       }),
     );
     if (source.value.id === manifest.id) return compiled.snapshot.identity.contentDigest;

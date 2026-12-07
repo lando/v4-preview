@@ -69,7 +69,6 @@ test.skipIf(socket === undefined)(
     const service: ServicePlan = {
       name: ServiceName.make("web"),
       type: "alpine",
-      primary: true,
       provider: ProviderId.make("lando"),
       artifact: { kind: "ref", ref: "docker.io/library/alpine:3.20" },
       command: ["sleep", "infinity"],

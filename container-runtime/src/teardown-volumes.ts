@@ -125,7 +125,7 @@ const deleteCandidate = Effect.fnUntraced(function* (
   if (shared && isVolumeDeleteConflict(response)) return "in use" as const;
   if (isVolumeInUse(response)) {
     const redactor = redactorFor(runtime.ctx);
-    let holders = yield* listVolumeHolders(runtime.request, name);
+    let holders = yield* listVolumeHolders(runtime.request, name, runtime.ctx.providerId);
     if (
       !shared &&
       (yield* removeAllStaleVolumeHolders(runtime.request, {
@@ -137,7 +137,8 @@ const deleteCandidate = Effect.fnUntraced(function* (
     ) {
       if (!(yield* unchanged)) return "changed" as const;
       response = yield* remove;
-      if (isVolumeInUse(response)) holders = yield* listVolumeHolders(runtime.request, name);
+      if (isVolumeInUse(response))
+        holders = yield* listVolumeHolders(runtime.request, name, runtime.ctx.providerId);
     }
     if (isVolumeInUse(response))
       return yield* new ProviderUnavailableError({

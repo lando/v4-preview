@@ -57,7 +57,6 @@ const servicePlan = (name: string, artifact: string, overrides: ServiceOverrides
   name: ServiceName.make(name),
   type: "compose",
   provider: providerId,
-  primary: false,
   artifact: { kind: "ref", ref: artifact },
   environment: {},
   mounts: [],

@@ -64,8 +64,8 @@ const derivedTypeScriptPolicies = [
   },
   {
     ids: ["bundled-recipes"],
-    ignoreProbe: "core/src/recipes/bundled.ts",
-    trackingPath: "core/src/recipes/bundled.ts",
+    ignoreProbe: "scaffold/src/generated/bundled-recipes.ts",
+    trackingPath: "scaffold/src/generated",
   },
   {
     ids: ["opentui-native-stubs"],

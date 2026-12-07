@@ -1,8 +1,8 @@
 name: import-a-database-demo
+primary: db
 services:
   db:
     type: mysql
-    primary: true
 tooling:
   mysql:
     service: db

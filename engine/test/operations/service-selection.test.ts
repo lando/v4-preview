@@ -19,11 +19,10 @@ import { plan, web } from "./start-progress-topology-support.ts";
 
 const service = (
   name: string,
-  extras: Pick<Partial<ServicePlan>, "primary" | "dependsOn" | "provenance" | "mounts" | "extensions"> = {},
+  extras: Pick<Partial<ServicePlan>, "dependsOn" | "provenance" | "mounts" | "extensions"> = {},
 ): ServicePlan => ({
   ...web,
   name: ServiceName.make(name),
-  primary: extras.primary ?? false,
   endpoints: [],
   mounts: extras.mounts ?? [],
   dependsOn: extras.dependsOn ?? [],
@@ -60,7 +59,6 @@ const store = (
 const cache = service("cache", { mounts: [placedAt("app-cache", "/cache")] });
 const db = service("db", { mounts: [placedAt("db-data", "/var/lib/db")] });
 const webService = service("web", {
-  primary: true,
   dependsOn: startedAfter("db"),
   mounts: [placedAt("web-data", "/var/www"), placedAt("app-cache", "/root/.npm")],
 });
@@ -150,5 +148,20 @@ describe("selected stores", () => {
   test("selectInfoPlan keeps only the stores its selected services mount", () => {
     const selectedPlan = Effect.runSync(selectInfoPlan(appPlan, [ServiceName.make("web")]));
     expect(storeNames(selectedPlan)).toEqual(["app-cache", "web-data"]);
+  });
+
+  test("an unknown service names the services the app defines", () => {
+    const twoServices = { ...appPlan, services: { [cache.name]: cache, [db.name]: db } };
+    const error = Effect.runSync(Effect.flip(selectInfoPlan(twoServices, [ServiceName.make("nope")])));
+    expect(error.remediation).toMatch(/\bcache\b/u);
+    expect(error.remediation).toMatch(/\bdb\b/u);
+  });
+
+  test("an unknown service in an app without services asks for one instead of listing none", () => {
+    const error = Effect.runSync(
+      Effect.flip(selectInfoPlan({ ...appPlan, services: {} }, [ServiceName.make("web")])),
+    );
+    expect(error.remediation).toMatch(/\badd a service\b/iu);
+    expect(error.remediation).not.toMatch(/\bchoose one of\b/iu);
   });
 });

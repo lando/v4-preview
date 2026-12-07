@@ -28,17 +28,16 @@ const decomposer = lempDecomposer({
 });
 const authoring = {
   runtime: 4,
+  primary: "appserver",
   services: {
     web: {
       type: "nginx",
-      primary: false,
       backend: "appserver",
       webroot: ".",
       routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
     },
     appserver: {
       type: "php:{{ recipe.php }}",
-      primary: true,
       framework: "none",
       via: "fpm",
       webroot: ".",
@@ -76,15 +75,15 @@ describe("lemp decomposition", () => {
     )
       throw new TypeError("Expected object services");
     // Then nginx serves the shared webroot through the primary PHP-FPM service.
+    expect(fragment.primary).toBe("appserver");
     expect(fragment.services?.web).toMatchObject({
       type: "nginx",
-      primary: false,
       backend: "appserver",
       webroot: ".",
       routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
     });
     expect(fragment.services?.web).not.toHaveProperty("uploadDirs");
-    expect(fragment.services?.appserver).toMatchObject({ primary: true, via: "fpm", webroot: "." });
+    expect(fragment.services?.appserver).toMatchObject({ via: "fpm", webroot: "." });
     expect(fragment.services?.appserver).not.toHaveProperty("routes");
   });
 

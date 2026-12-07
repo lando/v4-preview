@@ -43,7 +43,7 @@ test.each(["missing", "invalid", "stale"] as const)(
       const published = tools(await session.request("tools/list"));
       expect(published).toContain("app:healthy");
       expect(published).not.toContain("app:broken");
-      await writeFile(join(root, ".lando.yml"), landofile("lando: >=99\n"));
+      await writeFile(join(root, ".lando.yml"), landofile("lando: '>=99'\n"));
       const path = appToolingCompilationCachePath(cacheRoot, root);
       if (status === "missing") await rm(path);
       if (status === "invalid") await writeFile(path, "invalid index");
@@ -107,7 +107,7 @@ test("tooling catalog is legitimately empty outside an app", async () => {
         }),
       ),
     );
-    expect(catalog).toEqual({ revision: "missing", entries: [], unavailable: [] });
+    expect(catalog).toEqual({ revision: "missing", entries: [], unavailable: [], claims: [] });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

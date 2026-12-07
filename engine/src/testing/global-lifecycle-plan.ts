@@ -31,7 +31,6 @@ export const globalLifecyclePlan = (root: AbsolutePath, names: ReadonlyArray<str
           name: ServiceName.make(name),
           type: "compose",
           provider,
-          primary: false,
           artifact: { kind: "ref", ref: "fixture:v1" },
           environment: {},
           mounts: [],

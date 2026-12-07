@@ -1,6 +1,6 @@
 name: xdebug-php86
+primary: app
 services:
   app:
     type: "php:8.6"
-    primary: true
     xdebug: true

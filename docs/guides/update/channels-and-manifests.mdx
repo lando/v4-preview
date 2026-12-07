@@ -38,7 +38,7 @@ Use `lando update --only=plugins --dry-run --format=json` to preview plugin chan
 
 Let all running Lando commands finish before upgrading with `lando update` or switching source builds. Before making more changes, make sure every shell and tool that shares the data root runs the same build. Rebuild or reinstall any checkout that still uses the old binary against that root.
 
-Don't run commands from different builds that modify the same data root at the same time. Builds before [dev.1539](https://github.com/AaronFeledy/core4/releases/tag/v4.0.0-dev.1539) used `.lock` files and don't honor the newer kernel locks on `.lck` files. Don't delete lock files to end a wait. The OS releases a kernel lock when its holder exits; deleting the file doesn't release a live lock.
+Don't run commands from different builds that modify the same data root at the same time. Builds before [dev.1539](https://github.com/lando/v4-preview/releases/tag/v4.0.0-dev.1539) used `.lock` files and don't honor the newer kernel locks on `.lck` files. Don't delete lock files to end a wait. The OS releases a kernel lock when its holder exits; deleting the file doesn't release a live lock.
 
 If a command says a newer Lando wrote a state file, leave that file in place. Run the build that wrote it, or upgrade this Lando with `lando update`, then retry. Builds that recognize this format refusal won't overwrite or delete the protected record.
 

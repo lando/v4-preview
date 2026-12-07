@@ -1,4 +1,4 @@
-import { BUNDLED_RECIPE_CATALOG } from "./generated/catalog.ts";
+import { BUNDLED_RECIPE_CATALOG } from "@lando/scaffold/catalog";
 
 export interface RecipeCatalogEntry {
   readonly id: string;

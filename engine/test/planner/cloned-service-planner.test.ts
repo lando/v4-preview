@@ -215,6 +215,17 @@ const homeStore = (service: ServicePlan): string | undefined =>
   service.home?.state === "persisted" ? service.home.store : undefined;
 
 describe("cloned services in a planned app", () => {
+  test("does not elect a clone named web", async () => {
+    const plan = await Effect.runPromise(
+      planWithClone(
+        { name: "clones", services: { app: { type: "cloned:3.22" } } },
+        cloneFeature({ ...cloneRequest, from: "app", name: "web" }),
+      ),
+    );
+    expect(Object.keys(plan.services).sort()).toEqual(["app", "web"]);
+    expect(plan.primaryService).toBe(ServiceName.make("app"));
+  });
+
   test("shares the parent's stores and gains no listeners, routes, aliases, or app build", async () => {
     const app = await Effect.runPromise(
       planWithClone({ name: "clones", services: { web } }, cloneFeature(cloneRequest)),

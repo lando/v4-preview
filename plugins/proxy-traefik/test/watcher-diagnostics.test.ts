@@ -136,6 +136,27 @@ describe("classifyWatcherFailure", () => {
     expect(result?.failureClass).toBe("disk");
   });
 
+  test.each([
+    ["permission denied", "permission"],
+    ["input/output error", "disk"],
+    ["no space left on device", "disk"],
+  ] as const)(
+    "classifies a directory reread failing with %s after a route change as %s",
+    (errno, expected) => {
+      // Given: Traefik rereads the directory after a watched change and the read fails.
+      const logText = [
+        "2026-12-04T09:51:58Z INF Starting provider *file.Provider",
+        `2026-12-04T09:52:30Z ERR Error occurred during watcher callback error="collecting file configs: reading directory /etc/traefik/dynamic: ${errno}" providerName=file`,
+      ].join("\n");
+
+      // When: classify the log text.
+      const result = classifyWatcherFailure(logText);
+
+      // Then: the reread failure gets the same class as a failed initial read.
+      expect(result?.failureClass).toBe(expected);
+    },
+  );
+
   test("classifies unrecognized watcher create errno as other", () => {
     // Given: an errno that is not inotify/disk/permission.
     const logText =

@@ -19,7 +19,7 @@ const directory = async () => {
 };
 const declaration = (root: string, value: RecipeSource): ResolvedAuthoredSource => ({
   value,
-  origin: { kind: "directory", root },
+  origin: { kind: "directory", root, file: join(root, "recipe.yml") },
   evaluation: "declarative",
   evidence: { contentDigest: `sha256:${"0".repeat(64)}` },
 });

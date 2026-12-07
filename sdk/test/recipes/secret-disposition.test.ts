@@ -26,7 +26,27 @@ test.each([
   ["default-value", manifest([{ ...prompt, default: "never-output-this" }])],
 ] as const)("secret disposition reason %s", (reason, value) => {
   const result = validateRecipeSecretPrompts(value);
-  expect(Result.isFailure(result) && result.failure.reason).toBe(reason);
+  expect(Result.isFailure(result) && result.failure.map((failure) => failure.reason)).toEqual([reason]);
+});
+test("reports every independent secret failure, once per prompt name", () => {
+  // Given a prompt without a disposition, a duplicated prompt, an empty store field, and a valid prompt
+  const value = manifest([
+    { name: "missing", type: "secret", message: "Missing" },
+    { ...prompt, name: "duplicated" },
+    { ...prompt, name: "duplicated" },
+    { ...prompt, name: "stored", disposition: { kind: "secret-store", field: " " } },
+    prompt,
+  ]);
+  // When
+  const result = validateRecipeSecretPrompts(value);
+  // Then
+  expect(
+    Result.isFailure(result) && result.failure.map(({ promptName, reason }) => ({ promptName, reason })),
+  ).toEqual([
+    { promptName: "missing", reason: "missing" },
+    { promptName: "duplicated", reason: "multiple" },
+    { promptName: "stored", reason: "sink-unresolved" },
+  ]);
 });
 test("secret-store requires a non-empty field and accepts a named reference", () => {
   const invalid = validateRecipeSecretPrompts(
@@ -35,7 +55,9 @@ test("secret-store requires a non-empty field and accepts a named reference", ()
   const valid = validateRecipeSecretPrompts(
     manifest([{ ...prompt, disposition: { kind: "secret-store", field: "services.app.token" } }]),
   );
-  expect(Result.isFailure(invalid) && invalid.failure.reason).toBe("sink-unresolved");
+  expect(Result.isFailure(invalid) && invalid.failure.map((failure) => failure.reason)).toEqual([
+    "sink-unresolved",
+  ]);
   expect(Result.isSuccess(valid)).toBe(true);
 });
 test("approved references reject extra raw value fields", () => {

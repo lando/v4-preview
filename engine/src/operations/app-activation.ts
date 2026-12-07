@@ -1,10 +1,10 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import type { ServiceStorageResetError } from "@lando/sdk/errors";
+import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { type ResolvedAppTarget, resolveDesiredAppTargetAtRoot } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, reloadAppTarget } from "../landofile/app-resolution.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
@@ -91,6 +91,7 @@ interface StartActivation {
   readonly signal: AbortSignal | undefined;
   readonly noSnapshot?: boolean | undefined;
   readonly managed: StartManagedScope | undefined;
+  readonly pendingStartPolicy?: StartExecution["pendingStartPolicy"];
   readonly resetStorage?: never;
   readonly reviewed?: never;
 }
@@ -187,6 +188,18 @@ function activate<A, E, R, TE, TR>(
           request.operation === "start" &&
           resetSelection === undefined &&
           digest(services ?? null) === digest(pending.record.services ?? null);
+        if (
+          request.operation === "start" &&
+          request.pendingStartPolicy === "same-scope" &&
+          pending &&
+          !sameAttempt
+        ) {
+          const command = recordedStartCommand(pending.record);
+          return yield* new PendingStartScopeError({
+            message: `Cannot start the selected services while an unfinished \`${command}\` is pending.`,
+            remediation: `Run \`${command}\` in the app root to finish that attempt, then retry tooling.`,
+          });
+        }
         const selectedProvider = yield* registry.select(plan);
         yield* requireOwningEngine(selectedProvider, target.app.kind, [
           placement.plan,
@@ -378,7 +391,7 @@ export const withAppActivation = <A, E, R>(
     Effect.catchTag("ServiceStorageResetError", (refusal) => Effect.die(refusal)),
   );
 
-/** A confirmed reset replans at the previewed root under the lock; a library reset keeps its target. */
+/** Revalidate reviewed selections under the lock; an unreviewed reset uses its caller's plan. */
 export const withStorageResetActivation = <A, E, R>(
   request: StorageResetActivation,
   body: ActivationBody<A, E, R, AdmittedStorageResetServices>,
@@ -386,16 +399,21 @@ export const withStorageResetActivation = <A, E, R>(
   activate(
     request.reviewed === undefined
       ? Effect.succeed(request.target)
-      : resolveDesiredAppTargetAtRoot(request.reviewed.target.root),
+      : reloadAppTarget(request.reviewed.target, { readOnly: false }),
     request,
     body,
   );
+
+export interface StartExecution {
+  readonly beforeStart?: Effect.Effect<void>;
+  readonly pendingStartPolicy?: "same-scope";
+}
 
 export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(function* (
   options: StartAppOptions | undefined,
   target: ResolvedAppTarget,
   managed?: StartManagedScope,
-  execution: { readonly beforeStart?: Effect.Effect<void> } = {},
+  execution: StartExecution = {},
 ): Effect.fn.Return<StartAppResult, AppActivationError, AppActivationServices> {
   return yield* withAppActivation(
     {
@@ -405,6 +423,7 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
       signal: options?.signal,
       noSnapshot: options?.noSnapshot,
       managed,
+      pendingStartPolicy: execution.pendingStartPolicy,
     },
     (admission) =>
       Effect.gen(function* () {

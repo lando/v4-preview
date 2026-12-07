@@ -12,11 +12,11 @@ export const source = {
   options: { php: phpOption },
   config: {
     runtime: 4,
+    primary: "appserver",
     services: {
-      web: { type: "nginx", primary: false, backend: "appserver", webroot: ".", routes: defaultRoutes },
+      web: { type: "nginx", backend: "appserver", webroot: ".", routes: defaultRoutes },
       appserver: {
         type: "php:{{ recipe.php }}",
-        primary: true,
         framework: "none",
         via: "fpm",
         webroot: ".",

@@ -1,3 +1,4 @@
+import { setupBunSteps } from "./_bun-workflow.ts";
 import { CONTAINER_HELPER_JOB_ID, containerHelperDownloadStep } from "./_container-helper-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
@@ -18,13 +19,7 @@ export const serviceListenerMatrixNightlyJob = `
       - uses: ${pinnedAction("actions/checkout")}
 ${isolateLandoRootsStep}
 
-      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+${setupBunSteps}
 
 ${containerHelperDownloadStep}
 

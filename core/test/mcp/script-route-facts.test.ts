@@ -35,10 +35,10 @@ const script = [
 
 const landofile = [
   "name: called-app",
+  "primary: web",
   "services:",
   "  web:",
   "    image: node:lts",
-  "    primary: true",
   "    routes:",
   "      - hostname: called-app.lndo.site",
   "        scheme: https",

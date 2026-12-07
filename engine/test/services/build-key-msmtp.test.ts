@@ -24,7 +24,6 @@ const key = (buildSteps: ReadonlyArray<MsmtpStep>) => {
     name: ServiceName.make("web"),
     type: "php:8.3",
     provider: ProviderId.make("test"),
-    primary: true,
     environment: {},
     mounts: [],
     endpoints: [],

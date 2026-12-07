@@ -29,7 +29,6 @@ const planWith = (readiness: HealthcheckPlan) =>
           name,
           type: "test",
           provider: "test",
-          primary: name === "web",
           artifact: { kind: "ref", ref: "test" },
           environment: {},
           mounts: [],

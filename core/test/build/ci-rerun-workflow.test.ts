@@ -88,12 +88,7 @@ const abandoned = {
 };
 const validationFailure = { name: "Validate selected job results", conclusion: "failure" };
 const gateFailure = { name: "ci", conclusion: "failure", steps: [validationFailure] };
-const runnerLoss = [
-  abandoned,
-  gateFailure,
-  { ...gateFailure, name: "static-checks" },
-  { name: "docs", conclusion: "skipped", steps: [] },
-];
+const runnerLoss = [abandoned, gateFailure, { name: "docs", conclusion: "skipped", steps: [] }];
 const ran = [{ name: "Run tests", conclusion: "failure" }];
 
 test.skipIf(process.platform === "win32").each([
