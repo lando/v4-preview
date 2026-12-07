@@ -32,7 +32,7 @@ import {
 } from "@lando/core/testing";
 import { ScratchRegistry } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
-import { CurrentExecutableAppPlan } from "@lando/sdk/schema";
+import { CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { runProviderContract, runProviderContractMatrix } from "@lando/sdk/test";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -440,14 +440,14 @@ describe("@lando/core/testing", () => {
       );
 
       expect(plan.name).toBe("test-runtime-app");
-      expect(plan.primaryService).toBe("appserver");
+      expect(plan.primaryService).toBe(ServiceName.make("appserver"));
       expect(Object.keys(plan.services)).toEqual(["appserver"]);
       const encoded = Schema.encodeSync(CurrentExecutableAppPlan)(plan);
       const metadata = {
         resolvedAt: "2026-06-01T00:00:00.000Z",
         source: "@lando/core/testing",
         runtime: 4,
-      };
+      } as const;
       expect(encoded.metadata).toEqual(metadata);
       expect(encoded.services.appserver?.metadata).toEqual(metadata);
       expect(
