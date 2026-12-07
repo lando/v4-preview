@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
-import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Result } from "effect";
 import {
   type AppCommandIndexPayload,
@@ -158,7 +158,14 @@ test.each([false, true])("detects referenced-file changes (missing=%s)", async (
     if (!missing) await writeFile(path, "changed");
     await updatePayload(fixture, (p) => ({
       ...p,
-      sourceReferencedFiles: [{ absolutePath: path, size: 3, mtimeMs: 0, sha256: sha256Hex("old") }],
+      sourceReferencedFiles: [
+        {
+          absolutePath: path,
+          size: 3,
+          mtimeMs: 0,
+          sha256: landofileSourceDigest(new TextEncoder().encode("old")),
+        },
+      ],
     }));
     // When
     const receipt = await Effect.runPromise(readAppCommandCacheForCwdDetailed(fixture));
@@ -221,7 +228,12 @@ test.each(["cache", "reference", "forms"] as const)(
           await updatePayload(fixture, (p) => ({
             ...p,
             sourceReferencedFiles: [
-              { absolutePath: fixture.cwd, size: 0, mtimeMs: 0, sha256: sha256Hex("") },
+              {
+                absolutePath: fixture.cwd,
+                size: 0,
+                mtimeMs: 0,
+                sha256: landofileSourceDigest(new Uint8Array()),
+              },
             ],
           }));
           break;

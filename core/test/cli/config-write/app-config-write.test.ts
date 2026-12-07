@@ -48,6 +48,25 @@ describe("app config set", () => {
     );
   });
 
+  test.each([false, true])("edits one field of a route list entry in place (dryRun=%s)", async (dryRun) => {
+    // Given
+    const source =
+      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    routes:\n      - hostname: web.lndo.site # main\n        # api\n        pathPrefix: /v1\n      - other.lndo.site\n";
+    await seed(source);
+    // When
+    const result = await run(
+      appConfigSet({ key: "services.web.routes[0].pathPrefix", value: "/api", cwd: dir, dryRun }),
+    );
+    // Then
+    expect(result.value).toBe("/api");
+    expect(await readLandofile()).toBe(
+      dryRun ? source : source.replace("pathPrefix: /v1", "pathPrefix: /api"),
+    );
+    if (dryRun) return;
+    await run(appConfigUnset({ key: "services.web.routes[0].pathPrefix", cwd: dir }));
+    expect(await readLandofile()).toBe(source.replace("        pathPrefix: /v1\n", ""));
+  });
+
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
     const source = "# keep\nname: myapp\nruntime: 4\nrouter: { }\n";
