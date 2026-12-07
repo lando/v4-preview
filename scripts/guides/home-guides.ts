@@ -14,7 +14,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   service guides do not check the listener, healthcheck, config or readiness.
  * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
- * - Template engines: no scenario. `lando shell`: the guide runs `lando config`.
+ * - `lando shell`: the guide runs `lando config`.
  * - GitHub Actions planning/contexts/events/actions modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  *
@@ -255,6 +255,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-scalar-rules",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/yaml/scalar-codec.ts"],
+  },
+  {
+    feature: "landofile-template-render",
+    guide: "docs/guides/landofile/template-engines.mdx",
+    sources: ["landofile/src/template-render.ts"],
   },
   {
     feature: "macos-loopback-forwarder-inspection",
