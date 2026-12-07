@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect, Stream } from "effect";
+import { DateTime, Deferred, Effect, Stream } from "effect";
 import { buildProviderCapabilities } from "../src/capabilities.ts";
 import {
   type ContainerProviderAssemblyOptions,
@@ -534,5 +534,31 @@ describe("makeAppliedPlanServiceList", () => {
     const emptyRows = await Effect.runPromise(listEmptyWithProbe({ includeUnplanned: false }));
     expect(emptyRows).toEqual([]);
     expect(discoverCalls).toBe(2);
+  });
+
+  test("overlaps planned-service inspects and keeps rows in plan order", async () => {
+    // Given: the first inspect answers only once the last one has been requested.
+    const plans = [
+      makePlan("first-app", "web"),
+      makePlan("second-app", "db"),
+      makePlan("third-app", "cache"),
+    ];
+    const lastRequested = Deferred.makeUnsafe<void>();
+    const api: EngineHttpApi = {
+      request: (req) => {
+        if (req.path.startsWith("/containers/lando-third-app--cache/json"))
+          return Deferred.succeed(lastRequested, undefined).pipe(Effect.as({ status: 404, body: "" }));
+        if (req.path.startsWith("/containers/lando-first-app--web/json"))
+          return Deferred.await(lastRequested).pipe(Effect.as({ status: 404, body: "" }));
+        return Effect.succeed({ status: 404, body: "" });
+      },
+    };
+    const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed(plans) });
+
+    // When
+    const rows = await Effect.runPromise(list({}).pipe(Effect.timeout("1 second")));
+
+    // Then
+    expect(rows.map((row) => row.app)).toEqual(plans.map((plan) => plan.id));
   });
 });
