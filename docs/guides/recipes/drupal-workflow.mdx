@@ -149,7 +149,7 @@ lando dr updatedb
 lando dr cache:rebuild
 ```
 
-If you initialized with `--answer=cron=true`, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. Change the job's `run` in `.lando.yml` to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`:
+If you initialized with `--answer=cron=true`, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. Change the job's `run` in `.lando.yml` to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`. The job calls `dr` directly rather than through `lando dr`, so pass the site URL the recipe sets for it with `--url`:
 
 ```yaml
 services:
@@ -157,7 +157,7 @@ services:
     schedule:
       - name: drupal-cron
         every: "@hourly"
-        run: "cd /app && exec vendor/bin/dr cron"
+        run: 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'
         user: www-data
 ```
 
@@ -445,6 +445,7 @@ lando exec appserver -- php -v
       <Run command="lando dr updatedb" />
       <Run command="lando dr cache:rebuild" />
       <Run command="lando dr cron" />
+      <Verify command={`lando exec --user www-data appserver -- sh -c 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'`} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
