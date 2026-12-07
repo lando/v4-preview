@@ -575,11 +575,6 @@ const receive = (id: number) => child.stdoutLine((line) => decode(line).id === i
 yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}\n');
 yield* receive(1);
 yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
-yield* child.write('{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n');
-expect(yield* receive(2)).toMatchObject({ result: { tools: expect.arrayContaining([
-  expect.objectContaining({ name: "github-actions:list" }),
-  expect.objectContaining({ name: "github-actions:plan" }),
-]) } });
 const call = (id: number, args: string) => child.write('{"jsonrpc":"2.0","id":' + id + ',"method":"tools/call","params":{"name":"github-actions:plan","arguments":' + args + '}}\n').pipe(Effect.andThen(receive(id)));
 const result = Schema.decodeUnknownSync(Schema.Struct({ isError: Schema.Boolean, structuredContent: Schema.JsonObject }));
 const appPath = result((yield* call(3, '{"appPath":"../demo-repo","flags":{"event":"push","event-path":"event.json"}}')).result);

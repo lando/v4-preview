@@ -53,7 +53,6 @@ export const spec = {
   resultSchema: WorkflowPlanReport,
   run: Effect.fnUntraced(function* (input) {
     const flags = input.flags;
-    // The default root and relative paths mean the invocation directory, not the host process's.
     const cwd = yield* RuntimeCwd;
     const root = text(flags.root);
     const eventPath = text(flags["event-path"]);
