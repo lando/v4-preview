@@ -60,14 +60,6 @@ describe("planning with a git comparison", () => {
     });
   });
 
-  it("plans an explicit --base-ref what-if against the same changes and reports both bases", async () => {
-    const report = await plan({ event: "pull_request", baseRef: "release", gitComparison: comparison() });
-    expect(report).toMatchObject({
-      event: { baseRef: "release", gitComparison: { base: { branch: "main" } } },
-      trigger: "branch-filter",
-    });
-  });
-
   it("decides path filters from an empty comparison and needs --base-ref when git names no branch", async () => {
     expect(
       await plan({ event: "pull_request", gitComparison: comparison({ changedFiles: [] }) }),

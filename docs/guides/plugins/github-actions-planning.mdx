@@ -677,9 +677,10 @@ shows how to start the server and read results.
 Both tools read local files with your user's permissions: `root` and `appPath`
 choose which workflow files are read, and `event-path` reads any JSON file you
 name. Values from that file, such as a ref or an input, can appear in the
-report. A `diff` flag runs `git` on your machine in the planned directory. Lando's secret redaction masks values it recognizes as secrets, but it
-is not a confidentiality guarantee for arbitrary file contents, so connect only
-clients you would let read those files.
+report. A `diff` flag runs `git` on your machine in the planned directory.
+Lando's secret redaction masks values it recognizes as secrets, but it is not a
+confidentiality guarantee for arbitrary file contents, so connect only clients
+you would let read those files.
 
 ## Call the plan from a program
 
@@ -689,10 +690,11 @@ The same operation is exported as `planWorkflows` from
 `noChangedFiles`, `inputs`, `vars`, `schedule`, `eventPath`, `job`, `matrix`,
 `assume`;
 the list-valued ones take `name=value` strings) and returns the report as an
-Effect. To plan a pull request from local git, call `readGitChanges({ root,
-base })` from the same module and pass its result as `gitComparison`;
-`planWorkflows` itself never runs git. The package is not published to npm, so import it from a program that
-runs inside a Lando source checkout, where Bun resolves it from the workspace.
+Effect. To plan a pull request from local git, call
+`readGitChanges({ root, base })` from the same module and pass its result as
+`gitComparison`; `planWorkflows` itself never runs git. The package is not
+published to npm, so import it from a program that runs inside a Lando source
+checkout, where Bun resolves it from the workspace.
 Relative `root` and `eventPath` values resolve against the program's working
 directory.
 
@@ -750,7 +752,8 @@ yield* write("later.md", "on main only\n");
 yield* git(repo, "add", "-A");
 yield* git(repo, "commit", "-q", "-m", "Land something else on main");
 yield* git(repo, "switch", "-q", "docs-intro");
-yield* write("docs/draft.md", "not committed\n");`}
+yield* write("docs/draft.md", "not committed\n");
+yield* git(context.testDir, "clone", "-q", "--depth", "1", "--no-single-branch", Bun.pathToFileURL(repo).href, "shallow");`}
         displayCode={`git switch -c docs-intro
 git add docs/intro.md src/app.ts
 git commit -m "Write the intro"`}
@@ -772,39 +775,23 @@ expect([whatIf.event.baseRef, whatIf.event.gitComparison.base.branch, whatIf.wor
         displayCode="lando github-actions:plan --event pull_request --diff main"
       />
     </Step>
-  </Scenario>
-
-  <Scenario id="diff-errors" render={false} reason="Flag combinations --diff refuses, and git histories it cannot compare">
-    <Step name="refuse-diff">
-      <UseFixture name="demo-repo" />
-      <Run
-        runtime="library"
-        displayCode="lando github-actions:plan --event pull_request --diff main"
-        code={`const repo = join(context.testDir, "demo-repo");
-const config = join(context.testDir, "empty.gitconfig");
-yield* Effect.promise(() => Bun.write(config, ""));
-const git = (cwd: string, ...args: string[]) => Effect.promise(async () => {
-  const child = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Lando", GIT_AUTHOR_EMAIL: "lando@example.test", GIT_COMMITTER_NAME: "Lando", GIT_COMMITTER_EMAIL: "lando@example.test" } });
-  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-  if (code !== 0) throw new Error("git " + args.join(" ") + ": " + stderr);
-});
-const write = (path: string, text: string) => Effect.promise(() => Bun.write(join(repo, path), text));
-yield* git(repo, "init", "-q", "-b", "main");
-yield* git(repo, "add", "-A");
-yield* git(repo, "commit", "-q", "-m", "Add workflows");
-yield* git(context.testDir, "clone", "-q", "--depth", "1", Bun.pathToFileURL(repo).href, "shallow");
-const error = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", ...flags, "--format=json"]).pipe(
-  Effect.map((run) => ({ exitCode: run.exitCode, error: JSON.parse(run.stdout).error })),
+    <Hidden reason="Flag combinations --diff refuses, git histories it cannot compare, and an empty comparison">
+      <Step name="refuse-diff">
+        <Run
+          runtime="library"
+          displayCode="lando github-actions:plan --event pull_request --diff main"
+          code={`const plan = (...flags: string[]) => context.runCli(["lando", "github-actions:plan", ...flags, "--format=json"]).pipe(
+  Effect.map((run) => ({ exitCode: run.exitCode, ...JSON.parse(run.stdout) })),
 );
-expect(yield* error("--event", "push", "--ref", "main", "--diff", "main")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "flag-not-applicable", flag: "--diff" } });
-expect(yield* error("--event", "pull_request", "--diff", "main", "--changed-file", "a")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "conflicting-changed-files" } });
-expect(yield* error("--event", "pull_request", "--diff", "missing")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "unknown-base" } });
-expect(yield* error("--event", "pull_request", "--diff", "origin/main", "--root", "../shallow")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "shallow-history" } });
-expect(yield* error("--event", "pull_request", "--diff", "main", "--root", "..")).toMatchObject({ exitCode: 1, error: { reason: "not-a-work-tree" } });
-const empty = JSON.parse((yield* context.runCli(["lando", "github-actions:plan", "--event", "pull_request", "--diff", "HEAD", "--format=json"])).stdout).result.event;
-expect([empty.changedFiles, empty.baseRef]).toEqual(["empty", "main"]);`}
-      />
-    </Step>
+expect(yield* plan("--event", "push", "--ref", "main", "--diff", "main")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "flag-not-applicable", flag: "--diff" } });
+expect(yield* plan("--event", "pull_request", "--diff", "main", "--changed-file", "a")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsPlanError", reason: "conflicting-changed-files" } });
+expect(yield* plan("--event", "pull_request", "--diff", "missing")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "unknown-base" } });
+expect(yield* plan("--event", "pull_request", "--diff", "origin/main", "--root", "../shallow")).toMatchObject({ exitCode: 1, error: { _tag: "GithubActionsGitChangesError", reason: "shallow-history" } });
+expect(yield* plan("--event", "pull_request", "--diff", "main", "--root", "..")).toMatchObject({ exitCode: 1, error: { reason: "not-a-work-tree" } });
+expect(yield* plan("--event", "pull_request", "--diff", "HEAD")).toMatchObject({ exitCode: 0, result: { event: { changedFiles: "empty", baseRef: "docs-intro" } } });`}
+        />
+      </Step>
+    </Hidden>
   </Scenario>
 
   <Scenario id="plan-pull-request" render>

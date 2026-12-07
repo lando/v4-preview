@@ -7,10 +7,8 @@ import {
   type GithubActionsGitChangesError,
   gitChangesError,
 } from "./git-changes-error.ts";
-import { CommitId, type GitComparison } from "./git-comparison.ts";
+import { CommitId, type GitComparison, maxChangedFiles } from "./git-comparison.ts";
 
-/** GitHub matches path filters against at most this many changed files. */
-const maxChangedFiles = 3000;
 const maxListingBytes = 1024 * 1024;
 const timeoutMs = 10_000;
 // Reading history must never prompt, page, fetch (including a partial clone's lazy fetch), or lock.

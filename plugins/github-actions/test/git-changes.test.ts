@@ -178,23 +178,6 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     });
   });
 
-  it("refuses a shallow clone instead of reporting an empty or partial diff", async () => {
-    await using box = await sandbox();
-    const upstream = await forkedRepository(box, { "feature.txt": "x\n" });
-    const clone = join(box.path, "shallow");
-    await git(box, box.path, [
-      "clone",
-      "-q",
-      "--depth",
-      "1",
-      "--no-single-branch",
-      pathToFileURL(upstream).href,
-      clone,
-    ]);
-
-    expect(await failure(clone, "origin/main")).toBe("shallow-history");
-  });
-
   it("refuses a base without shared history", async () => {
     await using box = await sandbox();
     const repo = await forkedRepository(box, { "feature.txt": "x\n" });
@@ -208,23 +191,19 @@ describe.skipIf(Bun.which("git") === null)("readGitChanges with host git", () =>
     await using box = await sandbox();
     const repo = await forkedRepository(box, {});
 
-    expect([
-      await failure(repo, "missing"),
-      await failure(repo, "-x"),
-      await failure(repo, "HEAD:README.md"),
-    ]).toEqual(["unknown-base", "unknown-base", "unknown-base"]);
+    expect([await failure(repo, "-x"), await failure(repo, "HEAD:README.md")]).toEqual([
+      "unknown-base",
+      "unknown-base",
+    ]);
   });
 
-  it("refuses a directory outside a work tree and a repository without commits", async () => {
+  it("refuses a repository without commits", async () => {
     await using box = await sandbox();
     const empty = join(box.path, "empty");
     await mkdir(empty);
     await git(box, empty, ["init", "-q", "-b", "main"]);
 
-    expect([await failure(box.path, "main"), await failure(empty, "main")]).toEqual([
-      "not-a-work-tree",
-      "head-unborn",
-    ]);
+    expect(await failure(empty, "main")).toBe("head-unborn");
   });
 
   it("accepts 3,000 changed files and refuses 3,001", async () => {

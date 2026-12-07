@@ -205,23 +205,16 @@ const describeWorkflow = (workflow: PlannedWorkflow): string[] => [
     : [`  requires secrets: ${list(workflow.requiredSecrets)}`]),
 ];
 
-const describeChanges = (changedFiles: WorkflowPlanReport["event"]["changedFiles"]): string => {
-  switch (changedFiles) {
-    case "empty":
-      return "no files";
-    case "unknown":
-      return "unknown files";
-    default:
-      return count(changedFiles, "file");
-  }
+const describeComparison = ({ gitComparison, changedFiles }: WorkflowPlanReport["event"]): string[] => {
+  if (gitComparison === undefined) return [];
+  const files =
+    changedFiles === "empty"
+      ? "no files"
+      : changedFiles === "unknown"
+        ? "unknown files"
+        : count(changedFiles, "file");
+  return wrap(`Changes from git: ${safeText(gitComparison.base.ref)}...HEAD (${files}).`, "");
 };
-const describeComparison = (event: WorkflowPlanReport["event"]): string[] =>
-  event.gitComparison === undefined
-    ? []
-    : wrap(
-        `Changes from git: ${safeText(event.gitComparison.base.ref)}...HEAD (${describeChanges(event.changedFiles)}).`,
-        "",
-      );
 
 export const renderPlan = (report: WorkflowPlanReport): string => {
   const { summary, event } = report;
