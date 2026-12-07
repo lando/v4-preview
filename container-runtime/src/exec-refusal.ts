@@ -11,12 +11,12 @@ export const InspectState = Schema.Struct({
   Restarting: Schema.optionalKey(Schema.Boolean),
 });
 
-/** The container-inspect `Mounts` fields that prove a creation-time bind. */
+/** The container-inspect `Mounts` fields that prove a creation-time bind. Engines omit `Source` and `RW` on tmpfs and some volume entries. */
 export const InspectMounts = Schema.Array(
   Schema.Struct({
-    Source: Schema.String,
+    Source: Schema.optionalKey(Schema.String),
     Destination: Schema.String,
-    RW: Schema.Boolean,
+    RW: Schema.optionalKey(Schema.Boolean),
   }),
 );
 

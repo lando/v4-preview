@@ -339,6 +339,24 @@ describe("exec umask compensation through a mounted helper", () => {
     ]);
   });
 
+  test("a mount entry without Source or RW does not hide the helper mount", async () => {
+    const tmpfs = { Destination: "/tmp" };
+    const fake = makeScriptedApi(() => ({ exitCode: 0 }), { mounts: [tmpfs, helperMount] });
+    await Effect.runPromise(
+      exec(plan, target, { command: ["id"], tty: true }, { api: fake.api, ctx, ...fixtureHelperOptions }),
+    );
+    expect(createBodies(fake.calls)).toEqual([
+      [
+        "/run/lando/helper/lando-container-helper",
+        "exec-direct",
+        "--umask-if-zero",
+        EXEC_UMASK_COMPENSATION,
+        "--",
+        "id",
+      ],
+    ]);
+  });
+
   test.each([
     ["no helper mount", []],
     ["a writable helper mount", [{ ...helperMount, RW: true }]],
