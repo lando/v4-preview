@@ -61,6 +61,13 @@ The view exposes public settings, not internal bookkeeping. Secret-bearing envir
       <Verify command="lando config --format=json" expect={{ stdout: { regex: "\"serviceDefaults\":\\s*\\{\\s*\"environment\":\\s*\\{\\s*\"TEAM\":\\s*\"platform\"" } }} />
       <Verify command="lando config --format=json" expect={{ stdout: { regex: "\"labels\":\\s*\\{\\s*\"team\":\\s*\"platform\"" } }} />
     </Step>
+    <Hidden reason="Per-entry and Landofile-only serviceDefaults variables fail config loading, attributed to the variable">
+      <Step name="refuse-per-entry-service-default-variables">
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT__TEAM: "platform" }} expectExit={1} expect={{ stdout: { regex: "set LANDO_SERVICE_DEFAULTS_ENVIRONMENT to the whole JSON object instead\\.\",\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT__TEAM\"" } }} />
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__SERVICE_DEFAULTS__LABELS__TEAM: "platform" }} expectExit={1} expect={{ stdout: { regex: "set LANDO_SERVICE_DEFAULTS_LABELS to the whole JSON object instead\\.\",\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__SERVICE_DEFAULTS__LABELS__TEAM\"" } }} />
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE: ".env" }} expectExit={1} expect={{ stdout: { regex: "set serviceDefaults.env_file in the app's Landofile instead\\.\",\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="remove-example-defaults">
       <Cleanup />
       <Run command="lando config unset serviceDefaults.environment" />
@@ -83,6 +90,8 @@ Lando reads global config from ordered layers. A later layer wins:
 Maps deep-merge across layers. Arrays and scalars replace. `serviceDefaults.environment` and `serviceDefaults.labels` replace as whole maps. A `LANDO_CONFIG__*` env var maps its SCREAMING_SNAKE_CASE path to the matching camelCase key, for example `LANDO_CONFIG__LOG_LEVEL=debug` or `LANDO_CONFIG__ROUTER__HTTP_PORT=8080`.
 
 Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a JSON object to replace the corresponding map for one invocation. Set `serviceDefaults.env_file` in the Landofile, not in `config.yml`.
+
+The environment sets `serviceDefaults.environment` and `serviceDefaults.labels` only as whole JSON values. A variable that names one entry, such as `LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT__TEAM`, fails config loading with `ConfigError`. The error names the variable and the whole-value variable to set instead, such as `LANDO_SERVICE_DEFAULTS_ENVIRONMENT`. `LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE` fails the same way, and its remediation points you at the app's Landofile.
 
 The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then root env var, then config files, then the platform default.
 

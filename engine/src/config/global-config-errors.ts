@@ -1,10 +1,23 @@
-import type { ConfigOrigin } from "@lando/paths/config-sources";
+import type { ConfigLayer, ConfigOrigin } from "@lando/paths/config-sources";
 import { ConfigError } from "@lando/sdk/errors";
 import {
   type ValidationIssue,
   formatValidationIssueLine,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
+
+/** An issue for each variable the environment overlay refused, attributed to that variable. */
+export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
+  stack.flatMap((layer): ValidationIssue[] =>
+    layer.layer === "env"
+      ? layer.rejected.map(({ variable, path, message, suggestion }) => ({
+          path,
+          message,
+          suggestion,
+          source: { layer: "env", variable, path },
+        }))
+      : [],
+  );
 
 export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigin): ValidationIssue => {
   const { layer } = origin;

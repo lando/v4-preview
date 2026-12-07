@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { HostPlatform } from "@lando/sdk/schema";
 import type { RootOverrides } from "@lando/sdk/services";
-import { ROOT_ENV_VARIABLES, envOverlayWithVariables } from "./overlay.ts";
+import { ROOT_ENV_VARIABLES, type RejectedEnvSetting, envOverlayWithVariables } from "./overlay.ts";
 import { nonEmpty, normalizeHostPlatform, platformDefaults } from "./paths-platform.ts";
 import { MinimalYamlError, parseMinimalYaml } from "./yaml-min.ts";
 
@@ -46,6 +46,8 @@ export type ConfigLayer =
       readonly layer: "env";
       readonly tree: Record<string, unknown>;
       readonly variables: ReadonlyMap<string, string>;
+      /** Variables the overlay refused; config decoding reports each one. */
+      readonly rejected: ReadonlyArray<RejectedEnvSetting>;
     }
   | {
       readonly layer: "config-file" | "config-drop-in";
