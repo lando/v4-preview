@@ -25,6 +25,14 @@ const verifyAsyncDrain = async (): Promise<void> => {
   const allowSecondSpoolRemove = Promise.withResolvers<void>();
   let secondSpoolRemoved = false;
   const writes: string[] = [];
+  const runningFrame = Promise.withResolvers<void>();
+  let observedRunningFrame = false;
+  const observePaint = (): void => {
+    // The pending tree also displays the task label; wait for the running frame itself.
+    if (observedRunningFrame || !writes.join("").includes("1/1 running")) return;
+    observedRunningFrame = true;
+    runningFrame.resolve();
+  };
   const fixture = makeLiveRegionFixture();
   const spoolFactory: LiveRegionSpoolFactory = (() => {
     let spoolCount = 0;
@@ -84,15 +92,7 @@ const verifyAsyncDrain = async (): Promise<void> => {
             timestamp,
           }),
         );
-        yield* Effect.promise(() =>
-          (async () => {
-            for (let attempt = 0; attempt < 400; attempt += 1) {
-              if (controller !== undefined && writes.join("").includes("web")) return;
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            throw new Error("timed out waiting for inline running frame");
-          })(),
-        );
+        yield* Effect.promise(() => runningFrame.promise).pipe(Effect.timeout("4 seconds"));
         const live = controller;
         if (live === undefined) throw new Error("live region controller was not created");
         yield* Effect.promise(() => live.enterFullTail());
@@ -115,7 +115,7 @@ const verifyAsyncDrain = async (): Promise<void> => {
             makeLandoEventConsumer(io, {
               createLiveRegion: async (options) => {
                 const created = await createLiveRegionController(
-                  { ...options, stdout: createCapturingStdout(writes) },
+                  { ...options, stdout: createCapturingStdout(writes, observePaint) },
                   {
                     loadModule: async () => fixture.module,
                     createRenderer: async () => fixture.renderer,
