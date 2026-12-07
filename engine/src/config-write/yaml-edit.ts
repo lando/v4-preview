@@ -29,6 +29,20 @@ const fragment = (key: string, value: unknown, indent: number, ending: string) =
   );
 };
 
+/**
+ * One list item as the Landofile emitter writes it: the first line without its `- ` marker, then
+ * continuation lines indented to `contentIndent`, the column where the item's first key starts.
+ */
+const itemFragment = (value: unknown, contentIndent: number) => {
+  const emitted = emitLandofileYamlEither({ value: [value] });
+  if (Result.isFailure(emitted)) return unsupported(emitted.failure.message);
+  const [first = "", ...rest] = emitted.success.trimEnd().split("\n").slice(1);
+  return Result.succeed([
+    first.slice("  - ".length),
+    ...rest.map((line) => " ".repeat(contentIndent) + line.slice("    ".length)),
+  ]);
+};
+
 export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, UnsupportedEdit> => {
   const scanned = scanYamlLines(input.source);
   if (Result.isFailure(scanned)) return Result.fail(scanned.failure);
@@ -58,7 +72,12 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
     const prefix = segments.slice(0, segments.length - remaining.length + 1);
     const emitted = fragment(first, getAtPath(input.next, prefix), indent, ending);
     if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
-    if (emptyFlowParent === true && parent !== undefined) {
+    if (emptyFlowParent === "item" && parent !== undefined) {
+      const [firstLine = "", ...rest] = emitted.success.slice(indent).split(ending);
+      const comment = input.source.slice(parent.valueEnd, parent.line.contentEnd);
+      return splice(parent.valueStart, parent.line.contentEnd, [firstLine + comment, ...rest].join(ending));
+    }
+    if (emptyFlowParent === "key" && parent !== undefined) {
       let start = parent.valueStart;
       while (start > 0 && input.source[start - 1] === " ") start -= 1;
       const comment = input.source.slice(parent.valueEnd, parent.line.contentEnd).trim();
@@ -89,6 +108,20 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
     return unsupported("An anchor is defined inside the replaced or removed subtree.");
   const last = segments.at(-1);
   if (input.operation === "unset") {
+    const marker = entry.line.marker;
+    if (marker !== undefined) {
+      const next = entries[1];
+      // The marker moves onto the next field; comments and blank lines between them stay verbatim.
+      if (next !== undefined)
+        return splice(
+          entry.line.start,
+          next.line.start + next.line.indent,
+          input.source.slice(entry.regionEnd, next.line.start) +
+            input.source.slice(entry.line.start, marker.end),
+        );
+      const lastLine = [entry.line, ...entry.children].filter((line) => line.code.trim() !== "").at(-1);
+      return splice(marker.end, lastLine?.contentEnd ?? entry.line.contentEnd, "{}");
+    }
     if (entries.length === 1 && parent !== undefined) {
       const gap = input.source[parent.valueStart - 1] === ":" ? " " : "";
       const suffix = input.source.slice(parent.valueEnd, parent.line.end);
@@ -101,14 +134,23 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
     return splice(entry.line.start, entry.regionEnd, "");
   }
   const value = getAtPath(input.next, segments);
-  if (typeof last === "number" && value !== null && typeof value === "object")
-    return unsupported("Only scalar block-list items can be replaced.");
+  const hasChildren = entry.children.some((line) => line.code.trim() !== "");
+  const suffix = input.source.slice(entry.valueEnd, entry.line.contentEnd);
+  const tail = /[\r\n]$/.test(input.source.slice(0, entry.regionEnd)) ? ending : "";
+  if (typeof last === "number" && value !== null && typeof value === "object") {
+    const emitted = itemFragment(value, entry.valueStart - entry.line.start);
+    if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
+    const [first = "", ...rest] = emitted.success;
+    const text = [first + suffix, ...rest].join(ending);
+    return hasChildren
+      ? splice(entry.valueStart, entry.regionEnd, text + tail)
+      : splice(entry.valueStart, entry.line.contentEnd, text);
+  }
   const emitted = fragment("value", value, 0, ending);
   if (Result.isFailure(emitted)) return Result.fail(emitted.failure);
   const rendered = emitted.success.slice("value:".length);
   const multiline = rendered.includes(ending);
   const inline = rendered.trimStart();
-  const hasChildren = entry.children.some((line) => line.code.trim() !== "");
   const gap = input.source[entry.valueStart - 1] === ":" ? " " : "";
   const commentGap = input.source[entry.valueEnd] === "#" ? " " : "";
   if (!multiline && !hasChildren) return splice(entry.valueStart, entry.valueEnd, gap + inline + commentGap);
@@ -119,8 +161,6 @@ export const spliceYamlEdit = (input: YamlEdit): Result.Result<string, Unsupport
         .map((line) => " ".repeat(indent) + line)
         .join(ending)
     : "";
-  const suffix = input.source.slice(entry.valueEnd, entry.line.contentEnd);
-  const tail = /[\r\n]$/.test(input.source.slice(0, entry.regionEnd)) ? ending : "";
   if (!multiline) return splice(entry.valueStart, entry.regionEnd, gap + inline + commentGap + suffix + tail);
   const comment = suffix.trimStart();
   return splice(

@@ -2068,6 +2068,10 @@
       }
     },
     {
+      "fixture": "docs/guides/your-landofile/fixtures/list-item-edits",
+      "digest": "499a9ca18b15fa7ea6a77a6d1ee3fad94e1db44805f105da800d920cac1c7f8b"
+    },
+    {
       "fixture": "docs/guides/your-landofile/fixtures/merge-directives",
       "digest": "77a782119d0778d6ea2135f6e6d299fe5fb9bd7cda7055a016cfc92d34726d9f"
     },

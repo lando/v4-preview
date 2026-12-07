@@ -16,6 +16,11 @@ export interface YamlLine {
   readonly indent: number;
   readonly body: string;
   readonly code: string;
+  /**
+   * Present only on the first line of a compact sequence-item mapping scope: the `-` and the
+   * spaces after it. `indent` is then the column of the item's first key, where its fields align.
+   */
+  readonly marker?: { readonly start: number; readonly end: number };
 }
 
 export const commentOffset = (text: string): number => stripYamlLineComment(text).length;
@@ -72,16 +77,37 @@ export interface LocatedEdit {
   readonly remaining: ValidationIssuePath;
   readonly entries: readonly LocatedEntry[];
   readonly indent: number;
-  /** The parent is an empty `{}` mapping (e.g. left by an unset); a set must rewrite it as a block mapping. */
-  readonly emptyFlowParent?: boolean;
+  /**
+   * The parent is an empty `{}` mapping (e.g. left by an unset); a set must rewrite it as a block
+   * mapping, under its key or, for a list item, as a compact `- key: value` item.
+   */
+  readonly emptyFlowParent?: "key" | "item";
 }
+
+/** The fields of a compact `- key: value` list item, as a scope whose first line starts after the marker. */
+const itemScope = (item: LocatedEntry): readonly YamlLine[] => {
+  const indent = item.valueStart - item.line.start;
+  const body = item.line.body.slice(indent - item.line.indent);
+  return [
+    {
+      ...item.line,
+      indent,
+      body,
+      code: body,
+      marker: { start: item.line.start + item.line.indent, end: item.valueStart },
+    },
+    ...item.children,
+  ];
+};
 
 const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
   const indent = lines.find((line) => line.code.trim() !== "")?.indent ?? 0;
   const entries: LocatedEntry[] = [];
   const keys = new Set<string>();
   for (const [lineIndex, line] of lines.entries()) {
-    if (line.code.trim() === "" || line.indent !== indent) continue;
+    if (line.code.trim() === "") continue;
+    if (line.indent < indent) return unsupported("Uncertain indentation on the edited path.");
+    if (line.indent !== indent) continue;
     const mapping = typeof segment === "string" ? splitMappingEntry(line.body) : undefined;
     const listItem = typeof segment === "number" && /^-\s+/.test(line.body);
     if (mapping === undefined && !listItem) return unsupported("Uncertain block syntax on the edited path.");
@@ -93,7 +119,15 @@ const entriesIn = (lines: readonly YamlLine[], segment: string | number) => {
     const keyEnd = line.start + line.indent + prefixLength;
     const afterKey = line.body.slice(prefixLength);
     const raw = afterKey.trimStart();
-    const value = stripYamlLineComment(raw).trimEnd();
+    // A compact `- key: value` item ends where its first field's value ends, so a `#` inside a
+    // quoted field value is not mistaken for a comment.
+    const itemMapping = listItem ? splitMappingEntry(raw) : undefined;
+    const fieldValue = itemMapping?.rawValue.trimStart() ?? "";
+    const value = (
+      itemMapping === undefined
+        ? stripYamlLineComment(raw)
+        : raw.slice(0, raw.length - fieldValue.length + commentOffset(fieldValue))
+    ).trimEnd();
     const valueStart = keyEnd + afterKey.length - raw.length;
     let boundary = lineIndex + 1;
     while (boundary < lines.length) {
@@ -142,24 +176,28 @@ export const locateYamlEdit = (
     if (/^[!&*]|^<<:/.test(entry.value))
       return unsupported("Tags, anchors, aliases or merge keys on the edited path.");
     const final = i === segments.length - 1;
+    const item = typeof segment === "number";
     if (!final && entry.value === "{}" && typeof segments[i + 1] === "string" && entry.children.length === 0)
       return Result.succeed({
         parent: entry,
         remaining: segments.slice(i + 1),
         entries: [],
-        indent: entry.line.indent + 2,
-        emptyFlowParent: true,
+        indent: item ? entry.valueStart - entry.line.start : entry.line.indent + 2,
+        emptyFlowParent: item ? "item" : "key",
       });
     const wholeFlowValue = /^\[.*\]$|^\{.*\}$/.test(entry.value);
     if (/^[[{]/.test(entry.value) && !(final && wholeFlowValue))
       return unsupported("Flow collections on the edited path.");
-    if (typeof segment === "number" && splitMappingEntry(entry.value) !== undefined)
-      return unsupported("List-item mappings cannot be edited safely.");
     if (final) return Result.succeed({ entry, parent, remaining: [], entries, indent });
+    if (item && splitMappingEntry(entry.value) !== undefined) {
+      parent = entry;
+      scope = itemScope(entry);
+      continue;
+    }
     if (entry.value !== "")
-      return unsupported(
-        "Flow collections, scalar parents, list-item maps or block-scalar parents on the edited path.",
-      );
+      return unsupported("Flow collections, scalar parents or block-scalar parents on the edited path.");
+    if (item)
+      return unsupported("A list item whose mapping starts on the next line cannot be edited safely.");
     parent = entry;
     scope = entry.children;
   }
