@@ -109,7 +109,7 @@ const TRUST_FAILURES = {
   unauthorized: {
     message: "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
     remediation:
-      "Review the recipe and its imports, then confirm in a terminal or pass --trust for this invocation.",
+      "Review the recipe and its imports, then pass --trust, or confirm at the prompt by running in a terminal without --yes, --no-interactive, or a machine --format.",
   },
   declined: {
     message: "Evaluation of the local recipe.ts was declined.",

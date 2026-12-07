@@ -89,7 +89,7 @@ test("a declined terminal confirmation is reported as declined", async () => {
   });
 });
 
-test("a native invocation that cannot ask says to confirm in a terminal or pass --trust", async () => {
+test("a native invocation that cannot ask says to pass --trust or confirm at a prompt", async () => {
   const path = await recipeTs();
   const failure = await validate({ ...cliInput(path, {}), resultFormat: "json" });
   expect(failure).toMatchObject({
