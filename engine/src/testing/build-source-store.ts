@@ -1,7 +1,8 @@
+import type { ArtifactBuildRequest, RuntimeProviderShape } from "@lando/sdk/services";
 import { makeSourceStore } from "@lando/source-acquisition";
 import { withTestSources } from "@lando/source-acquisition/testing";
-import { type Effect, Option, Schema } from "effect";
-import type { acquireBuildInputs } from "../services/build-source-store.ts";
+import { Effect, Option, Schema } from "effect";
+import { acquireBuildInputs } from "../services/build-source-store.ts";
 import { httpJsonFetch } from "../services/json-fetch.ts";
 
 const registry = "https://registry.npmjs.org";
@@ -65,5 +66,27 @@ export const withRegistryBuildSources = <A, E>(
           },
         }),
       ),
+    ),
+  );
+
+/**
+ * Builds through a live provider the way the engine does: the service's pinned inputs are acquired
+ * on the host first and handed to the provider as verified context trees and files.
+ */
+export const buildArtifactWithSources = (
+  provider: RuntimeProviderShape,
+  request: Omit<ArtifactBuildRequest, "contextTrees" | "contextFiles">,
+) =>
+  withRegistryBuildSources((store) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = request.plan.services[request.service];
+        if (service === undefined) return yield* Effect.die(`Service ${request.service} is not in the plan.`);
+        const { trees, files } = yield* acquireBuildInputs(service, store, {
+          providerId: provider.id,
+          redact: (text) => text,
+        });
+        return yield* provider.buildArtifact({ ...request, contextTrees: trees, contextFiles: files });
+      }),
     ),
   );

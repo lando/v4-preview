@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
 import { bringDown, bringUp, layer as makeProviderLayer, pullImage } from "@lando/provider-lando";
 import {
   AbsolutePath,
@@ -281,18 +282,14 @@ export const startErrorPageStack = async ({
     const derived: Array<ServicePlan> = [];
     for (const service of services) {
       const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
-      const artifact = await Effect.runPromise(
-        Effect.scoped(
-          provider.buildArtifact({
-            labels: liveBuildLabels(),
-            app: plan.id,
-            service: service.name,
-            plan,
-            buildKey,
-            ref: `lando-build-test-${crypto.randomUUID()}-${service.name}`,
-          }),
-        ),
-      );
+      const artifact = await buildArtifactWithSources(provider, {
+        labels: liveBuildLabels(),
+        app: plan.id,
+        service: service.name,
+        plan,
+        buildKey,
+        ref: `lando-build-test-${crypto.randomUUID()}-${service.name}`,
+      });
       derived.push({ ...service, artifact: { kind: "ref", ref: artifact.ref } });
     }
     activePlan = {

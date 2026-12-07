@@ -92,18 +92,7 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-// The speed floor aborts an attempt that stalls without capping a slow transfer that still makes
-// progress; curl retries that abort like any other timeout.
-export const composerCommandFor = (release: { readonly url: string; readonly sha256: string }): string =>
-  [
-    "set -eux",
-    `curl -fsSL --compressed --connect-timeout 30 --speed-limit 1024 --speed-time 30 --retry 3 -o /tmp/composer.phar ${release.url}`,
-    `{ echo "${release.sha256}  /tmp/composer.phar" | sha256sum -c - || { printf 'Composer checksum mismatch\\n' >&2; exit 1; }; }`,
-    "install -m 0755 /tmp/composer.phar /usr/local/bin/composer",
-    "rm -f /tmp/composer.phar",
-  ].join(" && ");
-
-export const PHP_COMPOSER_COMMAND = composerCommandFor(PHP_COMPOSER);
+export const PHP_COMPOSER_PATH = "/usr/local/bin/composer";
 
 export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as const;
 
@@ -181,9 +170,19 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: composerCommandFor(release),
+      command: "COMPOSER_ALLOW_SUPERUSER=1 composer --version",
       user: "root",
-      buildKeyInputs: { composer: release },
+      buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
+      acquisitions: [
+        {
+          kind: "file",
+          url: release.url,
+          sha256: release.sha256,
+          contextName: `php-composer-${release.version}`,
+          path: PHP_COMPOSER_PATH,
+          executable: true,
+        },
+      ],
     },
   ];
 };
