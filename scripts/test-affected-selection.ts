@@ -72,12 +72,12 @@ export const selectAffectedTests = async (options: {
     broadReason = `test preload configuration uncertain: ${preloads.error}`;
     uncertain.add(`test preload configuration: ${preloads.error}`);
   }
-  const addEdge = (from: string, to: string, use?: ModuleEdgeUse): void => {
+  const addEdge = (from: string, to: string, use: ModuleEdgeUse = { kind: "module" }): void => {
     const incoming = reverse.get(to) ?? new Set<string>();
     incoming.add(from);
     reverse.set(to, incoming);
     const key = `${from}\0${to}`;
-    uses.set(key, [...(uses.get(key) ?? []), use ?? { kind: "module" }]);
+    uses.set(key, [...(uses.get(key) ?? []), use]);
   };
   for (const test of eligible) {
     for (const preload of preloads.roots) addEdge(resolve(root, test), preload);
@@ -123,7 +123,7 @@ export const selectAffectedTests = async (options: {
     }
     const targets: string[] = [];
     if (!prior) sources.set(file, source);
-    // A static import's specifier is a module edge below, with the names it takes.
+    // Counting a specifier as a literal entry reference would erase name precision.
     const specifiers = staticSpecifierStarts(source);
     for (const value of [
       ...literals.filter((literal) => !specifiers.has(literal.start)).map((literal) => literal.value),

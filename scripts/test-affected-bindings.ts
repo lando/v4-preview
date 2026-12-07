@@ -1,40 +1,17 @@
 /**
- * Which importers a changed module reaches, by export name, for `test-affected`.
+ * Follow export names through barrels without treating unrelated exports as
+ * changed. Retain whole-module dependencies when evaluation may affect any
+ * importer, since Bun runs the entire graph a test loads.
  *
- * A changed module affects an importer only through what the importer takes
- * from it. An importer that names bindings is affected when one of them is a
- * changed name; a barrel that re-exports a changed name passes that name, under
- * its exported alias, to its own importers without being affected itself. An
- * affected module passes on every name it exports. So a change behind
- * `export * from` reaches only the importers of the barrel that use one of its
- * names, not every importer of the barrel.
- *
- * Bun runs the whole module graph a test loads, so a module whose evaluation
- * can do more than bind its exports affects every module that loads it, by any
- * edge (`load`). That is assumed for a module with top-level statements other
- * than declarations, imports, and exports, with a bare `import "x"`, with a
- * decorated class or a class static block, or with no export to carry the
- * change. `const` initializers, class field initializers, and namespace bodies
- * are assumed to only produce their bindings.
- *
- * A changed module starts at `load` unless both its base and current versions
- * are known and neither has side effects or an `export *`; then it starts with
- * the union of both versions' export names, so an importer of a removed or
- * renamed export is still reached. Namespace, side-effect, `import()`, and
- * `require()` edges, and edges that are not imports (preloads, manifests,
- * literal entry references), take the whole module. An unresolved import has
- * no target to follow and is reported as uncertain by the selector.
- *
- * Type-only edges are followed like value edges. `bun test` does not
- * typecheck, so they cannot change a test's runtime result except through a
- * module load, and `import { type T }` still loads its module under
- * `verbatimModuleSyntax`. Keeping them costs little once names are followed,
- * and an under-selected spot run is worse than an over-selected one.
+ * Include base export names to reach importers of removed or renamed exports.
+ * Keep type-only edges conservatively: `import { type T }` can still load its
+ * module, and an under-selected spot run is worse than an over-selected one.
  *
  * Known gaps, which full CI shards cover: an initializer or called function
  * with a side effect the statement scan cannot see, and a change in which
  * other modules a changed module loads (load order, newly imported side
- * effects, new import cycles).
+ * effects, new import cycles). This scan assumes declaration initializers and
+ * namespace bodies only produce their bindings.
  */
 import ts from "@typescript/typescript6";
 
@@ -156,7 +133,6 @@ const grows = (before: Affected | undefined, after: Affected): boolean =>
   (before.kind === "names" &&
     (after.kind === "load" || [...after.names].some((name) => !before.names.has(name))));
 
-/** What reaches `importer` over its edges to a module in state `state`. */
 const transfer = (
   state: Affected,
   uses: readonly ModuleEdgeUse[],
@@ -247,9 +223,10 @@ export const reachedModules = (
   };
   for (let head = 0; head < queue.length; head++) {
     const node = queue[head];
-    const state = node === undefined ? undefined : states.get(node);
-    const witness = node === undefined ? undefined : witnesses.get(node);
-    if (node === undefined || !state || !witness) continue;
+    if (node === undefined) continue;
+    const state = states.get(node);
+    const witness = witnesses.get(node);
+    if (!state || !witness) continue;
     for (const importer of graph.importers(node)) {
       const reached = transfer(state, graph.uses(importer, node), graph.shape(importer));
       if (reached) reach(importer, reached, witness);
