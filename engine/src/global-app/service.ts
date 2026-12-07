@@ -4,7 +4,13 @@ import { GlobalAppError, GlobalLandofilePathConflictError } from "@lando/sdk/err
 import { AbsolutePath, type ServiceConfig } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, GlobalAppService } from "@lando/sdk/services";
 import { type Context, Effect, Layer } from "effect";
-import { bindMountSources, readManagedGlobalDist, renderGlobalDist } from "./dist-content.ts";
+import {
+  type ConfigSnapshot,
+  configSnapshotText,
+  publishIfUnchanged,
+  readConfigSnapshotBytes,
+} from "../config-write/publish.ts";
+import { bindMountSources, checkManagedGlobalDist, renderGlobalDist } from "./dist-content.ts";
 
 export { GlobalAppService } from "@lando/sdk/services";
 export { renderGlobalDist } from "./dist-content.ts";
@@ -23,6 +29,20 @@ const globalAppError = (
   cause: unknown,
   remediation: string,
 ): GlobalAppError => new GlobalAppError({ message, operation, cause, remediation });
+
+const concurrentChange = { _tag: "ConcurrentChange" } as const;
+
+// Editors and other programs do not take Lando's global mutation lock, so publish only over what was read.
+const publishOverSnapshot = <E>(options: {
+  readonly file: string;
+  readonly content: string;
+  readonly snapshot: ConfigSnapshot;
+  readonly writeFailure: (cause: unknown) => E;
+}): Effect.Effect<boolean, E> =>
+  publishIfUnchanged({ ...options, stale: () => concurrentChange }).pipe(
+    Effect.as(true),
+    Effect.catchTag("ConcurrentChange", () => Effect.succeed(false)),
+  );
 
 export const makeGlobalAppService = (
   configService: Context.Service.Shape<typeof ConfigService>,
@@ -105,19 +125,19 @@ export const makeGlobalAppServiceForRoot = (
     );
 
     if (existing._tag === "missing") {
-      yield* fileSystem
-        .writeAtomic(resolved.userLandofile, userLandofileContent)
-        .pipe(
-          mapFailures((cause) =>
-            globalAppError(
-              "ensureUserLandofile",
-              `Unable to create the global app overlay file at ${resolved.userLandofile}.`,
-              cause,
-              `Ensure the parent of ${resolved.userLandofile} is writable, then retry \`lando global:reconcile\`.`,
-            ),
+      const created = yield* publishOverSnapshot({
+        file: resolved.userLandofile,
+        content: userLandofileContent,
+        snapshot: undefined,
+        writeFailure: (cause) =>
+          globalAppError(
+            "ensureUserLandofile",
+            `Unable to create the global app overlay file at ${resolved.userLandofile}.`,
+            cause,
+            `Ensure the parent of ${resolved.userLandofile} is writable, then retry \`lando global:reconcile\`.`,
           ),
-        );
-      return { path: resolved.userLandofile, created: true };
+      });
+      return { path: resolved.userLandofile, created };
     }
 
     if (existing.stats.isDirectory) {
@@ -172,56 +192,56 @@ export const makeGlobalAppServiceForRoot = (
     });
     const serviceIds = Object.keys(services).sort((left, right) => left.localeCompare(right));
     const nextContent = input?.content ?? rendered;
-    const exists = yield* fileSystem
-      .exists(resolved.distLandofile)
-      .pipe(
-        mapFailures((cause) =>
-          globalAppError(
-            "regenerateDist",
-            `Unable to check the generated global app Landofile at ${resolved.distLandofile}.`,
-            cause,
-            `Ensure ${resolved.distLandofile} is accessible, then retry \`lando global:reconcile\`.`,
-          ),
+    const readDist = Effect.tryPromise({
+      try: () => readConfigSnapshotBytes(resolved.distLandofile),
+      catch: (cause) =>
+        globalAppError(
+          "regenerateDist",
+          `Unable to read the generated global app Landofile at ${resolved.distLandofile}.`,
+          cause,
+          `Ensure ${resolved.distLandofile} is readable, then retry \`lando global:reconcile\`.`,
         ),
-      );
+    });
 
-    if (!exists) {
-      yield* prepareDirectories;
-      yield* fileSystem
-        .writeAtomic(resolved.distLandofile, nextContent)
-        .pipe(
-          mapFailures((cause) =>
-            globalAppError(
-              "regenerateDist",
-              `Unable to write the generated global app Landofile at ${resolved.distLandofile}.`,
-              cause,
-              `Ensure ${resolved.distLandofile} is writable, then retry \`lando global:reconcile\`.`,
-            ),
-          ),
+    // A change that lands after the read is checked against the ownership rules once more before publishing.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const snapshot = yield* readDist;
+      if (snapshot !== undefined) {
+        const currentContent = yield* checkManagedGlobalDist(
+          resolved.distLandofile,
+          configSnapshotText(snapshot),
         );
-      return { path: resolved.distLandofile, status: "created" as const, serviceIds };
-    }
-
-    const currentContent = yield* readManagedGlobalDist(fileSystem, resolved.distLandofile);
-
-    yield* prepareDirectories;
-    if (currentContent === nextContent) {
-      return { path: resolved.distLandofile, status: "unchanged" as const, serviceIds };
-    }
-
-    yield* fileSystem
-      .writeAtomic(resolved.distLandofile, nextContent)
-      .pipe(
-        mapFailures((cause) =>
+        if (currentContent === nextContent) {
+          yield* prepareDirectories;
+          return { path: resolved.distLandofile, status: "unchanged" as const, serviceIds };
+        }
+      }
+      yield* prepareDirectories;
+      const published = yield* publishOverSnapshot({
+        file: resolved.distLandofile,
+        content: nextContent,
+        snapshot,
+        writeFailure: (cause) =>
           globalAppError(
             "regenerateDist",
             `Unable to write the generated global app Landofile at ${resolved.distLandofile}.`,
             cause,
             `Ensure ${resolved.distLandofile} is writable, then retry \`lando global:reconcile\`.`,
           ),
-        ),
-      );
-    return { path: resolved.distLandofile, status: "updated" as const, serviceIds };
+      });
+      if (published) {
+        const status = snapshot === undefined ? ("created" as const) : ("updated" as const);
+        return { path: resolved.distLandofile, status, serviceIds };
+      }
+    }
+    return yield* Effect.fail(
+      globalAppError(
+        "regenerateDist",
+        `The generated global app Landofile kept changing while Lando published it: ${resolved.distLandofile}.`,
+        undefined,
+        `Stop the other program writing ${resolved.distLandofile}, then retry \`lando global:reconcile\`.`,
+      ),
+    );
   });
 
   const ensureRunning = () =>
