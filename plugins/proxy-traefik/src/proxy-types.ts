@@ -19,6 +19,7 @@ import type {
   ForwardProbeRole,
   SchemeProbe,
 } from "./port-acquisition.ts";
+import type { ProcWalk } from "./proc-walk.ts";
 import type { HostPathAccess } from "./socket-proxy-ownership.ts";
 import type { SocketProxyServiceType } from "./socket-proxy-units.ts";
 
@@ -125,6 +126,8 @@ export interface TraefikProxyDependencies {
   readonly router?: TraefikRouterLists;
   readonly routerPin?: TraefikRouterPin;
   readonly probeBind?: (host: string, port: number) => Effect.Effect<BindOutcome>;
+  /** Reads `/proc` to name the holder of an occupied preferred port. */
+  readonly procWalk?: ProcWalk;
   readonly probeTcpOpen?: (host: string, port: number) => Effect.Effect<boolean>;
   readonly probeForward?: (
     host: string,
