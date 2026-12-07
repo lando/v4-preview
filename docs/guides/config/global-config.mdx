@@ -535,6 +535,8 @@ lando config edit
 
 A change that would leave `config.yml` as it is still validates and writes nothing: `set` to the value the file already holds reports `logLevel is already set to "debug" (text) (no change)`, `unset` of a key the file doesn't hold reports `(no change)`, and `edit` where you save the buffer untouched reports `no edits made to config (no change)`. JSON carries `"changed": false` in each case, dry run or not. Both compare against `config.yml` alone: a value that only a drop-in, env override, or default supplies is not a key in the file, so `set` to that value writes it and `unset` of it changes nothing and keeps the effective value.
 
+`set` and `unset` hold a lock on `config.yml` while they read, validate, and write, using the lock file `config.yml.lck` beside it, so two commands at once never lose a change. `edit` takes that lock only when you save. If `config.yml` changed while the editor was open, the edit fails with `LandofileWriteValidationError` and the message `The global config changed while the editor was open.`, the file keeps the other change, and Lando discards your buffer. Run `lando config edit` again and apply your changes to the current file. A file changed by another program while `set` or `unset` validates is refused the same way. [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file) covers the checks and their one limit.
+
 `--source raw` shows the parsed `config.yml` by itself, before drop-ins, env, and defaults. It works even when that file fails validation, which makes it the quickest way to see what you actually wrote:
 
 ```sh
@@ -861,6 +863,37 @@ expect(saved.exitCode, saved.stdout + saved.stderr).toBe(0);`} />
 
 If config passes but the provider runtime cannot load, doctor reports a `doctor-self` check in the `provider` section with probe `provider-bootstrap` and exits `1`. Because doctor could not finish one of its own checks, the JSON envelope is `ok: false`. Only runtime-dependent sections and checks show as `SKIPPED`, with reasons pointing to that failure; doctor does not suggest `--fix` for subsystems it could not inspect. Host-only checks still run, including host DNS (`host-dns`), network trust, and requested app version constraints. The DNS probe uses the configured `proxy.defaultDomain` independently of the host-proxy worker. It still needs valid global config. See [Read the report](../subsystems/doctor-walkthrough.mdx#read-the-report) for the section list.
 
+  <Scenario id="edit-refuses-changed-config" render={false} reason="An edit never overwrites a config.yml that changed while the editor was open">
+    <Step name="save-over-an-external-change">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const conf = join(context.testDir, "stale-conf");
+const data = join(context.testDir, "stale-data");
+const file = join(conf, "config.yml");
+const editor = join(conf, "editor.ts");
+const original = "userDataRoot: " + JSON.stringify(data) + "\nlogLevel: warn\n";
+const external = original + "color: never\n";
+const fallback = join(context.testDir, "stale-fallback-data");
+const env = { LANDO_USER_CONF_ROOT: conf, LANDO_USER_DATA_ROOT: "", XDG_DATA_HOME: fallback, APPDATA: fallback, HOME: context.testDir };
+yield* Effect.promise(() => mkdir(conf, { recursive: true }));
+yield* Effect.promise(() => Bun.write(file, original));
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringify(file) + ", " + JSON.stringify(external) + ");\nawait Bun.write(process.argv[2], " + JSON.stringify(original + "renderer: plain\n") + ");\n"));
+const edit = yield* context.runCli(["lando", "config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"], { env });
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
+expect(JSON.parse(edit.stdout)).toMatchObject({ ok: false, error: {
+  _tag: "LandofileWriteValidationError",
+  message: "The global config changed while the editor was open.",
+  remediation: "Reopen \`lando config edit\` and apply your changes to the current file.",
+} });
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
+const set = yield* context.runCli("lando config set logLevel debug --format=json", { env });
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+const saved = yield* Effect.promise(() => Bun.file(file).text());
+expect(saved).toContain("color: never");
+expect(saved).toContain("logLevel: debug");
+expect(saved).not.toContain("renderer");`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="env-override-config-error" render={false} reason="Regression for ConfigError with env provenance from an invalid env override">
     <Step name="build-with-bad-override">
       <Run
@@ -1057,6 +1090,8 @@ lando global:config edit --dry-run
 ```
 
 `set`, `unset`, and `edit` validate the candidate the same way `lando app:config` does, so [Set, unset, and edit from the CLI](../landofile/your-landofile.mdx#set-unset-and-edit-from-the-cli) applies to the global root. A dry run, a rejected candidate, and a no-op such as setting a key to the value `.lando.yml` already holds write neither `.lando.yml` nor a pin in `<userDataRoot>/global/.lando.lock.yml`; the no-op reports `(no change)` or `"changed": false`. An accepted write changes only `.lando.yml`, and the next ordinary load, for example `lando global:config`, publishes any new include pin once the effective config loads successfully. An unfinished multi-file write in that directory stops all three with `ManagedFileTransactionError`; run `lando global:config` to finish it, then retry.
+
+`edit` refuses a save over a global `.lando.yml` that changed while the editor was open, as described in [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file). The message is `The global Landofile changed while the editor was open.` and the fix is the same: run `lando global:config edit` again.
 
 When `.lando.yml` is missing or empty, `edit` opens a buffer seeded with `name: global` and `runtime: 4`. Saving that buffer, edited or not, creates the file, because the seed is new content for a file that had none. Add `--dry-run` to validate the seed and your edits without creating anything.
 

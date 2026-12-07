@@ -447,6 +447,16 @@ Lando validates a no-op the same way and writes nothing. A `set` whose value alr
 
 "As written" means the authored file, before merging and defaults. A value the app inherits from an included fragment or another layer is not a key in `.lando.yml`: `set` to that same value writes the key, and `unset` of it reports `(no change)` and leaves the effective value where it was. To remove a merged value, use [`!override` or `!reset`](#replace-or-remove-a-value-with-override-and-reset) in a layer above the one that supplies it.
 
+### When another writer changes the file
+
+`set` and `unset` hold the app's lock while they read, validate, and write `.lando.yml`. Run two at once, or run one while `lando start` is working on the same app, and the second waits, then reads the file the first one left. Neither change is lost.
+
+`edit` doesn't hold that lock while your editor is open, so other writers and lifecycle commands aren't blocked while you type. When you save, Lando takes the lock and checks that `.lando.yml` still holds exactly the bytes it opened, or is still missing if there was no file. If another `lando app:config set` or a save from your IDE changed it in the meantime, the edit fails with `LandofileWriteValidationError` and the message `The app Landofile changed while the editor was open.` The file keeps the other change and Lando discards your buffer. Run `lando app:config edit` again and apply your changes to the current file.
+
+Every write gets one more check as it lands: Lando compares the file with what it read and refuses if they differ, and it never replaces a file that appeared where it expected none. A program that changes `.lando.yml` while `set` or `unset` validates makes the command fail with `The app Landofile changed during config set.` (or `unset`). Review the current file, then retry. One limit: a program that ignores Lando's lock can still replace an existing file in the instant between that last check and the write. Lando refuses every change it observes.
+
+`--dry-run` takes no lock and writes nothing. A dry-run `edit` still checks that the file is unchanged before it validates your buffer.
+
 ### Include pins arrive with the next load
 
 Validating a candidate resolves the includes it names: Lando reads the pins already in `.lando.lock.yml`, checks cached fragments against their checksums, and may fetch a new remote fragment into the source store under your user cache root so it can check the effective config. It never writes the lockfile, with or without `--dry-run`, and a rejected candidate leaves it alone too. An accepted write changes only `.lando.yml`. The next ordinary load, for example `lando app:config` or `lando start`, publishes the pin for a new or re-versioned include once the whole effective config has loaded successfully; `lando app:includes:update` does the same on request. A floating ref such as a branch isn't frozen by a preview: the load that pins it resolves the ref again. See [Pin a remote include](./includes-and-lockfile.mdx#pin-a-remote-include).
@@ -1036,6 +1046,32 @@ for (const { source, includes } of sources) {
     </Step>
     <Step name="cleanup-local-include">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="edit-refuses-changed-landofile" render={false} reason="An edit never overwrites a Landofile that changed while the editor was open">
+    <Step name="save-over-an-external-change">
+      <Run runtime="library" displayCode="lando app:config edit" code={`{
+const file = join(context.testDir, ".lando.yml");
+const editor = join(context.testDir, "editor.ts");
+const original = "name: stale-edit\nservices:\n  web:\n    image: alpine\n";
+const external = original + "x-external: kept\n";
+yield* Effect.promise(() => Bun.write(file, original));
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringify(file) + ", " + JSON.stringify(external) + ");\nawait Bun.write(process.argv[2], " + JSON.stringify(original + "x-buffer: lost\n") + ");\n"));
+const edit = yield* context.runCli(["lando", "app:config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"]);
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
+expect(JSON.parse(edit.stdout)).toMatchObject({ ok: false, error: {
+  _tag: "LandofileWriteValidationError",
+  message: "The app Landofile changed while the editor was open.",
+  remediation: "Reopen \`lando app:config edit\` and apply your changes to the current file.",
+} });
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
+const set = yield* context.runCli("lando app:config set services.web.image nginx --format=json");
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+const saved = yield* Effect.promise(() => Bun.file(file).text());
+expect(saved).toContain("x-external: kept");
+expect(saved).toContain("image: nginx");
+expect(saved).not.toContain("x-buffer");
+}`} />
     </Step>
   </Scenario>
   <Scenario id="config-unset-block-scalar" render={false} reason="Regression for #3060: an indented comment inside a block scalar belongs to its value">

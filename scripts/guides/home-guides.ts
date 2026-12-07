@@ -247,6 +247,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/config-write/yaml-locate.ts"],
   },
   {
+    feature: "landofile-config-writes",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: [
+      "engine/src/operations/app-config-write.ts",
+      "engine/src/config-write/app-config-file.ts",
+      "engine/src/config-write/publish.ts",
+    ],
+  },
+  {
     feature: "landofile-duplicate-keys",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
