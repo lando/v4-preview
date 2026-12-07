@@ -10,6 +10,7 @@ import {
   NotImplementedError,
   PluginManifestError,
   PluginPackageOperationError,
+  PluginTrustRequiredError,
 } from "@lando/sdk/errors";
 import { PluginTrustStore as PersistentPluginTrustStore } from "@lando/sdk/services";
 import { SourceAcquisitionError } from "@lando/source-acquisition";
@@ -156,7 +157,7 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         return ensureTrust({ packageName: trustName, manifestName: manifest.name }, options, persistentStore);
       },
       catch: (cause) =>
-        cause instanceof NotImplementedError || cause instanceof InteractionRequiredError
+        cause instanceof PluginTrustRequiredError || cause instanceof InteractionRequiredError
           ? cause
           : new NotImplementedError({
               message: `Unexpected trust failure: ${String(cause)}`,

@@ -9,6 +9,7 @@ import {
   BunSelfReentryError,
   FileIoError,
   PluginPackageOperationError,
+  PluginTrustRequiredError,
   ProcessExecError,
 } from "@lando/sdk/errors";
 import {
@@ -975,22 +976,52 @@ describe("meta:plugin:add command", () => {
     }
   });
 
-  test("non-interactive run without --trust returns structured remediation", async () => {
+  test("non-interactive run without --trust fails with PluginTrustRequiredError and installs nothing", async () => {
+    // Given: an untrusted plugin without postinstall and no way to prompt
+    const trustStore = new Set<string>();
+    // When
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-php",
         trust: false,
         nonInteractive: true,
         ...(await sourceFixture("@lando/plugin-php", "1.0.0")),
-        trustStore: new Set<string>(),
+        trustStore,
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
-    expect(exit._tag).toBe("Failure");
-    if (exit._tag === "Failure") {
-      const cause = JSON.stringify(exit.cause);
-      expect(cause).toContain("InteractionRequiredError");
-      expect(cause).toContain("--trust");
-    }
+    // Then
+    const error = failureError(exit);
+    expect(error).toBeInstanceOf(PluginTrustRequiredError);
+    expect(error).toMatchObject({ plugin: "@lando/plugin-php", reason: "non-interactive" });
+    expect((error as PluginTrustRequiredError).remediation).toContain(
+      "lando plugin:add @lando/plugin-php --trust",
+    );
+    expect(await exists(join(pluginsRoot, "@lando/plugin-php", "1.0.0"))).toBe(false);
+    expect(trustStore.size).toBe(0);
+  });
+
+  test("saved trust installs non-interactively without --trust or a prompt", async () => {
+    // Given: the package name was trusted earlier and no prompt is possible
+    const persistentStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
+    await Effect.runPromise(persistentStore.trustPlugin("@lando/plugin-saved"));
+    const prompter = {
+      confirmTrust: async (): Promise<boolean> => {
+        throw new Error("unexpected trust prompt");
+      },
+    };
+    // When
+    const result = await Effect.runPromise(
+      pluginAdd({
+        spec: "@lando/plugin-saved",
+        nonInteractive: true,
+        ...(await sourceFixture("@lando/plugin-saved", "0.1.0")),
+        prompter,
+        trustStore: new Set<string>(),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot, persistentStore))),
+    );
+    // Then
+    expect(result.trustSource).toBe("persistent");
+    expect(await exists(join(pluginsRoot, "@lando/plugin-saved", "0.1.0"))).toBe(true);
   });
 
   test("the default trust prompter routes confirmation through interaction.confirm", async () => {
@@ -1045,21 +1076,25 @@ describe("meta:plugin:add command", () => {
     expect(promptCalls).toBe(1);
   });
 
-  test("declining the prompt returns structured remediation", async () => {
+  test("declining the prompt fails with PluginTrustRequiredError and installs nothing", async () => {
+    // Given: the user answers no at the trust prompt
     const prompter = { confirmTrust: async () => false };
+    const trustStore = new Set<string>();
+    // When
     const exit = await Effect.runPromiseExit(
       pluginAdd({
         spec: "@lando/plugin-decline",
         ...(await sourceFixture("@lando/plugin-decline", "0.1.0")),
         prompter,
-        trustStore: new Set<string>(),
+        trustStore,
       }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
-    expect(exit._tag).toBe("Failure");
-    if (exit._tag === "Failure") {
-      const cause = JSON.stringify(exit.cause);
-      expect(cause).toContain("declined");
-    }
+    // Then
+    const error = failureError(exit);
+    expect(error).toBeInstanceOf(PluginTrustRequiredError);
+    expect(error).toMatchObject({ plugin: "@lando/plugin-decline", reason: "declined" });
+    expect(await exists(join(pluginsRoot, "@lando/plugin-decline", "0.1.0"))).toBe(false);
+    expect(trustStore.size).toBe(0);
   });
 
   test("uses a fresh trust store per install", async () => {

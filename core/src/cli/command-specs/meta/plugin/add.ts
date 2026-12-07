@@ -5,18 +5,16 @@ import { CliInvocation } from "../../../../runtime/invocation-context";
 import { pluginAdd, renderPluginAddResult } from "../../../commands/plugin-add";
 import { resolveNonInteractive } from "../../../prompts/answer-flags";
 import type { LandoCommandSpec } from "../../../spec/command-base";
-import { yesFlag } from "../../../spec/confirmation-flag";
 import { specArgsOf, specFlagsOf, stringFlag } from "../../../spec/input-coercion";
 import { Args, Flags } from "../../../spec/metadata";
 
-const extractInput = (input: unknown): { spec: string; trust: boolean; force: boolean; yes: boolean } => {
+const extractInput = (input: unknown): { spec: string; trust: boolean; force: boolean } => {
   const args = specArgsOf(input);
   const flags = specFlagsOf(input);
   return {
     spec: stringFlag(args, "spec") ?? "",
     trust: flags.trust === true,
     force: flags.force === true,
-    yes: flags.yes === true,
   };
 };
 
@@ -47,7 +45,6 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
         "Trust the plugin and save that trust by package name (required for non-interactive installs).",
       default: false,
     }),
-    yes: yesFlag("Alias of --trust."),
     force: Flags.boolean({ description: "Re-install even if already present.", default: false }),
   },
   run: Effect.fn("PluginAddCommand.run")(function* (input: unknown) {
@@ -57,7 +54,7 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
     }
     return yield* pluginAdd({
       spec: parsed.spec,
-      trust: parsed.trust || parsed.yes,
+      trust: parsed.trust,
       nonInteractive: resolveNonInteractive({ isTTY: (yield* CliInvocation).io.stdinIsTTY === true }),
     });
   }),

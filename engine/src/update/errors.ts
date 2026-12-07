@@ -9,6 +9,7 @@ import type {
   NotImplementedError,
   PluginManifestError,
   PluginPackageOperationError,
+  PluginTrustRequiredError,
   ProcessExecError,
   ProcessTimeoutError,
 } from "@lando/sdk/errors";
@@ -125,6 +126,7 @@ export type UpdateError =
   | NotImplementedError
   | PluginManifestError
   | PluginPackageOperationError
+  | PluginTrustRequiredError
   | ProcessExecError
   | ProcessTimeoutError
   | InstallOwnershipError
