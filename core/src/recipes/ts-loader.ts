@@ -102,6 +102,32 @@ const evaluateImport = Effect.fnUntraced(function* (
 export type RecipeTsAuthorization = (path: string) => Effect.Effect<boolean, InteractionError>;
 export type RecipeTsError = RecipeManifestParseError | InteractionError;
 
+/** Recipe option names cannot contain a dot, so this prompt name never collides with one. */
+export const RECIPE_TS_TRUST_PROMPT = "recipe.ts";
+
+const TRUST_FAILURES = {
+  unauthorized: {
+    message: "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
+    remediation:
+      "Review the recipe and its imports, then confirm in a terminal or pass --trust for this invocation.",
+  },
+  declined: {
+    message: "Evaluation of the local recipe.ts was declined.",
+    remediation:
+      "Review the recipe and its imports, then confirm or pass --trust to evaluate it, or publish the recipe as recipe.yml.",
+  },
+  "host-terminal-only": {
+    message:
+      "A local recipe.ts can only be trusted from a host terminal; this caller cannot grant that permission.",
+    remediation:
+      "Review the recipe and its imports, then run the command with --trust in a host terminal, or publish the recipe as recipe.yml.",
+  },
+} as const;
+
+/** The refusal for a recipe.ts that was not authorized, keyed by why permission is missing. */
+export const recipeTsTrustError = (reason: keyof typeof TRUST_FAILURES): InteractionRequiredError =>
+  new InteractionRequiredError({ ...TRUST_FAILURES[reason], promptName: RECIPE_TS_TRUST_PROMPT });
+
 export interface LoadRecipeTsOptions {
   readonly filePath: string;
   readonly recipeRoot: string;
@@ -145,17 +171,8 @@ export const loadRecipeTs = Effect.fnUntraced(function* (
           ),
     ),
   );
-  const allowed = options.authorize === undefined ? false : yield* options.authorize(filePath);
-  if (!allowed) {
-    return yield* Effect.fail(
-      new InteractionRequiredError({
-        message: "Loading a local recipe.ts requires permission to run its TypeScript on the host.",
-        promptName: "trust",
-        remediation:
-          "Review the recipe and its imports, then confirm in a terminal or pass --trust for this invocation.",
-      }),
-    );
-  }
+  if (options.authorize === undefined) return yield* Effect.fail(recipeTsTrustError("unauthorized"));
+  if (!(yield* options.authorize(filePath))) return yield* Effect.fail(recipeTsTrustError("declined"));
   yield* Effect.tryPromise({
     try: async () => {
       if ((await Bun.file(filePath).text()) !== options.content)

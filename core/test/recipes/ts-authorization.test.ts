@@ -6,11 +6,6 @@ import { recipeInspectionOptions } from "../../src/cli/commands/recipe-ts-author
 import { CliInvocation } from "../../src/runtime/invocation-context";
 import { makeTestInteractionService } from "../../src/testing/interaction";
 
-test("recipe inspection ignores trust flags from non-CLI callers", async () => {
-  const options = await Effect.runPromise(recipeInspectionOptions({ flags: { trust: true } }));
-  expect(options.authorizeRecipeTs).toBeUndefined();
-});
-
 test("recipe inspection accepts explicit trust at the native CLI boundary", async () => {
   const options = await Effect.runPromise(recipeInspectionOptions({ hostIo: "cli", flags: { trust: true } }));
   expect(options.authorizeRecipeTs).toBeDefined();

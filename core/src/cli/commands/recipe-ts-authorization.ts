@@ -1,7 +1,11 @@
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Option, Predicate } from "effect";
-import type { RecipeTsAuthorization } from "../../recipes/ts-loader";
+import {
+  RECIPE_TS_TRUST_PROMPT,
+  type RecipeTsAuthorization,
+  recipeTsTrustError,
+} from "../../recipes/ts-loader";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { isMachineResultFormat, isResultFormat } from "../format-flags";
 import { booleanFlag, specFlagsOf } from "../spec/input-coercion";
@@ -22,7 +26,7 @@ export const makeRecipeTsAuthorization = Effect.fnUntraced(function* (options: {
   return (path) =>
     Effect.scoped(
       service.confirm({
-        name: "trust",
+        name: RECIPE_TS_TRUST_PROMPT,
         message: `Evaluate ${escapeDiagnosticText(path)} and its imports as trusted TypeScript on this host?`,
         default: false,
         mode: "interactive",
@@ -30,21 +34,38 @@ export const makeRecipeTsAuthorization = Effect.fnUntraced(function* (options: {
     );
 });
 
-export const recipeInspectionOptions = Effect.fnUntraced(function* (input: unknown) {
-  const { cwd, io } = yield* CliInvocation;
-  // MCP and other machine callers have no native CLI host-I/O authority.
-  const nativeCli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
-  const interactive =
-    nativeCli &&
+// A sandboxed agent must not be able to grant itself host code execution.
+const hostTerminalOnly: RecipeTsAuthorization = () => Effect.fail(recipeTsTrustError("host-terminal-only"));
+
+/** Only the native CLI holds host-terminal authority; its stdin decides whether it may ask. */
+export const cliRecipeTsAuthorityFromInput = Effect.fnUntraced(function* (
+  input: unknown,
+  options: { readonly yes?: boolean; readonly nonInteractive?: boolean } = {},
+) {
+  if (!Predicate.isObject(input) || !("hostIo" in input) || input.hostIo !== "cli") return "machine" as const;
+  if (booleanFlag(specFlagsOf(input), "trust") === true) return "trusted" as const;
+  const { io } = yield* CliInvocation;
+  const confirm =
+    options.yes !== true &&
+    options.nonInteractive !== true &&
     io.stdinIsTTY === true &&
     "resultFormat" in input &&
     typeof input.resultFormat === "string" &&
     isResultFormat(input.resultFormat) &&
     !isMachineResultFormat(input.resultFormat) &&
     (!("rendererMode" in input) || input.rendererMode !== "json");
-  const authorizeRecipeTs = yield* makeRecipeTsAuthorization({
-    trust: nativeCli && booleanFlag(specFlagsOf(input), "trust") === true,
-    interactive,
-  });
+  return confirm ? ("confirm" as const) : undefined;
+});
+
+export const recipeInspectionOptions = Effect.fnUntraced(function* (input: unknown) {
+  const { cwd } = yield* CliInvocation;
+  const authority = yield* cliRecipeTsAuthorityFromInput(input);
+  const authorizeRecipeTs =
+    authority === "machine"
+      ? hostTerminalOnly
+      : yield* makeRecipeTsAuthorization({
+          trust: authority === "trusted",
+          interactive: authority === "confirm",
+        });
   return { cwd, ...(authorizeRecipeTs === undefined ? {} : { authorizeRecipeTs }) };
 });
