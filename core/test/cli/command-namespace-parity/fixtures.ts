@@ -7,6 +7,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 import { readConfigCliGlobals } from "../../../src/cli/config-cli-globals.ts";
 import type { HelpTokenResolution } from "../../../src/cli/help-command-descriptor.ts";
+import type { HostProxyLandoCall } from "../../../src/cli/host-proxy/call-context.ts";
 import { resolveInvocationHead } from "../../../src/cli/invocation.ts";
 import { resolveInvocationOwner } from "../../../src/cli/invocation-owner.ts";
 import type { InvocationOwner } from "../../../src/cli/invocation-owner-policy.ts";
@@ -77,6 +78,9 @@ export const helpVerdict = (verdict: Verdict): Verdict =>
       ? refused(verdict.error)
       : verdict;
 
+/** An index rebuild that failed with `error`, reported for the command the token selected. */
+export const rebuildFailed = (error: string): Verdict => ({ cacheMiss: "rebuild-failed", error });
+
 /** `commandAliases` as the block YAML a Landofile requires. */
 const aliasesYaml = (layer: AliasLayer): string[] => [
   "commandAliases:",
@@ -101,6 +105,7 @@ export interface ParityApp {
   readonly app: string;
   readonly env: Record<string, string | undefined>;
   readonly cacheRoot: string;
+  readonly indexPath: string;
   readonly context: () => CliInvocationContext & { readonly io: ReturnType<typeof createBufferedRendererIO> };
   readonly cleanup: () => Promise<void>;
 }
@@ -206,11 +211,13 @@ export const makeParityApp = async (): Promise<ParityApp> => {
     ["# ---", "# desc: [unterminated", "# ---", "echo broken", ""].join("\n"),
   );
   await installAppPlugin(app);
+  const { appToolingCompilationCachePath } = await import("@lando/engine/cache/paths");
   const fixture: ParityApp = {
     root,
     app,
     env,
     cacheRoot: env.LANDO_USER_CACHE_ROOT,
+    indexPath: appToolingCompilationCachePath(env.LANDO_USER_CACHE_ROOT, app),
     context: () => ({ cwd: app, env, io: createBufferedRendererIO(), setExitCode: () => undefined }),
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
@@ -225,8 +232,17 @@ export const rebuildIndex = async (fixture: ParityApp): Promise<string> => {
   return receipt.status;
 };
 
+export const indexBytes = async (fixture: ParityApp): Promise<Uint8Array | undefined> => {
+  const file = Bun.file(fixture.indexPath);
+  return (await file.exists()) ? file.bytes() : undefined;
+};
+
 /** The invocation's owner of `token`, as CLI dispatch decides it. */
-export const dispatchOwner = async (fixture: ParityApp, token: string): Promise<InvocationOwner> => {
+export const dispatchOwner = async (
+  fixture: ParityApp,
+  token: string,
+  options: { readonly hostProxy?: boolean } = {},
+): Promise<InvocationOwner> => {
   const context = fixture.context();
   const globals = await readConfigCliGlobals(fixture.env);
   // As in every CLI invocation, discovery (app plugins included) runs from the invocation's directory.
@@ -236,7 +252,7 @@ export const dispatchOwner = async (fixture: ParityApp, token: string): Promise<
       rawArgv: [token],
       catalog: createPluginCommandCatalog({ context, globalAliasPolicy: globals.commandAliases }),
       context,
-      hostProxy: false,
+      hostProxy: options.hostProxy === true,
       precheckLeadingFlags: async () => false,
     }),
   );
@@ -278,8 +294,12 @@ export const dispatchVerdict = (owner: InvocationOwner): Verdict | "help" | "non
 };
 
 /** The verdict dispatch gives a token that names a command, as opposed to help or nothing. */
-export const commandVerdict = async (fixture: ParityApp, token: string): Promise<Verdict> => {
-  const verdict = dispatchVerdict(await dispatchOwner(fixture, token));
+export const commandVerdict = async (
+  fixture: ParityApp,
+  token: string,
+  options: { readonly hostProxy?: boolean } = {},
+): Promise<Verdict> => {
+  const verdict = dispatchVerdict(await dispatchOwner(fixture, token, options));
   if (verdict === "help" || verdict === "none") throw new Error(`Dispatch answered ${token} with ${verdict}`);
   return verdict;
 };
@@ -291,13 +311,18 @@ export interface CliRun {
 }
 
 /** Run the CLI in process, in the app, as `lando <argv>`. */
-export const runLando = async (fixture: ParityApp, argv: ReadonlyArray<string>): Promise<CliRun> => {
+export const runLando = async (
+  fixture: ParityApp,
+  argv: ReadonlyArray<string>,
+  hostProxy?: HostProxyLandoCall,
+): Promise<CliRun> => {
   const io = createBufferedRendererIO();
   const exitCodes: number[] = [];
   await runCli({
     argv,
     rootUrl: "",
     context: { cwd: fixture.app, env: fixture.env, io, setExitCode: (code) => exitCodes.push(code) },
+    ...(hostProxy === undefined ? {} : { hostProxy }),
   });
   return { stdout: io.stdout(), stderr: io.stderr(), exitCodes };
 };
