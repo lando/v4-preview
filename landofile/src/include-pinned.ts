@@ -54,6 +54,7 @@ const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fa
         case "git":
           return snapshot.key.commit;
         case "archive":
+        case "file":
           return fallback ?? "";
         default: {
           const exhaustive: never = snapshot.key;
@@ -65,6 +66,7 @@ const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fa
         case "npm":
           return snapshot.pin.version;
         case "archive":
+        case "file":
         case "git":
           return fallback ?? "";
         default: {
