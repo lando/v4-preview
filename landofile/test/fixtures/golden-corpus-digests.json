@@ -1998,6 +1998,10 @@
       "digest": "9e1f925484dd8798926b6344e8f74ebfcfc5bdadc403c6f275253683df351880"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/unselected-dependency",
+      "digest": "ba454823271be37550738786069a856758380b53b0440dd484b475c2d44feb90"
+    },
+    {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
       "digest": "9b28bcec504c195c9e8c25bb79846a817e0c5b8ae5b459fd441bc01976757626"
     },
