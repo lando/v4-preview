@@ -24,7 +24,7 @@ func runExecRunWithScan(args []string, streams helperIO, scan func() ([]int, err
 		}
 		args = args[2:]
 	}
-	argv, ok := execCommandArgs(args)
+	argv, ok := applyUmaskAndCommandArgs(args)
 	if !ok {
 		return 64
 	}

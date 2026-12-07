@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import {
   inspectNamedVolumeBinds,
@@ -402,7 +401,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -722,7 +720,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -937,7 +934,6 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls, running, existing, volumes, containerIds, retentionHooks };
 };

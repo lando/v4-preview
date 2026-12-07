@@ -7,7 +7,6 @@ import {
   installSupervisedExecFixture,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeLandoPaths } from "@lando/paths";
 import {
@@ -227,7 +226,6 @@ const makeFakeApi = (daemonId = "persistent-daemon") => {
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

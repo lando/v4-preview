@@ -4,7 +4,6 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import {
   AbsolutePath,
   AppId,
@@ -118,7 +117,6 @@ export const makeFakeApi = (
       }),
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

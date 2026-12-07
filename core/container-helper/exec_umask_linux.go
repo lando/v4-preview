@@ -14,8 +14,9 @@ func parseExecUmask(text string) (int, bool) {
 	return int(mask), err == nil && len(text) == 4
 }
 
-// execCommandArgs consumes `[--umask-if-zero M] -- <argv>` and applies the umask.
-func execCommandArgs(args []string) ([]string, bool) {
+// applyUmaskAndCommandArgs consumes `[--umask-if-zero M] -- <argv>` and sets the
+// process umask by that rule before returning argv.
+func applyUmaskAndCommandArgs(args []string) ([]string, bool) {
 	if len(args) >= 2 && args[0] == execUmaskIfZeroFlag {
 		mask, ok := parseExecUmask(args[1])
 		if !ok {
@@ -35,7 +36,7 @@ func execCommandArgs(args []string) ([]string, bool) {
 // runExecDirect replaces the helper with the command, so a TTY exec keeps the
 // engine's terminal, signals, and exit status untouched.
 func runExecDirect(args []string, streams helperIO) int {
-	argv, ok := execCommandArgs(args)
+	argv, ok := applyUmaskAndCommandArgs(args)
 	if !ok {
 		return 64
 	}

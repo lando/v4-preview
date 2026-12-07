@@ -161,14 +161,14 @@ func TestExecDirectReportsLaunchFailures(t *testing.T) {
 	}
 }
 
-func TestExecCommandArgsRejectsMalformedUmask(t *testing.T) {
+func TestApplyUmaskAndCommandArgsRejectsMalformedUmask(t *testing.T) {
 	for _, args := range [][]string{
 		{"--umask-if-zero", "0999", "--", "true"},
 		{"--umask-if-zero", "022", "--", "true"},
 		{"--umask-if-zero", "0022", "true"},
 		{"--"},
 	} {
-		if _, ok := execCommandArgs(args); ok {
+		if _, ok := applyUmaskAndCommandArgs(args); ok {
 			t.Fatalf("accepted %q", args)
 		}
 	}
