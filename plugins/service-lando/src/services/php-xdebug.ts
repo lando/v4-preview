@@ -4,6 +4,7 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { PhpVia, SupportedPhpVersion } from "./default-images.ts";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 import pins from "./php-xdebug-pins.json" with { type: "json" };
 
 type PhpXdebugRelease = {
@@ -107,14 +108,7 @@ export const phpXdebugBuildStep = (
       xdebug: { version, sha256, phpVersion, mode },
     },
     acquisitions: [
-      {
-        kind: "file",
-        url,
-        sha256,
-        contextName: `php-xdebug-${version}`,
-        path: tarball,
-        executable: false,
-      },
+      phpPinnedFileAcquisition({ tool: "xdebug", version, url, sha256, path: tarball, executable: false }),
     ],
   };
 };

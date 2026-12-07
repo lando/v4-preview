@@ -1,6 +1,7 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
 export const PHP_COMPOSER_RELEASES = {
   "2.7.7": {
@@ -174,14 +175,7 @@ export const phpPrerequisiteBuildSteps = (
       user: "root",
       buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
       acquisitions: [
-        {
-          kind: "file",
-          url: release.url,
-          sha256: release.sha256,
-          contextName: `php-composer-${release.version}`,
-          path: PHP_COMPOSER_PATH,
-          executable: true,
-        },
+        phpPinnedFileAcquisition({ tool: "composer", ...release, path: PHP_COMPOSER_PATH, executable: true }),
       ],
     },
   ];

@@ -1,4 +1,5 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
+import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
 export const PHP_WP_CLI = {
   version: "2.12.0",
@@ -23,13 +24,6 @@ export const PHP_WP_CLI_STEP: ServiceBuildStepIntent = {
     wordpressIni: WORDPRESS_INI,
   },
   acquisitions: [
-    {
-      kind: "file",
-      url: PHP_WP_CLI.url,
-      sha256: PHP_WP_CLI.sha256,
-      contextName: `php-wp-cli-${PHP_WP_CLI.version}`,
-      path: "/usr/local/bin/wp",
-      executable: true,
-    },
+    phpPinnedFileAcquisition({ tool: "wp-cli", ...PHP_WP_CLI, path: "/usr/local/bin/wp", executable: true }),
   ],
 };
