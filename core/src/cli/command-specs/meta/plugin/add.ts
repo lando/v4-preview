@@ -41,8 +41,7 @@ export const pluginAddSpec: LandoCommandSpec<PluginAddResult> = {
   },
   flags: {
     trust: Flags.boolean({
-      description:
-        "Trust the plugin and save that trust by package name (required for non-interactive installs).",
+      description: "Trust the plugin to run as host code and save that trust by package name.",
       default: false,
     }),
     force: Flags.boolean({ description: "Re-install even if already present.", default: false }),

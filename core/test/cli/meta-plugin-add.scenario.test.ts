@@ -8,6 +8,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   BunSelfReentryError,
   FileIoError,
+  InteractionCancelledError,
   PluginPackageOperationError,
   PluginTrustRequiredError,
   ProcessExecError,
@@ -1094,6 +1095,37 @@ describe("meta:plugin:add command", () => {
     expect(error).toBeInstanceOf(PluginTrustRequiredError);
     expect(error).toMatchObject({ plugin: "@lando/plugin-decline", reason: "declined" });
     expect(await exists(join(pluginsRoot, "@lando/plugin-decline", "0.1.0"))).toBe(false);
+    expect(trustStore.size).toBe(0);
+  });
+
+  test("cancelling the trust prompt fails with InteractionCancelledError and installs nothing", async () => {
+    // Given: the user cancels the trust prompt (Ctrl+C or EOF)
+    const interaction: InteractionPrompter = {
+      promptAll: async () => ({}),
+      confirm: async () => {
+        throw new InteractionCancelledError({
+          message: "Prompt cancelled.",
+          promptName: "trust",
+          remediation: "Re-run the command when ready.",
+        });
+      },
+      select: async () => {
+        throw new Error("unexpected select");
+      },
+    };
+    const trustStore = new Set<string>();
+    // When
+    const exit = await Effect.runPromiseExit(
+      pluginAdd({
+        spec: "@lando/plugin-cancel",
+        ...(await sourceFixture("@lando/plugin-cancel", "0.1.0")),
+        interaction,
+        trustStore,
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
+    // Then
+    expect(failureError(exit)).toBeInstanceOf(InteractionCancelledError);
+    expect(await exists(join(pluginsRoot, "@lando/plugin-cancel", "0.1.0"))).toBe(false);
     expect(trustStore.size).toBe(0);
   });
 
