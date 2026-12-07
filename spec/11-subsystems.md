@@ -175,7 +175,7 @@ Each data root's default router publishes one HTTP/HTTPS pair on `127.0.0.1`; UR
 
 #### 10.3.1 Corporate proxies and outbound trust
 
-All Lando-owned host-side egress MUST work behind corporate HTTP(S) proxies and custom CA chains, including runtime, plugin, include, recipe, update, telemetry, helper, tunnel, check, MCP, provider-initiated artifact traffic, and acquisition of project-selected Node package managers. In-service trust inheritance is owned by §6.8. Other in-build downloads do not automatically receive host proxy and CA policy (#2346).
+All Lando-owned host-side egress MUST work behind corporate HTTP(S) proxies and custom CA chains, including runtime, plugin, include, recipe, update, telemetry, helper, tunnel, check, MCP, provider-initiated artifact traffic, acquisition of project-selected Node package managers, and acquisition of Lando-pinned build files (§6.13.3). In-service trust inheritance is owned by §6.8. Other in-build downloads do not automatically receive host proxy and CA policy (#2346).
 
 - The canonical network-trust resolver is a pure `@lando/sdk` module consumed by `HttpClient`, providers, `lando setup`, the private Bun self-execution wrapper, and the external-tool exception below. That wrapper (§2.1, §8.2.4) is the only package-manager exception to the `HttpClient` path.
 - External-client exception: declared host `git`, `ssh`, `rsync`, vendor CLIs, and Dataset database/object/file clients MAY use their native transports. Host execution MUST use scoped `ProcessRunner`; service execution MUST use scoped provider execution (§10.12.4). Output MUST be redacted before events, logs, receipts, or errors.
