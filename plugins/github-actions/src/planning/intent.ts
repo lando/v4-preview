@@ -30,12 +30,13 @@ export type JobAssumptions = ReadonlyMap<string, NeedFacts>;
 // A job whose condition is false is skipped, with no outputs: a fact its dependents see.
 const skipped: NeedFacts = { result: "skipped", outputs: { values: {}, complete: true } };
 
-const ancestorStatus = ({ result }: { readonly result: Status | undefined }) =>
-  result === undefined ? {} : { result };
-const isCause = (entry: {
+interface JobResult {
   readonly job: string;
   readonly result: Status | undefined;
-}): entry is DependencyCause => entry.result !== undefined && entry.result !== "success";
+}
+const ancestorStatus = ({ result }: JobResult) => (result === undefined ? {} : { result });
+const isCause = (entry: JobResult): entry is DependencyCause =>
+  entry.result !== undefined && entry.result !== "success";
 /**
  * Whether known dependency results, rather than the job's own expression alone, made a
  * condition false: the same condition with every dependency result unknown is not false.
@@ -43,8 +44,8 @@ const isCause = (entry: {
  */
 const dependencyCause = Effect.fnUntraced(function* (
   input: ConditionInput,
-  direct: readonly { readonly job: string; readonly result: Status | undefined }[],
-  lineage: readonly { readonly job: string; readonly result: Status | undefined }[],
+  direct: readonly JobResult[],
+  lineage: readonly JobResult[],
 ) {
   const causes = direct.filter(isCause);
   const because = causes.length > 0 ? causes : lineage.filter(isCause);

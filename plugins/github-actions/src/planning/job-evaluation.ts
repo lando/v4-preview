@@ -116,7 +116,7 @@ const legName = Effect.fnUntraced(function* (
   return evaluated.kind === "deferred" ? evaluated : { kind: "known", value: display(evaluated.value) };
 });
 
-export interface ExpansionInput {
+interface ExpansionInput {
   readonly job: WorkflowJob;
   readonly raw: MappingToken;
   readonly facts: ContextFacts;
@@ -124,7 +124,7 @@ export interface ExpansionInput {
   readonly remaining: number;
   readonly file: string;
 }
-export interface Expansion {
+interface Expansion {
   readonly strategy: StrategyIntent;
   /** The pre-exclusion product this expansion charged against the workflow budget. */
   readonly budgetUsed: number;

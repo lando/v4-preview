@@ -3,7 +3,9 @@ import type { FunctionDefinition } from "@actions/expressions/funcs/info";
 import { UnavailableContext } from "../language/errors.ts";
 import { expressionDataFromUnknownSync } from "../language/expressions.ts";
 
-export type Status = "success" | "failure" | "cancelled" | "skipped";
+export const statuses = ["success", "failure", "cancelled", "skipped"] as const;
+export type Status = (typeof statuses)[number];
+export const isStatus = (value: string): value is Status => (statuses as readonly string[]).includes(value);
 export interface StatusSnapshot {
   /** Whether the workflow run was cancelled; a cancelled job does not cancel the run. */
   readonly cancelled: boolean;

@@ -1,7 +1,7 @@
 import * as data from "@actions/expressions/data/index";
 import { ExpressionLimit } from "../language/errors.ts";
 import { PartialDictionary } from "../language/partial.ts";
-import type { Status } from "./status.ts";
+import { type Status, isStatus } from "./status.ts";
 
 /** What is known about one directly needed job. Anything not stated is unknown, never empty. */
 export interface NeedFacts {
@@ -12,7 +12,6 @@ export interface NeedFacts {
     readonly complete: boolean;
   };
 }
-const statuses: readonly string[] = ["success", "failure", "cancelled", "skipped"];
 
 const outputsData = (outputs: NeedFacts["outputs"]): data.Dictionary => {
   const values = Object.entries(outputs?.values ?? {}).map(([key, value]) => {
@@ -27,7 +26,7 @@ const outputsData = (outputs: NeedFacts["outputs"]): data.Dictionary => {
 export const needsData = (needs: Readonly<Record<string, NeedFacts>>): data.Dictionary =>
   new data.Dictionary(
     ...Object.entries(needs).map(([key, need]) => {
-      if (need.result !== undefined && !statuses.includes(need.result)) throw new ExpressionLimit();
+      if (need.result !== undefined && !isStatus(need.result)) throw new ExpressionLimit();
       const known = new data.Dictionary(
         ...(need.result === undefined ? [] : [{ key: "result", value: new data.StringData(need.result) }]),
         { key: "outputs", value: outputsData(need.outputs) },

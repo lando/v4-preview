@@ -1,6 +1,6 @@
 import { isMapping } from "@actions/workflow-parser";
 import { Effect, Predicate } from "effect";
-import type { JsonData, NeedFacts, Status } from "./contexts/index.ts";
+import { type JsonData, type NeedFacts, type Status, isStatus } from "./contexts/index.ts";
 import type { EventName } from "./events/index.ts";
 import type { ParsedWorkflowLanguage } from "./language/parse.ts";
 import { type GithubActionsPlanError, planError } from "./plan-errors.ts";
@@ -37,8 +37,6 @@ const githubFacts: Readonly<Record<string, "any" | "pull_request">> = {
   "event.pull_request.draft": "pull_request",
   "event.pull_request.head.repo.fork": "pull_request",
 };
-const statuses: readonly string[] = ["success", "failure", "cancelled", "skipped"];
-const isStatus = (value: string): value is Status => statuses.includes(value);
 const name = /^[A-Za-z_][A-Za-z0-9_-]*$/u;
 const fail = (reason: Parameters<typeof planError>[0], path: string) =>
   Effect.fail(planError(reason, { assumption: path }));

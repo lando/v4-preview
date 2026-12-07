@@ -64,6 +64,11 @@ const functionsForSite = (
     );
   return functions;
 };
+const contextFor = (site: ContextSite, facts: ContextFacts, source: LanguageSource) =>
+  Effect.try({
+    try: () => createContext(site, facts),
+    catch: () => languageError("expression-limit", source),
+  });
 interface DeferInput {
   readonly asts: readonly Expr[];
   readonly site: ContextSite;
@@ -104,10 +109,7 @@ export const evaluateContextExpression = (
   const options = { contextNames: policies[site], functions };
   return validateExpression(text, source, options).pipe(
     Effect.flatMap((ast) =>
-      Effect.try({
-        try: () => createContext(site, facts),
-        catch: () => languageError("expression-limit", source),
-      }).pipe(
+      contextFor(site, facts, source).pipe(
         Effect.flatMap((context) =>
           evaluateExpression(text, context, source, options).pipe(
             Effect.map((value): ContextDecision => ({ kind: "known", value })),
@@ -141,10 +143,7 @@ export const evaluateContextTruth = (
   hashFiles?: FunctionDefinition,
 ): Effect.Effect<ConditionDecision, LanguageError> => {
   const options = { contextNames: policies[site], functions: functionsForSite(site, snapshot, hashFiles) };
-  return Effect.try({
-    try: () => createContext(site, facts),
-    catch: () => languageError("expression-limit", source),
-  }).pipe(
+  return contextFor(site, facts, source).pipe(
     Effect.flatMap((context) =>
       evaluateWith(text, context, source, options, createExpressionBudget(), (ast, evaluate) => ({
         ast,
@@ -210,10 +209,7 @@ export const deferTemplate = (
   const options = { contextNames: policies[site], source, functions: functionsForSite(site, snapshot) };
   return Effect.all([
     Effect.forEach(templateExpressions(token), (text) => validateExpression(text, source, options)),
-    Effect.try({
-      try: () => createContext(site, facts),
-      catch: () => languageError("expression-limit", source),
-    }),
+    contextFor(site, facts, source),
   ]).pipe(Effect.map(([asts, context]) => deferredFrom({ asts, site, facts, context, snapshot, stopped })));
 };
 export const evaluateContextTemplate = (
@@ -229,10 +225,7 @@ export const evaluateContextTemplate = (
     source,
     functions: functionsForSite(site, snapshot, hashFiles),
   };
-  return Effect.try({
-    try: () => createContext(site, facts),
-    catch: () => languageError("expression-limit", source),
-  }).pipe(
+  return contextFor(site, facts, source).pipe(
     Effect.flatMap((context) => evaluateTemplate(token, context, options)),
     Effect.map((value): ContextDecision => ({ kind: "known", value })),
     Effect.catchIf(

@@ -37,24 +37,19 @@ it("runs a failure() descendant of an assumed failure through the skipped job be
 });
 
 it("skips the default-gated job below an always() job when an ancestor failed", async () => {
-  const planned = await rows(
-    job("build") +
-      job("cleanup", "    needs: build\n    if: always()\n") +
-      job("publish", "    needs: cleanup\n"),
-    ["needs.build.result=failure"],
-  );
-  expect(planned.cleanup?.condition).toEqual({ status: "always", source: expect.anything() });
-  expect(planned.publish?.condition).toEqual({
-    status: "never",
-    assumed: true,
-    because: [{ job: "build", result: "failure" }],
-  });
   const report = await plan(
     job("build") +
       job("cleanup", "    needs: build\n    if: always()\n") +
       job("publish", "    needs: cleanup\n"),
     { assume: ["needs.build.result=failure"] },
   );
+  const [, cleanup, publish] = report.workflows[0]?.jobs ?? [];
+  expect(cleanup?.condition).toEqual({ status: "always", source: expect.anything() });
+  expect(publish?.condition).toEqual({
+    status: "never",
+    assumed: true,
+    because: [{ job: "build", result: "failure" }],
+  });
   expect(renderPlan(report)).toContain("  publish  skipped: build did not succeed  (assumed)\n");
 });
 
