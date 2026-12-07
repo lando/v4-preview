@@ -91,15 +91,20 @@ const serializerDiagnostics = (
   fixtures: ReadonlyArray<GuideFixtureInventoryEntry>,
 ): ReadonlyArray<GuideLintDiagnostic> =>
   [...serializedFixtureReferences(root, sourcePath, new Map())].flatMap(([name, node]) => {
-    // The serializer prints the first fixture root holding the name, local before shared.
-    const served = fixtures.find((entry) => entry.name === name && entry.kind !== "other");
-    return served?.kind === "directory" && served.serializedFiles.length === 0
+    // The serializer prints the first fixture root holding the name, local before shared, whatever
+    // the entry is; a regular file there shadows a shared directory and still fails it.
+    const served = fixtures.find((entry) => entry.name === name);
+    return served !== undefined &&
+      served.kind !== "symlink" &&
+      (served.kind !== "directory" || served.serializedFiles.length === 0)
       ? [
           diagnostic(
             sourcePath,
             node,
             "guide.fixture.unserializable",
-            `Fixture "${name}" at "${served.sourcePath}" has none of the files the docs serializer prints (${SERIALIZED_FIXTURE_FILES.join(", ")}). Add its Landofile, or an empty .lando.stop when the fixture has none.`,
+            served.kind === "directory"
+              ? `Fixture "${name}" at "${served.sourcePath}" has none of the files the docs serializer prints (${SERIALIZED_FIXTURE_FILES.join(", ")}). Add its Landofile, or an empty .lando.stop when the fixture has none.`
+              : `Fixture "${name}" at "${served.sourcePath}" is a file, and it shadows any shared fixture of that name for the docs serializer. Remove it or replace it with a fixture directory.`,
           ),
         ]
       : [];

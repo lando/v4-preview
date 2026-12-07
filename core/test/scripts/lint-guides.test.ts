@@ -884,6 +884,44 @@ describe("lint:guides", () => {
     }
   });
 
+  test("reports a local file that shadows a shared fixture the way the docs serializer resolves it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lint-guides-shadowed-fixture-"));
+    try {
+      const guideRoot = "guides";
+      await mkdir(join(dir, guideRoot, "fixtures", "app"), { recursive: true });
+      await writeFile(join(dir, guideRoot, "fixtures", "app", ".lando.stop"), "");
+      await mkdir(join(dir, guideRoot, "probe", "fixtures"), { recursive: true });
+      await writeFile(join(dir, guideRoot, "probe", "fixtures", "app"), "stray\n");
+      await writeFile(
+        join(dir, guideRoot, "probe.mdx"),
+        [
+          "---",
+          "id: probe",
+          "provider: test",
+          "diataxis: tutorial",
+          "---",
+          "",
+          "<Guide>",
+          '  <Scenario id="reader-path">',
+          '    <Step name="run">',
+          '      <UseFixture name="app" />',
+          '      <Run command="version" />',
+          "    </Step>",
+          "  </Scenario>",
+          "</Guide>",
+          "",
+        ].join("\n"),
+      );
+      const codes = async () => (await lintGuides(dir, { guideRoot })).diagnostics.map(({ code }) => code);
+
+      expect(await codes()).toEqual(["guide.fixture.unserializable"]);
+      await rm(join(dir, guideRoot, "probe", "fixtures", "app"));
+      expect(await codes()).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("requires every <Run> to declare a display-vs-execute binding", async () => {
     const diagnostics = await lintFixture("run-binding-bad");
 
