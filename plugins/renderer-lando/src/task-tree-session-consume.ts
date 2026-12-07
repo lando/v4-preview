@@ -77,7 +77,7 @@ export const routeSessionEvent = Effect.fnUntraced(function* <E>(
   session: TaskTreeSession,
   active: SessionSubstrate | undefined,
   acquire: Effect.Effect<SessionSubstrate | undefined>,
-  line: (event: LandoEvent) => void,
+  line: (event: LandoEvent) => Effect.Effect<void>,
   recordFailure: (cause: unknown) => E,
 ): Effect.fn.Return<{ readonly session: TaskTreeSession }> {
   const boundary = applyLifecycleBoundary(session, event);
@@ -103,12 +103,12 @@ export const routeSessionEvent = Effect.fnUntraced(function* <E>(
     return { session: yield* consumeActive(event, session, active) };
   }
   if (event._tag !== "task.tree.start") {
-    line(event);
+    yield* line(event);
     return { session };
   }
   const substrate = yield* acquire;
   if (substrate === undefined) {
-    line(event);
+    yield* line(event);
     return { session };
   }
   return { session: yield* consumeActive(event, session, substrate) };

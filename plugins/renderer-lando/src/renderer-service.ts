@@ -1,20 +1,14 @@
 import { waitForRendererOutput } from "@lando/renderer/output-drain";
 
 import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
-import {
-  type RendererCapabilities,
-  type RendererIO,
-  type RendererNarrationIO,
-  streamStyle,
-} from "@lando/sdk/renderer";
+import type { RendererCapabilities, RendererIO, RendererNarrationIO } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
-import { Clock, DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
+import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 import { renderLandoLine } from "./format.ts";
-import { LineNarration } from "./line-narration.ts";
+import { startLineNarration } from "./line-narrator.ts";
+import { decorated } from "./renderer-capabilities.ts";
 import { outputJournalFor } from "./renderer-output-journal.ts";
-
-/** Boxed notices follow the stderr terminal, or a pipe under color mode `always`. */
-const decorated = (io: RendererNarrationIO): boolean => streamStyle(io.isTTY === true, io.colorMode).styled;
+import { QuietTreeLedger } from "./task-tree-quiet.ts";
 
 const nowTimestamp = (): DateTime.Utc => DateTime.nowUnsafe();
 
@@ -77,8 +71,9 @@ export const makeLandoService = (
   );
 
 /**
- * Narrates events one line each. A tree's lines are held until it proves worth reading, so the
- * consumer also wakes when the oldest held tree turns slow.
+ * Narrates events one line each. Shutdown stops and joins the consumer before it drains the
+ * events still queued, so an event the consumer already took is narrated first and is never
+ * dropped or overtaken.
  */
 export const makeLineModeConsumer = (
   io: RendererNarrationIO,
@@ -88,39 +83,28 @@ export const makeLineModeConsumer = (
     Effect.gen(function* () {
       const events = yield* EventService;
       const queue = yield* events.subscribeQueue;
-      const narration = new LineNarration(
-        (event) => renderLandoLine(event, decorated(io), io.terminalColumns, color),
-        (line) => io.writeStderr(`${line}\n`),
-      );
-      const journal = outputJournalFor(io);
-      journal.holdNarration(() => narration.release());
-      const takeNext = Effect.gen(function* () {
-        const slowAt = narration.nextSlowAt();
-        if (slowAt === undefined) return Option.some(yield* Queue.take(queue));
-        const wait = Math.max(0, slowAt - (yield* Clock.currentTimeMillis));
-        return yield* Queue.take(queue).pipe(Effect.timeoutOption(wait));
+      const narrate = yield* startLineNarration(io, {
+        color,
+        ledger: new QuietTreeLedger(),
+        write: (line) => io.writeStderr(line),
       });
-      const fiber = yield* Effect.forkScoped(
-        Effect.gen(function* () {
-          while (true) {
-            const next = yield* takeNext;
-            const now = yield* Clock.currentTimeMillis;
-            if (Option.isSome(next)) narration.consume(next.value, now);
-            else narration.releaseSlow(now);
-          }
-        }),
+      const consumer = yield* Effect.forkScoped(
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            while (true) {
+              const event = yield* restore(Queue.take(queue));
+              yield* narrate(event);
+            }
+          }),
+        ),
       );
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
+          yield* Fiber.interrupt(consumer);
           const remaining = yield* Queue.clear(queue).pipe(Effect.option);
-          const now = yield* Clock.currentTimeMillis;
           if (Option.isSome(remaining)) {
-            for (const event of remaining.value) narration.consume(event, now);
+            for (const event of remaining.value) yield* narrate(event);
           }
-          yield* Fiber.interrupt(fiber);
-          // A tree still open when the command ends never settled, so its lines are shown.
-          narration.release();
-          journal.holdNarration(undefined);
         }),
       );
     }),

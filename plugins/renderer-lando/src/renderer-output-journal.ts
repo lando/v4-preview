@@ -28,8 +28,14 @@ class RendererOutputJournal {
     write();
   }
 
+  /** A notice from outside the narration: what the narration holds is written first. */
   writeStderr(text: string): void {
     this.#releaseHeld?.();
+    this.writeNarration(text);
+  }
+
+  /** A line the narration itself writes. It must not release the lines that narration holds. */
+  writeNarration(text: string): void {
     if (this.#active !== undefined) {
       this.#active.commitScrollback(text);
       return;

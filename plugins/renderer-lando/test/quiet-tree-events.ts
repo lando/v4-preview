@@ -11,6 +11,7 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
+import { renderPlainLine } from "@lando/sdk/renderer";
 import { Schema } from "effect";
 
 export const timestamp = "2026-12-07T15:21:00.000Z";
@@ -113,3 +114,10 @@ export const block = (parentId: string, step: string, settle: ReadonlyArray<Land
 export const readiness = (settle: ReadonlyArray<LandoEvent>, durationMs = 40) =>
   block("readiness-global", "wait-traefik", settle, durationMs);
 export const ready = [completed("wait-traefik", "traefik (ready)")];
+
+/** The undecorated line of every event: what narrating a tree in full means. */
+export const plainLines = (events: ReadonlyArray<LandoEvent>): ReadonlyArray<string> =>
+  events.flatMap((event) => {
+    const line = renderPlainLine(event);
+    return line === null ? [] : [line];
+  });

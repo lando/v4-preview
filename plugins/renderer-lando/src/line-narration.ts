@@ -1,7 +1,7 @@
 import type { LandoEvent } from "@lando/sdk/services";
 import { absurd } from "effect";
 
-import { QuietTreeLedger, SLOW_STEP_MS, type TreePresentation } from "./task-tree-quiet.ts";
+import { type QuietTreeLedger, SLOW_STEP_MS, type TreePresentation } from "./task-tree-quiet.ts";
 
 interface HeldTree {
   readonly openedAt: number;
@@ -16,13 +16,18 @@ interface HeldTree {
  * line stream in event order without the quiet trees.
  */
 export class LineNarration {
-  readonly #ledger = new QuietTreeLedger();
+  readonly #ledger: QuietTreeLedger;
   /** Insertion order is opening order. */
   readonly #held = new Map<string, HeldTree>();
   readonly #render: (event: LandoEvent) => string | null;
   readonly #write: (line: string) => void;
 
-  constructor(render: (event: LandoEvent) => string | null, write: (line: string) => void) {
+  constructor(
+    ledger: QuietTreeLedger,
+    render: (event: LandoEvent) => string | null,
+    write: (line: string) => void,
+  ) {
+    this.#ledger = ledger;
     this.#render = render;
     this.#write = write;
   }
@@ -32,6 +37,7 @@ export class LineNarration {
     const note = this.#ledger.observe(event);
     switch (note.kind) {
       case "none":
+        // No open tree owns this line, so it keeps its place in event order: what is held goes first.
         if (line === null) return;
         this.release();
         this.#write(line);
@@ -41,12 +47,12 @@ export class LineNarration {
         this.#held.set(note.parentId, { openedAt: now, lines: line === null ? [] : [line] });
         return;
       case "child": {
-        const held = note.parentId === undefined ? undefined : this.#held.get(note.parentId);
+        const held = this.#held.get(note.parentId);
         if (held !== undefined && note.quiet) {
           if (line !== null) held.lines.push(line);
           return;
         }
-        if (note.parentId !== undefined) this.#releaseUpTo(note.parentId, true);
+        this.#releaseUpTo(note.parentId, true);
         if (line !== null) this.#write(line);
         return;
       }

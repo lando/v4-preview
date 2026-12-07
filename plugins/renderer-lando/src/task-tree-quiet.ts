@@ -13,10 +13,11 @@ export const SLOW_STEP_MS = 1_000;
 export type TreePresentation = "full" | "summary" | "hidden";
 
 export type TreeNote =
+  /** Not an event of an open tree, including a step event whose tree is unknown or already closed. */
   | { readonly kind: "none" }
   | { readonly kind: "opened"; readonly parentId: string }
   /** `quiet` is false once the owning tree can no longer finish as anything but `full`. */
-  | { readonly kind: "child"; readonly parentId: string | undefined; readonly quiet: boolean }
+  | { readonly kind: "child"; readonly parentId: string; readonly quiet: boolean }
   | { readonly kind: "closed"; readonly parentId: string; readonly presentation: TreePresentation };
 
 interface OpenTree {
@@ -142,7 +143,7 @@ export class QuietTreeLedger {
     const taskId = stringField(event, "taskId");
     const parentId = taskId === undefined ? undefined : this.#owners.get(taskId);
     const tree = parentId === undefined ? undefined : this.#open.get(parentId);
-    if (tree === undefined) return { kind: "child", parentId, quiet: false };
+    if (parentId === undefined || tree === undefined) return NONE;
     record?.(tree);
     return { kind: "child", parentId, quiet: mayStayQuiet(tree) };
   }

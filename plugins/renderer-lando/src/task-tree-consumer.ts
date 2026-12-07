@@ -2,8 +2,8 @@ import type { RendererNarrationIO } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { DateTime, Effect, Fiber, Layer, Option, Queue, Semaphore } from "effect";
 
-import { renderLandoLine } from "./format.ts";
 import { TaskTreeInputController } from "./keybindings.ts";
+import { startLineNarration } from "./line-narrator.ts";
 import type { LiveRegionControllerOptions } from "./opentui/live-region-controller.ts";
 import {
   claimOpenTuiDegradationNotice,
@@ -63,14 +63,13 @@ export const layer = (
       let session: TaskTreeSession = idleSession();
       const toolingStatus = createToolingStatusPainter(color, undefined, () => closing);
       let active: (SessionSubstrate & { readonly dispose: () => void }) | undefined;
-      // Fed every event, including those narrated as lines before a live region exists.
+      // Fed every event. Those with no live region to paint are narrated as piped output is.
       const ledger = new QuietTreeLedger();
-
-      const line = (event: LandoEvent): void => {
-        ledger.observe(event);
-        const text = renderLandoLine(event, true, io.terminalColumns, color);
-        if (text !== null) journal.writeStderr(`${text}\n`);
-      };
+      const line = yield* startLineNarration(io, {
+        color,
+        ledger,
+        write: (text) => journal.writeNarration(text),
+      });
       const reportDegradation = Effect.suspend(() => {
         const cause = claimOpenTuiDegradationNotice();
         return cause === undefined

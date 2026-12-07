@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { LandoEvent } from "@lando/sdk/events";
-import { renderPlainLine } from "@lando/sdk/renderer";
 import { EventService, Renderer } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -16,19 +15,13 @@ import {
   failed,
   globalsEnsured,
   opened,
+  plainLines,
   readiness,
   ready,
   started,
   warned,
   wrote,
 } from "./quiet-tree-events.ts";
-
-/** The undecorated line of every event: what narrating a tree in full means. */
-const plainLines = (events: ReadonlyArray<LandoEvent>): ReadonlyArray<string> =>
-  events.flatMap((event) => {
-    const line = renderPlainLine(event);
-    return line === null ? [] : [line];
-  });
 
 const narrate = async (events: ReadonlyArray<LandoEvent>): Promise<ReadonlyArray<string>> => {
   const io = createBufferedRendererIO({ isTTY: false });
@@ -175,6 +168,12 @@ describe("line narration of quiet trees", () => {
       completed("start-traefik"),
       closed("global-services", 769),
     ];
+
+    expect(await narrate(events)).toEqual(plainLines(events));
+  });
+
+  test("writes a step line no open tree owns after the lines it holds", async () => {
+    const events = [...block("build-app", "web", []).slice(0, 2), wrote("stray", "late output")];
 
     expect(await narrate(events)).toEqual(plainLines(events));
   });
