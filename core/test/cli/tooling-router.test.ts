@@ -26,6 +26,7 @@ import {
   toolingRouteError,
   toolingVersionRequested,
 } from "../../src/cli/tooling-router.ts";
+import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
 
 const helpRequested = (route: ToolingRoute, argv: ReadonlyArray<string>): boolean => {
   switch (route._tag) {
@@ -322,6 +323,31 @@ test("Given a fresh cached app task, when resolving its bare name, then it route
     // Then — `_tag: "tooling"` is the branch `routeResolvedTooling` takes into `runDynamicTooling` → `runTooling`
     assertDynamicToolingRoute(route, "quality");
     expect(argv.slice(1)).toEqual(["--fix"]);
+  });
+});
+
+test("Given an invocation started in the app from another process directory, when resolving a task, then the invocation's directory decides", async () => {
+  await withApp(async (root, cacheRoot) => {
+    // Given — an in-process host never changes the process directory to the app.
+    await writeFreshCache(root, cacheRoot, [
+      {
+        id: "app:quality",
+        summary: "Run quality checks",
+        _tag: "Ready",
+        sourceKind: "tooling",
+        visibility: "public",
+        input: emptyToolingInput(),
+      },
+    ]);
+    const invocation = { ...processInvocationDefaults, cwd: root };
+
+    // When
+    const route = await Effect.runPromise(
+      resolveToolingRoute("quality", { cacheRoot }).pipe(Effect.provideService(CliInvocation, invocation)),
+    );
+
+    // Then
+    assertDynamicToolingRoute(route, "quality");
   });
 });
 

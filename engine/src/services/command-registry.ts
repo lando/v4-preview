@@ -84,7 +84,7 @@ export const layerWith = (
       const paths = yield* Effect.serviceOption(PathsService);
       const graph = yield* Effect.serviceOption(PluginContributionGraph);
       const pluginCommandIds = graph._tag === "Some" ? graph.value.commands.map((entry) => entry.id) : [];
-      const cacheOptions = paths._tag === "Some" ? { cacheRoot: paths.value.roots.userCacheRoot } : {};
+      const cacheOptions = paths._tag === "Some" ? { roots: paths.value.roots } : {};
       return CommandRegistry.of({
         list: Effect.gen(function* () {
           // Direct embedders without host defaults retain ambient discovery at this boundary.

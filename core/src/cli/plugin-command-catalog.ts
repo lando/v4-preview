@@ -24,7 +24,11 @@ import { loadPluginSpec } from "./event-command-target";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";
 import { pluginTopicRows } from "./root-help-topics";
-import { UNKNOWN_COMMAND_FALLBACK, type UnknownCommandGuidance } from "./unknown-command-error";
+import {
+  UNKNOWN_COMMAND_FALLBACK,
+  type UnknownCommandGuidance,
+  commandTypoBudget,
+} from "./unknown-command-error";
 
 export const PluginCommandDiagnostic = Schema.Struct({
   _tag: Schema.String,
@@ -128,12 +132,6 @@ const namespaceHint = (token: string, catalog: CommandCatalog | undefined): stri
 const suggestable = (entry: CommandCatalogEntry | undefined): entry is CommandCatalogEntry =>
   entry !== undefined && !entry.hidden && entry.deferred === undefined;
 
-// One edit for short words, two for longer ones; a single character is too short to guess from.
-const typoBudget = (token: string): number => {
-  const segment = token.slice(token.lastIndexOf(":") + 1);
-  return segment.length <= 1 ? 0 : segment.length <= 4 ? 1 : 2;
-};
-
 /**
  * Routable spellings nearest to what was typed, best first: space-separated
  * words joined into a colon id (`meta version` -> `meta:version`), else the
@@ -155,7 +153,7 @@ const closestCommandSpellings = (
     const entry = catalog.resolve(spelling);
     if (suggestable(entry)) return [{ spelling, entry }];
   }
-  const budget = typoBudget(token);
+  const budget = commandTypoBudget(token);
   if (budget === 0) return [];
   const spellings = catalog.entries
     .filter(suggestable)
