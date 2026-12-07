@@ -1849,10 +1849,10 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           ),
         };
   // Services this apply does not name, so their gates can be probed without changing them.
-  const gatePlan: AppPlan = {
-    ...plan,
-    services: { ...(options.completionPlan ?? plan).services, ...plan.services },
-  };
+  const gatePlan =
+    options.completionPlan === undefined
+      ? plan
+      : { ...plan, services: { ...options.completionPlan.services, ...plan.services } };
   const result = yield* runServiceStartSchedule(scheduledPlan, {
     redactor: deps.redactor,
     redactProbeError: (error) =>

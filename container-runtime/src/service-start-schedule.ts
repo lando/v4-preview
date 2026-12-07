@@ -98,7 +98,7 @@ export interface BlockedService {
   readonly lastError?: string;
   readonly dependencyExit?: DependencyExit;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
-  /** The dependency is outside the schedule and absent or not running, so it was never gated. */
+  /** The dependency is outside the schedule and not running, so the gate had nothing to probe. */
   readonly dependencyStopped?: true;
   readonly continuationError?: ServiceStartError;
 }
@@ -149,10 +149,9 @@ export interface ServiceStartHandlers<E, R> {
   /** Waits for a one-shot service and returns verified exit evidence. */
   readonly waitForExit: (service: ServicePlan) => Effect.Effect<CompletionWaitResult, E, R>;
   /**
-   * Observes a `depends_on` target outside the scheduled plan without changing it. A dependent
-   * that is about to start admits on its `service_healthy` and `service_started` edges to such a
-   * target: a running target is probed like a scheduled one, and a stopped or absent one fails the
-   * gate. Without this handler those edges are ignored.
+   * Observes a `depends_on` target outside the scheduled plan without changing it. A running
+   * target is probed like a scheduled one, so a `service_started` edge is met; a target without a
+   * running container fails the gate. Without this handler those edges are ignored.
    */
   readonly observeUnscheduledDependency?: (
     service: ServiceName,
