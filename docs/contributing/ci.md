@@ -516,7 +516,7 @@ Do not commit profile dumps or `*.metafile.md` artifacts.
 
 ## Startup and tooling perf budgets
 
-The `perf-budget-linux-x64` job runs for `runtime` and `providers` PRs and broad CI. It runs `bun run bench:opentui-startup -- --binary <binary>` and the tooling hot-path benchmark against the `build-linux-x64` binary artifact. The tracked budgets live in `scripts/bench-baselines.json`; deliberate changes to that file are reviewed like code. `openTuiStartup` keeps the 50 ms startup and first-output p95 budgets for `lando --version`. `ttyRendererOverhead` runs `lando version --renderer=lando` 20 times piped and 20 times under a Bun PTY, then requires the TTY median to stay within 150 ms of the piped median. The explicit renderer flag bypasses the app-free `version` fast path so every sample constructs the default renderer. This catches renderer work that keeps the process alive after output. The tooling gate checks its warm p95 baseline and regression budget separately.
+The `perf-budget-linux-x64` job runs for `runtime` and `providers` PRs and broad CI. It runs `bun run bench:opentui-startup -- --binary <binary>` and the tooling hot-path benchmark against the `build-linux-x64` binary artifact. The tracked budgets live in `scripts/bench-baselines.json`; deliberate changes to that file are reviewed like code. `openTuiStartup` keeps the 50 ms startup and first-output p95 budgets for `lando --version`. `ttyRendererOverhead` runs `lando version --renderer=lando` 20 times piped and 20 times under a Bun PTY, then requires the TTY median to stay within 150 ms of the piped median. The measurement starts before spawn, including PTY allocation, and ends at process exit. The explicit renderer flag bypasses the app-free `version` fast path so every sample constructs the default renderer. This catches renderer work that keeps the process alive after output. The report also includes median time to first output and from last observed output to process exit in both modes, plus the individual samples in JSON. These measurements diagnose where the time went; they do not add a deadline or change the existing gate. The tooling gate checks its warm p95 baseline and regression budget separately.
 
 The tooling hot-path benchmark runs a host-only fixture with no provider exec. The CI gate enforces a 25% allowance over its current 900 ms warm p95 baseline (a 1,125 ms warm p95 ceiling); the listed 150 ms warm target is an optimization target, not the pass threshold. The separate live-tooling review budgets defined in [Record PR evidence](#record-pr-evidence), < 600 ms cold and < 250 ms hot including provider exec, are manual acceptance requirements, not thresholds enforced by this benchmark or the selected `ci` check. Separately measure a compiled tooling command against an actual running app through provider exec. Record same-toolchain cold and hot end-to-end timings, the app and provider, binary identity, provider request counts, timing method, and logs in the PR evidence table. A skipped or missing live measurement leaves broader acceptance unmet even when the selected `ci` check passes.
 
@@ -1012,13 +1012,17 @@ The `docs-build` job runs on Linux x64 for every PR profile and broad CI. Its re
 ```bash
 bun run docs:check
 bun run docs:test
-bun run docs:build
+LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build
 test -f docs/dist/reference/schemas/app-plan/index.html
 ```
 
+The layout check renders representative built guides at 390px and desktop width, including the original overflow regression, and verifies that long code blocks scroll inside the guide rather than widening the page. Broad CI runs the same check against every built guide and recipe page. Use `LANDO_DOCS_CHECK_LAYOUT=all bun run docs:build` to reproduce broad coverage locally.
+
+The check uses the installed Google Chrome with its sandbox enabled and does not run guide commands. To use an installed Chromium instead, set `LANDO_DOCS_CHROMIUM` to its executable path.
+
 | Job | Commands |
 | --- | --- |
-| `docs-build` | `bun run docs:check`, `bun run docs:test`, `bun run docs:build`, then confirm `docs/dist/reference/schemas/app-plan/index.html` |
+| `docs-build` | `bun run docs:check`, `bun run docs:test`, `LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build` (or `all` for broad CI), then confirm `docs/dist/reference/schemas/app-plan/index.html` |
 
 ## Branch protection
 

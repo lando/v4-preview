@@ -1,6 +1,7 @@
 import type { LandoEvent } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 
+import { repeatPaint } from "./paint-timer.ts";
 import { styleFrame } from "./task-tree-style.ts";
 
 export const TOOLING_TREE_PREFIX = "tooling:";
@@ -51,7 +52,7 @@ export const createToolingStatusPainter = (
   now: () => number = () => DateTime.toEpochMillis(DateTime.nowUnsafe()),
   isClosing: () => boolean = () => false,
 ): ToolingStatusPainter => {
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof repeatPaint> | undefined;
   let startedAt = 0;
   let tool = "";
   let handle: ToolingStatusHandle | undefined;
@@ -77,14 +78,15 @@ export const createToolingStatusPainter = (
   ): Effect.fn.Return<boolean> {
     const parentId = parentIdOf(event);
     if (event._tag === "task.tree.start" && parentId !== undefined && isToolingTreeParentId(parentId)) {
+      if (isClosing()) return true;
       const substrate = yield* acquire;
-      if (substrate === undefined) return true;
+      if (substrate === undefined || isClosing()) return true;
       stop();
       tool = toolingNameFromParentId(parentId);
       handle = substrate.controller;
       startedAt = now();
       paint();
-      timer = setInterval(paint, STATUS_INTERVAL_MS);
+      timer = repeatPaint(paint, STATUS_INTERVAL_MS);
       return true;
     }
     if (event._tag === "task.tree.complete" && parentId !== undefined && isToolingTreeParentId(parentId)) {

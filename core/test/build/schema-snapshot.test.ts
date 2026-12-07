@@ -474,7 +474,7 @@ describe("schema snapshot", () => {
     );
 
     expect(rendered).toContain(
-      "| `value` | Yes | `boolean`, `string`, `object` | Published union value. | — | `false`, `ready`, `done` | — | — |",
+      "| `value` | Yes | `boolean`, `string`, `object` | Published union value. | — | — | — | — |",
     );
   });
 

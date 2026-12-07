@@ -219,7 +219,7 @@ CI MUST derive platform build test paths from the selections assigned to `build-
 
 Scheduled cadences add provider and runtime coverage to the PR gates; a broader compile matrix does not substitute for that live coverage.
 
-When selected (§13.6), the Linux x64 perf gate MUST also bound TTY renderer process-exit overhead on the compiled artifact: it runs a command that constructs the default renderer both piped and under a PTY, measures whole-process duration through exit, and fails when the TTY median exceeds the piped median by more than 150 ms. This gate adds to the §2.1 startup and first-paint budgets and MUST NOT replace or relax them.
+When selected (§13.6), the Linux x64 perf gate MUST also bound TTY renderer process-exit overhead on the compiled artifact: it runs a command that constructs the default renderer both piped and under a PTY, measures duration from spawn through process exit (including PTY allocation), and fails when the TTY median exceeds the piped median by more than 150 ms. It reports first observed output and the gap from last observed output to exit for both modes as diagnostic measurements, not additional deadline gates. This gate adds to the §2.1 startup and first-paint budgets and MUST NOT replace or relax them.
 
 ### 13.7 Release flow
 
