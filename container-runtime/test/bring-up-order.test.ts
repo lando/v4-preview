@@ -1551,6 +1551,30 @@ test.each([
   },
 );
 
+test("a stopped unselected dependency on a scratch app prescribes the scratch retry, not lando start", async () => {
+  // Given
+  const { full, selected } = unselectedDependencyCase("service_healthy", true);
+  const scratch = { "@lando/core/scratch": { id: "bring-up-order-app" } };
+  const scratchFull: AppPlan = { ...full, extensions: scratch };
+  const fake = makePodmanApi(0, [unselectedDb], [], [], scratchFull);
+
+  // When
+  const error = await Effect.runPromise(
+    Effect.flip(
+      bringUp(
+        { ...selected, extensions: scratch },
+        { api: fake.api, ctx, ...supervisedExecFixtureOptions(fake.api), completionPlan: scratchFull },
+      ),
+    ),
+  );
+
+  // Then
+  expect(error).toMatchObject({ _tag: "ServiceStartError", details: { dependencyStopped: { service: "db" } } });
+  expect(error.remediation).toContain("lando scratch logs bring-up-order-app");
+  expect(error.remediation).toContain("retry the scratch command");
+  expect(error.remediation).not.toContain("`lando start");
+});
+
 test.each(["service_healthy", "service_started"] as const)(
   "an optional %s edge to a stopped unselected dependency lets the consumer start",
   async (condition) => {

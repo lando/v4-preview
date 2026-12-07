@@ -175,7 +175,9 @@ const applyRemediationFor = (plan: AppPlan): string =>
 const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
   plan.id === "global"
     ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
-    : `Run \`lando start -s ${dependency}\` to start dependency ${dependency}, or \`lando start\` to start the whole app, then retry.`;
+    : isScratchPlan(plan)
+      ? `Run \`lando scratch logs ${plan.id}\` to see why dependency ${dependency} stopped, then retry the scratch command.`
+      : `Run \`lando start -s ${dependency}\` to start dependency ${dependency}, or \`lando start\` to start the whole app, then retry.`;
 
 export const dependencyGateRemediation = (plan: AppPlan, dependency: string): string => {
   const job = plan.services[ServiceName.make(dependency)]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
