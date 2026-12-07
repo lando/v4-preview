@@ -15,7 +15,7 @@ const destroyLine = (result: DestroyAppResult): string => {
   return teardownLine(
     "destroyed",
     result.app,
-    shutdownServiceRows(result.servicesDestroyed, result.shutdownObservations),
+    shutdownServiceRows(result.servicesDestroyed, result.shutdownObservations, result.containers),
     trailer,
   );
 };

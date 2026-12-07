@@ -15,10 +15,10 @@ to move both:
 
 ```yaml
 name: node-demo
+primary: app
 services:
   app:
     type: node
-    primary: true
 ```
 
 Save the configuration as `.lando.yml`, then create `.nvmrc` beside it with this version constraint:
@@ -168,6 +168,34 @@ An authored `environment.PORT` must be a literal integer equal to the planned po
 
 Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 5173` in your npm script, or set the equivalent Vite configuration. Keep that port aligned when you change the Landofile.
 
+  <Scenario id="authored-port" render>
+    <Step name="scaffold">
+      <UseFixture name="node-port" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
+    </Step>
+    <Step name="plan">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-mismatched-port" render={false} reason="Real planner rejects PORT that disagrees with the internal endpoint">
+    <Step name="configure-mismatch">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n"));`} displayCode={`await Bun.write(".lando.yml", "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n");`} />
+    </Step>
+    <Step name="reject">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
+expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.app\\.environment\\.PORT" }} />
+    </Step>
+  </Scenario>
+
 ## Run a Vite dev server
 
 Vite refuses a request whose `Host` header it doesn't know, and Lando's proxy sends your `lndo.site` hostname. A bundled Node service therefore gets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable set by Lando itself, so Nuxt, SvelteKit, TanStack Start, React Router, and a plain Vite app answer through the proxy with no `environment:` line.
@@ -177,10 +205,10 @@ The value is one hostname, with no scheme or port, such as `app.my-app.lndo.site
 Start the dev server on the service's port and bind it to every interface:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 5173
     command: [":node-install-run", "dev"]
 ```
@@ -263,91 +291,17 @@ Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
 Node has no default healthcheck or readiness probe, even with an authored `command:`. A command might be a server, an asset watcher, or a queue worker. Add `readiness:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running. Use `healthcheck:` separately for ongoing native monitoring. A command string is enough, and the official `node` image ships `curl`:
 
 ```yaml
+primary: app
 services:
   app:
     type: node
-    primary: true
     command: ["node", "server.js"]
     readiness: curl -fsS http://localhost:3000/
 ```
 
 ## Stop cleanly
 
-`lando stop` sends SIGTERM to the container and waits for the stop grace period before it kills the process. A Node service runs under a small init process by default, so your command does not become PID 1, where the kernel ignores a signal nobody handles. Init forwards the stop signal to the process it started and reaps orphaned children, so an unhandled SIGTERM ends Node right away instead of waiting out the grace period. Handle SIGTERM in your app when it should finish in-flight requests before it exits.
-
-Init forwards the signal only to the process it started. A string `command:` runs under `sh -c`, and that shell receives the signal instead of your server; `npm start` and similar wrappers decide for themselves whether to pass it on. Write the command as a list, such as `["node", "server.mjs"]`, or `exec` your server from the shell, so the signal reaches it directly. You don't need `tini` or `dumb-init` in the image for this; Lando already runs init in front of your command.
-
-The default follows the service's Lando base, not its image name, so it also applies when you set a custom `image:` on a Node service. Set `init: false` when your image supplies its own init or its process must run as PID 1; that process then owns signal handling and child reaping, and Lando no longer needs an init helper for that service:
-
-```yaml
-services:
-  app:
-    type: "node:22"
-    init: false
-    command: ["node", "server.mjs"]
-```
-
-`init` accepts the booleans `true` and `false`. It also accepts quoted strings such as `"true"`, `"false"`, `"on"`, `"off"`, `"yes"`, `"no"`, `"1"`, and `"0"`, ignoring letter case. Other values fail planning before Lando starts a container.
-
-After a stop, the `stopped:` line repeats the exit code the runtime reported beside each service, such as `app (exit 143)` for a server that ended on SIGTERM, and `lando stop --format=json` carries the same facts under `result.shutdownObservations`. Those are runtime facts, not proof that your handler finished its work; [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) explains each value and its limits.
-
-  <Scenario id="init-opt-out" render>
-    <Step name="scaffold">
-      <UseFixture name="node-init-off" />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"init\":\\s*false" } }} />
-    </Step>
-    <Step name="plan">
-      <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
-  <Scenario id="rejects-invalid-init" render={false} reason="Plan-time tagged failure for an init value that is not a boolean spelling">
-    <Step name="scaffold">
-      <UseFixture name="node-init-invalid" />
-    </Step>
-    <Step name="reject">
-      <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "init" }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
-  <Scenario id="authored-port" render>
-    <Step name="scaffold">
-      <UseFixture name="node-port" />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
-    </Step>
-    <Step name="plan">
-      <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
-    </Step>
-    <Step name="cleanup">
-      <Cleanup />
-    </Step>
-  </Scenario>
-
-  <Scenario id="rejects-mismatched-port" render={false} reason="Real planner rejects PORT that disagrees with the internal endpoint">
-    <Step name="configure-mismatch">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n"));`} displayCode={`await Bun.write(".lando.yml", "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n");`} />
-    </Step>
-    <Step name="reject">
-      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
-expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.app\\.environment\\.PORT" }} />
-    </Step>
-  </Scenario>
+If your Node server needs to finish requests before it exits, [set up a shutdown handler](./stop-cleanly.mdx#handle-the-stop-signal). This works with commands that use npm, pnpm, or Yarn, too.
 
 ## Use your project's package manager
 
@@ -362,10 +316,10 @@ This Landofile pins the Node version and runs the service as the non-root
 
 ```yaml
 name: my-app
+primary: app
 services:
   app:
     type: node:lts
-    primary: true
     user: node
 ```
 
@@ -439,7 +393,7 @@ mount plan, then run `lando yarn install` if your service does not install on st
 
   <Scenario id="yarn-pnp-keeps-node-modules-in-the-bind" render={false} reason="Yarn Plug'n'Play leaves node_modules in the app bind, and the node-modules linker keeps the volume">
     <Step name="pnp-has-no-node-modules-volume">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: yarn-pnp\nservices:\n  app:\n    type: node:lts\n    primary: true\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: yarn-pnp\nprimary: app\nservices:\n  app:\n    type: node:lts\n"));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "yarn-pnp", private: true, packageManager: "yarn@4.5.3" })));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
@@ -500,10 +454,10 @@ service beside a Yarn service keeps `lando pnpm`, `lando pnpx`, and
 When names collide, say which service you mean in the Landofile:
 
 ```yaml
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
   worker:
     type: node:lts
 tooling:
@@ -571,20 +525,20 @@ Lando rejects `packageCache` on one. A mount you author at
 
   <Scenario id="shared-package-cache" render={false} reason="Plan-time JSON proof of the shared Node package cache mount and opt-out">
     <Step name="plan">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n"));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout).toMatch(/lando-cache-node-packages/);
 expect(lastRun.stdout).toMatch(/\/var\/lib\/lando\/node-cache/);`} displayCode={`lando info --format=json`} />
     </Step>
     <Step name="opt-out">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    primary: true\n    packageCache: false\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n    packageCache: false\n"));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={`lando info --format=json`} />
     </Step>
     <Step name="custom-image-rejects-package-cache">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    primary: true\n    packageCache: false\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    packageCache: false\n"));
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).not.toBe(0);
 expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a custom image or build, so packageCache is not allowed/);`} displayCode={`lando info --format=json`} />
@@ -660,20 +614,17 @@ A service `command` can install before it serves. Start an argv-list
 `command` with `:node-install-run` and name a `package.json` script:
 
 ```yaml
+primary: app
 services:
   app:
     type: node:lts
-    primary: true
     command: [":node-install-run", "start"]
 ```
 
-Each time the container's process starts, Lando runs the selected manager's
-install (`npm install`, `pnpm install`, or `yarn install`) and then runs the
-`start` script through that same manager. Extra items after the script name
-reach the script as arguments. If the install fails, the script never starts, and
-`lando logs --service app` shows the manager's error. When the service stops,
-Lando sends the stop signal to every process the script started, not just the
-manager, and waits for them to exit, so your server's shutdown handler runs.
+Each time the service starts, Lando installs dependencies and runs `start` with
+the same package manager. Extra items after the script name become script
+arguments. If installation fails, the script doesn't run. Check the error with
+`lando logs --service app`.
 
 `:node-install-run` exists only on a bundled Node type whose `package.json`
 declares npm, pnpm, Yarn, or no package manager. A service with a custom
@@ -687,12 +638,12 @@ covers where a marker is recognized and how a bad one fails.
 
   <Scenario id="launchers-follow-package-manager" render={false} reason="Node launchers lower through the selected manager and install-run is refused for a Bun project">
     <Step name="start-with-pnpm">
-      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-launchers\nservices:\n  app:\n    type: node:lts\n    primary: true\n    command: [\":node-install-run\", \"start\"]\ntooling:\n  vite:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n"));
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-launchers\nprimary: app\nservices:\n  app:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\ntooling:\n  vite:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n"));
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-launchers", private: true, packageManager: "pnpm@9.15.0", scripts: { start: "node server.js" } })));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);
 expect(lastRun.stdout + JSON.stringify(lastRun.events)).toMatch(/"command":\["sh","-c","pnpm install /);
-expect(lastRun.stdout + JSON.stringify(lastRun.events)).toContain("setsid pnpm run");
+expect(lastRun.stdout + JSON.stringify(lastRun.events)).toContain("exec pnpm run ");
 expect(lastRun.stdout + JSON.stringify(lastRun.events)).toMatch(/"node-install-run","start"\]/);`} displayCode={`lando start --format=json`} />
     </Step>
     <Step name="local-binary-through-pnpm">

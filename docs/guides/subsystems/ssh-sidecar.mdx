@@ -20,7 +20,7 @@ sshAgent:
 
 `sidecar: true` selects the Lando-managed `ssh-agent` global service. It runs `ssh-agent` and loads your `~/.ssh` keys through `ssh-add` when the global app starts. It lives on the host provider with the rest of the global app, even when a Landofile pins the app itself somewhere else; see [Where the global app runs](../setup/provider-selection.mdx#where-the-global-app-runs). `sidecar: false` switches the app to host mode; that page is linked above. There is no per-service `sshAgent` key.
 
-That `~/.ssh` resolves against your current host home when the global app is planned, so a changed home reaches the next plan without manual cleanup. A sidecar that is already running keeps its old bind until `lando global:start`.
+Lando checks your current host home when it regenerates the global app's configuration. If `~/.ssh` is missing, the sidecar starts without host keys. The sidecar does not create your home or `~/.ssh`. If you add the directory or change your home, Lando picks up the new mount the next time it starts, restarts, or rebuilds the sidecar as part of the global app. Starting a regular app can reuse a healthy sidecar without refreshing the mount.
 
 The global app builds the sidecar's image from Alpine with `openssh-client` and `socat` baked in. The first build needs network access to fetch the base image and packages. Later starts reuse the built image and cached build layers without downloading packages, so the sidecar can start offline after that first build. `lando global:destroy` keeps that image for up to seven days, so a global start in that window reuses it and still works offline. `lando global:destroy --purge` removes it, and the next global start builds it again.
 
@@ -70,7 +70,7 @@ Host mode does the opposite and fails closed. That difference is deliberate: nob
 
 ## Security
 
-The sidecar is a Lando-managed `ssh-agent` container. At global-app start it runs `ssh-add` against a read-only bind of your `~/.ssh`, so every default key it can load without a passphrase ends up unencrypted in that agent's memory for as long as the global app runs. Passphrase-protected keys are skipped. Hardware-backed keys and 1Password keys never load here; they need [host mode](./ssh-host-agent.mdx), which keeps signing on the host.
+The sidecar is a Lando-managed `ssh-agent` container. When your `~/.ssh` directory exists, the sidecar mounts it read-only and runs `ssh-add`. Every default key it can load without a passphrase stays unencrypted in that agent's memory for as long as the global app runs. Passphrase-protected keys are skipped. Hardware-backed keys and 1Password keys never load here; they need [host mode](./ssh-host-agent.mdx), which keeps signing on the host.
 
 Any opted-in service can request signatures from the shared sidecar. A read-only socket-volume mount prevents filesystem changes, not signing requests. The host-facing listener is mode `0666` inside the private `0700` SSH directory. The host relay uses a mode `0666` socket inside a per-user `0700` run directory. Runtime-volume sidecar delivery does not open a host TCP broker. Host mode and cross-provider delivery retain their existing transport restrictions.
 

@@ -25,7 +25,6 @@ test("nests provider inspection under the operation span when info runs against 
         name: ServiceName.make("web"),
         type: "nginx",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: "nginx:alpine" },
         environment: {},
         mounts: [],

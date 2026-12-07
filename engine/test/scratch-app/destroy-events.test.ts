@@ -326,7 +326,7 @@ test.each([false, true])("GC brackets scratch reaps without a task tree, orphan=
   });
 });
 
-test.each([2, 3])("v%i desired state misses without quarantine", async (version) => {
+test.each([2, 3, 4])("v%i desired state misses without quarantine", async (version) => {
   await withDestroyFixture({ desiredPlanVersion: version }, async (f) => {
     const bucket = await Effect.runPromise(
       openScratchPlan(AbsolutePath.make(join(f.instanceRoot, "plan.bin"))).pipe(
@@ -360,9 +360,10 @@ test.each([1, 2])(
   },
 );
 
-test("GC recovers the applied plan when the desired cache misses an old frame", async () => {
-  // Given a dead owner, discarded v1 desired cache, and applied plan receipts/snapshots.
-  await withDestroyFixture({ desiredPlanVersion: 1, appliedPlan: true }, async (f) => {
+test("GC recovers the applied plan when the desired cache misses a v4 frame", async () => {
+  // The old cache and the provider's applied receipt describe different plans.
+  await withDestroyFixture({ skipDesiredPlan: true, appliedPlan: true }, async (f) => {
+    await seedScratchPlan(f.instanceRoot, { ...f.plan, name: "superseded-scratch" }, 4);
     const result = await Effect.runPromise(
       Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
     );

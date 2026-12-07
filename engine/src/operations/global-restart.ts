@@ -77,22 +77,11 @@ export const globalRestart = Effect.fn("GlobalRestart.restart")(
       Effect.provideService(GlobalRoutePublicationRecorder, (outcome) =>
         recordGlobalRoutePublication(outcome).pipe(Effect.provide(reconciliation)),
       ),
-      Effect.catchTags({
-        GlobalAppError: Effect.fnUntraced(function* (error) {
-          if (error.operation === "start") {
-            yield* Effect.result(revalidateRouter);
-          }
-          return yield* Effect.fail(error);
-        }),
-        ProxyApplyError: Effect.fnUntraced(function* (error) {
-          yield* Effect.result(revalidateRouter);
-          return yield* Effect.fail(error);
-        }),
-        ServiceNotReadyError: Effect.fnUntraced(function* (error) {
-          yield* Effect.result(revalidateRouter);
-          return yield* Effect.fail(error);
-        }),
-      }),
+      Effect.tapError((error) =>
+        error._tag === "GlobalAppError" && error.operation !== "start"
+          ? Effect.void
+          : Effect.asVoid(Effect.result(revalidateRouter)),
+      ),
     );
     // The router is the reason this command is prescribed as a recovery step,
     // so re-observe its startup here: without it a restart cannot affect the

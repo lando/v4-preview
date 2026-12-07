@@ -1,6 +1,6 @@
 import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import { RendererHost, type RendererIO, isStdioRendererIO } from "@lando/renderer/io";
-import { DeprecationRecorder, makeDeprecationRecorder } from "@lando/sdk/services";
+import { DeprecationRecorder, HostEnvironment, makeDeprecationRecorder } from "@lando/sdk/services";
 import { LockHolder } from "@lando/state-store/lock-holder";
 import { Effect } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
@@ -40,6 +40,7 @@ export const withInvocationServices = <A, E, R>(
           }),
         );
   return withHost.pipe(
+    Effect.provideService(HostEnvironment, context?.env ?? sourceEnv),
     Effect.provideService(RendererHost, { io: realIO, env: sourceEnv }),
     Effect.provideService(LockHolder, command === undefined ? {} : { command: holderCommandLabel(command) }),
     Effect.provideService(DeprecationRecorder, makeDeprecationRecorder()),

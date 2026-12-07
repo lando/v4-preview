@@ -19,7 +19,6 @@ const service = (name: string, eligible: boolean): ServicePlan => ({
   name: ServiceName.make(name),
   type: "lando",
   provider: ProviderId.make("lando"),
-  primary: true,
   environment: { KEEP: "yes" },
   mounts: [],
   endpoints: [],

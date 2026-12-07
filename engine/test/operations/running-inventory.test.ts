@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { SCRATCH_LABEL } from "@lando/container-runtime/labels";
+import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -8,10 +10,14 @@ import {
   ProviderId,
   ServiceName,
 } from "@lando/sdk/schema";
-import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { DateTime } from "effect";
+import { PathsService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { DateTime, Effect, Layer } from "effect";
 import { scopeRuntimeSnapshot } from "../../src/operations/data-root-scope.ts";
+import { observeHostInventory } from "../../src/operations/host-inventory.ts";
 import { deriveRunningTargets } from "../../src/operations/running-inventory.ts";
+import { TeardownProvider } from "../../src/providers/app-placement.ts";
+import { observeProviderRuntime } from "../../src/providers/applied-state-resolution.ts";
 
 test("selects scratch containers with uncertain status and skips terminal containers", () => {
   const providerId = ProviderId.make("lando");
@@ -27,7 +33,7 @@ test("selects scratch containers with uncertain status and skips terminal contai
     }),
   );
   const result = deriveRunningTargets(
-    [{ providerId, runtimeObserved: true, appliedPlans: [], services, volumes: [] }],
+    [{ providerId, runtimeObservation: { state: "running" }, appliedPlans: [], services, volumes: [] }],
     [],
   );
   expect([...result.scratchObserved.keys()]).toEqual(["scratch-unknown", "scratch-removing"]);
@@ -73,7 +79,7 @@ test("poweroff inventory keeps only the native container proved by an adoption r
   const scoped = scopeRuntimeSnapshot(
     {
       providerId,
-      runtimeObserved: true,
+      runtimeObservation: { state: "running" as const },
       appliedPlans: [plan],
       services: [unlabeled, foreign],
       volumes: [],
@@ -133,14 +139,14 @@ test("an app two providers see on one engine has one target, for the provider th
     [
       {
         providerId: docker,
-        runtimeObserved: true,
+        runtimeObservation: { state: "running" },
         appliedPlans: [],
         services: [observedApp("docker", "shared-web")],
         volumes: [],
       },
       {
         providerId: podman,
-        runtimeObserved: true,
+        runtimeObservation: { state: "running" },
         appliedPlans: [appliedApp("podman")],
         services: [observedApp("podman", "shared-web")],
         volumes: [],
@@ -158,14 +164,14 @@ test("an app at one root on two engines keeps a target per engine", () => {
     [
       {
         providerId: ProviderId.make("docker"),
-        runtimeObserved: true,
+        runtimeObservation: { state: "running" },
         appliedPlans: [],
         services: [observedApp("docker", "docker-web")],
         volumes: [],
       },
       {
         providerId: ProviderId.make("podman"),
-        runtimeObserved: true,
+        runtimeObservation: { state: "running" },
         appliedPlans: [appliedApp("podman")],
         services: [observedApp("podman", "podman-web")],
         volumes: [],
@@ -177,4 +183,98 @@ test("an app at one root on two engines keeps a target per engine", () => {
     "docker",
     "podman",
   ]);
+});
+
+test("observeHostInventory surfaces exact getStatus failure instead of unobservedRuntimeError when runtimeStatus fails", async () => {
+  const providerId = ProviderId.make("docker");
+  const statusFailure = new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "getStatus",
+    message: "Docker daemon socket /var/run/docker.sock permission denied.",
+    remediation: "Fix Docker socket permissions and retry.",
+  });
+  const plan = appliedApp("docker");
+  const failingProvider = {
+    ...makeTestRuntimeProvider(),
+    id: providerId,
+    appliedPlans: Effect.succeed([plan]),
+    getStatus: Effect.fail(statusFailure),
+    runtimeStatus: Effect.fail(statusFailure),
+    isAvailable: Effect.fail(statusFailure),
+  };
+  const registry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    appliedStateInventory: () => Effect.succeed({ plans: [plan], unreadable: [] }),
+    select: () => Effect.succeed(failingProvider),
+    observeRuntime: observeProviderRuntime([failingProvider]),
+  });
+
+  const inventory = await Effect.runPromise(
+    observeHostInventory({ retryCommand: "lando poweroff" }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(RuntimeProviderRegistry, registry),
+          Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/running/data" })),
+        ),
+      ),
+    ),
+  );
+
+  expect(inventory.unobservedHoldingsFailures).toEqual([
+    {
+      kind: "user",
+      appId: "docker",
+      appRoot: "",
+      providerId: "docker",
+      error: statusFailure,
+    },
+  ]);
+});
+
+test("observeHostInventory probes installed providers concurrently while preserving providerIds order", async () => {
+  const firstId = ProviderId.make("podman");
+  const secondId = ProviderId.make("docker");
+  let arrived = 0;
+  let releaseBarrier: (() => void) | undefined;
+  const bothArrived = new Promise<void>((resolve) => {
+    releaseBarrier = resolve;
+  });
+
+  const registry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([firstId, secondId]),
+    appliedStateInventory: (id) =>
+      Effect.promise(async () => {
+        arrived += 1;
+        if (arrived === 2) releaseBarrier?.();
+        await bothArrived;
+        return { plans: [appliedApp(String(id))], unreadable: [] };
+      }),
+    observeRuntime: Effect.map(TeardownProvider, (id) => {
+      if (id === undefined) return [];
+      return [
+        {
+          providerId: id,
+          runtimeObservation: { state: "idle" as const },
+          appliedPlans: [],
+          services: [],
+          volumes: [],
+        },
+      ];
+    }),
+  });
+
+  const inventory = await Effect.runPromise(
+    observeHostInventory({ retryCommand: "lando list" }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(RuntimeProviderRegistry, registry),
+          Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/running/data" })),
+        ),
+      ),
+    ),
+  );
+
+  expect(inventory.providerIds).toEqual([firstId, secondId]);
+  expect(inventory.appliedPlans.map((plan) => String(plan.provider))).toEqual(["podman", "docker"]);
+  expect(inventory.idleProviderIds).toEqual([firstId, secondId]);
 });

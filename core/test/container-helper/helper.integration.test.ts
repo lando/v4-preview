@@ -214,6 +214,44 @@ describe.skipIf(process.platform !== "linux")("host-proxy client role", () => {
   });
 });
 
+describe.skipIf(process.platform !== "linux")("service-run role", () => {
+  test("delivers the stop signal to a program a shell started", async () => {
+    const helper = await helperPath();
+    const dir = await tempRoot();
+    const ready = join(dir, "ready");
+    const stopped = join(dir, "stopped");
+    const script = join(dir, "server.sh");
+    await writeFile(
+      script,
+      `trap 'echo stopped > ${stopped}; exit 0' TERM\necho ready > ${ready}\nwhile :; do sleep 0.1; done\n`,
+      { mode: 0o755 },
+    );
+    const proc = Bun.spawn({
+      cmd: [
+        helper,
+        "service-run",
+        "--stop-signal",
+        "15",
+        "--stop-timeout",
+        "4",
+        "--",
+        "sh",
+        "-c",
+        `sh ${script}`,
+      ],
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const deadline = Date.now() + 5_000;
+    while (Bun.file(ready).size === 0 && Date.now() < deadline) await Bun.sleep(20);
+    expect(Bun.file(ready).size).toBeGreaterThan(0);
+    proc.kill("SIGTERM");
+    const exitCode = await proc.exited;
+    expect(exitCode).toBe(0);
+    expect(await Bun.file(stopped).text()).toBe("stopped\n");
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("log-file role", () => {
   test("answers stat, open, and read over stdio", async () => {
     const file = join(await tempRoot(), "app.log");

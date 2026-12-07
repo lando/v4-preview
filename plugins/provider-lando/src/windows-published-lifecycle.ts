@@ -1,0 +1,322 @@
+import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
+import { inspect as runtimeInspect } from "@lando/container-runtime/podman/inspect";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import type { PluginStateStore } from "@lando/sdk/plugins";
+import {
+  type AppPlan,
+  type HostPlatform,
+  ProviderId,
+  type ServiceName,
+  hostPlatformFamily,
+  landoServiceNetworkAttachments,
+} from "@lando/sdk/schema";
+import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import { isNewerVersionStoreError, storeErrorRemediation } from "@lando/state-store";
+import { Effect } from "effect";
+import type { PodmanMachineRunner } from "./setup.ts";
+import { windowsMachineNetworkPlan } from "./windows-machine-network.ts";
+import {
+  WINDOWS_COMPAT_NETWORK_LIST_PATH,
+  makeWindowsPublishedRecovery,
+  publishedFactsFromCompatResponses,
+  supportsWindowsPublishedRecovery,
+} from "./windows-publish-recovery.ts";
+
+export interface WindowsPublishedLifecycleDeps {
+  readonly providerId: ProviderId;
+  readonly platform: HostPlatform;
+  readonly shouldManageRuntime: boolean;
+  readonly ctx: ProviderErrorContext;
+  readonly podmanApi?: PodmanApiClient;
+  readonly machineRunner?: PodmanMachineRunner;
+  readonly appliedPlanState?: PluginStateStore;
+}
+
+export interface WindowsPublishedLifecycle {
+  readonly withGlobalPublishedLifecycle: <A, E>(
+    appId: string,
+    operation: string,
+    body: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E | ProviderUnavailableError>;
+  readonly physicalNetworkPlan: (plan: AppPlan) => Effect.Effect<AppPlan, ProviderUnavailableError>;
+  readonly reconcilePublishedServices: (
+    physicalPlan: AppPlan,
+    onlyService?: ServiceName,
+  ) => Effect.Effect<void, ProviderError>;
+  readonly occupiedPublishPorts?: RuntimeProviderShape["occupiedPublishPorts"];
+  readonly matchingPublishPorts?: RuntimeProviderShape["matchingPublishPorts"];
+}
+
+export const makeWindowsPublishedLifecycle = (
+  deps: WindowsPublishedLifecycleDeps,
+): WindowsPublishedLifecycle => {
+  const { providerId, platform, shouldManageRuntime, ctx, podmanApi, machineRunner, appliedPlanState } = deps;
+  const family = hostPlatformFamily(platform);
+  const apiOptions = podmanApi === undefined ? {} : { api: podmanApi };
+
+  const withWindowsPublishedLifecycle = <A, E>(
+    operation: string,
+    body: Effect.Effect<A, E>,
+  ): Effect.Effect<A, E | ProviderUnavailableError> => {
+    if (!shouldManageRuntime || family !== "win32") return body;
+    if (appliedPlanState === undefined)
+      return Effect.fail(
+        new ProviderUnavailableError({
+          providerId,
+          operation,
+          message: "The managed Windows published-service lifecycle lock is unavailable.",
+          remediation: "Restore Lando's private plugin state store before changing global services.",
+        }),
+      );
+    return appliedPlanState
+      .withLock("windows-published-lifecycle", body, {
+        wait: "operation",
+        resource: "Windows port publishing",
+      })
+      .pipe(
+        Effect.catchTag("StateStoreError", (cause) =>
+          Effect.fail(
+            new ProviderUnavailableError({
+              providerId,
+              operation,
+              message: isNewerVersionStoreError(cause)
+                ? cause.message
+                : "Could not complete the managed Windows published-service operation under its lifecycle lock.",
+              remediation: storeErrorRemediation(
+                cause,
+                "Wait for the other global service operation to finish, then retry. If the wait persists, inspect the managed Podman machine and global services.",
+              ),
+              cause,
+            }),
+          ),
+        ),
+      );
+  };
+
+  const withGlobalPublishedLifecycle = <A, E>(
+    appId: string,
+    operation: string,
+    body: Effect.Effect<A, E>,
+  ): Effect.Effect<A, E | ProviderUnavailableError> =>
+    appId === "global" ? withWindowsPublishedLifecycle(operation, body) : body;
+
+  const physicalNetworkPlan = (plan: AppPlan): Effect.Effect<AppPlan, ProviderUnavailableError> => {
+    if (!shouldManageRuntime || family !== "win32") return Effect.succeed(plan);
+    if (machineRunner?.createdAt === undefined) {
+      return Effect.fail(
+        new ProviderUnavailableError({
+          providerId,
+          operation: "network",
+          message: "The managed Windows Podman machine has no verifiable generation.",
+          remediation: "Run `lando setup` and check `podman machine inspect lando` before starting an app.",
+        }),
+      );
+    }
+    return machineRunner.createdAt.pipe(
+      Effect.flatMap((createdAt) =>
+        Effect.try({
+          try: () => windowsMachineNetworkPlan(plan, createdAt),
+          catch: (cause) =>
+            new ProviderUnavailableError({
+              providerId,
+              operation: "network",
+              message: "The app plan refers to a different Windows Podman machine generation.",
+              remediation: "Replan the app with the current Lando-managed Podman machine and retry.",
+              cause,
+            }),
+        }),
+      ),
+    );
+  };
+
+  const recoveryRequest = podmanApi?.request;
+  const recoveryCreatedAt = machineRunner?.createdAt;
+  const recoverySnapshot = machineRunner?.publishedRuleSnapshot;
+  const recoveryHostOwners = machineRunner?.hostPortOwners;
+  const recoveryDeleteRule = machineRunner?.deletePublishedRule;
+  const publishedRecovery =
+    shouldManageRuntime &&
+    family === "win32" &&
+    recoveryRequest !== undefined &&
+    recoveryCreatedAt !== undefined &&
+    recoverySnapshot !== undefined &&
+    recoveryHostOwners !== undefined &&
+    recoveryDeleteRule !== undefined &&
+    appliedPlanState !== undefined
+      ? makeWindowsPublishedRecovery({
+          stateStore: appliedPlanState,
+          machineCreated: recoveryCreatedAt,
+          guestSnapshot: recoverySnapshot.pipe(
+            Effect.flatMap((snapshot) =>
+              snapshot === undefined
+                ? Effect.fail(new Error("The managed machine is not WSL."))
+                : Effect.succeed(snapshot),
+            ),
+          ),
+          hostPortOwners: recoveryHostOwners,
+          deleteRule: recoveryDeleteRule,
+          facts: Effect.fn("ProviderLando.publishedPortFacts")(function* (containerId) {
+            const request = recoveryRequest;
+            const containerResponse = yield* request({
+              method: "GET",
+              path: `/containers/${encodeURIComponent(containerId)}/json`,
+            });
+            if (containerResponse.status < 200 || containerResponse.status >= 300)
+              return yield* Effect.fail(new Error("Published container inspect failed."));
+            const container = yield* Effect.try({
+              try: (): unknown => JSON.parse(containerResponse.body),
+              catch: (cause) => cause,
+            });
+            const networks = (container as { NetworkSettings?: { Networks?: Record<string, unknown> } })
+              .NetworkSettings?.Networks;
+            const [networkName] = networks === undefined ? [] : Object.keys(networks);
+            if (networkName === undefined)
+              return yield* Effect.fail(new Error("Published network is missing."));
+            const [networkResponse, allNetworksResponse, machineCreated, guest] = yield* Effect.all([
+              request({ method: "GET", path: `/networks/${encodeURIComponent(networkName)}` }),
+              request({ method: "GET", path: WINDOWS_COMPAT_NETWORK_LIST_PATH }),
+              recoveryCreatedAt,
+              recoverySnapshot,
+            ]);
+            if (
+              networkResponse.status < 200 ||
+              networkResponse.status >= 300 ||
+              allNetworksResponse.status < 200 ||
+              allNetworksResponse.status >= 300 ||
+              guest === undefined
+            )
+              return yield* Effect.fail(new Error("Published network ownership metadata is unavailable."));
+            return yield* Effect.try({
+              try: () =>
+                publishedFactsFromCompatResponses({
+                  containerBody: containerResponse.body,
+                  networkBody: networkResponse.body,
+                  networkListBody: allNetworksResponse.body,
+                  machineCreated,
+                  kernelBootId: guest.kernelBootId,
+                }),
+              catch: (cause) =>
+                new ProviderUnavailableError({
+                  providerId: ctx.providerId,
+                  operation: "publishedPortFacts",
+                  message: "Podman returned invalid published-port ownership metadata.",
+                  remediation: "Inspect the Lando-owned published container and retry.",
+                  cause,
+                }),
+            });
+          }),
+        })
+      : undefined;
+
+  const reconcilePublishedServices = Effect.fn("ProviderLando.reconcilePublishedServices")(function* (
+    physicalPlan: AppPlan,
+    onlyService?: ServiceName,
+  ): Effect.fn.Return<void, ProviderError> {
+    if (publishedRecovery === undefined || recoverySnapshot === undefined) return;
+    const snapshot = yield* recoverySnapshot;
+    if (snapshot === undefined) return;
+    for (const service of Object.values(physicalPlan.services)) {
+      if (onlyService !== undefined && service.name !== onlyService) continue;
+      if (
+        !supportsWindowsPublishedRecovery({
+          networking: physicalPlan.networking,
+          attachments: landoServiceNetworkAttachments(physicalPlan, service),
+          endpoints: service.endpoints,
+        })
+      )
+        continue;
+      const inspected = yield* runtimeInspect(
+        physicalPlan,
+        { app: physicalPlan.id, service: service.name },
+        { ...apiOptions, ctx },
+      );
+      if (inspected.containerId === undefined) {
+        return yield* Effect.fail(
+          new ProviderUnavailableError({
+            providerId: ctx.providerId,
+            operation: "reconcilePublishedPorts",
+            message: "The running published container has no provider identity.",
+            remediation: "Retry after inspecting the Lando-owned Podman container.",
+          }),
+        );
+      }
+      yield* publishedRecovery.reconcileAndRecord(inspected.containerId);
+    }
+  });
+
+  const occupiedPublishPorts =
+    shouldManageRuntime && family === "win32" ? machineRunner?.occupiedPublishPorts : undefined;
+  const matchingMachinePorts = machineRunner?.matchingPublishPorts;
+  const apiRequest = podmanApi?.request;
+
+  const legacyMatchingPublishPorts = Effect.fnUntraced(function* (
+    containerId: string,
+    ports: ReadonlyArray<number>,
+  ) {
+    if (apiRequest === undefined || matchingMachinePorts === undefined) return [];
+    const response = yield* apiRequest({
+      method: "GET",
+      path: `/containers/${encodeURIComponent(containerId)}/json`,
+    });
+    if (response.status < 200 || response.status >= 300) return [];
+    const inspected: unknown = yield* Effect.try({
+      try: () => JSON.parse(response.body),
+      catch: (cause) =>
+        new ProviderUnavailableError({
+          providerId: ProviderId.make("lando"),
+          operation: "matchingPublishPorts",
+          message: "Podman returned invalid container network metadata.",
+          cause,
+          remediation:
+            "Install or start the `lando` provider and confirm it can perform `matchingPublishPorts`.",
+        }),
+    });
+    if (
+      typeof inspected !== "object" ||
+      inspected === null ||
+      !("Id" in inspected) ||
+      inspected.Id !== containerId ||
+      !("NetworkSettings" in inspected) ||
+      typeof inspected.NetworkSettings !== "object" ||
+      inspected.NetworkSettings === null ||
+      !("Networks" in inspected.NetworkSettings) ||
+      typeof inspected.NetworkSettings.Networks !== "object" ||
+      inspected.NetworkSettings.Networks === null
+    )
+      return [];
+    const addresses = Object.values(inspected.NetworkSettings.Networks).flatMap((network) =>
+      typeof network === "object" &&
+      network !== null &&
+      "IPAddress" in network &&
+      typeof network.IPAddress === "string"
+        ? [network.IPAddress]
+        : [],
+    );
+    return yield* matchingMachinePorts(ports, addresses);
+  });
+
+  const matchingPublishPorts =
+    shouldManageRuntime &&
+    family === "win32" &&
+    matchingMachinePorts !== undefined &&
+    apiRequest !== undefined
+      ? (containerId: string, ports: ReadonlyArray<number>) =>
+          withWindowsPublishedLifecycle(
+            "matchingPublishPorts",
+            Effect.gen(function* () {
+              const snapshot = recoverySnapshot === undefined ? undefined : yield* recoverySnapshot;
+              return publishedRecovery !== undefined && snapshot !== undefined
+                ? yield* publishedRecovery.matchingPorts(containerId, ports)
+                : yield* legacyMatchingPublishPorts(containerId, ports);
+            }),
+          )
+      : undefined;
+
+  return {
+    withGlobalPublishedLifecycle,
+    physicalNetworkPlan,
+    reconcilePublishedServices,
+    ...(occupiedPublishPorts === undefined ? {} : { occupiedPublishPorts }),
+    ...(matchingPublishPorts === undefined ? {} : { matchingPublishPorts }),
+  };
+};

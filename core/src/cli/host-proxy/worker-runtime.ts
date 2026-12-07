@@ -17,6 +17,7 @@ import {
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "../generated/host-proxy-allowlist";
 import { hostProxyChildExecutor, hostProxyChildOpenExecutor } from "./call-spawn";
 import { WorkerInput } from "./worker-config";
+import { watchWorkerDirectory } from "./worker-directory";
 
 export const runHostProxyWorkerProcess = async (
   context: CliInvocationContext = processInvocationContext(),
@@ -43,6 +44,7 @@ export const runHostProxyWorkerProcess = async (
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
+          yield* watchWorkerDirectory(app.root, shutdown.resolve);
           const bridgeState: { current: "none" | "alive" | "dead" } = { current: "none" };
           const session = yield* scopedHostProxyRunLandoSession({
             app,

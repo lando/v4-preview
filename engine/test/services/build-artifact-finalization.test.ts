@@ -41,7 +41,6 @@ test("queued skip publication defects remain cleanup diagnostics after task sett
           name,
           type: "test",
           provider: "test",
-          primary: name === "web",
           environment: {},
           mounts: [],
           endpoints: [],

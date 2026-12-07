@@ -40,12 +40,16 @@ import { joinFor, normalizeHostPlatform } from "./paths-platform.ts";
 
 export type { LandoPaths, LandoRoots, RootOverrides } from "@lando/sdk/services";
 export { isPathWithin } from "./containment.ts";
-export { normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
+export { expandHostHomePath, normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
 export { sameRealpath } from "./realpath-equivalence.ts";
 
 // --- root resolution ---------------------------------------------------------
 
-const resolveLandoRootsForPlatform = (overrides: PathInputs, platform: HostPlatform): LandoRoots => {
+const resolveLandoRootsForPlatform = (
+  overrides: PathInputs,
+  platform: HostPlatform,
+  required?: readonly (keyof LandoRoots)[],
+): LandoRoots => {
   const layers = readGlobalConfigSources({
     env: overrides.env ?? process.env,
     sources: overrides.sources ?? { user: true, env: true },
@@ -53,11 +57,26 @@ const resolveLandoRootsForPlatform = (overrides: PathInputs, platform: HostPlatf
     rootOverrides: { ...overrides, platform },
     platform,
   });
-  return resolveLandoRootsFromSources(layers);
+  return resolveLandoRootsFromSources(layers, required);
 };
 
-export const resolveLandoRootsFromSources = (layers: readonly ConfigLayer[]): LandoRoots => {
-  const merged = mergeGlobalConfigSources(layers).tree;
+export const resolveLandoRootsFromSources = (
+  layers: readonly ConfigLayer[],
+  required?: readonly (keyof LandoRoots)[],
+): LandoRoots => {
+  const { tree: merged, originAt } = mergeGlobalConfigSources(layers);
+  // A rejected file contributes no tree. A consumer that will act on a root must
+  // not mistake that for an absent setting, unless a later layer fixes the root.
+  if (required !== undefined) {
+    for (const [index, layer] of layers.entries()) {
+      if (!("error" in layer) || layer.error === undefined) continue;
+      for (const key of required) {
+        if (key === "userConfRoot") continue; // Fixed before discovering any file.
+        if (typeof merged[key] !== "string" || layers.indexOf(originAt([key]).layer) <= index)
+          throw layer.error;
+      }
+    }
+  }
   const defaults = layers[0]?.tree ?? {};
   const root = (key: keyof LandoRoots): string => {
     const value = merged[key];
@@ -74,10 +93,12 @@ export const resolveLandoRootsFromSources = (layers: readonly ConfigLayer[]): La
 
 export type PathInputs = RootOverrides & Pick<Partial<ConfigSourceInputs>, "host" | "sources">;
 
-export const resolveLandoRoots = (overrides: PathInputs = {}): LandoRoots => {
-  const env = overrides.env ?? process.env;
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env });
-  return resolveLandoRootsForPlatform(overrides, platform);
+export const resolveLandoRoots = (
+  overrides: PathInputs = {},
+  required?: readonly (keyof LandoRoots)[],
+): LandoRoots => {
+  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
+  return resolveLandoRootsForPlatform(overrides, platform, required);
 };
 
 // --- app-name sanitization + app-root fingerprint ----------------------------
@@ -166,8 +187,7 @@ export const networkTrustCaBundlePath = (
  * apps sharing a `name:` never collide.
  */
 export const makeLandoPaths = (overrides: PathInputs = {}): LandoPaths => {
-  const env = overrides.env ?? process.env;
-  const platform = normalizeHostPlatform({ platform: overrides.platform, env });
+  const platform = normalizeHostPlatform({ platform: overrides.platform, env: overrides.env });
   const roots = resolveLandoRootsForPlatform(overrides, platform);
   return makeLandoPathsFromRoots(roots, platform);
 };

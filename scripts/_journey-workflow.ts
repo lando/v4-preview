@@ -11,8 +11,13 @@ import {
 
 const SCHEDULE_IF =
   "github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')";
+const BRANCH_DISPATCH_IF =
+  "(github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')";
 
-export const createJourneyWorkflowBuilder = (workflow: string) => {
+export const createJourneyWorkflowBuilder = (
+  workflow: string,
+  options: { readonly dispatchOnBranches?: boolean } = {},
+) => {
   const assertNever = (value: never): never => {
     throw new Error(`Unexpected ${workflow} value: ${String(value)}`);
   };
@@ -31,7 +36,7 @@ export const createJourneyWorkflowBuilder = (workflow: string) => {
   const renderCadenceIf = (cadence: PlatformReadinessCell["cadence"]): string => {
     switch (cadence) {
       case "evidence":
-        return `    if: ${SCHEDULE_IF}\n`;
+        return `    if: ${options.dispatchOnBranches === true ? BRANCH_DISPATCH_IF : SCHEDULE_IF}\n`;
       default:
         return assertNever(cadence);
     }

@@ -1,10 +1,10 @@
 import { type ExpressionNode, type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import { eligibleBindingPath } from "@lando/sdk/landofile";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Predicate, Result } from "effect";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
 
 export const keyValueEntryPath = (path: readonly (string | number)[]): boolean =>
   eligibleBindingPath(path) ||
@@ -27,6 +27,8 @@ export const keyValueEntryHasExpression = (
 
 export interface ResolveLandofileLoadExpressionsOptions {
   readonly defaultServiceType?: string;
+  /** Decode the built-in whole-file renderer's literal key escapes during the value pass. */
+  readonly wholeFileLando?: boolean;
   readonly pathPrefix?: readonly (string | number)[];
   readonly recorder?: LoadFailureRecorder | undefined;
   /** Records static env members for every parsed expression site (deferred included). */

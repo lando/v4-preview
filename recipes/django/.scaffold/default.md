@@ -32,9 +32,9 @@ lando init --recipe django --name=my-django --yes \
 | `database` | `postgres`, `sqlite` | `postgres` |
 | `celery` | `true`, `false` | `false` |
 
-The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on. Answer `celery=true` to add a worker with `command: exec celery -A config worker --loglevel=info` and `endpoints: []`, so it gets no route. The Python services share `/app/.venv` automatically. On a fresh clone, `lando start` installs `requirements.txt` for both services. After editing it in a running app, run `lando restart`.
+The scaffold writes only `.lando.yml`. It declares a `web` service on `python:3.12` with the `django` framework on port 8000, a `database` service on `postgres`, and a `cache` service on `redis` that `web` waits on. Answer `celery=true` to add a worker with `command: celery -A config worker --loglevel=info` and `endpoints: []`, so it gets no route (update `-A config` if your Django package has another name). The Python services share `/app/.venv` automatically. On a fresh clone, `lando start` installs `requirements.txt` for both services. After editing it in a running app, run `lando restart`.
 
-Python has no default healthcheck; add `healthcheck:` if start should wait for your application to serve requests. The Celery worker uses `restart: unless-stopped`. If missing code or dependencies make its process exit, start succeeds with a warning and a `restarting` worker row. An exhausted healthcheck still fails start regardless of restart policy. The worker retries and starts on its own once the application is installed. Check it with:
+Python has no default healthcheck; add `healthcheck:` if start should wait for your application to serve requests. The Celery worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Django and Celery with `lando pip` before the first `lando start`. That command starts `web` and the services it depends on, and leaves the worker down until the project exists. An exhausted healthcheck still fails start regardless of restart policy. Check the worker with:
 
 ```sh
 lando logs --service=worker
@@ -47,7 +47,7 @@ lando django migrate
 lando pip freeze --local > requirements.txt
 ```
 
-`lando django` wraps `python manage.py`. After creating your project and installing its dependencies, run `lando django runserver 0.0.0.0:8000` to serve it through the proxy.
+`lando django` wraps `python manage.py`. Run `lando django test` for Django's test runner, or `lando django runserver 0.0.0.0:8000` after creating your project and installing its dependencies to serve it through the proxy.
 
 `web` (and `worker`, if you added it) starts with `DATABASE_URL` for the chosen
 database and `REDIS_URL` pointing at `cache`. Parse `DATABASE_URL` with
@@ -57,11 +57,11 @@ uses `sqlite:////app/db.sqlite3` at the app root, matching Django's
 `BASE_DIR / "db.sqlite3"` after `django-admin startproject config .` creates
 `config/settings.py`. See [Use SQLite](../../docs/guides/recipes/django-workflow.mdx#use-sqlite).
 
-The generated Landofile writes `DJANGO_SETTINGS_MODULE: config.settings` into `environment` on `web` and the optional `worker`. Edit either value if your project uses another module. `port:` on `web` sets the endpoint and `PORT` (default `8000`). Django `runserver` does not read `PORT`, so keep the `0.0.0.0:8000` argument aligned with `port:`. An authored `environment.PORT` must equal the planned port or planning fails; change `port:` instead.
+Neither the recipe nor `framework: django` exports `DJANGO_SETTINGS_MODULE`, so `manage.py`, `pytest.ini`, and `config/celery.py` choose your settings module. `port:` on `web` sets the endpoint and `PORT` (default `8000`). Django `runserver` does not read `PORT`, so keep the `0.0.0.0:8000` argument aligned with `port:`. An authored `environment.PORT` must equal the planned port or planning fails; change `port:` instead.
 
 `lando start` keeps the web container running for project setup; it does not start Django's server. The route from `lando info` reaches your app only while the server is running.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For the day-to-day path (`django-admin`, `DATABASE_URL` in settings, `runserver` bind), see [Run the Django recipe](/guides/recipes/django-workflow/).
 

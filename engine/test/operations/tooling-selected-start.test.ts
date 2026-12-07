@@ -1,0 +1,282 @@
+import { expect, test } from "bun:test";
+import { ServiceExecError, ServiceNotFoundError, ServiceStartError } from "@lando/sdk/errors";
+import {
+  type AppPlan,
+  type LandofileEvents,
+  ServiceName,
+  type ServiceRunStatus,
+  type ToolingTaskShape,
+} from "@lando/sdk/schema";
+import { ShellRunner } from "@lando/sdk/services";
+import { Effect, Layer, Stream } from "effect";
+import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
+import { startAppForTarget } from "../../src/operations/start.ts";
+import { runTooling } from "../../src/operations/tooling.ts";
+import { withProjectEvents } from "../../src/planner/effective-events.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
+import { recoveryHarness, target as recoveryTarget } from "./accelerated-start-recovery-support.ts";
+import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
+
+const appserver = ServiceName.make("appserver");
+const cache = ServiceName.make("cache");
+const worker = ServiceName.make("worker");
+const dependency = { service: cache, condition: "service_started", required: true } as const;
+const appPlan: AppPlan = {
+  ...plan,
+  primaryService: appserver,
+  services: {
+    [appserver]: { ...web, name: appserver, dependsOn: [dependency] },
+    [cache]: { ...web, name: cache },
+    [worker]: { ...web, name: worker, dependsOn: [dependency] },
+  },
+};
+const app = { kind: "user", id: appPlan.id, root: appPlan.root } as const;
+const providerFailure = {
+  providerId: appPlan.provider,
+  service: appserver,
+  remediation: "Check the container and try again.",
+};
+const body = { service: appserver, cmd: "install" } satisfies ToolingTaskShape;
+
+const fixture = (
+  status: ServiceRunStatus | "inspect-failed",
+  startFailure?: ServiceStartError,
+  execDetails?: { readonly containerState: "absent" | "created" | "exited" | "dead" },
+) => {
+  const observed = new Map<ServiceName, ServiceRunStatus>();
+  if (status !== "inspect-failed" && status !== "absent") observed.set(appserver, status);
+  const applied: string[][] = [];
+  const executed: Array<{ readonly service: string; readonly user?: string }> = [];
+  let record: AppPlan | undefined;
+  const fixture = makeHarness({
+    plannedApp: appPlan,
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => (id === appPlan.id ? record : undefined)),
+    resolveAppliedPlan: () => Effect.sync(() => record),
+    buildResult: (selected) => ({
+      ...selected,
+      services: Object.fromEntries(
+        Object.entries(selected.services).map(([name, service]) => [
+          name,
+          name === appserver
+            ? { ...service, projectUser: { name: "app-user", uid: 1234, gid: 1234 } }
+            : service,
+        ]),
+      ),
+    }),
+    inspect: ({ app, service }) =>
+      Effect.suspend(() => {
+        if (status === "inspect-failed") return Effect.die("fixture inspect is inconclusive");
+        const current = observed.get(service);
+        return current === undefined
+          ? Effect.fail(
+              new ServiceNotFoundError({
+                ...providerFailure,
+                operation: "inspect",
+                service,
+                message: "No container exists yet.",
+              }),
+            )
+          : Effect.succeed({
+              app,
+              service,
+              providerId: appPlan.provider,
+              status: current,
+              publications: { status: "unknown" },
+            });
+      }),
+    onApply: (selected, options) =>
+      Effect.sync(() => {
+        applied.push(Object.keys(selected.services).sort());
+      }).pipe(
+        Effect.andThen(
+          startFailure === undefined
+            ? Effect.sync(() => {
+                for (const { name } of Object.values(selected.services)) observed.set(name, "running");
+                record = options?.recordedPlan ?? selected;
+              })
+            : Effect.fail(startFailure),
+        ),
+      ),
+    providerOverrides: {
+      execStream: ({ service, user }) => {
+        executed.push({ service, ...(user === undefined ? {} : { user }) });
+        return observed.get(service) === "running"
+          ? Stream.make({ exitCode: 0 })
+          : Stream.fail(
+              new ServiceExecError({
+                ...providerFailure,
+                service,
+                operation: "exec",
+                message: "The service is not running.",
+                ...(execDetails === undefined ? {} : { details: execDetails }),
+              }),
+            );
+      },
+    },
+  });
+  const layer = Layer.mergeAll(
+    fixture.layer,
+    BunProcessRunner.layer,
+    ProviderExecToolingEngine.layer.pipe(Layer.provide(fixture.layer)),
+  );
+  return { applied, executed, observed, layer };
+};
+
+const run = (f: ReturnType<typeof fixture>, task: ToolingTaskShape = body, events?: LandofileEvents) =>
+  Effect.runPromise(
+    compileTestLandofile({ name: appPlan.name, tooling: { install: task } }, appPlan.root).pipe(
+      Effect.flatMap((landofile) => {
+        const plan = events === undefined ? appPlan : withProjectEvents(appPlan, events);
+        return runTooling({ name: "install" }, { plan, root: plan.root, app, landofile });
+      }),
+      Effect.updateService(ShellRunner, (shell) => ({
+        ...shell,
+        exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+      })),
+      Effect.provide(f.layer),
+      Effect.result,
+    ),
+  );
+
+test.each(["absent", "created", "exited", "dead"] as const)(
+  "tooling for an appserver observed as %s starts its prerequisites but not the worker and uses the newly applied identity",
+  async (status) => {
+    const f = fixture(status);
+    const result = await run(f);
+    expect(result).toMatchObject({
+      _tag: "Success",
+      success: { exitCode: 0, service: "appserver", started: ["cache", "appserver"] },
+    });
+    expect(f.applied).toEqual([["appserver", "cache"]]);
+    expect(f.observed.has(worker)).toBe(false);
+    expect(f.executed).toEqual([{ service: "appserver", user: "app-user" }]);
+  },
+);
+
+test("tooling execs once without starting a running service", async () => {
+  const f = fixture("running");
+  const result = await run(f);
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+  if (result._tag === "Success") expect(result.success.started).toBeUndefined();
+  expect(f.applied).toEqual([]);
+  expect(f.executed).toEqual([{ service: "appserver" }]);
+});
+
+test.each(["paused", "restarting", "removing", "unknown"] as const)(
+  "tooling preserves exec refusal without starting a target with %s status",
+  async (status) => {
+    const f = fixture(status);
+    expect(await run(f)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ServiceExecError", remediation: "Check the container and try again." },
+    });
+    expect(f.applied).toEqual([]);
+    expect(f.executed).toEqual([{ service: "appserver" }]);
+  },
+);
+
+test("an inconclusive observation does not start an idle target and tells the user how to start it", async () => {
+  const f = fixture("inspect-failed", undefined, { containerState: "exited" });
+  expect(await run(f)).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ServiceExecError",
+      message: "The service is not running.",
+      remediation:
+        "Lando could not tell whether `appserver` was running, so it was not started. Run `lando start -s appserver` and retry.",
+    },
+  });
+  expect(f.applied).toEqual([]);
+  expect(f.executed).toEqual([{ service: "appserver" }]);
+});
+
+test("an inconclusive observation keeps an unrelated exec failure", async () => {
+  const f = fixture("inspect-failed");
+  expect(await run(f)).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ServiceExecError", remediation: "Check the container and try again." },
+  });
+  expect(f.applied).toEqual([]);
+});
+
+test("host tooling runs without starting an app service", async () => {
+  const f = fixture("absent");
+  const result = await run(f, { service: ":host", cmd: "printf host" });
+  expect(result).toMatchObject({ _tag: "Success", success: { service: ":host", exitCode: 0 } });
+  expect(f.applied).toEqual([]);
+  expect(f.executed).toEqual([]);
+});
+
+test("a tooling pre-event runs without starting the idle body target", async () => {
+  const f = fixture("exited");
+  const result = await run(f, body, { "pre-install": [{ service: appserver, cmd: "check" }] });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "LandofileEventStepFailedError", event: "pre-install" },
+  });
+  expect(f.applied).toEqual([]);
+  expect(f.executed).toEqual([{ service: "appserver" }]);
+});
+
+test("tooling prepares subsequent targets without starting the first target again", async () => {
+  const f = fixture("exited");
+  const result = await run(f, {
+    cmds: [
+      { service: appserver, cmd: "install" },
+      { service: worker, cmd: "install-extra" },
+      { service: appserver, cmd: "verify" },
+    ],
+  });
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { exitCode: 0, started: ["cache", "appserver", "worker"] },
+  });
+  expect(f.applied).toEqual([
+    ["appserver", "cache"],
+    ["cache", "worker"],
+  ]);
+  expect(f.executed.map(({ service }) => service)).toEqual(["appserver", "worker", "appserver"]);
+});
+
+test("event tooling commands do not start their idle targets", async () => {
+  const f = fixture("exited");
+  const result = await Effect.runPromise(
+    runEventToolingCommand({
+      plan: appPlan,
+      name: "install",
+      task: body,
+      input: { _tag: "RawArgv", argv: [] },
+    }).pipe(Effect.provide(f.layer), Effect.result),
+  );
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ServiceExecError" } });
+  expect(f.applied).toEqual([]);
+  expect(f.executed).toEqual([{ service: "appserver" }]);
+});
+
+test("tooling propagates a selected start failure without attempting exec", async () => {
+  const f = fixture(
+    "exited",
+    new ServiceStartError({ ...providerFailure, operation: "apply", message: "Start failed." }),
+  );
+  expect(await run(f)).toMatchObject({ _tag: "Failure", failure: { _tag: "ServiceStartError" } });
+  expect(f.executed).toEqual([]);
+});
+
+test("a same-scope-only start refuses a pending whole-app attempt without resuming it", async () => {
+  const harness = await Effect.runPromise(recoveryHarness({ phase: "preparing" }));
+  const result = await Effect.runPromise(
+    startAppForTarget({ services: [web.name] }, recoveryTarget, undefined, {
+      pendingStartPolicy: "same-scope",
+    }).pipe(Effect.provide(harness.layer), Effect.result),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "PendingStartScopeError",
+      remediation: expect.stringContaining("`lando start`"),
+    },
+  });
+  expect(harness.calls).toEqual([]);
+});

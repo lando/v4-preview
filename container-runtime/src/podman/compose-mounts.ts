@@ -16,7 +16,7 @@ export interface ComposeBindVolume {
   readonly source: string;
   readonly target: string;
   readonly read_only: boolean;
-  readonly bind?: { readonly create_host_path: false };
+  readonly bind: { readonly create_host_path: boolean };
 }
 
 export interface ComposeStorageVolume {
@@ -125,19 +125,18 @@ const bindVolumeEntry = (
   }
 
   const source = preparedBindSource(mount);
-  if (mount.createHostPath === false) {
+  const createHostPath = mount.createHostPath !== false;
+  if (!createHostPath || requiresLongMountSyntax(mount.target, source)) {
     return {
       type: "bind",
       source,
       target: mount.target,
       read_only: mount.readOnly,
-      bind: { create_host_path: false },
+      bind: { create_host_path: createHostPath },
     };
   }
 
-  return requiresLongMountSyntax(mount.target)
-    ? { type: "bind", source, target: mount.target, read_only: mount.readOnly }
-    : shortVolumeSpec(source, mount.target, mount.readOnly);
+  return shortVolumeSpec(source, mount.target, mount.readOnly);
 };
 
 const storeVolumeEntry = (mount: VolumeMountPlan): ComposeVolumeEntry => {

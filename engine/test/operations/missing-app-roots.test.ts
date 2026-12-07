@@ -64,7 +64,7 @@ const volume = (name: string, labels: Readonly<Record<string, string>> = {}): Vo
 });
 const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
   providerId,
-  runtimeObserved: true,
+  runtimeObservation: { state: "running" },
   appliedPlans: [],
   services: [],
   volumes: [],
@@ -203,12 +203,12 @@ test("marks a root partially observed only when a contributing provider was not 
     snapshot({ appliedPlans: [plan] }),
     snapshot({
       providerId: ProviderId.make("docker"),
-      runtimeObserved: false,
+      runtimeObservation: { state: "unobserved" },
       appliedPlans: [{ ...plan, provider: ProviderId.make("docker") }],
     }),
     snapshot({
       providerId: ProviderId.make("podman"),
-      runtimeObserved: false,
+      runtimeObservation: { state: "unobserved" },
       appliedPlans: [planAt("/other")],
     }),
   ]);
@@ -230,7 +230,7 @@ test("ignores unrelated unobserved providers", async () => {
         },
       ],
     }),
-    snapshot({ providerId: ProviderId.make("docker"), runtimeObserved: false }),
+    snapshot({ providerId: ProviderId.make("docker"), runtimeObservation: { state: "unobserved" } }),
   ]);
   expect(result).toMatchObject([{ appliedState: false, runtimeObserved: true, providers: ["lando"] }]);
 });
@@ -251,7 +251,7 @@ test.each(["none", "plan", "ownership", "unreadable"] as const)(
                 plans: source === "plan" ? [plan] : [],
                 unreadable: source === "unreadable" ? [{ path: "/state/broken", reason: "unreadable" }] : [],
               }),
-            observeRuntime: Effect.succeed([snapshot({ runtimeObserved: false })]),
+            observeRuntime: Effect.succeed([snapshot({ runtimeObservation: { state: "unobserved" } })]),
           }),
         ),
         Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: dataRoot })),
@@ -408,7 +408,7 @@ test.each([
               plans: [],
               unreadable: [{ path: "/state/broken", reason: "unreadable" }, issue],
             }),
-          observeRuntime: Effect.succeed([snapshot({ runtimeObserved: true })]),
+          observeRuntime: Effect.succeed([snapshot({ runtimeObservation: { state: "running" } })]),
         }),
       ),
       Effect.provide(BunFileSystem.layer),

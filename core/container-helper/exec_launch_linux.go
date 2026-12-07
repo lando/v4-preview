@@ -8,6 +8,16 @@ import (
 	"syscall"
 )
 
+// Container runtimes resolve argv[0] through relative PATH entries too. Go's
+// LookPath still returns that match but reports it as ErrDot.
+func execLookPath(program string) (string, error) {
+	path, err := exec.LookPath(program)
+	if errors.Is(err, exec.ErrDot) {
+		return path, nil
+	}
+	return path, err
+}
+
 func execLaunchFailure(streams helperIO, program string, err error) int {
 	message := "cannot execute"
 	code := 126

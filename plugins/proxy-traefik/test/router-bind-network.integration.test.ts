@@ -49,7 +49,6 @@ isolated("narrows live owned wildcard ports through prepare, recreation, readine
     mode: "direct",
     httpPort,
     httpsPort,
-    notices: [],
     fingerprint,
     appliedFingerprint: fingerprint,
   };
@@ -130,7 +129,6 @@ isolated.each(["127.0.0.2", "0:0:0:0:0:0:0:0"])(
         mode: "direct",
         httpPort: portOf(http),
         httpsPort: portOf(https),
-        notices: [],
         fingerprint: { http: [portOf(http)], https: [portOf(https)], bindAddress },
       };
       harness.files.set(acquisitionStateFile(harness.dependencies.paths), JSON.stringify(state));

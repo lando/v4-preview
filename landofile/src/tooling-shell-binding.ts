@@ -13,6 +13,7 @@ import {
   type ValidationIssueSource,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
+import { numberText } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
 import { type InvocationSite, evaluateInvocationSite } from "./invocation-sites.ts";
 import { readsToolingData } from "./tooling-provenance.ts";
@@ -202,10 +203,9 @@ export const bindToolingShellSite = (
         message: `Public route fact bindings are not supported at ${formatValidationIssuePath(site.source.path)}.`,
         remediation: `Read one service's route fact with {{ services.<name>.<fact> }} (${PUBLIC_ROUTE_FACTS.join(", ")}), naming the service literally.`,
       });
+    const rendered = typeof result === "number" ? numberText(result) : String(result);
     const value =
-      segment.kind === "LiteralSegment" && trimNextLiteral
-        ? String(result).replace(/^\s+/u, "")
-        : String(result);
+      segment.kind === "LiteralSegment" && trimNextLiteral ? rendered.replace(/^\s+/u, "") : rendered;
     if (segment.kind !== "CommentSegment")
       trimNextLiteral = segment.kind === "InterpolationSegment" && segment.trimRight;
     if (segment.kind !== "InterpolationSegment" || !readsToolingData(segment.expression, names)) {

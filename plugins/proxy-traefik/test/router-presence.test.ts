@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { FileNotFoundError, GlobalAppError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderId, type ServiceRunStatus } from "@lando/sdk/schema";
 import {
   CertificateAuthority,
   FileSystem,
@@ -14,9 +14,10 @@ import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { layer, makeTraefikRouterService } from "../src/proxy.ts";
+import { traefikStateFromRun } from "../src/status.ts";
 import { makeApplyRuntime } from "./apply-runtime-fixture.ts";
 import { makeAckStore } from "./observe-routes-fixture.ts";
-import { routeOwner } from "./route-owner-fixture.ts";
+import { routeFileBasename, routeMetadataLine, routeOwner } from "./route-owner-fixture.ts";
 
 const root = "/lando/global/proxy-traefik";
 const marker = `${root}/dynamic/.lando-routing-state`;
@@ -97,7 +98,7 @@ const fixture = () => {
 };
 
 for (const observed of ["stopped", "unknown", "failure"] as const) {
-  test(`startup revalidation invalidates a previously running marker when the router is ${observed}`, async () => {
+  test(`startup revalidation removes the marker only after observing stopped (observation: ${observed})`, async () => {
     const harness = fixture();
     expect((await Effect.runPromise(harness.service.status)).state).toBe("running");
     if (observed === "failure") harness.failObservation();
@@ -106,7 +107,9 @@ for (const observed of ["stopped", "unknown", "failure"] as const) {
     await Effect.runPromise(harness.service.revalidateStartup);
 
     expect(harness.calls()).toEqual({ probes: 0, logs: 0 });
-    expect(harness.files.has(marker)).toBe(false);
+    expect(harness.files.get(marker)).toBe(
+      observed === "stopped" ? undefined : "http://127.0.0.1:8080\nhttps://127.0.0.1:8443",
+    );
     expect(harness.files.get(watcher)).toBe("previous watcher failure");
     expect(harness.files.get(fallback)).toBe("retained fallback configuration");
     expect((await Effect.runPromise(harness.service.status)).state).toBe("stopped");
@@ -119,9 +122,46 @@ test("status never treats a saved ready marker as evidence of a stopped router",
   const status = await Effect.runPromise(harness.service.status);
   expect(status.state).toBe("stopped");
   expect(status.ports).toBeUndefined();
-  expect(harness.files.has(marker)).toBe(false);
+  expect(harness.files.has(marker)).toBe(true);
   expect(harness.files.get(watcher)).toBe("previous watcher failure");
   expect(harness.calls()).toEqual({ probes: 0, logs: 0 });
+});
+
+test("status keeps a marker the router lock holder wrote while status observed the router stopped", async () => {
+  // Given: a stale marker, and a router start that writes a fresh one while status observes "stopped".
+  const harness = fixture();
+  const fresh = "http://127.0.0.1:8081\nhttps://127.0.0.1:8444";
+  harness.setState("stopped");
+  harness.onObservation(() => {
+    harness.files.set(marker, fresh);
+  });
+
+  // When
+  const observed = await Effect.runPromise(harness.service.status);
+
+  // Then: status reports what it observed and leaves the holder's marker in place.
+  expect(observed.state).toBe("stopped");
+  expect(harness.files.get(marker)).toBe(fresh);
+  harness.onObservation(() => {});
+  harness.setState("running");
+  expect(await Effect.runPromise(harness.service.status)).toMatchObject({
+    state: "running",
+    ports: { http: 8081, https: 8444 },
+  });
+});
+
+test.each<readonly [ServiceRunStatus, "running" | "stopped" | "unknown"]>([
+  ["running", "running"],
+  ["absent", "stopped"],
+  ["created", "stopped"],
+  ["exited", "stopped"],
+  ["dead", "stopped"],
+  ["paused", "unknown"],
+  ["restarting", "unknown"],
+  ["removing", "unknown"],
+  ["unknown", "unknown"],
+])("a Traefik container observed %s is reported as router state %s", (run, expected) => {
+  expect(traefikStateFromRun(run)).toBe(expected);
 });
 
 test("startup revalidation tolerates concurrent marker removal and preserves other removal errors", async () => {
@@ -170,22 +210,16 @@ for (const state of ["running", "stopped"] as const) {
   });
 }
 
-for (const operation of ["read", "remove"] as const) {
-  test(`status preserves a non-missing marker ${operation} failure`, async () => {
-    const harness = fixture();
-    const failure = new Error(`marker ${operation} denied`);
-    if (operation === "read") harness.failMarkerRead(failure);
-    else {
-      harness.setState("stopped");
-      harness.failMarkerRemoval(failure);
-    }
+test("status preserves a non-missing marker read failure", async () => {
+  const harness = fixture();
+  const failure = new Error("marker read denied");
+  harness.failMarkerRead(failure);
 
-    const result = await Effect.runPromise(Effect.result(harness.service.status));
+  const result = await Effect.runPromise(Effect.result(harness.service.status));
 
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProxyError", cause: failure } });
-    expect(harness.files.has(marker)).toBe(true);
-  });
-}
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProxyError", cause: failure } });
+  expect(harness.files.has(marker)).toBe(true);
+});
 
 test.each([false, true])(
   "the production layer defers global paths and isolates its embedded root (path failure: %s)",
@@ -195,9 +229,15 @@ test.each([false, true])(
     const embeddedMarker = `${embeddedRoot}/proxy-traefik/dynamic/.lando-routing-state`;
     const foreignMarker = `${defaultPaths.globalAppRoot}/proxy-traefik/dynamic/.lando-routing-state`;
     let pathReads = 0;
+    const embeddedOwner = routeOwner("embedded");
+    const foreignOwner = routeOwner("foreign");
+    const embeddedRoutes = `${embeddedRoot}/proxy-traefik/dynamic/${routeFileBasename(embeddedOwner)}`;
+    const foreignRoutes = `${defaultPaths.globalAppRoot}/proxy-traefik/dynamic/${routeFileBasename(foreignOwner)}`;
     const files = new Map([
       [embeddedMarker, "old embedded readiness"],
       [foreignMarker, "foreign readiness"],
+      [embeddedRoutes, `${routeMetadataLine(embeddedOwner)}\nhttp: {}\n`],
+      [foreignRoutes, `${routeMetadataLine(foreignOwner)}\nhttp: {}\n`],
     ]);
     const write = (path: string, value: string | Uint8Array) =>
       Effect.sync(() => void files.set(path, String(value)));
@@ -216,7 +256,12 @@ test.each([false, true])(
       exists: (path) => Effect.succeed(files.has(path) || path.endsWith("/dynamic")),
       mkdir: () => Effect.void,
       remove: (path) => Effect.sync(() => void files.delete(path)),
-      readDir: () => Effect.succeed([]),
+      readDir: (path) =>
+        Effect.succeed(
+          [...files.keys()]
+            .filter((file) => file.startsWith(`${path}/`))
+            .map((file) => file.slice(path.length + 1)),
+        ),
       stat: () => Effect.die("unused"),
       lstat: () => Effect.die("unused"),
     });
@@ -289,7 +334,8 @@ test.each([false, true])(
     }
     const status = await Effect.runPromise(program);
     expect(status.state).toBe("stopped");
-    expect(files.has(embeddedMarker)).toBe(false);
+    expect(status.configuredApps).toEqual([embeddedOwner.id]);
+    expect(files.get(embeddedMarker)).toBe("old embedded readiness");
     expect(files.get(foreignMarker)).toBe("foreign readiness");
     expect(pathReads).toBe(1);
   },

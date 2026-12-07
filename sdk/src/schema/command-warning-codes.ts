@@ -277,6 +277,19 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service receiving the exec request." },
     owner: "@lando/container-runtime",
   },
+  LANDO_FRAMEWORK_ENV_SHADOWED: {
+    summary:
+      "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",
+    remediation:
+      "Remove the variable from services.<name>.environment so the framework or test runner selects its own configuration, or configure a Symfony test database URL under when@test in config/packages/doctrine.yaml.",
+    context: {
+      service: "Service whose container environment shadows project or test defaults.",
+      issue: "Specific framework environment shadowing hazard detected.",
+      name: "Environment variable name involved.",
+      file: "Project file that conflicts with the container environment, when applicable.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_GLOBAL_VOLUMES_RETAINED: {
     summary: "A global mount changed; its replacement store does not inherit the old volume's data.",
     remediation:
@@ -373,6 +386,19 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_RAILS_DATABASE_CONFIG: {
+    summary:
+      "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",
+    remediation:
+      "Remove DATABASE_URL and RAILS_ENV=development from the Rails service environment (use PGHOST, PGPORT, PGUSER, and PGPASSWORD for PostgreSQL), keep development and test database names distinct within 63 UTF-8 bytes in config/database.yml, and align services.database.creds.database with config/database.yml.",
+    context: {
+      service: "Service affected by the Rails database configuration issue.",
+      issue: "Specific Rails database configuration hazard detected.",
+      name: "Environment variable or database name involved.",
+      file: "Rails database configuration file Lando read.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: {
     summary: "A database mutation completed, but Lando could not prune older recovery snapshots.",
     remediation:
@@ -395,6 +421,12 @@ export const COMMAND_WARNING_CODES = {
       resources: "Identities of the resources in the affected orphan group.",
     },
     owner: "@lando/engine, @lando/container-runtime",
+  },
+  LANDO_ROUTER_HELPER_CLEANUP_PENDING: {
+    summary: "An approved port helper removal did not complete.",
+    remediation: "Run `lando setup` or `lando doctor --fix` to retry port helper cleanup.",
+    context: { reason: "Why removal did not proceed or finish." },
+    owner: "@lando/proxy-traefik",
   },
   LANDO_ROUTER_HELPER_UNAVAILABLE: {
     summary: "The router cannot use its socket helper on the preferred ports.",
@@ -453,6 +485,12 @@ export const COMMAND_WARNING_CODES = {
     summary: "Lando could not clean up a scoped scratch app when its session closed.",
     remediation: "Follow the scratch cleanup diagnostic.",
     context: { scratch: "Scratch app identifier." },
+    owner: "@lando/engine",
+  },
+  LANDO_SCRATCH_FORK_LARGE_COPY: {
+    summary: "A full scratch fork copied at least 1 GiB of file content.",
+    remediation: "Use .lando/fork-ignore or --exclude to leave out files the fork does not need.",
+    context: { bytes: "Bytes of file content copied into the scratch root." },
     owner: "@lando/engine",
   },
   LANDO_SCRATCH_MOUNT_DROPPED: {
@@ -637,6 +675,7 @@ type ContextVariants = {
     | (OptionalKeys<ContextFor<"LANDO_SSH_AGENT_UNAVAILABLE">, "reason"> & { readonly phase: "setup" });
   LANDO_DATABASE_MISSING: LoginContext;
   LANDO_DATABASE_CREDENTIALS_REJECTED: LoginContext;
+  LANDO_FRAMEWORK_ENV_SHADOWED: OptionalKeys<ContextFor<"LANDO_FRAMEWORK_ENV_SHADOWED">, "file">;
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,

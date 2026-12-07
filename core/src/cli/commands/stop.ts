@@ -23,7 +23,7 @@ export const renderStopAppResult = (result: StopAppResult): string => {
     line = teardownLine(
       "stopped",
       result.app,
-      shutdownServiceRows(result.servicesStopped, result.shutdownObservations),
+      shutdownServiceRows(result.servicesStopped, result.shutdownObservations, result.containers),
     );
   }
   const kept = result.servicesKeptRunning;

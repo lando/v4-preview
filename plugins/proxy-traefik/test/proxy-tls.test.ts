@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CaError, ProxyApplyError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option } from "effect";
+import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { app, httpsRoutes, makeHarness } from "./proxy-tls-harness.ts";
 import { issueFixturePair, rootPem } from "./real-certificate-authority.ts";
 import { routeFileBasename } from "./route-owner-fixture.ts";
@@ -225,7 +226,7 @@ describe("Traefik RouterService TLS", () => {
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
     await Effect.runPromise(harness.service.applyRoutes(httpsRoutes, app));
 
-    // When: app routes are removed, then the proxy is stopped.
+    // When: app routes are removed, then routing is stopped while Traefik is still running.
     await Effect.runPromise(harness.service.removeRoutes(app));
     expect(harness.files.has(`/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.crt`)).toBe(false);
     await Effect.runPromise(harness.service.stop);
@@ -233,7 +234,7 @@ describe("Traefik RouterService TLS", () => {
     // Then: neither default configuration nor certificate material remains.
     expect(
       [...harness.files.keys()].filter((path) => path.startsWith("/lando/global/proxy-traefik/dynamic")),
-    ).toEqual([]);
+    ).toEqual([acquisitionStateFile(harness.dependencies.paths)]);
   });
 
   test("preserves a tagged CA failure inside ProxyApplyError", async () => {

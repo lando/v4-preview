@@ -1,3 +1,4 @@
+import { quotePostgresIdentifier } from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
 import { postgresAdminAdoptionBlockedSql, postgresManagedAdminProofSql } from "./postgres-admin-policy.ts";
@@ -28,9 +29,6 @@ const isLoopback = (host: string): boolean =>
   host === "localhost" ||
   host.startsWith("127.") ||
   host === "0.0.0.0";
-
-/** Double-quote a role for psql \password; reject controls already gated by isSafeName. */
-const passwordMetaRole = (role: string): string => `"${role.replaceAll('"', '""')}"`;
 
 const envFor = (password: string | undefined): Record<string, string> => ({
   PGCONNECT_TIMEOUT: CONNECT_TIMEOUT,
@@ -98,7 +96,11 @@ const passwordRequest = (
 ): ClientRequest => {
   const transport = transportFor(context, admin);
   return {
-    argv: [...baseArgv(context, admin.user, transport.host), "-c", `\\password ${passwordMetaRole(role)}`],
+    argv: [
+      ...baseArgv(context, admin.user, transport.host),
+      "-c",
+      `\\password ${quotePostgresIdentifier(role)}`,
+    ],
     env: envFor(transport.password),
     stdin: `${password}\n${password}\n`,
   };

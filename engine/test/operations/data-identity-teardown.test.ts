@@ -23,7 +23,7 @@ const snapshot = (
   provider = "lando",
 ): ProviderRuntimeSnapshot => ({
   providerId: ProviderId.make(provider),
-  runtimeObserved: observed,
+  runtimeObservation: { state: observed ? "running" : "unobserved" },
   appliedPlans: [],
   services: [],
   volumes,

@@ -26,6 +26,12 @@ Newer-format state protection (§5.5.2, §12.7.1) changes unreleased contracts i
 
 The optional `LandofileEventStepFailedError.cause` is an additive unreleased diagnostic field. It carries a redacted tagged cause subject to the refusal disclosure limits (§8.7). It does not change event control flow or the applied-state format.
 
+`encodeExpressionLiteral` (§7.3.1) is an additive pre-release surface.
+
+Recognizing `${{ … }}` as literal text in value templates (§7.3.1) is an additive pre-release authoring change. Existing valid escapes and whole-file interpolation retain their behavior without a migration or deprecation.
+
+Offline GitHub Actions inspection replaces the unreleased `yaml-alias` diagnostic with `yaml-alias-key`, `yaml-alias-unresolved`, `yaml-alias-cycle`, and `yaml-expansion-limit`, without a compatibility alias or deprecation cycle.
+
 `ListenerAuthority`, `ServicePlan.listenerAuthority`, and `ServiceFeatureContext.setListenerAuthority` replace the unreleased `startupFailureHint` and `setStartupFailureHint` contracts. The replacement requires updated public-surface fixtures, regenerated schema artifacts, and app-plan cache invalidation, not a deprecation cycle or compatibility adapter. Historical applied plans remain readable for observation and teardown without reconstructing authority.
 
 The unreleased `ToolingVarDefault` and `ToolingVarPrompt` schemas are removed without aliases or a deprecation cycle: a literal var replaces `{ default }`, and a declared flag or arg, or a `vars.<name>.sh` command, replaces `{ prompt }` (§8.5.3). The removal updates the public-surface fixture and schema artifacts.
@@ -34,9 +40,11 @@ The unreleased `SnapshotAmbiguousError` is removed without an alias or a depreca
 
 The unreleased `UrlScanner.detectCollisions`, `PortCollision`, and `PortCollisionError` are removed without an alias or a deprecation cycle, and `UrlScanner.scan` requires `options.urls`: the scanner probes the URLs it is given (§10.5.3). The removal updates the public-surface fixture.
 
-The unreleased structured diagnostic coordinates replace `RouteInputError.key` with `path` and `otherPath` (§6.6), `DataTreeOwnershipCapabilityError.option` with the array `path` (§6.12), and the string `RecipeSourceCompileError.path` with an array of segments (§8.8). Regenerate schema artifacts; do not add aliases, adapters, or a deprecation cycle. `LandofileWriteValidationError.path` continues to carry the raw selector string (§8.11.1).
+The unreleased structured diagnostic coordinates replace `RouteInputError.key` with `path` and `otherPath` (§6.6), `DataTreeOwnershipCapabilityError.option` with the array `path` (§6.12), and the single `RecipeSourceCompileError.path` with a non-empty `issues` list of `ValidationIssue` values whose paths are authored segment arrays (§8.8). Regenerate schema artifacts; do not add aliases, adapters, or a deprecation cycle. `LandofileWriteValidationError.path` continues to carry the raw selector string (§8.11.1).
 
 Endpoint and route-filter discriminators use `kind` on authored input, plans, and applied state (`EndpointPlan.kind`, `RouteFilter.kind`, `RouteFilterKind`). The unreleased spellings have no live aliases or deprecation cycle. Plugin `declareEndpoints` returns `EndpointDeclaration.Encoded` values; only plugin HTTP(S) objects accept authored `scan` (§6.11.0). The endpoint shorthand alias grammar does not narrow object names (§6.6). Applied-state v7 migrates to the v8 shape on read. See §5.5.2 for current reader versions and later migrations. The executable app-plan and scratch plan caches MUST reject older frames (§12.1).
+
+The unreleased scratch isolation surface is corrected without live aliases, a deprecation cycle, or a persisted migration (§21.7). On the command, bare `--mount-cwd` and `--isolate=none` are removed: `--mount-cwd=<path>` is an attached-value option that adds one bind, and `--isolate=cwd` is the only way to share app-relative mounts. In the SDK, `ScratchAcquireInput.mountCwd`, `ScratchMountCwd`, and `ScratchAcquireIsolationMode` are replaced by the independent optional fields `isolate` and `cwdMountTarget`, and `ScratchIsolationConflictError` and the warning code `LANDO_SCRATCH_CWD_OVERRIDES_FULL` are removed. This supersedes the earlier direction of issue #2788, which gave the bare flag an isolation meaning and warned on the resulting downgrade; that surface never shipped in a release, so nothing reads the old spellings and no registry record stores them: the registry has only ever recorded the resolved mode. The removal updates the public-surface fixture, the warning-code catalog, and the generated command reference, and drops the compatibility exception that introduced the warning.
 
 These unreleased authored spellings are removed without a deprecation cycle or a compatibility decoder (§6.2, §7.8):
 
@@ -90,8 +98,8 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Plugin command | Manifest command descriptor `deprecated` | Manifest field |
 | Top-level alias | `LandoCommandSpec.topLevelAlias` or plugin descriptor `topLevelAlias` | Alias-scoped notice |
 | Namespaced alias | `LandoCommandSpec.aliases[]` or plugin descriptor `aliases[]` | Per-alias notice |
-| Command flag | `FlagSpec` | `deprecated` contract field |
-| Command arg | `ArgSpec` | `deprecated` contract field |
+| Command flag | `ExecutableCommandFlagSpec` | `deprecated` contract field |
+| Command arg | `ExecutableCommandArgSpec` | `deprecated` contract field |
 | Tooling task | Tooling schema | Task `deprecated` field |
 | Tooling flag/arg | Tooling schema | Flag/arg `deprecated` field |
 | Recipe | `recipe.yml` | Root `deprecated` field |
@@ -110,7 +118,7 @@ Subscribers SHOULD use the late priority band. Subscriber failure is logged and 
 | Route filter | `RouteFilter` registry | `deprecated` contract field |
 | Provider extension | Provider-extension schema | Schema annotation |
 | Plugin manifest field | Plugin manifest schema | Schema annotation |
-| Plugin contribution entry | `provides.<surface>[]` | Manifest `deprecated` field |
+| Plugin contribution entry | `contributes.<surface>[]` | Manifest `deprecated` field |
 | Whole plugin | Plugin manifest root | Manifest `deprecated` field |
 | Public TS export | `package.json#exports` surface | TSDoc `@deprecated` plus `markDeprecated` runtime declaration |
 | Tagged error class | `@lando/sdk` error registry | TSDoc plus class deprecation metadata |

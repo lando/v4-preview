@@ -198,7 +198,7 @@ test.each([false, true])(
             observeRuntime: Effect.succeed([
               {
                 providerId,
-                runtimeObserved: true,
+                runtimeObservation: { state: "running" },
                 appliedPlans: [],
                 services: [],
                 volumes: [

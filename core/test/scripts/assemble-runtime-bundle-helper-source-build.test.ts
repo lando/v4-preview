@@ -179,7 +179,7 @@ describe("Linux helper source builds", () => {
       };
 
       await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources: linuxHelperSources(sourceArchive, vendorArchive),
         outDir: dir,
@@ -216,7 +216,7 @@ describe("Linux helper source builds", () => {
       };
 
       await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources: passtSources(sourceArchive),
         outDir: dir,

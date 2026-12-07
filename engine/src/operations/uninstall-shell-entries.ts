@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
-const canonicalRoot = (root: string): string => {
+export const canonicalRoot = (root: string): string => {
   try {
     return realpathSync(root);
   } catch (error) {

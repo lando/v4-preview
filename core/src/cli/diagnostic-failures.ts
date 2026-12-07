@@ -1,11 +1,13 @@
 import { TaggedErrorJson, ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import type { RedactComponent } from "./diagnostic-report";
 import { formatStructuredIssue } from "./validation-issue-text";
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;
 
-export const formatDiagnosticFailures = (value: unknown): string | undefined => {
+/** Aggregate failure members as text; `redact` masks each component before the block is composed. */
+export const formatDiagnosticFailures = (value: unknown, redact: RedactComponent): string | undefined => {
   if (!Array.isArray(value)) return undefined;
   const lines: string[] = [];
   for (const member of value) {
@@ -17,7 +19,7 @@ export const formatDiagnosticFailures = (value: unknown): string | undefined => 
       formatDiagnosticPath(member.sourcePath) ??
       formatDiagnosticPath(Reflect.get(location, "path")) ??
       member.configPath;
-    lines.push(`${path ? `${path}: ` : ""}${member.message}`);
+    lines.push(`${path ? `${redact(path)}: ` : ""}${redact(member.message)}`);
     const file =
       Reflect.get(location, "file") ??
       member.file ??
@@ -28,24 +30,25 @@ export const formatDiagnosticFailures = (value: unknown): string | undefined => 
     const column = Reflect.get(location, "column") ?? member.column;
     const layer = Reflect.get(location, "layer") ?? member.layer;
     if (typeof file === "string") {
-      let position = file;
+      let position = redact(file);
       if (typeof line === "number") {
         position += `:${line}`;
         if (typeof column === "number") position += `:${column}`;
       }
-      lines.push(`  at ${position}${typeof layer === "string" ? ` (${layer} layer)` : ""}`);
+      lines.push(`  at ${position}${typeof layer === "string" ? ` (${redact(layer)} layer)` : ""}`);
     }
     for (const issue of member.issues ?? []) {
-      const text = formatStructuredIssue(issue);
+      const text = formatStructuredIssue(issue, redact);
       if (text !== undefined) lines.push(`  ${text}`);
     }
-    const nested = formatDiagnosticFailures(member.failures);
+    const nested = formatDiagnosticFailures(member.failures, redact);
     if (nested !== undefined) lines.push(nested);
     const outputTail = Reflect.get(member, "outputTail");
     if (typeof outputTail === "string" && outputTail.length > 0) {
-      for (const tailLine of outputTail.split("\n")) lines.push(`  ${tailLine}`);
+      // Process output is one component, so a quoted value that spans its lines stays masked.
+      for (const tailLine of redact(outputTail).split("\n")) lines.push(`  ${tailLine}`);
     }
-    lines.push(`  ↳ ${member.remediation}`);
+    lines.push(`  ↳ ${redact(member.remediation)}`);
   }
   return lines.length === 0 ? undefined : lines.join("\n");
 };

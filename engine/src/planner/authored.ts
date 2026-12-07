@@ -31,6 +31,7 @@ import {
 import { appendExtraArgs } from "./extra-args.ts";
 import { serviceHomeIntent } from "./home.ts";
 import { servicePullPolicy } from "./pull-policy.ts";
+import { validateAuthoredProviderExtensions } from "./reserved-extensions.ts";
 import { type PlannedServiceDraft, type ResolvedService, servicePlanError } from "./service-types.ts";
 import { plannedContainerDestination } from "./storage.ts";
 
@@ -114,6 +115,12 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     resolvedArtifactTag,
     configSourceInputs,
   } of input.resolvedServices) {
+    const extensionError = validateAuthoredProviderExtensions({
+      appRoot,
+      serviceName: name,
+      providers: service.providers,
+    });
+    if (extensionError !== undefined) return yield* extensionError;
     const mounts = compileAuthoredMounts(
       { ...input.mountContext, serviceName: name },
       resolution.normalizedConfig,
@@ -239,6 +246,9 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
       ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
+      // Recorded before composition is finalized: the author's command, not a
+      // catalog default, and not whatever a feature writes afterwards.
+      ...(service.command === undefined ? {} : { authoredCommand: resolution.normalizedConfig.command }),
       dependencyEnvironments: composition.dependencyEnvironments,
       ...(composition.routeHostnameEnv.length === 0
         ? {}
@@ -261,12 +271,13 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       }),
       // App-feature drafts carry original declarations, not synthesized publications.
       draft: {
-        ...toAppFeatureDraft(
+        ...toAppFeatureDraft({
           name,
-          { ...servicePlan, endpoints: composition.endpointContributions },
-          resolution,
-          composition.featureIds,
-        ),
+          servicePlan: { ...servicePlan, endpoints: composition.endpointContributions },
+          serviceResolution: resolution,
+          featureIds: composition.featureIds,
+          primary: prepared.facts.base.primary,
+        }),
         launcherProjectUser: composition.launcherProjectUser,
       },
       logSources,

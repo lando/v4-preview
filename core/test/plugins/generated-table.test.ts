@@ -17,7 +17,6 @@ const EXPECTED_PLUGIN_NAMES = [
   "@lando/proxy-traefik",
   "@lando/ssh-agent",
   "@lando/secret-store-1password",
-  "@lando/template-handlebars",
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",
@@ -35,7 +34,6 @@ describe("generated bundled plugin descriptor tables", () => {
     const manifestNames = BUNDLED_PLUGIN_MODULES.map((module) => String(module.manifest.name));
 
     // Then: both projections match the stable ship list.
-    expect(BUNDLED_PLUGIN_MODULES).toHaveLength(17);
     expect(names).toEqual(EXPECTED_PLUGIN_NAMES);
     expect(manifestNames).toEqual(EXPECTED_PLUGIN_NAMES);
   });

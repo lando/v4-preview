@@ -25,6 +25,9 @@ export const makeProviderLayer = (options: NonNullable<Parameters<typeof provide
       providerLayer({
         ...fixtureHelperOptionsFor(options.dockerApi),
         resolveContainerHelper: resolveBuiltContainerHelperForTest,
+        ...(process.env.LANDO_USER_DATA_ROOT === undefined
+          ? {}
+          : { fileModeStagingRoot: process.env.LANDO_USER_DATA_ROOT }),
         ...options,
         ...supervisedExecFixtureOptions(options.dockerApi),
         // Isolate from the host Docker CLI context unless a test supplies env.

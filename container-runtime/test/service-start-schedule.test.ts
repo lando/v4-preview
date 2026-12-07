@@ -46,7 +46,6 @@ const service = (
       name: serviceName,
       type: "test",
       provider,
-      primary: name === "web",
       environment: {},
       mounts: [],
       endpoints: [],

@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Result } from "effect";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { Effect, Layer, Result } from "effect";
+import { commandErrorMessage } from "../../src/cli/compiled-session.ts";
+import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { runRecipeInitPipeline } from "../_support/recipe-pipeline.ts";
 import { prepareTestSource, testSource } from "./fixtures/prepared-source.ts";
@@ -37,6 +41,63 @@ test("preserves another writer's bytes when the destination appears before prepa
   expect(await Bun.file(join(f.appRoot, "asset")).text()).toBe("existing bytes");
   expect(result.auxiliaryFiles).toEqual([]);
 });
+
+const rawErrorMessage = "sensitive unlabelled payload";
+
+test.each([
+  ["json", /\bpermission-denied\b/, () => Object.assign(new Error(rawErrorMessage), { code: "EACCES" })],
+  [
+    "text",
+    /\b(?:timed out|timeout)\b/i,
+    (path: string) => new PrivateFileAccessError(path, new DOMException(rawErrorMessage, "TimeoutError")),
+  ],
+] as const)(
+  "surfaces the cause of a lock preparation failure in %s without exposing raw errors",
+  async (format, detail, failureFor) => {
+    const f = await fixture();
+    const prepared = await prepareTestSource(f.source, f.root, f.appRoot);
+    const io = createBufferedRendererIO();
+    let exitCode = 0;
+    await runWithRendererHandling(
+      runRecipeInitPipeline({
+        ...f.publication,
+        prepared,
+        privateFileAccess: {
+          enforce: async () => undefined,
+          verify: async (path) => {
+            throw failureFor(path);
+          },
+        },
+      }),
+      {
+        runtime: Layer.empty,
+        rendererMode: "plain",
+        resultFormat: format,
+        command: "apps:init",
+        io,
+        setExitCode: (code) => {
+          exitCode = code;
+        },
+        formatError: (failure, redactor) => commandErrorMessage(failure, "apps:init", redactor),
+      },
+    );
+    expect(exitCode).toBe(1);
+    if (format === "json") {
+      expect(JSON.parse(io.stdout())).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "RecipeInitCommitError",
+          phase: "prepare",
+          reason: "lock",
+          cause: { _tag: "ManagedFileTransactionError", message: expect.stringMatching(detail) },
+        },
+      });
+    } else {
+      expect(io.stderr()).toMatch(detail);
+    }
+    expect(`${io.stdout()}${io.stderr()}`).not.toContain(rawErrorMessage);
+  },
+);
 
 test.each(["file", "directory", "symlink", "dangling"] as const)(
   "skips an occupied %s auxiliary destination",

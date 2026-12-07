@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { RequestPolicy, layer, layerWith } from "../src/live.ts";
@@ -173,6 +173,32 @@ test("a loopback redirect to another loopback origin stays off the proxy", async
     origin.stop(true);
     target.stop(true);
   }
+});
+
+test("rejects an https redirect to plain http before requesting it", async () => {
+  // Given an https origin that redirects to the same path over plain http.
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = Object.assign(
+    async (url: Parameters<typeof fetch>[0]) => {
+      calls.push(String(url));
+      return String(url).startsWith("https:")
+        ? new Response(null, { status: 302, headers: { location: "http://remote.test/artifact" } })
+        : new Response("served over plain http");
+    },
+    { preconnect: fetch.preconnect },
+  );
+  // When the client follows redirects.
+  const exit = await Effect.runPromiseExit(
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      return yield* client.get("https://remote.test/artifact");
+    }).pipe(Effect.provide(layerWith({ fetch: fetchImpl, env: {} }))),
+  );
+  // Then the downgrade fails with a remediated RedirectError and the http hop is never requested.
+  expect(calls).toEqual(["https://remote.test/artifact"]);
+  const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+  const cause = failure instanceof Error && "reason" in failure ? failure.reason : undefined;
+  expect(cause).toMatchObject({ cause: { _tag: "RedirectError", remediation: expect.any(String) } });
 });
 
 test("bounds redirect loops with a typed failure", async () => {

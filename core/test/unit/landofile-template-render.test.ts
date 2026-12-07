@@ -27,8 +27,8 @@ const render = (filePath: string, content: string, context?: TemplateRenderConte
 
 describe("detectTemplateDirective", () => {
   test("matches a bare top-level `template:` first content line", () => {
-    expect(detectTemplateDirective("template: handlebars\nname: x")).toEqual({
-      engineId: "handlebars",
+    expect(detectTemplateDirective("template: lando\nname: x")).toEqual({
+      engineId: "lando",
       lineIndex: 0,
     });
   });
@@ -39,15 +39,15 @@ describe("detectTemplateDirective", () => {
   });
 
   test("a `# template:` comment is NOT a directive (bare key only)", () => {
-    expect(detectTemplateDirective("# template: handlebars\nname: x")).toBeUndefined();
+    expect(detectTemplateDirective("# template: lando\nname: x")).toBeUndefined();
   });
 
   test("no directive when the first content line is a normal key", () => {
-    expect(detectTemplateDirective("name: x\ntemplate: handlebars")).toBeUndefined();
+    expect(detectTemplateDirective("name: x\ntemplate: lando")).toBeUndefined();
   });
 
   test("an indented `template:` is not a directive", () => {
-    expect(detectTemplateDirective("  template: handlebars\nname: x")).toBeUndefined();
+    expect(detectTemplateDirective("  template: lando\nname: x")).toBeUndefined();
   });
 
   test("the plural `templates:` key is not matched", () => {
@@ -55,8 +55,8 @@ describe("detectTemplateDirective", () => {
   });
 
   test("detects a directive on a CRLF (Windows) Landofile", () => {
-    expect(detectTemplateDirective("template: handlebars\r\nname: x\r\n")).toEqual({
-      engineId: "handlebars",
+    expect(detectTemplateDirective("template: lando\r\nname: x\r\n")).toEqual({
+      engineId: "lando",
       lineIndex: 0,
     });
   });
@@ -69,23 +69,23 @@ describe("detectTemplateDirective", () => {
   });
 
   test("detects a directive on a BOM-prefixed first line", () => {
-    expect(detectTemplateDirective("\uFEFFtemplate: handlebars\nname: x")).toEqual({
-      engineId: "handlebars",
+    expect(detectTemplateDirective("\uFEFFtemplate: lando\nname: x")).toEqual({
+      engineId: "lando",
       lineIndex: 0,
     });
   });
 });
 
 describe("renderLandofileTemplate (bundled engines)", () => {
-  test("registry exposes the bundled handlebars + mustache engines", () => {
+  test("registry exposes the bundled lando + mustache engines", () => {
     const registry = makeBundledTemplateEngineRegistry(landofileRuntimeInputs());
-    expect([...registry.keys()].sort()).toEqual(["handlebars", "mustache"]);
+    expect([...registry.keys()].sort()).toEqual(["lando", "mustache"]);
   });
 
-  test("renders a handlebars Landofile and strips the directive line", async () => {
+  test("renders a lando Landofile and strips the directive line", async () => {
     const result = await render(
       "/app/.lando.yml",
-      "template: handlebars\nname: {{env.APP}}",
+      "template: lando\nname: {{env.APP}}",
       ctx({ APP: "demo" }),
     );
     expect(Result.isSuccess(result)).toBe(true);
@@ -102,10 +102,10 @@ describe("renderLandofileTemplate (bundled engines)", () => {
     if (Result.isSuccess(result)) expect(result.success).toBe("\nname: demo");
   });
 
-  test("renders a CRLF (Windows) handlebars Landofile end to end", async () => {
+  test("renders a CRLF (Windows) lando Landofile end to end", async () => {
     const result = await render(
       "/app/.lando.yml",
-      "template: handlebars\r\nname: {{env.APP}}\r\n",
+      "template: lando\r\nname: {{env.APP}}\r\n",
       ctx({ APP: "demo" }),
     );
     expect(Result.isSuccess(result)).toBe(true);
@@ -136,15 +136,22 @@ describe("renderLandofileTemplate (bundled engines)", () => {
     }
   });
 
-  test("the reserved `lando` engine is unresolved here (only handlebars+mustache bundled)", async () => {
-    const result = await render("/app/.lando.yml", "template: lando\nname: x");
+  test("rejects the withdrawn Handlebars engine with the installed alternatives", async () => {
+    const result = await render("/app/.lando.yml", "template: handlebars\nname: x");
     expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(LandofileParseError);
+    if (Result.isFailure(result)) {
+      expect(result.failure).toBeInstanceOf(LandofileParseError);
+      expect(result.failure.message).toContain("The Handlebars engine is no longer bundled with Lando.");
+      expect(result.failure.remediation).toContain("template: lando");
+    }
   });
 
   test("a template syntax error surfaces the template-source line number", async () => {
     // Unclosed block — the directive is on line 1, the bad tag on line 3.
-    const result = await render("/app/.lando.yml", "template: handlebars\nname: app\n{{#each items}}\n");
+    const result = await render(
+      "/app/.lando.yml",
+      "template: lando\nname: app\n{{ for item in vars.items }}\n",
+    );
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) {
       expect(result.failure).toBeInstanceOf(LandofileParseError);
@@ -173,13 +180,13 @@ const discoverExit = () =>
   );
 
 describe("LandofileService.discover renders templates before parse", () => {
-  test("a handlebars Landofile renders, then decodes to a valid Landofile", async () => {
+  test("a lando Landofile renders, then decodes to a valid Landofile", async () => {
     process.env.LANDO_TEMPLATE_TEST_NAME = "rendered-app";
     try {
       await withTempCwd(async (dir) => {
         await writeFile(
           join(dir, ".lando.yml"),
-          ["template: handlebars", "name: {{env.LANDO_TEMPLATE_TEST_NAME}}", "runtime: 4", ""].join("\n"),
+          ["template: lando", "name: {{env.LANDO_TEMPLATE_TEST_NAME}}", "runtime: 4", ""].join("\n"),
         );
         process.chdir(dir);
         const exit = await discoverExit();
@@ -195,7 +202,7 @@ describe("LandofileService.discover renders templates before parse", () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        ["template: handlebars", "name: app", "{{#each items}}", ""].join("\n"),
+        ["template: lando", "name: app", "{{ for item in vars.items }}", ""].join("\n"),
       );
       process.chdir(dir);
       const exit = await discoverExit();

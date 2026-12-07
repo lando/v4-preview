@@ -31,7 +31,6 @@ const planWithPublication = (publication: EndpointPublication): AppPlan => {
     name: serviceName,
     type: "web",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
     environment: {},
     mounts: [],
@@ -503,8 +502,11 @@ describe("create-body service publish ports", () => {
     },
   );
 
-  test("a pinned start bind rejection does not retry", async () => {
-    const fake = makeFakeApi({ startStatuses: [500], startBodies: ["address already in use"] });
+  test("a pinned start bind rejection reports the occupied port and does not retry", async () => {
+    const fake = makeFakeApi({
+      startStatuses: [500],
+      startBodies: ["listen tcp 127.0.0.1:31500: bind: address already in use"],
+    });
     const result = await Effect.runPromise(
       bringUp(planWithPublication({ hostPort: 31500 }), { api: fake.api, ctx, platform: "linux" }).pipe(
         Effect.result,
@@ -512,10 +514,38 @@ describe("create-body service publish ports", () => {
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ServiceStartError", operation: "bringUp.start" },
+      failure: {
+        _tag: "ServiceStartError",
+        operation: "bringUp.start",
+        publishRefusal: { reason: "occupied", hostPorts: [31500] },
+        remediation: expect.stringMatching(/31500.*\bfree\b.*\bpublish another port\b.*\bretry\b/iu),
+      },
     });
     expect(createCalls(fake.calls)).toHaveLength(1);
     expect(fake.calls.filter((call) => call.path.endsWith("/start"))).toHaveLength(1);
+  });
+
+  test("a pinned create permission denial reports the refused port and engine remediation", async () => {
+    const fake = makeFakeApi({
+      createStatuses: [500],
+      createBodies: ["listen tcp 127.0.0.1:80: bind: permission denied"],
+    });
+
+    const result = await Effect.runPromise(
+      Effect.result(
+        bringUp(planWithPublication({ hostPort: 80 }), { api: fake.api, ctx, platform: "linux" }),
+      ),
+    );
+
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ServiceStartError",
+        operation: "bringUp.create",
+        publishRefusal: { reason: "permission-denied", hostPorts: [80] },
+        remediation: expect.stringMatching(/\b80\b.*\bpublish a port it allows\b.*\bretry\b/iu),
+      },
+    });
   });
 
   test("a second start failure retains both responses and keeps the recreated container", async () => {

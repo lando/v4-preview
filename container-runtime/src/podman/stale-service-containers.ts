@@ -141,8 +141,9 @@ export const bringDownStaleServiceContainers = Effect.fn("RuntimeProvider.bringD
         { api, ctx },
       ).pipe(mapFailures((error) => retainShutdownObservations(error, shutdownObservations)));
       changed = changed || result.changed;
-      receipts.push({ service, containerId: container.containerId, action: result.action });
-      shutdownObservations.push(...result.shutdownObservations);
+      const { changed: _, shutdownObservations: observed, ...receipt } = result;
+      receipts.push({ service, containerId: container.containerId, ...receipt });
+      shutdownObservations.push(...observed);
     }
     return { changed, receipts, shutdownObservations };
   },

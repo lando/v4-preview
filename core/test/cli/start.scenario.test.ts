@@ -136,7 +136,6 @@ const servicePlan = (name: "web" | "database"): ServicePlan => ({
       }
     : {}),
   provider: providerId,
-  primary: name === "web",
   artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
   command: name === "web" ? ["node", "server.js"] : ["postgres"],
   environment: {},
@@ -892,7 +891,6 @@ const globalPlan = (serviceIds: ReadonlyArray<string>): AppPlan => {
         name: ServiceName.make(id),
         type: "lando",
         provider: ProviderId.make("lando"),
-        primary: false,
         endpoints: [
           {
             kind: "published" as const,

@@ -397,3 +397,33 @@ test("counts undelivered queued chunks against the retained byte budget", async 
     }),
   );
 });
+
+test("masks credentials that straddle the 64 KiB piece cap in live progress and capture (#2995)", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const { sink, owner, text, service } = yield* progressFixture();
+      const cases = [
+        `${"x".repeat(65_528)} DB_PASSWORD=hunter2sekret done\n`,
+        `${"x".repeat(65_529)},"password":"hunter2member"}\n`,
+        `${"x".repeat(65_532)} Bearer hunter2bearer done\n`,
+      ];
+      for (const line of cases) {
+        yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: line });
+      }
+      yield* owner.finish();
+      const delivered = text();
+      expect(delivered).not.toContain("hunter2");
+      expect(delivered).not.toContain("sekret");
+      expect(delivered).not.toContain("member");
+      expect(delivered).not.toContain("bearer");
+      expect(delivered).toContain("DB_PASSWORD=[redacted] done\n");
+      expect(delivered).toContain(',"password":"[redacted]"}\n');
+      expect(delivered).toContain("Bearer [redacted] done\n");
+      const retained = owner.capture
+        .snapshot(yield* service.forProfile("secrets"))
+        .chunks.map((frame) => frame.chunk)
+        .join("");
+      expect(retained).not.toContain("hunter2");
+    }),
+  );
+});

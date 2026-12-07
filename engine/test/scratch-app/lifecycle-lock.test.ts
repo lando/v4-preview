@@ -26,7 +26,7 @@ const ready = {
 
 const acquire = (detached: boolean) =>
   Effect.flatMap(ScratchAppService, (service) =>
-    service.acquire({ source: { kind: "fork" }, isolate: "none", detached }),
+    service.acquire({ source: { kind: "fork" }, isolate: "cwd", detached }),
   );
 
 test("#2292 discovers and prunes build-output-only scratch ids", async () => {

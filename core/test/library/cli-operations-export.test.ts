@@ -16,7 +16,9 @@ import {
   renderGlobalPolicyChangeResult,
 } from "@lando/core/cli/operations";
 import { FailureRoleAnnotation } from "@lando/sdk/command-result";
-import { Cause, Context, Effect, Exit, Result } from "effect";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, Context, Effect, Exit, Layer, Result } from "effect";
 
 import corePackage from "../../package.json";
 
@@ -131,9 +133,13 @@ describe("@lando/core/cli/operations package export", () => {
       });
 
       const result = await Effect.runPromise(
-        invokeOperation(listServices({ userCacheRoot, userDataRoot, discoverContainers: async () => [] }), {
+        invokeOperation(listServices({ userCacheRoot, userDataRoot }), {
           render: renderAppsListResult,
-        }).pipe(Effect.provide(runtime)),
+        }).pipe(
+          Effect.provide(
+            Layer.merge(runtime, Layer.succeed(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry())),
+          ),
+        ),
       );
 
       expect(result).toEqual({

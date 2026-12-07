@@ -6,6 +6,7 @@ import type {
   PublishedEndpoint,
   ServicePlan,
 } from "@lando/sdk/schema";
+import { serviceProcessLowering } from "./command-supervision.ts";
 import { containerMountIntent } from "./container-mounts.ts";
 import { serviceContainerName } from "./container-name.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
@@ -36,9 +37,16 @@ export interface MergeAppliedPlanOptions {
   readonly complete?: boolean;
 }
 
-/** Retain earlier service metadata when a provider applies only a subset of the app. */
 const appliedWithoutEvents = (plan: AppPlan): plan is AppliedAppPlan => !("events" in plan);
 
+const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
+  const { primaryService } = plan;
+  if (primaryService === undefined || Object.hasOwn(plan.services, primaryService)) return plan;
+  const { primaryService: _primaryService, ...record } = plan;
+  return record;
+};
+
+/** Retain earlier service metadata when a provider applies only a subset of the app. */
 export const mergeAppliedPlan = (
   previous: AppPlan | undefined,
   desired: AppPlan,
@@ -46,8 +54,11 @@ export const mergeAppliedPlan = (
 ): AppliedAppPlan => {
   const { events: _events, ...projected } = desired;
   const incoming = appliedWithoutEvents(desired) ? desired : projected;
-  if (options.complete === true || previous === undefined || previous.id !== incoming.id) return incoming;
-  const carried = Object.entries(previous.services).filter(([name]) => !(name in incoming.services));
+  if (options.complete === true || previous === undefined || previous.id !== incoming.id)
+    return retainRecordedPrimary(incoming);
+  const carried = Object.entries(previous.services).filter(
+    ([name]) => !Object.hasOwn(incoming.services, name),
+  );
   // Carried routes are appended when the incoming plan does not name them, so an
   // untouched container keeps the route refs and backend binding it was created
   // with even beside new per-scheme routes for the selected services.
@@ -95,7 +106,7 @@ export const mergeAppliedPlan = (
   const carriedPolicies = Object.entries(previous.fileSyncPolicy?.services ?? {}).filter(([name]) =>
     carriedNames.has(name),
   );
-  const merged = {
+  const merged = retainRecordedPrimary({
     ...incoming,
     routes,
     stores,
@@ -109,7 +120,7 @@ export const mergeAppliedPlan = (
           },
         }),
     services: { ...services, ...incoming.services },
-  };
+  });
   if (previous.valueModel !== 1 && carried.length > 0) {
     const { valueModel: _valueModel, ...observed } = merged;
     return observed;
@@ -274,6 +285,11 @@ export interface ContainerCreateBodyOptions {
    * instead of the image's own user.
    */
   readonly createUser?: string;
+  /**
+   * The final image's own ENTRYPOINT, read at create only when a supervised
+   * service wraps it. Absent and null both mean the image has none.
+   */
+  readonly imageEntrypoint?: ReadonlyArray<string> | null;
 }
 
 const missingArtifact = (artifact: ServicePlan["artifact"]): never => {
@@ -292,14 +308,15 @@ export const containerCreateBodyFragment = (
   }
   const healthcheck = containerHealthcheck(service.healthcheck, plan, service);
   const exposedPorts = containerExposedPorts(service.endpoints);
+  const process = serviceProcessLowering(service, options.imageEntrypoint);
 
   return {
     ...(options.name === undefined ? {} : { name: options.name }),
     Image: artifact.ref,
     Hostname: serviceContainerName(plan, service.name),
     Env: envArrayFromRecord(options.environment ?? literalServiceEnvironment(service)),
-    Cmd: normalizeCommand(service.command),
-    Entrypoint: normalizeEntrypoint(service.entrypoint),
+    Cmd: process.cmd,
+    Entrypoint: process.entrypoint,
     WorkingDir: service.workingDirectory,
     ...((options.createUser ?? service.user) ? { User: options.createUser ?? service.user } : {}),
     ...(healthcheck === undefined ? {} : { Healthcheck: healthcheck }),

@@ -1,0 +1,7 @@
+# lando-lint: expect-invalid YAML reads the unquoted True as a boolean
+name: typed-spelling
+primary: app
+services:
+  app:
+    type: "node:22"
+    packageCache: True

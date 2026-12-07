@@ -7,11 +7,11 @@ import type {
   RouteUrlBindingError,
   ScratchAppError,
   ScratchAppNotFoundError,
-  ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
 } from "../errors/index.ts";
 import { type AbsolutePath, type AppRef, type IsolateMode, ServiceName } from "../schema/index.ts";
 import { exactRouteAddress, patternRouteAddress } from "../schema/route-address.ts";
+import type { ScratchForkExcludes } from "../schema/scratch-fork-excludes.ts";
 
 export interface ScratchAppPaths {
   readonly base: AbsolutePath;
@@ -30,18 +30,6 @@ export type ScratchAcquireSource =
     }
   | Extract<ScratchSource, { readonly kind: "recipe" }>;
 
-/**
- * Opt-in to mounting the host current working directory ($PWD) into the
- * scratch app's primary service. Presence of this object enables the mount;
- * `target` overrides the container mount point (defaults to the primary
- * service's appMount destination, or `/app`).
- */
-export interface ScratchMountCwd {
-  readonly target?: string;
-}
-
-type ScratchAcquireIsolationMode = IsolateMode | "none";
-
 export interface ScratchAcquireInput {
   readonly source: ScratchAcquireSource;
   readonly detached: boolean;
@@ -49,16 +37,17 @@ export interface ScratchAcquireInput {
   readonly answers?: Record<string, string>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  /** Isolation mode; legacy `none` is accepted as an input alias for `cwd`. */
-  readonly isolate?: ScratchAcquireIsolationMode;
-  /** Mount $PWD into the scratch app's primary service (`--mount-cwd`). */
-  readonly mountCwd?: ScratchMountCwd;
+  /** Isolation mode. Defaults to full for forks and baked for recipes. */
+  readonly isolate?: IsolateMode;
+  /** Add one writable cwd bind at an absolute container path in the primary service. */
+  readonly cwdMountTarget?: string;
   /**
    * Join the shared cross-app network and expose the global app's storage
    * scope (`--share-global-storage`). Explicit opt-in; never inferred.
    */
   readonly shareGlobalStorage?: boolean;
-  readonly excludes?: ReadonlyArray<string>;
+  /** Additional path patterns for a full fork only. An empty list is equivalent to omitting it. */
+  readonly excludes?: typeof ScratchForkExcludes.Encoded;
   readonly keepOnFailure?: boolean;
   readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
@@ -184,7 +173,6 @@ export class ScratchAppService extends Context.Service<
     ) => Effect.Effect<
       ScratchHandle,
       | ScratchSourceUnresolvedError
-      | ScratchIsolationConflictError
       | ScratchAppError
       | RouteUrlBindingError
       | AppPlacementError

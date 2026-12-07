@@ -3,6 +3,7 @@ import type { DatabaseConnection } from "@lando/sdk/schema";
 import { containerAddress } from "./container-address.ts";
 import { mongoAdminProof } from "./mongodb-admin-proof.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
+import { mysqlTestSchemaGrants } from "./mysql-test-grants.ts";
 import { postgresManagedAdminProofSql } from "./postgres-admin-policy.ts";
 import type { ClientRequest } from "./types.ts";
 
@@ -56,6 +57,20 @@ grants=$(MYSQL_PWD="$ADMIN_PASSWORD" localdb -u lando_admin -e "SHOW GRANTS FOR 
 escaped=$(printf '%s' "$DATABASE" | sed 's/_/\\_/g')
 printf '%s\n' "$grants" | grep -Fq "GRANT ALL PRIVILEGES ON \x60$DATABASE\x60.* TO " ||
   printf '%s\n' "$grants" | grep -Fq "GRANT ALL PRIVILEGES ON \x60$escaped\x60.* TO "
+partial=0
+if [ "$FAMILY" = mysql ]; then
+  partial=$(MYSQL_PWD="$ADMIN_PASSWORD" localdb -u lando_admin -e 'SELECT @@partial_revokes' 2>/dev/null || printf 0)
+fi
+if [ "$partial" = 1 ] || [ "$partial" = ON ] || [ "$partial" = on ]; then
+  expected_test_grants="$TEST_GRANTS_LITERAL"
+else
+  expected_test_grants="$TEST_GRANTS_PRIMARY"
+fi
+if [ -n "$expected_test_grants" ]; then
+  for pattern in $expected_test_grants; do
+    printf '%s\n' "$grants" | grep -Fq "GRANT ALL PRIVILEGES ON \x60$pattern\x60.* TO " || exit 1
+  done
+fi
 if [ -n "$ROOT_PASSWORD" ]; then
   if printf '%s\n' "$inventory" | grep -Fxq localhost; then
     [ "$(MYSQL_PWD="$ROOT_PASSWORD" localdb -u root -e 'SELECT CURRENT_USER()')" = root@localhost ]
@@ -105,6 +120,17 @@ export const matchedBatch = (input: {
 }): ClientRequest | undefined => {
   const { user, database, family, port, password, rootPassword, adminPassword } = input;
   if (!/^[a-zA-Z0-9_]+$/u.test(user) || !/^[a-zA-Z0-9_]+$/u.test(database)) return undefined;
+  const isMysqlFamily = family === "mysql" || family === "mariadb";
+  const testGrantsPrimary = isMysqlFamily
+    ? mysqlTestSchemaGrants(database, false)
+        .map((grant) => grant.pattern)
+        .join(" ")
+    : "";
+  const testGrantsLiteral = isMysqlFamily
+    ? mysqlTestSchemaGrants(database, true)
+        .map((grant) => grant.pattern)
+        .join(" ")
+    : "";
   const mongoUri = (user: string, password: string) =>
     `mongodb://${encodeURIComponent(user)}:${encodeURIComponent(password)}@127.0.0.1:${port}/admin?directConnection=true&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000`;
   return {
@@ -114,6 +140,9 @@ export const matchedBatch = (input: {
       FAMILY: family,
       USER_NAME: user,
       DATABASE: database,
+      ...(isMysqlFamily
+        ? { TEST_GRANTS_PRIMARY: testGrantsPrimary, TEST_GRANTS_LITERAL: testGrantsLiteral }
+        : {}),
       ...(family === "mongodb"
         ? { ADMIN_URI: mongoUri("lando_admin", adminPassword), APP_URI: mongoUri(user, password) }
         : {

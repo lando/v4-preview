@@ -160,8 +160,8 @@ describe("built-in command registry contract", () => {
 
     // When: the status gates and catalog execution call sites are located.
     const deferredGate = body.indexOf('entry.status.kind === "deferred"');
-    const exemptAdapter = body.indexOf("runNativeOnlyBuiltIn(entry, command, signal, context)");
-    const catalogExecution = body.indexOf("runBuiltInCommand(entry, command, signal, hostProxy, context)");
+    const exemptAdapter = body.indexOf("runNativeOnlyBuiltIn(entry, tokens, signal, context)");
+    const catalogExecution = body.indexOf("runBuiltInCommand(entry, tokens, signal, hostProxy, context)");
 
     // Then: deferred entries fail before explicit exemptions and implemented entries run directly.
     expect(functionStart).toBeGreaterThanOrEqual(0);

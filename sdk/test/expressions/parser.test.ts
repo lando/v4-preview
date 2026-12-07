@@ -4,6 +4,8 @@ import {
   type ExpressionNode,
   type ExpressionTemplate,
   type ShellParamSegment,
+  encodeExpressionLiteral,
+  evaluateTemplateEither,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import { Result } from "effect";
@@ -20,6 +22,66 @@ const parseTemplate = (
   }
   return result.success;
 };
+
+test("round-trips literal text across overlapping expression openers", () => {
+  const check = (text: string): void => {
+    const { segments } = parseTemplate(encodeExpressionLiteral(text), { bareShellParameters: "preserve" });
+    expect(segments, JSON.stringify(text)).toEqual(text === "" ? [] : [{ kind: "LiteralSegment", text }]);
+  };
+  let strings = [""];
+  for (let length = 0; length <= 7; length++) {
+    for (const text of strings) check(text);
+    strings = strings.flatMap((text) => ["$", "{", "}", "x"].map((character) => text + character));
+  }
+  check("echo ${{ github.sha }} / ${HOME} / {{ app.name }} / $NAME");
+  check("$$${{ fromJSON('a''}}b') }} / ${{");
+});
+
+test.each([
+  "${{ x }}",
+  "${{x}}",
+  "${{{ x }}",
+  "${{ x }}}",
+  "${{ format('{0}', x) }}",
+  "${{ fromJSON('{{') }}",
+  "${{ x {{ app.name }} }}",
+])("treats %s as literal text", (source) => {
+  expect(parseTemplate(source)).toEqual({
+    whole: false,
+    segments: [{ kind: "LiteralSegment", text: source }],
+  });
+});
+
+test("protects quoted closers and inner openers but not adjacent expressions", () => {
+  const foreign = "${{ fromJSON('a''}}b') }}${{ $NAME ${secret:NAME} {{ env.HOME }}";
+  const literal = `${foreign}=$NAME`;
+  const source = `${foreign}={{ app.name }}$NAME`;
+  const separators: number[] = [];
+  const template = parseTemplate(source, {
+    bareShellParameters: "preserve",
+    literalSeparator: { characters: ":=", onMatch: (offset) => separators.push(offset) },
+  });
+  expect(separators).toEqual([foreign.length]);
+  expect(Result.getOrThrow(evaluateTemplateEither(template, { app: { name: "demo" } }))).toBe(
+    `${foreign}=demo$NAME`,
+  );
+  expect(parseTemplate(literal).segments).toEqual([
+    { kind: "LiteralSegment", text: `${foreign}=` },
+    { kind: "ShellParamSegment", name: "NAME", operator: "plain" },
+  ]);
+});
+
+test("locates incomplete foreign spans and leaves explicitly escaped openers alone", () => {
+  const source = "one\r\n  ${{";
+  expect(Result.getOrThrow(Result.flip(parseExpressionEither(source, { filePath })))).toMatchObject({
+    _tag: "LandofileExpressionParseError",
+    line: 2,
+    column: 3,
+    message: "Unterminated literal expression.",
+  });
+  expect(parseTemplate("$${{ x }}").segments).toEqual([{ kind: "LiteralSegment", text: "${{ x }}" }]);
+  expect(parseTemplate("$${{").segments).toEqual([{ kind: "LiteralSegment", text: "${{" }]);
+});
 
 const interpolationExpression = (source: string): ExpressionNode => {
   const template = parseTemplate(source);
@@ -423,6 +485,19 @@ describe("parseExpression errors", () => {
     expect(result.failure.filePath).toBe(filePath);
     expect(result.failure.line).toBe(1);
     expect(result.failure.column).toBe(4);
+  });
+
+  test.each([
+    ['{{ app.name "s3cret" }}', "Unexpected string literal after expression."],
+    ["{{ app.name extra }}", 'Unexpected token "extra" after expression.'],
+    ["${HOST:=s3cret}", 'Unsupported shell parameter operator ":=".'],
+    ["${HOST.s3cret}", 'Unsupported shell parameter operator ".".'],
+    ["${HOST s3cret}", "Shell parameter names must be identifiers."],
+  ])("describes the failing token in %s without echoing authored text", (source, message) => {
+    // When
+    const result = parseExpressionEither(source, { filePath });
+    // Then
+    expect(Result.isFailure(result) && result.failure.message).toBe(message);
   });
 
   test("reports first-line errors with the base column offset", () => {

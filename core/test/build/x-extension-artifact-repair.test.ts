@@ -43,6 +43,7 @@ import {
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
 import { includeChecksumDelta } from "./x-extension-include-checksum-proof.ts";
 import { includeWhenDelta } from "./x-extension-include-when-proof.ts";
+import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNativeInit } from "./x-extension-native-init-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
@@ -51,6 +52,7 @@ import {
   evolveHistoricalProbePort,
   evolveHistoricalServicePort,
 } from "./x-extension-port-proof.ts";
+import { evolveHistoricalPrimary, landofilePrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
@@ -141,8 +143,14 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalPackageCache(
-    evolveHistoricalDotenv(evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare"))),
+  evolveHistoricalPrimary(
+    evolveHistoricalMountCreateHostPath(
+      evolveHistoricalPackageCache(
+        evolveHistoricalDotenv(
+          evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+        ),
+      ),
+    ),
   );
 
 describe("closed x-* extension artifact repair", () => {
@@ -252,8 +260,12 @@ describe("closed x-* extension artifact repair", () => {
     expect(context.additionalProperties).toBe(false);
     expect(context.patternProperties).toEqual({ [EXTENSION_PATTERN]: {} });
     const properties = requireObject(context.properties, "context properties");
-    expect(Object.keys(properties).sort()).toEqual(parityContext.keys);
-    expect(schemaDigest(blankContextBody(context))).toBe(parityContext.bodySha256);
+    const { primary, ...historicalProperties } = properties;
+    expect(primary).toEqual(landofilePrimary);
+    expect(Object.keys(properties).sort()).toEqual([...parityContext.keys, "primary"].sort());
+    expect(schemaDigest(blankContextBody({ ...context, properties: historicalProperties }))).toBe(
+      parityContext.bodySha256,
+    );
     const historical = { ...context, propertyNames: captured.contextPropertyNames };
     Reflect.deleteProperty(historical, "additionalProperties");
     Reflect.deleteProperty(historical, "patternProperties");
@@ -316,6 +328,7 @@ describe("closed x-* extension artifact repair", () => {
       "output",
     );
     expect(findings.map((finding) => `${finding.changeKind} ${finding.path}`).sort()).toEqual([
+      "property-added $.landofile.primary",
       "property-added $.landofile.serviceDefaults",
       "property-removed $.landofile.env_file",
       `union-narrowed ${toolingDefaultsVarsUnionPath}`,

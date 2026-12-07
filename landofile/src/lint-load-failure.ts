@@ -72,6 +72,7 @@ export const loadFailureViolation = (
       ? {
           ...(error.line === undefined ? {} : { line: error.line }),
           ...(error.column === undefined ? {} : { column: error.column }),
+          ...(error.duplicateKey === undefined ? {} : { duplicateKey: error.duplicateKey }),
         }
       : retained === undefined || path.length === 0
         ? {}

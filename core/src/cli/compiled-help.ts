@@ -14,10 +14,12 @@ import {
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "./cli-help";
 import { type ThisAppHelpRow, commonRows } from "./cold-path-output";
+import { invocationColorMode } from "./color-selection";
 import { buildCommandCatalog } from "./command-catalog";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy, toolingPolicy } from "./flag-claims";
-import { commandResultFormats, formatFlagDefsForCommand, isEnvelopeResultFormat } from "./format-flags";
+import { formatFlagDefsForCommand } from "./format-flag-metadata";
+import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
 import { COMMAND_REGISTRY_MANIFEST } from "./generated/command-registry-manifest";
 import { HelpCommandDescriptor, toolingHelpFields } from "./help-command-descriptor";
 import { commandHelpInput } from "./help-command-input";
@@ -220,7 +222,8 @@ export const printCommandHelp = (
   entry: BuiltInCommandEntry,
   context: CliInvocationContext = processInvocationContext(),
 ): Promise<void> => {
-  if (isEnvelopeResultFormat(activeResultFormat)) {
+  const format = activeResultFormat();
+  if (isEnvelopeResultFormat(format)) {
     return printMachineHelpTarget(
       {
         canonicalId: entry.spec.id,
@@ -230,9 +233,10 @@ export const printCommandHelp = (
         source: "built-in",
         advertisedFormats: [...commandResultFormats(entry.spec)],
         input: commandHelpInput(entry.spec),
+        ...(entry.spec.examples === undefined ? {} : { examples: entry.spec.examples }),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(entry.spec, formatFlagDefsForCommand(entry.spec))),
       },
-      activeResultFormat,
+      format,
       context,
     );
   }
@@ -240,8 +244,8 @@ export const printCommandHelp = (
     renderCommandHelp(entry, {
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
-        env: context.env,
-        rendererMode: activeRendererMode,
+        colorMode: invocationColorMode(context),
+        rendererMode: activeRendererMode(),
       }),
     }),
     context,
@@ -268,7 +272,8 @@ export const printToolingHelp = (
     default:
       return availability satisfies never;
   }
-  if (isEnvelopeResultFormat(activeResultFormat)) {
+  const format = activeResultFormat();
+  if (isEnvelopeResultFormat(format)) {
     const names = toolingTypeableName(entry.id, aliasPolicy);
     return printMachineHelpTarget(
       {
@@ -280,7 +285,7 @@ export const printToolingHelp = (
         ...toolingHelpFields(availability),
         landoFlags: landoFlagsForPolicy(policy),
       },
-      activeResultFormat,
+      format,
       context,
     );
   }
@@ -288,8 +293,8 @@ export const printToolingHelp = (
     renderToolingHelp(entry, {
       styled: shouldStyleHelp({
         isTTY: context.io.stdoutIsTTY === true,
-        env: context.env,
-        rendererMode: activeRendererMode,
+        colorMode: invocationColorMode(context),
+        rendererMode: activeRendererMode(),
       }),
       ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
     }),

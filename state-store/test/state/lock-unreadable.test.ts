@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmod, chown, lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
+import { NativeLockLoader, nativeLock } from "../../src/native-lock.ts";
 import { lockTestAccess } from "./lock-test-access.ts";
 
 const sentinelFor = (dir: string) => join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`);
@@ -83,4 +85,68 @@ for (const [kind, defect] of [
       }
     },
   );
+}
+
+// A releasing POSIX holder unlinks its sentinel, so a waiter's stat can report a link count of 0.
+for (const phase of ["before open", "after the lock is granted"] as const) {
+  for (const [nlink, outcome, expected] of [
+    [
+      0,
+      "retries until the deadline",
+      { _tag: "Failure", failure: { reason: "lock", lockFailure: "timeout" } },
+    ],
+    [1, "acquires", { _tag: "Success" }],
+    [
+      2,
+      "is refused as a hard link",
+      {
+        _tag: "Failure",
+        failure: { reason: "path", remediation: expect.stringContaining("is hard-linked to another file") },
+      },
+    ],
+  ] as const) {
+    test(`a sentinel stat with link count ${nlink} ${phase} ${outcome}`, async () => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-lock-nlink-")));
+      const path = sentinelFor(dir);
+      await writeFile(path, "", { mode: 0o600 });
+      let handleOpen = false;
+      const realLstat = fs.lstatSync;
+      const lstatSpy = spyOn(fs, "lstatSync").mockImplementation(((
+        target: fs.PathLike,
+        options?: fs.StatSyncOptions,
+      ) => {
+        const stat = realLstat(target, options);
+        const faked =
+          target === path && stat !== undefined && handleOpen === (phase === "after the lock is granted");
+        return faked ? Object.assign(stat, { nlink }) : stat;
+      }) as typeof fs.lstatSync);
+      const load = async () => {
+        const open = await nativeLock();
+        return (lockPath: string) => {
+          const handle = open(lockPath);
+          handleOpen = true;
+          return {
+            ...handle,
+            close: () => {
+              handleOpen = false;
+              handle.close();
+            },
+          };
+        };
+      };
+      try {
+        const result = await Effect.runPromise(
+          Effect.result(
+            Effect.scoped(
+              acquireAdvisoryLockAt(path, "test", { privateFileAccess: lockTestAccess, timeoutMs: 100 }),
+            ),
+          ).pipe(Effect.provideService(NativeLockLoader, load)),
+        );
+        expect(result).toMatchObject(expected);
+      } finally {
+        lstatSpy.mockRestore();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
 }

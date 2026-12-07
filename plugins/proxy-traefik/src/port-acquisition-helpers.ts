@@ -1,6 +1,6 @@
 import { RouterPortPinMismatch } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
-import { Effect, absurd } from "effect";
+import { Effect } from "effect";
 
 import { type OccupiedPortHolderFields, fieldsFromPortHolder } from "./occupied-port-warning.ts";
 import {
@@ -20,7 +20,7 @@ import {
 } from "./port-acquisition.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import { identifyAnyPortHolder, systemdUnitForPid } from "./preferred-host-ports-linux.ts";
-import type { TraefikProxyDependencies } from "./proxy-types.ts";
+import type { TraefikProxyDependencies, TraefikStateObservation } from "./proxy-types.ts";
 import { normalizeRouterBindAddress } from "./router-bind-address.ts";
 
 export type ResolvedTryLists = {
@@ -259,21 +259,6 @@ export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
   };
 });
 
-const bindReusable = (bind: BindOutcome | undefined, owned: ReadonlySet<number>, port: number): boolean => {
-  if (bind === undefined) return false;
-  switch (bind.kind) {
-    case "success":
-      return true;
-    case "EADDRINUSE":
-      return owned.has(port);
-    case "EACCES":
-    case "other-error":
-      return false;
-    default:
-      return absurd<never>(bind);
-  }
-};
-
 const publicPortStillOwned = (
   bind: BindOutcome | undefined,
   owned: ReadonlySet<number>,
@@ -288,6 +273,13 @@ export const stillOwnPersisted = Effect.fn("TraefikRouter.stillOwnPersisted")(fu
   probed: ProbedAcquisition,
   bindAddress: string,
 ) {
+  if (previous.socketsActive) {
+    const { bindHttpPort, bindHttpsPort } = previous;
+    if (bindHttpPort === undefined || bindHttpsPort === undefined) return false;
+    // The provider owns the backend hops, not the systemd listeners on the public ports.
+    const owned = yield* ownedRouterPorts(dependencies, [bindHttpPort, bindHttpsPort]);
+    return owned.has(bindHttpPort) && owned.has(bindHttpsPort);
+  }
   if (dependencies.paths.platform === "win32" && dependencies.globalApp.ownedPublishPorts !== undefined) {
     const owned = new Set(
       yield* dependencies.globalApp.ownedPublishPorts(ServiceName.make("traefik"), [
@@ -298,70 +290,53 @@ export const stillOwnPersisted = Effect.fn("TraefikRouter.stillOwnPersisted")(fu
     return owned.has(previous.httpPort) && owned.has(previous.httpsPort);
   }
   const override = dependencies.socketProxy?.classifyOverride;
-  const hopPorts = [previous.bindHttpPort, previous.bindHttpsPort].filter(
-    (port): port is number => port !== undefined,
-  );
   if (override !== undefined) {
     const publicOccupied = [previous.httpPort, previous.httpsPort].filter((port) => {
       const bind = probed.httpBinds[port] ?? probed.httpsBinds[port];
       return bind?.kind === "EADDRINUSE";
     });
-    const hopOccupied = hopPorts.filter((port) => {
-      const bind = probed.httpBinds[port] ?? probed.httpsBinds[port];
-      return bind?.kind === "EADDRINUSE";
-    });
-    const owned = yield* ownedRouterPorts(dependencies, [...publicOccupied, ...hopOccupied]);
-    if (
-      !publicPortStillOwned(probed.httpBinds[previous.httpPort], owned, previous.httpPort) ||
-      !publicPortStillOwned(probed.httpsBinds[previous.httpsPort], owned, previous.httpsPort)
-    ) {
-      return false;
-    }
-    for (const hop of hopPorts) {
-      const hopBind = probed.httpBinds[hop] ?? probed.httpsBinds[hop];
-      if (!bindReusable(hopBind, owned, hop)) return false;
-    }
-    return true;
+    const owned = yield* ownedRouterPorts(dependencies, publicOccupied);
+    return (
+      publicPortStillOwned(probed.httpBinds[previous.httpPort], owned, previous.httpPort) &&
+      publicPortStillOwned(probed.httpsBinds[previous.httpsPort], owned, previous.httpsPort)
+    );
   }
   const probe = dependencies.probeBind ?? probeBind;
   const httpBind = yield* probe(bindAddress, previous.httpPort);
   const httpsBind = yield* probe(bindAddress, previous.httpsPort);
-  const hopBinds: Array<{ readonly port: number; readonly bind: BindOutcome }> = [];
-  for (const hop of hopPorts) {
-    hopBinds.push({ port: hop, bind: yield* probe(bindAddress, hop) });
-  }
   const occupied = [
     ...(httpBind.kind === "EADDRINUSE" ? [previous.httpPort] : []),
     ...(httpsBind.kind === "EADDRINUSE" ? [previous.httpsPort] : []),
-    ...hopBinds.filter((entry) => entry.bind.kind === "EADDRINUSE").map((entry) => entry.port),
   ];
   const owned = yield* ownedRouterPorts(dependencies, occupied);
-  if (
-    !publicPortStillOwned(httpBind, owned, previous.httpPort) ||
-    !publicPortStillOwned(httpsBind, owned, previous.httpsPort)
-  ) {
-    return false;
-  }
-  for (const { port, bind } of hopBinds) {
-    if (!bindReusable(bind, owned, port)) return false;
-  }
-  return true;
+  return (
+    publicPortStillOwned(httpBind, owned, previous.httpPort) &&
+    publicPortStillOwned(httpsBind, owned, previous.httpsPort)
+  );
 });
 
 export const pinMismatch = (
   previous: PersistedPair,
   pin: NonNullable<TraefikProxyDependencies["routerPin"]>,
-): RouterPortPinMismatch =>
-  new RouterPortPinMismatch({
-    message: "Landofile router pin does not match the persisted host-router pair.",
+  observation: Exclude<TraefikStateObservation, "stopped">,
+): RouterPortPinMismatch => {
+  const provider = typeof observation === "object" ? observation.providerId : undefined;
+  return new RouterPortPinMismatch({
+    message:
+      observation === "running"
+        ? "Landofile router pin does not match the persisted host-router pair."
+        : `Lando could not confirm that Traefik is stopped${provider === undefined ? "" : ` on provider ${provider}`}, so it cannot change the saved router ports.`,
     proxyId: "traefik",
     runningHttp: previous.httpPort,
     runningHttps: previous.httpsPort,
     ...(pin.httpPort === undefined ? {} : { requestedHttp: pin.httpPort }),
     ...(pin.httpsPort === undefined ? {} : { requestedHttps: pin.httpsPort }),
     remediation:
-      "Align router.httpPort/httpsPort with the running pair, or set those ports in config.yml and run lando setup.",
+      observation === "running"
+        ? "Align router.httpPort/httpsPort with the running pair, or set those ports in config.yml and run lando setup."
+        : `Make sure ${provider === undefined ? "the provider that runs Traefik" : `provider ${provider}`} is installed and reachable. To stay on that provider, run \`lando global:stop --service=traefik\` and retry. To switch, stop apps that depend on the old provider's global services, then run \`lando setup --provider=<new-provider>\` to retire its global app.`,
   });
+};
 
 export const pinDiffers = (
   previous: PersistedPair,

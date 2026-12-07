@@ -4,9 +4,39 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as sdk from "@lando/sdk";
+import { LandofileParseError } from "@lando/sdk/errors";
 import { Effect, Predicate } from "effect";
 import { importAuthorModule } from "../src/author-modules.ts";
 import { hostModules } from "../src/host-module-table.ts";
+import { loadLandofileTs } from "../src/ts-loader.ts";
+
+test.each(["missing", "unexported"] as const)("guides users on a %s import", async (kind) => {
+  const appRoot = await mkdtemp(join(tmpdir(), "lando-author-import-"));
+  try {
+    const filePath = join(appRoot, ".lando.ts");
+    const pkg = "lando-fixture-author-dep";
+    const dependency = join(appRoot, "node_modules", pkg);
+    await Bun.write(join(appRoot, "node_modules", ".keep"), "");
+    if (kind === "unexported") {
+      await Bun.write(join(dependency, "package.json"), JSON.stringify({ name: pkg, exports: "./entry.js" }));
+      await Bun.write(join(dependency, "entry.js"), "export default 'public';");
+      await Bun.write(join(dependency, "private.js"), "export default 'private';");
+    }
+    const specifier = kind === "missing" ? pkg : `${pkg}/private.js`;
+    const content = `import value from "${specifier}"; export default value;`;
+    await Bun.write(filePath, content);
+
+    const result = await Effect.runPromise(Effect.flip(loadLandofileTs({ appRoot, filePath, content })));
+
+    expect(result).toBeInstanceOf(LandofileParseError);
+    expect(result).toMatchObject({ filePath });
+    expect(result.remediation).toContain(pkg);
+    expect(result.remediation).toMatch(/install/iu);
+    expect(result.remediation).toMatch(/expos|export/iu);
+  } finally {
+    await rm(appRoot, { recursive: true, force: true });
+  }
+});
 
 test("author imports share host functions, schemas and tags outside node_modules", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-author-"));
@@ -87,9 +117,17 @@ for (const scenario of ["concurrent", "competing", "contribution"] as const) {
         export { definePlugin } from "@lando/sdk/plugins";
         export { succeed } from "effect/Effect";
         export { HttpClient } from "effect/http/HttpClient";
+        ${scenario === "competing" ? 'export { packageProof } from "fixture-author-exports";' : ""}
       `,
       );
       if (scenario === "competing") {
+        const name = "fixture-author-exports";
+        const dependency = join(root, "node_modules", name);
+        await Bun.write(join(dependency, "package.json"), JSON.stringify({ name, exports: "./entry.mjs" }));
+        await Bun.write(
+          join(dependency, "entry.mjs"),
+          'import { succeed } from "effect/Effect"; export const packageProof = { value: "exports-only", succeed };',
+        );
         for (const name of ["@lando/sdk", "effect"]) {
           await Bun.write(
             join(root, "node_modules", name, "package.json"),
@@ -111,6 +149,7 @@ for (const scenario of ["concurrent", "competing", "contribution"] as const) {
         const modules = await Promise.all(Array.from({ length: ${scenario === "concurrent" ? 8 : 1} }, (_, i) => importAuthorModule(${JSON.stringify(author)} + "?i=" + i)));
         for (const m of modules) {
           if (m.defineLandofile !== sdk.defineLandofile || m.ServiceConfig !== sdk.Schema.ServiceConfig || m.LandofileService !== sdk.Services.LandofileService || m.succeed !== Effect.succeed || m.HttpClient !== HttpClient) throw new Error("host identity mismatch");
+          if (${scenario === "competing"} && (m.packageProof?.value !== "exports-only" || m.packageProof?.succeed !== Effect.succeed)) throw new Error("installed dependency failed to load with the host Effect");
         }
       `;
       const child = Bun.spawn([process.execPath, "--eval", driver], {

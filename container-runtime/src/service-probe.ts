@@ -8,7 +8,7 @@ import {
   serviceListenerTarget,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { CONTAINER_HELPER_PROBE_EXECUTABLE } from "./container-helper.ts";
+import { CONTAINER_HELPER_ENGINE_EXECUTABLE } from "./container-helper.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
 
 const isPort = Schema.is(PortNumber);
@@ -71,13 +71,13 @@ export const compileServiceProbe = (
     case "http":
       return probe.url === undefined
         ? undefined
-        : [CONTAINER_HELPER_PROBE_EXECUTABLE, "probe-http", "--url", probe.url, "--timeout", timeout];
+        : [CONTAINER_HELPER_ENGINE_EXECUTABLE, "probe-http", "--url", probe.url, "--timeout", timeout];
     case "tcp": {
       const listener = serviceProbeListener(probe);
       if (listener === undefined) return undefined;
       const { host, port } = resolveListener(listener);
       return [
-        CONTAINER_HELPER_PROBE_EXECUTABLE,
+        CONTAINER_HELPER_ENGINE_EXECUTABLE,
         "probe-tcp",
         "--host",
         host,

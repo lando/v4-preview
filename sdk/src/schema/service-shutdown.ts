@@ -67,14 +67,6 @@ const shutdownObservations = Schema.optionalKey(Schema.Array(ServiceShutdownObse
   description: "Observed shutdown facts; providers without observation support may omit this field.",
 });
 
-// ==== Provider teardown receipts
-// Successful resource actions can carry observations made before removal.
-
-export const FileSyncQuiesceResult = Schema.Struct({
-  shutdownObservations,
-}).annotate({ description: "Shutdown facts from quiescing file sync writers, without deleting app data." });
-export type FileSyncQuiesceResult = typeof FileSyncQuiesceResult.Type;
-
 // ==== Bring-down dispositions and receipts
 // What a provider bring-down did to each owned container: stop keeps it, remove deletes it.
 
@@ -126,6 +118,22 @@ const containerReceiptFields = {
     description: "Native container id acted on; omitted when no container was found.",
   }),
   action: ContainerBringDownAction,
+  stopRequest: Schema.optionalKey(
+    Schema.Struct({
+      elapsedMs: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)).annotate({
+        description: "Elapsed milliseconds of the successful stop request, excluding inspection and removal.",
+      }),
+      gracePeriodSeconds: Schema.optionalKey(
+        Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+      ).annotate({
+        description:
+          "Configured stop grace period in seconds, when reported by inspection of this container.",
+      }),
+    }),
+  ).annotate({
+    description:
+      "Timing of the native container stop request, present only when the runtime reported HTTP 204.",
+  }),
 };
 
 export const ContainerBringDownReceipt = Schema.Struct(containerReceiptFields).annotate({
@@ -136,6 +144,14 @@ export type ContainerBringDownReceipt = typeof ContainerBringDownReceipt.Type;
 const containerReceipts = Schema.Array(ContainerBringDownReceipt).annotate({
   description: "One receipt per owned container the bring-down addressed.",
 });
+
+export const FileSyncQuiesceResult = Schema.Struct({
+  containers: Schema.optionalKey(containerReceipts).annotate({
+    description: "What quiescence did to each file sync writer container, when reported by the provider.",
+  }),
+  shutdownObservations,
+}).annotate({ description: "Shutdown facts from quiescing file sync writers, without deleting app data." });
+export type FileSyncQuiesceResult = typeof FileSyncQuiesceResult.Type;
 
 export const BringDownOutcome = Schema.Union([
   Schema.Struct({

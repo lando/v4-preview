@@ -48,6 +48,8 @@ version supports every PHP version. Choose a version supported by your project.
 ## Generated tooling
 
 - `lando drush …`: Drush from `/app/vendor/bin`, working directory `/app`.
+- `lando dr …`: Drupal core's `dr` CLI (Drupal 11.4 and newer) from
+  `/app/vendor/bin`, working directory `/app`.
 - `lando composer …`: Composer for the site, working directory `/app`.
 - `lando drupal-contrib-sync`: Build or update the site to match `.lando.yml`
   and the extension's `composer.json`.

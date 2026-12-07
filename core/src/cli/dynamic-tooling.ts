@@ -5,7 +5,6 @@ import {
 } from "@lando/engine/operations/tooling";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
-import { isStdioRendererIO } from "@lando/renderer/io";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
   type BunShellScriptEmptyError,
@@ -36,7 +35,12 @@ import {
   setActiveCommandId,
 } from "./compiled-runtime";
 import { escapeDiagnosticText } from "./diagnostic-text";
-import { attachToolingHostIo, toolingHostStdin } from "./exec-host-io";
+import {
+  attachToolingHostIo,
+  resolveCliToolingHostIo,
+  resolveCliToolingStdinMode,
+  toolingHostStdin,
+} from "./exec-host-io";
 import { isMachineResultFormat } from "./format-flags";
 import type { LandoFlagMatch } from "./lando-flags";
 import { rejectUnsupportedResultFormat } from "./result-format-guard";
@@ -67,7 +71,7 @@ const withKeyboardHandoff = <A, E, R>(
 
 /** Live sinks only for human formats; envelope formats collect into the result document. */
 const dynamicToolingStreaming = (): { readonly streamingMode?: "live" } =>
-  isMachineResultFormat(activeResultFormat) ? {} : { streamingMode: "live" };
+  isMachineResultFormat(activeResultFormat()) ? {} : { streamingMode: "live" };
 
 const assertNever = (value: never): never => value;
 
@@ -91,14 +95,11 @@ export const runDynamicTooling = async (
   const commandArgv = taskArgv[0] === "--" ? taskArgv.slice(1) : taskArgv;
   prepareDynamicToolingInvocation(name, context);
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const { restore, ...hostIo } =
-    context !== undefined && !isStdioRendererIO(context.io)
-      ? {
-          tty: false,
-          ...(context.io.stdin === undefined ? {} : { stdinStream: context.io.stdin }),
-          restore: () => {},
-        }
-      : attachToolingHostIo(!isMachineResultFormat(activeResultFormat) && activeRendererMode !== "json");
+  const { restore = () => {}, ...hostIo } = resolveCliToolingHostIo(
+    context,
+    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
+    attachToolingHostIo,
+  );
   const interactive = hostIo.tty === true;
   return runWithProcessAbortSignal(
     (signal) =>
@@ -153,12 +154,11 @@ const runDynamicBunShellTooling = async (
   const commandArgv = argv[0] === "--" ? argv.slice(1) : argv;
   prepareDynamicToolingInvocation(name, context);
   if (await emitJsonListModeIfRequested(ToolingResult, context)) return;
-  const mode =
-    context === undefined || isStdioRendererIO(context.io)
-      ? toolingHostStdin(!isMachineResultFormat(activeResultFormat) && activeRendererMode !== "json")
-      : context.io.stdin === undefined
-        ? "none"
-        : "piped";
+  const mode = resolveCliToolingStdinMode(
+    context,
+    !isMachineResultFormat(activeResultFormat()) && activeRendererMode() !== "json",
+    toolingHostStdin,
+  );
   // A script that reads a route fact needs the applied plan and router, so only it boots the app
   // tier; every other script keeps the provider-free minimal path.
   const readsRouteFacts = route.availability._tag === "Ready" && route.availability.readsRouteFacts === true;
@@ -241,8 +241,8 @@ export const renderAliasResolutionFailure = async (
     ...(context === undefined ? {} : { context }),
     commandId,
     error,
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
   });
 };
 
@@ -283,8 +283,8 @@ export const routeResolvedTooling = async (
           ...(context === undefined ? {} : { context }),
           commandId: route.commandId,
           error: route.error,
-          rendererMode: activeRendererMode,
-          resultFormat: activeResultFormat,
+          rendererMode: activeRendererMode(),
+          resultFormat: activeResultFormat(),
         });
       } else await runDynamicToolingFailure(route.name, toolingRouteError(route), context);
       return true;

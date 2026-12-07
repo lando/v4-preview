@@ -7,6 +7,7 @@ import { HostExecutionDefaults } from "@lando/engine/services/host-execution-con
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { type DiscoveryOperation, currentDiscoveryOperation } from "@lando/landofile/operation-scope";
 import type { CacheError, LandofileFormConflictError } from "@lando/sdk/errors";
+import { HostEnvironment } from "@lando/sdk/services";
 import { Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
@@ -65,8 +66,8 @@ const withSlowRebuildNotice = <A, E, R>(
     // Progress belongs to an interactive terminal: piped stderr and machine output never gain a line.
     enabled &&
     invocation.io.isTTY === true &&
-    activeRendererMode !== "json" &&
-    !isMachineResultFormat(activeResultFormat)
+    activeRendererMode() !== "json" &&
+    !isMachineResultFormat(activeResultFormat())
       ? Effect.gen(function* () {
           const notice = yield* Effect.forkChild(
             Effect.sleep(SLOW_REBUILD_NOTICE_DELAY).pipe(
@@ -118,6 +119,7 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
       }),
     ),
     Effect.provideService(CliInvocation, invocation),
+    Effect.provideService(HostEnvironment, env),
     Effect.provideService(HostExecutionDefaults, {
       cwd: options.cwd ?? invocation.cwd,
       env,

@@ -1,18 +1,54 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { APP_LABEL, APP_ROOT_LABEL } from "@lando/container-runtime/labels";
 import { makeLandoPaths } from "@lando/paths";
+import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { Schema } from "effect";
 import { AppsListResultSchema } from "../../src/cli/commands/list.ts";
-import { requestJsonOnSocket } from "../../src/cli/commands/list-runtime-observation.ts";
 import { PoweroffResultSchema, PoweroffStopError } from "../../src/cli/commands/poweroff.ts";
 import { ScratchListResultSchema, ScratchStartResultSchema } from "../../src/cli/commands/scratch.ts";
 import { decodeStart } from "./route-cli-live-support.ts";
 import { liveEnabled } from "./scanner-live-fixture.ts";
+
+const httpSocketPath = (socketPath: string): string =>
+  socketPath.startsWith("npipe:") ? normalizeNamedPipePath(socketPath) : socketPath;
+
+const requestJsonOnSocket = (socketPath: string, path: string): Promise<unknown> =>
+  new Promise((resolveRequest, reject) => {
+    const req = httpRequest(
+      { socketPath: httpSocketPath(socketPath), path, method: "GET", headers: { Host: "localhost" } },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+        });
+        response.on("error", reject);
+        response.on("end", () => {
+          const status = response.statusCode ?? 500;
+          if (status < 200 || status >= 300) {
+            reject(new Error(`Container list failed with HTTP ${status}.`));
+            return;
+          }
+          try {
+            resolveRequest(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          } catch (cause) {
+            reject(cause);
+          }
+        });
+      },
+    );
+    req.on("error", reject);
+    req.setTimeout(1500, () => {
+      req.destroy();
+      reject(new Error("Container list timed out."));
+    });
+    req.end();
+  });
 
 const cliEntry = resolve(import.meta.dir, "../../bin/lando.ts");
 const childTimeout = 120_000;

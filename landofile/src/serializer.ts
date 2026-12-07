@@ -1,9 +1,9 @@
 export * from "@lando/sdk/landofile";
 
-import { isEnvironmentBinding } from "@lando/sdk/expressions";
+import { encodeExpressionLiteral, isEnvironmentBinding } from "@lando/sdk/expressions";
 import { LandofileEmitError, emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
 import { type CompiledLandofile, type ValidationIssuePath, routeUrlPartFact } from "@lando/sdk/schema";
-import { literalSource, templateSource } from "./expression-source.ts";
+import { templateSource } from "./expression-source.ts";
 
 export const compiledLandofileSource = (compiled: CompiledLandofile): Record<string, unknown> => {
   const sites = new Map(compiled.pendingSites.map((site) => [JSON.stringify(site.path), site]));
@@ -36,7 +36,7 @@ export const compiledLandofileSource = (compiled: CompiledLandofile): Record<str
           return value satisfies never;
       }
     }
-    if (typeof value === "string") return path[0] === "recipe" ? value : literalSource(value);
+    if (typeof value === "string") return path[0] === "recipe" ? value : encodeExpressionLiteral(value);
     if (Array.isArray(value)) return value.map((entry, index) => visit(entry, [...path, index]));
     if (isPlainRecord(value))
       return Object.fromEntries(

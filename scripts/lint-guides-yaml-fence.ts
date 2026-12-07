@@ -6,6 +6,7 @@
  * native merge directives; the non-native Fragment codec expects wire tags).
  */
 import { dirname, resolve } from "node:path";
+import { detectTemplateDirective, renderLandofileTemplate } from "@lando/landofile/template-render";
 import { type LandofileParseError, LandofileValidationError } from "@lando/sdk/errors";
 import { decodeLandofileAuthoringLayer, parseLandofile } from "@lando/sdk/landofile";
 import {
@@ -16,6 +17,7 @@ import {
   formatValidationIssueLine,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
+import { landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Predicate, Result, Schema } from "effect";
 
 import type { MdxNode } from "./guides/mdx.ts";
@@ -167,6 +169,7 @@ export const lintYamlDocument = (options: {
   const { sourcePath, content, cwd, fence, formOverride, code, parseCode, diagnostics } = options;
   const context = { sourcePath, fence, code, diagnostics };
   if (formOverride === undefined && content.trim().length === 0) return;
+  const engineId = detectTemplateDirective(content)?.engineId;
   if (formOverride === undefined) {
     // Project only root block keys, before the restricted parser sees foreign YAML.
     // Values and tags are never parsed or validated by this applicability check.
@@ -176,14 +179,24 @@ export const lintYamlDocument = (options: {
     if (classifyYamlFenceDocument(Object.fromEntries(keys.map((key) => [key, null]))).kind === "skip") return;
   }
 
+  if (engineId === landoTemplateEngine.id) {
+    // Authored template syntax is static; the executable guide checks the rendered YAML.
+    const compiled = Effect.runSync(
+      Effect.result(landoTemplateEngine.compile({ id: sourcePath, source: content })),
+    );
+    if (Result.isFailure(compiled))
+      diagnostics.push(
+        fenceDiagnostic({ ...context, code: parseCode }, compiled.failure.message, compiled.failure),
+      );
+    return;
+  }
+
+  const rendered =
+    engineId === "none"
+      ? renderLandofileTemplate({ filePath: sourcePath, content })
+      : Effect.succeed(content);
   const parsed = Effect.runSync(
-    Effect.result(
-      parseLandofile({
-        file: sourcePath,
-        content,
-        cwd,
-      }),
-    ),
+    Effect.result(Effect.flatMap(rendered, (content) => parseLandofile({ file: sourcePath, content, cwd }))),
   );
   if (Result.isFailure(parsed)) {
     const error = parsed.failure;

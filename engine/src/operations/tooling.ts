@@ -38,6 +38,7 @@ import {
   type ResolvedAppTarget,
   loadUserLandofile,
   loadUserLandofileAt,
+  userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
@@ -52,6 +53,7 @@ import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
+import { prepareToolingContainerStep } from "./tooling-selected-start.ts";
 
 export interface RunToolingOptions {
   readonly name: string;
@@ -228,6 +230,13 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   }
 
   const events = yield* Effect.serviceOption(EventService);
+  const usesContainer = requiresProvider(compiled.normalized);
+  const prepareContainerStep = usesContainer
+    ? yield* prepareToolingContainerStep(
+        { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+        options.signal,
+      )
+    : undefined;
   const result = yield* withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
@@ -235,7 +244,8 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
         tool: options.name,
         lookupKey: toolingLookupKey,
         invocations,
-        requiresProvider: requiresProvider(compiled.normalized),
+        requiresProvider: usesContainer,
+        ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),
         redactionTokens,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       }),
@@ -261,6 +271,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
           stderr:
             compiled.redactionTokens.length === 0 ? result.stderr : inputRedactor.redactString(result.stderr),
         }),
+    ...(result.started === undefined ? {} : { started: result.started }),
     redactionTokens,
   };
 });

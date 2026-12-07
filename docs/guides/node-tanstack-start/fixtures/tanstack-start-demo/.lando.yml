@@ -1,8 +1,8 @@
 name: tanstack-start-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"

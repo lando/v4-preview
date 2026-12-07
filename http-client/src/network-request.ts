@@ -151,6 +151,14 @@ export const requestWithNetworkTrust = async (
         remediation: "Use an http(s) Location without embedded credentials for redirect targets.",
       });
     }
+    if (url.protocol === "https:" && next.protocol === "http:") {
+      throw new RedirectError({
+        message: "redirect from https to plain http forbidden",
+        urlOrigin: url.origin,
+        remediation:
+          "Fix the origin so it redirects to an https:// location, or request the final https:// URL directly.",
+      });
+    }
     if (!startsLoopback && shouldBypassProxy(next.href, [])) {
       throw new RedirectError({
         message: "remote redirect to loopback forbidden",

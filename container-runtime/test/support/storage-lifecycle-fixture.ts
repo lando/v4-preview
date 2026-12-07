@@ -68,7 +68,6 @@ export const storageLifecycleFixture = (source: EngineHttpApi, provider: "docker
         name: serviceName,
         type: "storage-fixture",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: image },
         command: storageLifecycleCommand,
         environment: {},

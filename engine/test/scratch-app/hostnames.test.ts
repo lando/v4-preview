@@ -74,6 +74,7 @@ const scratchPlan = (service: ServicePlan): AppPlan => ({
   root: AbsolutePath.make("/tmp/scratch-demo"),
   provider: ProviderId.make("lando"),
   services: { [WEB]: service },
+  primaryService: WEB,
   routes: [
     {
       priority: 2,
@@ -95,7 +96,6 @@ test("moves a planner-filled route hostname to the hostname the scratch app publ
     name: WEB,
     type: "node:22",
     provider: ProviderId.make("lando"),
-    primary: true,
     environment: { [VITE]: "web.demo.lndo.site", UNRELATED: "web.demo.lndo.site" },
     mounts: [],
     endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "web" }],

@@ -1,8 +1,7 @@
+import { quoteMssqlIdentifier, quoteMssqlString } from "@lando/sdk/database-creds";
+
 export const mssqlBackupServicePath = (database: string): string =>
   `/var/opt/mssql/backup/${encodeURIComponent(database)}.bak`;
-
-const identifier = (value: string): string => `[${value.replaceAll("]", "]]")}]`;
-const literal = (value: string): string => `N'${value.replaceAll("'", "''")}'`;
 
 export const mssqlClient = (port: number, extra: ReadonlyArray<string>): ReadonlyArray<string> => [
   "/opt/mssql-tools18/bin/sqlcmd",
@@ -13,6 +12,7 @@ export const mssqlClient = (port: number, extra: ReadonlyArray<string>): Readonl
   "-C",
   "-b",
   "-r1",
+  "-x",
   ...extra,
 ];
 
@@ -30,7 +30,7 @@ export const mssqlBackupCommand = (database: string, port: number): ReadonlyArra
     "-d",
     "master",
     "-Q",
-    `BACKUP DATABASE ${identifier(database)} TO DISK = ${literal(mssqlBackupServicePath(database))} WITH INIT`,
+    `BACKUP DATABASE ${quoteMssqlIdentifier(database)} TO DISK = ${quoteMssqlString(mssqlBackupServicePath(database))} WITH INIT`,
   ]);
 
 export const mssqlRestoreCommand = (database: string, port: number): ReadonlyArray<string> =>
@@ -38,7 +38,7 @@ export const mssqlRestoreCommand = (database: string, port: number): ReadonlyArr
     "-d",
     "master",
     "-Q",
-    `RESTORE DATABASE ${identifier(database)} FROM DISK = ${literal(mssqlBackupServicePath(database))} WITH REPLACE`,
+    `RESTORE DATABASE ${quoteMssqlIdentifier(database)} FROM DISK = ${quoteMssqlString(mssqlBackupServicePath(database))} WITH REPLACE`,
   ]);
 
 export const mssqlResetCommand = (database: string, port: number): ReadonlyArray<string> =>
@@ -46,5 +46,5 @@ export const mssqlResetCommand = (database: string, port: number): ReadonlyArray
     "-d",
     "master",
     "-Q",
-    `ALTER DATABASE ${identifier(database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${identifier(database)}; CREATE DATABASE ${identifier(database)};`,
+    `ALTER DATABASE ${quoteMssqlIdentifier(database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${quoteMssqlIdentifier(database)}; CREATE DATABASE ${quoteMssqlIdentifier(database)};`,
   ]);

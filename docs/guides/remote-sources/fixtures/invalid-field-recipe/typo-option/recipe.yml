@@ -1,0 +1,15 @@
+id: typo-option
+title: Typo option
+description: Condition references a misspelled option.
+version: 1.0.0
+options:
+  flavor:
+    type:
+      kind: boolean
+    default: false
+config:
+  runtime: 4
+variants:
+  - when: options.flavr
+    config:
+      runtime: 4

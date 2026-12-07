@@ -17,10 +17,12 @@ import {
   ContainerHelperAssets,
   Downloader,
   EventService,
+  HostEnvironment,
   PathsService,
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect, type Option } from "effect";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import {
   type HostProbeRunners,
   interruptOnAbort,
@@ -41,6 +43,7 @@ interface ProviderRuntimeContext {
   readonly redaction: Option.Option<Context.Service.Shape<typeof RedactionService>>;
   readonly privateFileAccess: PrivateFileAccess;
   readonly errorRedactor: Redactor;
+  readonly hostEnv?: Readonly<Record<string, string | undefined>>;
 }
 
 export const makeProviderFactory = (services: ProviderRuntimeContext) => {
@@ -57,114 +60,136 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
   return (
     descriptor: { readonly contribution: RuntimeProviderContribution; readonly context: LandoPluginContext },
     desired?: AppPlan,
-  ) => {
-    const { contribution, context } = descriptor;
-    const provider = contribution.make(context).pipe(
-      Effect.provideService(PathsService, paths),
-      Effect.provideService(Downloader, downloader),
-      Effect.provideService(ContainerHelperAssets, containerHelperAssets),
-      Effect.provideService(AppPlanSanitizer, appPlanSanitizer),
-      Effect.map((runtime) =>
-        withProviderErrorRedaction(
-          {
-            ...withOutputRegistration(runtime, (target) => {
-              if (redaction._tag === "None")
-                return Effect.fail(
-                  new ProviderUnavailableError({
-                    providerId: runtime.id,
-                    operation: "registerOutput",
-                    message: "Output redaction is unavailable.",
-                    remediation: "Provide RedactionService when constructing the runtime provider registry.",
-                  }),
+  ) =>
+    Effect.gen(function* () {
+      const effectiveEnv = yield* resolveScopedHostEnv(services.hostEnv);
+      const selectErrorRedactor =
+        effectiveEnv === undefined || effectiveEnv === services.hostEnv
+          ? errorRedactor
+          : redaction._tag === "Some"
+            ? yield* redaction.value.forProfile("secrets", { sourceEnv: { ...effectiveEnv } })
+            : createStandaloneRedactor("secrets", { sourceEnv: { ...effectiveEnv } });
+      const envContainerHelperAssets =
+        effectiveEnv === undefined
+          ? containerHelperAssets
+          : ContainerHelperAssets.of({
+              resolve: (target) =>
+                containerHelperAssets
+                  .resolve(target)
+                  .pipe(Effect.provideService(HostEnvironment, effectiveEnv)),
+            });
+      const { contribution, context } = descriptor;
+      const provider = contribution.make(context).pipe(
+        Effect.provideService(PathsService, paths),
+        Effect.provideService(Downloader, downloader),
+        Effect.provideService(ContainerHelperAssets, envContainerHelperAssets),
+        Effect.provideService(AppPlanSanitizer, appPlanSanitizer),
+        effectiveEnv === undefined
+          ? (effect) => effect
+          : Effect.provideService(HostEnvironment, effectiveEnv),
+        Effect.map((runtime) =>
+          withProviderErrorRedaction(
+            {
+              ...withOutputRegistration(runtime, (target) => {
+                if (redaction._tag === "None")
+                  return Effect.fail(
+                    new ProviderUnavailableError({
+                      providerId: runtime.id,
+                      operation: "registerOutput",
+                      message: "Output redaction is unavailable.",
+                      remediation:
+                        "Provide RedactionService when constructing the runtime provider registry.",
+                    }),
+                  );
+                const selected =
+                  target.plan === undefined && desired?.id === target.app
+                    ? { ...target, plan: desired }
+                    : target;
+                return contribution.appliedStateInventory(context).pipe(
+                  Effect.flatMap(({ plans }) =>
+                    registerProviderOutput({ target: selected, provider: runtime, appliedPlans: plans }),
+                  ),
+                  Effect.provideService(PathsService, paths),
+                  Effect.provideService(PrivateFileAccessService, privateFileAccess),
+                  Effect.provideService(RedactionService, redaction.value),
                 );
-              const selected =
-                target.plan === undefined && desired?.id === target.app
-                  ? { ...target, plan: desired }
-                  : target;
-              return contribution.appliedStateInventory(context).pipe(
-                Effect.flatMap(({ plans }) =>
-                  registerProviderOutput({ target: selected, provider: runtime, appliedPlans: plans }),
-                ),
-                Effect.provideService(PathsService, paths),
-                Effect.provideService(PrivateFileAccessService, privateFileAccess),
-                Effect.provideService(RedactionService, redaction.value),
-              );
-            }),
-            apply: Effect.fnUntraced(function* (plan, options) {
-              yield* validateHealthcheckExecution(plan, services.hostProbeRunners ?? {});
-              const values = planRedactionValues(plan);
-              const redactorOptions = {
-                sourceEnv: { ...process.env },
-                redactionTokens: values.substring,
-                wholeTokenValues: values.wholeToken,
-              };
-              const redactor =
-                redaction._tag === "Some"
-                  ? yield* redaction.value
-                      .registerValues(values.substring)
-                      .pipe(
-                        Effect.andThen(
-                          redaction.value.registerValues(values.wholeToken, { match: "whole-token" }),
+              }),
+              apply: Effect.fnUntraced(function* (plan, options) {
+                yield* validateHealthcheckExecution(plan, services.hostProbeRunners ?? {});
+                const applyEnv = (yield* resolveScopedHostEnv(effectiveEnv)) ?? process.env;
+                const values = planRedactionValues(plan);
+                const redactorOptions = {
+                  sourceEnv: { ...applyEnv },
+                  redactionTokens: values.substring,
+                  wholeTokenValues: values.wholeToken,
+                };
+                const redactor =
+                  redaction._tag === "Some"
+                    ? yield* redaction.value
+                        .registerValues(values.substring)
+                        .pipe(
+                          Effect.andThen(
+                            redaction.value.registerValues(values.wholeToken, { match: "whole-token" }),
+                          ),
+                          Effect.andThen(redaction.value.forProfile("secrets", redactorOptions)),
+                        )
+                    : createStandaloneRedactor("secrets", redactorOptions);
+                return yield* runtime
+                  .apply(plan, {
+                    ...options,
+                    executeReadinessAttempt: (service, probe) =>
+                      interruptOnAbort(
+                        prepareHealthcheckAttempt({
+                          probe,
+                          service,
+                          app: plan.id,
+                          plan,
+                          exec: runtime.exec,
+                          ...(services.hostProbeRunners === undefined
+                            ? {}
+                            : { runners: services.hostProbeRunners }),
+                          ...(options.signal === undefined ? {} : { signal: options.signal }),
+                        }).pipe(
+                          mapFailures((error) =>
+                            error instanceof HealthcheckError
+                              ? new ServiceExecError({
+                                  providerId: runtime.id,
+                                  service: String(service),
+                                  operation: "readiness",
+                                  message: error.message,
+                                  remediation: error.remediation,
+                                })
+                              : error,
+                          ),
+                          Effect.flatMap((attempt) => attempt.run),
                         ),
-                        Effect.andThen(redaction.value.forProfile("secrets", redactorOptions)),
-                      )
-                  : createStandaloneRedactor("secrets", redactorOptions);
-              return yield* runtime
-                .apply(plan, {
-                  ...options,
-                  executeReadinessAttempt: (service, probe) =>
-                    interruptOnAbort(
-                      prepareHealthcheckAttempt({
-                        probe,
-                        service,
-                        app: plan.id,
-                        plan,
-                        exec: runtime.exec,
-                        ...(services.hostProbeRunners === undefined
-                          ? {}
-                          : { runners: services.hostProbeRunners }),
-                        ...(options.signal === undefined ? {} : { signal: options.signal }),
-                      }).pipe(
-                        mapFailures((error) =>
-                          error instanceof HealthcheckError
-                            ? new ServiceExecError({
-                                providerId: runtime.id,
-                                service: String(service),
-                                operation: "readiness",
-                                message: error.message,
-                                remediation: error.remediation,
-                              })
-                            : error,
-                        ),
-                        Effect.flatMap((attempt) => attempt.run),
+                        options.signal,
                       ),
-                      options.signal,
-                    ),
+                  })
+                  .pipe(Effect.provideService(StartFailureLogRedactor, redactor));
+              }),
+            },
+            selectErrorRedactor,
+          ),
+        ),
+        mapFailures((cause) =>
+          redactProviderError(
+            cause instanceof ProviderCapabilityError
+              ? new ProviderUnavailableError({
+                  providerId: cause.providerId,
+                  operation: cause.operation,
+                  message: cause.message,
+                  ...(cause.details === undefined ? {} : { details: cause.details }),
+                  remediation: cause.remediation,
+                  cause,
                 })
-                .pipe(Effect.provideService(StartFailureLogRedactor, redactor));
-            }),
-          },
-          errorRedactor,
+              : cause,
+            selectErrorRedactor,
+          ),
         ),
-      ),
-      mapFailures((cause) =>
-        redactProviderError(
-          cause instanceof ProviderCapabilityError
-            ? new ProviderUnavailableError({
-                providerId: cause.providerId,
-                operation: cause.operation,
-                message: cause.message,
-                ...(cause.details === undefined ? {} : { details: cause.details }),
-                remediation: cause.remediation,
-                cause,
-              })
-            : cause,
-          errorRedactor,
-        ),
-      ),
-    );
-    return eventService._tag === "Some"
-      ? provider.pipe(Effect.provideService(EventService, eventService.value))
-      : provider;
-  };
+      );
+      return yield* eventService._tag === "Some"
+        ? provider.pipe(Effect.provideService(EventService, eventService.value))
+        : provider;
+    });
 };

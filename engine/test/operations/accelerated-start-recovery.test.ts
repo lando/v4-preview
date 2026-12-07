@@ -198,7 +198,7 @@ test("retained destroy safely cleans partial preparation with no volume or sessi
 
 test("stop with an open attempt also stops applied services the Landofile no longer names", async () => {
   // Given an unfinished attempt whose applied record still has a worker the Landofile removed.
-  const worker = { ...web, name: ServiceName.make("worker"), primary: false, endpoints: [], mounts: [] };
+  const worker = { ...web, name: ServiceName.make("worker"), endpoints: [], mounts: [] };
   const applied = { ...acceleratedPlan, services: { ...acceleratedPlan.services, [worker.name]: worker } };
   const destroyed: string[][] = [];
   const harness = await Effect.runPromise(

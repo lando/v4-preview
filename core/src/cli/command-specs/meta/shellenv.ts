@@ -1,7 +1,13 @@
-import { resolveLandoRoots } from "@lando/paths";
+import { InvalidConfigFile } from "@lando/paths/config-sources";
+import { ConfigError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
-import { ShellenvInstallRecordError, normalizeShellenvShell, renderShellenv } from "../../commands/shellenv";
+import {
+  ShellenvInstallRecordError,
+  normalizeShellenvShell,
+  renderShellenv,
+  shellenvDataRoot,
+} from "../../commands/shellenv";
 import type { LandoCommandSpec } from "../../spec/command-base";
 import { specFlagsOf, stringFlag } from "../../spec/input-coercion";
 import { Flags } from "../../spec/metadata";
@@ -15,7 +21,7 @@ import { Flags } from "../../spec/metadata";
 export const shellenvShellFromInput = (input: unknown) =>
   normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"));
 
-export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError, never> = {
+export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError | ConfigError, never> = {
   resultSchema: Schema.String,
   id: "meta:shellenv",
   summary: "Print shell-profile snippets to integrate Lando into your PATH.",
@@ -32,12 +38,9 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError, 
   run: (input) =>
     Effect.flatMap(CliInvocation, (invocation) =>
       Effect.try({
-        try: () =>
-          renderShellenv(
-            shellenvShellFromInput(input),
-            resolveLandoRoots({ env: invocation.env }).userDataRoot,
-          ),
+        try: () => renderShellenv(shellenvShellFromInput(input), shellenvDataRoot(invocation.env)),
         catch: (error) => {
+          if (error instanceof InvalidConfigFile) return new ConfigError(error);
           if (error instanceof ShellenvInstallRecordError) return error;
           throw error;
         },

@@ -17,6 +17,7 @@ import { resolveRendererMode } from "./renderer-selection";
 export type ConfigCliGlobals = {
   readonly renderer?: string;
   readonly logLevel?: string;
+  readonly color?: string;
   readonly tracing?: GlobalConfig["tracing"];
 };
 
@@ -47,6 +48,7 @@ export const readConfigCliGlobals = async (
   return {
     ...(typeof config.renderer === "string" ? { renderer: config.renderer } : {}),
     ...(typeof config.logLevel === "string" ? { logLevel: config.logLevel } : {}),
+    ...(typeof config.color === "string" ? { color: config.color } : {}),
     ...(configRecord(otlp)
       ? {
           tracing: {

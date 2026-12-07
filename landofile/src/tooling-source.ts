@@ -27,7 +27,7 @@ import {
 } from "./load-expression.ts";
 import type { LandofileLoadPolicy } from "./load-expression-file.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
-import { parseLandofile } from "./parser.ts";
+import { parseLandofile, withLandofileParseLayer } from "./parser.ts";
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import {
@@ -104,7 +104,9 @@ export const loadFragment = Effect.fnUntraced(function* (
 ) {
   const layer = context.layer ?? "canonical";
   const content = yield* readFragmentText(filePath, entry.source);
-  const parsed = yield* parseLandofile({ file: filePath, content, cwd: dirname(filePath) });
+  const parsed = yield* parseLandofile({ file: filePath, content, cwd: dirname(filePath) }).pipe(
+    mapFailures((error) => withLandofileParseLayer(error, layer)),
+  );
   const documents: readonly SourceDocument[] = isPlainRecord(parsed)
     ? [
         {

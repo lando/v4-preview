@@ -10,7 +10,8 @@ Develop a Drupal module, theme, or profile in its own git repository, with a
 working Drupal site, tests, and linters around it. Lando keeps the Drupal site
 in a volume at `/app` and mounts your checkout into it at
 `web/<type>s/custom/<project>`, so Drupal core and `vendor/` never land in your
-repository.
+repository. The trade-off is that a host IDE indexing the checkout cannot see
+those volume-only files.
 
 After setting up Lando, run these commands from the extension root on your host.
 The root must contain exactly one `*.info.yml`. This guide uses a module named
@@ -42,7 +43,26 @@ in your extension's `require` and `require-dev`, with your constraints. Lando
 doesn't install your extension as a Composer package: Drupal finds it at the
 mounted path. Your extension's `composer.json` is never changed.
 
-Point your IDE at the extension checkout.
+## Work in your IDE
+
+Open the extension checkout as the project. Core and the site's Composer
+dependencies live at `/app/web/core` and `/app/vendor` in the container,
+so host-side indexing, go-to-definition, and static analysis cannot resolve
+them from the checkout alone. The recipe's in-container PHPStan and PHPUnit
+tasks below have access to those dependencies.
+
+For Xdebug, enable it on `appserver` and map your local project root to
+the extension's actual container path, not `/app`. For the example module,
+that path is `/app/web/modules/custom/example`; see
+[the IDE setup guide](../tooling/xdebug-phpstorm.mdx#map-an-extension-checkout)
+for mappings for themes and profiles too.
+
+This mapping supports breakpoints in your extension. To index or step into
+core and dependencies on the host, the IDE also needs matching local source
+files. A separately maintained source copy may be useful as an IDE library,
+but it is not the running site and can become stale after a dependency
+sync. Lando does not currently create or refresh a host indexing copy for
+this recipe.
 
 ## Run PHPUnit
 
@@ -130,7 +150,7 @@ database schema of an installed site.
 | Events | `post-start` runs `lando drupal-contrib-sync` |
 | `database` | `type: mariadb:11.4` |
 | `chrome` | Selenium standalone Chromium for FunctionalJavascript tests |
-| Site tooling | `lando drush`, `lando composer`, and `lando drupal-contrib-sync`, working directory `/app` |
+| Site tooling | `lando drush`, `lando dr`, `lando composer`, and `lando drupal-contrib-sync`, working directory `/app` |
 | Extension tooling | `lando phpunit`, `lando phpcs`, `lando phpcbf`, and `lando phpstan`, working directory: wherever you run them |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass

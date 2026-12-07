@@ -177,7 +177,7 @@ test.each([false, true])(
         {
           providerId: "lando",
           appliedPlans: [],
-          runtimeObserved: false,
+          runtimeObservation: { state: "unavailable", error: failure },
           services: [],
           volumes: [],
         },
@@ -671,8 +671,23 @@ test.each([false, true])(
     expect(result).toMatchObject({
       _tag: "Success",
       success: [
-        { providerId: "lando", appliedPlans: [plan], runtimeObserved: running, services: [], volumes: [] },
-        { providerId: "podman", appliedPlans: [], runtimeObserved: false, services: [], volumes: [] },
+        {
+          providerId: "lando",
+          appliedPlans: [plan],
+          runtimeObservation: { state: running ? "running" : "idle" },
+          services: [],
+          volumes: [],
+        },
+        {
+          providerId: "podman",
+          appliedPlans: [],
+          runtimeObservation: {
+            state: "unavailable",
+            error: expect.objectContaining({ providerId: "podman", operation: "select" }),
+          },
+          services: [],
+          volumes: [],
+        },
       ],
     });
     expect(inspected).toEqual(running ? ["services", "volumes"] : []);

@@ -8,8 +8,7 @@ import { ToolingCompileError } from "@lando/sdk/errors";
 import { LandofileShape } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
-import { resolveInvocationHead, splitInvocation } from "../../src/cli/invocation";
-import { ownerPolicy } from "../../src/cli/invocation-owner";
+import { resolveInvocationHead } from "../../src/cli/invocation";
 import { refuseToolingInvocation } from "../../src/cli/tooling-refusal";
 import { normalizedToolingRoute } from "../../src/cli/tooling-route";
 import { unavailableToolingError } from "../../src/cli/tooling-unavailable";
@@ -47,7 +46,6 @@ test("cached refusal stays within disclosure bounds after supplied-value redacti
     expect(bytes(refusal.message)).toBeLessThanOrEqual(1024);
     const argv = ["bad", "--renderer=wxyz", "--json"];
     const head = resolveInvocationHead(argv);
-    const split = splitInvocation(argv, head, ownerPolicy({ kind: "tooling", route, refusal }));
     const io = createBufferedRendererIO();
     const statuses: number[] = [];
 
@@ -55,7 +53,6 @@ test("cached refusal stays within disclosure bounds after supplied-value redacti
       route,
       refusal,
       head,
-      split,
       rawArgv: argv,
       configGlobals: {},
       context: {

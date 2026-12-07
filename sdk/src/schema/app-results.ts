@@ -251,6 +251,9 @@ export const DestroyAppResult = Schema.Struct({
   servicesDestroyed: Schema.Array(Schema.String).annotate({
     description: "Names of the services destroyed by the operation.",
   }),
+  containers: Schema.optionalKey(Schema.Array(ContainerBringDownReceipt)).annotate({
+    description: "What destroy did to each container it addressed, when the provider reported receipts.",
+  }),
   dataVolumesRemoved: Schema.Boolean.annotate({
     description:
       "Whether the operation actually removed at least one of the app's named data volumes; not proof that every data volume is gone.",
@@ -402,5 +405,11 @@ export const ToolingResult = Schema.Struct({
   exitCode: Schema.Number.annotate({ description: "Exit code returned by the tooling task." }),
   stdout: ExecAppResult.fields.stdout,
   stderr: ExecAppResult.fields.stderr,
+  started: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.String).annotate({
+      description:
+        "Services this command started because a step's container was idle, including prerequisites, in start order. Omitted when the command started nothing.",
+    }),
+  ),
 }).annotate({ description: "Captured output and exit status returned after invoking an app tooling task." });
 export type ToolingResult = typeof ToolingResult.Type;

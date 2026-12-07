@@ -271,7 +271,7 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
         (resolution._tag === "Success" ? resolution.success.services[name]?.type : undefined) ??
         "unknown",
       provider: String(applied?.provider ?? providerId),
-      primary: applied?.primary ?? false,
+      primary: applied !== undefined && name === plan?.primaryService,
       status,
       connections: collected?.connections ?? [],
       routes: collected?.routes ?? [],

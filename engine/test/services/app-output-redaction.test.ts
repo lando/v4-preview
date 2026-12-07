@@ -27,7 +27,6 @@ test.each([false, true])(
           name: "web",
           type: "test",
           provider: "test",
-          primary: true,
           environment: { DB_PASSWORD: "wordpress" },
           mounts: [],
           endpoints: [],

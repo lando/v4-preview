@@ -16,5 +16,6 @@ export const {
   loadAppliedPlanStrict,
   inspectAppliedPlan,
   persistAppliedPlan,
+  pruneAppliedPlan,
   removeAppliedPlan,
 } = store;

@@ -93,7 +93,7 @@ describe.serial("live git-worktree apps", () => {
               await mkdir(shop);
               await Bun.write(
                 join(shop, ".lando.yml"),
-                `name: ${name}\nruntime: 4\nprovider: lando\nrouter:\n  enabled: false\nservices:\n  web:\n    type: node:22\n    primary: true\n    appMount:\n      target: /app\n      excludes: [worktree-cache]\n  database:\n    type: postgres\n`,
+                `name: ${name}\nruntime: 4\nprovider: lando\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    appMount:\n      target: /app\n      excludes: [worktree-cache]\n  database:\n    type: postgres\n`,
               );
               await Bun.write(join(shop, ".gitignore"), ".lando.local.yml\n");
               for (const args of [

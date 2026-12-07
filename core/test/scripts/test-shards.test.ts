@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NIGHTLY_TIER_TESTS, UNIT_SHARD_COUNT } from "../../../scripts/test-selections.ts";
 import {
-  TEST_TIMINGS_FILE,
   collectShardedTestFiles,
   isShardedUnitTest,
   localUnitTestCommand,
@@ -15,6 +14,7 @@ import {
   selectUnitShard,
   unitShardCommands,
 } from "../../../scripts/test-shards.ts";
+import { TEST_TIMINGS_FILE } from "../../../scripts/test-timing-data.ts";
 import { timingRefreshCommand } from "../../../scripts/update-test-timings.ts";
 
 const repoRoot = new URL("../../..", import.meta.url);

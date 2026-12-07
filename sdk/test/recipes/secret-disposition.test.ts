@@ -34,7 +34,32 @@ test.each([
   ],
 ] as const)("secret disposition reason %s", (reason, value) => {
   const result = validateRecipeSecretPrompts(value);
-  expect(Result.isFailure(result) && result.failure.reason).toBe(reason);
+  expect(Result.isFailure(result) && result.failure.map((failure) => failure.reason)).toEqual([reason]);
+});
+test("reports every independent secret failure, once per prompt or undeclared binding name", () => {
+  // Given two failing prompts, a valid one, and two actions binding the same undeclared name
+  const value = manifest(
+    [
+      { ...prompt, name: "missing-sink" },
+      { ...prompt, name: "stored", disposition: { kind: "secret-store", field: "" } },
+      { ...prompt, name: "bound" },
+    ],
+    [
+      { type: "command", cmd: "init", stdin: { prompt: "bound" } },
+      { type: "command", cmd: "login", secretEnv: { TOKEN: "undeclared" } },
+      { type: "bun", verb: "install", secretEnv: { KEY: "undeclared" } },
+    ],
+  );
+  // When
+  const result = validateRecipeSecretPrompts(value);
+  // Then
+  expect(
+    Result.isFailure(result) && result.failure.map(({ promptName, reason }) => ({ promptName, reason })),
+  ).toEqual([
+    { promptName: "undeclared", reason: "sink-unresolved" },
+    { promptName: "missing-sink", reason: "sink-unresolved" },
+    { promptName: "stored", reason: "sink-unresolved" },
+  ]);
 });
 test("secretEnv binds only the declared env name", () => {
   const result = validateRecipeSecretPrompts(
@@ -49,7 +74,9 @@ test("secret-store requires a non-empty field", () => {
   const result = validateRecipeSecretPrompts(
     manifest([{ ...prompt, disposition: { kind: "secret-store", field: "" } }]),
   );
-  expect(Result.isFailure(result) && result.failure.reason).toBe("sink-unresolved");
+  expect(Result.isFailure(result) && result.failure.map((failure) => failure.reason)).toEqual([
+    "sink-unresolved",
+  ]);
 });
 test("secret-store plus an init sink is multiple", () => {
   const result = validateRecipeSecretPrompts(
@@ -65,7 +92,7 @@ test("secret-store plus an init sink is multiple", () => {
       [{ type: "command", cmd: "init", stdin: { prompt: "token" } }],
     ),
   );
-  expect(Result.isFailure(result) && result.failure.reason).toBe("multiple");
+  expect(Result.isFailure(result) && result.failure.map((failure) => failure.reason)).toEqual(["multiple"]);
 });
 test("init-only stdin plus secretEnv is multiple", () => {
   const result = validateRecipeSecretPrompts(
@@ -74,7 +101,7 @@ test("init-only stdin plus secretEnv is multiple", () => {
       [{ type: "command", cmd: "init", stdin: { prompt: "token" }, secretEnv: { TOKEN: "token" } }],
     ),
   );
-  expect(Result.isFailure(result) && result.failure.reason).toBe("multiple");
+  expect(Result.isFailure(result) && result.failure.map((failure) => failure.reason)).toEqual(["multiple"]);
 });
 test("approved references reject extra raw value fields", () => {
   const result = approvedSecretReferencesOnly({

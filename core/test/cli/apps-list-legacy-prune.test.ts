@@ -2,18 +2,133 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APPLIED_STATE_VERSION } from "@lando/container-runtime/applied-state";
+import { APPLIED_STATE_VERSION, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
+import {
+  pruneLegacyAppliedPlanState,
+  readLegacyAppliedPlans,
+} from "@lando/engine/operations/list-apps-legacy-prune";
 import * as BunFileSystem from "@lando/engine/services/file-system";
-import { makeLandoPaths } from "@lando/paths";
+import { type LandoPaths, makeLandoPaths } from "@lando/paths";
 import { StateStoreError } from "@lando/sdk/errors";
-import { GlobalConfig } from "@lando/sdk/schema";
-import { ConfigService, PathsService, StateStore } from "@lando/sdk/services";
+import { AbsolutePath, AppId, GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import {
+  ConfigService,
+  PathsService,
+  RuntimeProviderRegistry,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makePluginStateStore } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Result, Schema } from "effect";
 import { AppsListResultSchema, listServicesWithPrune } from "../../src/cli/commands/list.ts";
-import { readAppliedPlansFromUserData } from "../../src/cli/commands/list-discovery.ts";
-import { pruneAppliedPlanState } from "../../src/cli/commands/list-prune-state.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+
+const listProviderInventory = (
+  id: string,
+  store: ReturnType<typeof makePluginStateStore>,
+  stateDir: string,
+) => {
+  const providerId = id === "docker" ? "docker" : id === "podman" ? "podman" : "lando";
+  return providerId === "podman"
+    ? makeAppliedPlanStore({ providerId: "podman", layout: "record" }).listAppliedPlans(store)
+    : makeAppliedPlanStore({ providerId, layout: "per-app" }).listAppliedPlans(store, stateDir);
+};
+
+const pruneProviderPlan = (
+  id: string,
+  paths: LandoPaths,
+  store: StateStoreShape,
+  target: { readonly appId: AppId; readonly appRoot: AbsolutePath },
+) => {
+  const providerId = id === "docker" ? "docker" : id === "podman" ? "podman" : "lando";
+  const pluginStore = makePluginStateStore(
+    store,
+    AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${id}`)),
+    ownerOnlyFileAccess,
+  );
+  return providerId === "podman"
+    ? makeAppliedPlanStore({ providerId: "podman", layout: "record" }).pruneAppliedPlan(pluginStore, target)
+    : makeAppliedPlanStore({ providerId, layout: "per-app" }).pruneAppliedPlan(pluginStore, target);
+};
+
+const pruneEntry = (
+  f: { readonly paths: LandoPaths; readonly store: StateStoreShape },
+  entry: {
+    readonly appId: string;
+    readonly appName: string;
+    readonly providerId: string;
+    readonly appRoot: string;
+    readonly services: readonly string[];
+  },
+) =>
+  pruneProviderPlan(entry.providerId, f.paths, f.store, {
+    appId: AppId.make(entry.appId),
+    appRoot: AbsolutePath.make(entry.appRoot),
+  }).pipe(
+    Effect.flatMap((modernOutcome) => pruneLegacyAppliedPlanState(f.paths, f.store, entry, modernOutcome)),
+  );
+
+const makeInventoryRegistry = (
+  paths: LandoPaths,
+  store: StateStoreShape,
+  options: {
+    readonly providerIds: ReadonlyArray<string>;
+    readonly confirmedProviderIds: ReadonlyArray<string>;
+    readonly idleProviderIds?: ReadonlyArray<string>;
+  },
+) =>
+  makeTestRuntimeProviderRegistry({
+    list: Effect.succeed(options.providerIds.map((id) => ProviderId.make(id))),
+    appliedStateInventory: (id) => {
+      const pluginStore = makePluginStateStore(
+        store,
+        AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${id}`)),
+        ownerOnlyFileAccess,
+      );
+      return listProviderInventory(String(id), pluginStore, paths.pluginStateDir(`@lando/provider-${id}`));
+    },
+    pruneAppliedPlan: (id, target) => pruneProviderPlan(String(id), paths, store, target),
+    observeRuntime: Effect.succeed(
+      options.providerIds.map((id) => ({
+        providerId: ProviderId.make(id),
+        runtimeObservation: options.confirmedProviderIds.includes(id)
+          ? { state: "running" as const }
+          : options.idleProviderIds?.includes(id)
+            ? { state: "idle" as const }
+            : { state: "unobserved" as const },
+        appliedPlans: [],
+        services: [],
+        volumes: [],
+      })),
+    ),
+  });
+
+const readStoredAppIds = async (
+  root: string,
+  paths: LandoPaths,
+  store: StateStoreShape,
+  providerIds: ReadonlyArray<string>,
+): Promise<string[]> => {
+  const modern = await Effect.runPromise(
+    Effect.forEach(providerIds, (providerId) => {
+      const pluginStore = makePluginStateStore(
+        store,
+        AbsolutePath.make(paths.pluginStateDir(`@lando/provider-${providerId}`)),
+        ownerOnlyFileAccess,
+      );
+      return listProviderInventory(
+        providerId,
+        pluginStore,
+        paths.pluginStateDir(`@lando/provider-${providerId}`),
+      ).pipe(Effect.map((inventory) => inventory.plans.map((plan) => String(plan.id))));
+    }),
+  );
+  const legacy = await readLegacyAppliedPlans(root);
+  return [...modern.flat(), ...legacy.map((entry) => entry.appId)];
+};
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -27,25 +142,38 @@ const fixture = async (provider: string) => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const legacyDir = join(root, "providers", `provider-${provider}`, "apps");
   await mkdir(legacyDir, { recursive: true });
-  const plan = { id: "alpha", name: "alpha", root: join(root, "missing"), provider, services: {} };
+  const plan = {
+    id: "alpha",
+    name: "alpha",
+    slug: "alpha",
+    root: join(root, "missing"),
+    provider,
+    services: {},
+    routes: [],
+    stores: [],
+    fileSync: [],
+    extensions: {},
+    metadata: { resolvedAt: "2026-09-15T00:00:00.000Z", source: "applied-state", runtime: 4 },
+  };
   const legacy = { version: 1, providerId: provider, plan };
   const legacyPath = join(legacyDir, "unrelated-filename.json");
   await writeFile(legacyPath, JSON.stringify(legacy));
   const store = makeStateStore({
-    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+    privateFileAccess: ownerOnlyFileAccess,
   });
+  const registryFor = (idle: boolean | "unknown") =>
+    makeInventoryRegistry(paths, store, {
+      providerIds: [provider],
+      confirmedProviderIds: idle ? [] : [provider],
+      idleProviderIds: idle === true ? [provider] : [],
+    });
   const run = (failRemoval = false, idle: boolean | "unknown" = false) =>
     Effect.runPromise(
       listServicesWithPrune({
         userDataRoot: root,
         userCacheRoot: root,
-        discoverContainersEvidence: async () => ({
-          apps: [],
-          confirmedProviderIds: idle ? [] : [provider],
-          idleProviderIds: idle === true ? [provider] : [],
-          ownedResources: [],
-        }),
       }).pipe(
+        Effect.provideService(RuntimeProviderRegistry, registryFor(idle)),
         Effect.provide(
           Layer.mergeAll(
             Layer.succeed(
@@ -116,7 +244,7 @@ test.each(["lando", "docker"])(
     // Then: the receipt names the app, and a fresh inventory cannot resurrect it.
     expect(result.pruned?.map((entry) => entry.appId)).toEqual(["alpha"]);
     expect(result.apps).toEqual([]);
-    expect(await readAppliedPlansFromUserData(f.root)).toEqual([]);
+    expect(await readStoredAppIds(f.root, f.paths, f.store, [provider])).toEqual([]);
     expect(await Bun.file(f.legacyPath).exists()).toBe(false);
   },
 );
@@ -137,7 +265,7 @@ test.each(["lando", "docker"])(
     const result = await f.run();
     // Then
     expect(result.pruned?.map((entry) => entry.appId)).toEqual(["alpha"]);
-    expect((await readAppliedPlansFromUserData(f.root)).map((entry) => entry.appId)).toEqual(["other"]);
+    expect(await readStoredAppIds(f.root, f.paths, f.store, [provider])).toEqual(["other"]);
     expect(await readFile(otherPath, "utf8")).toBe(other);
   },
 );
@@ -220,7 +348,7 @@ test("keeps adjacent podman record pruning scoped to one app", async () => {
   const result = await f.run();
   // Then
   expect(result.pruned?.map((entry) => entry.appId)).toEqual(["alpha"]);
-  expect((await readAppliedPlansFromUserData(f.root)).map((entry) => entry.appId)).toEqual(["other"]);
+  expect(await readStoredAppIds(f.root, f.paths, f.store, ["podman"])).toEqual(["other"]);
 });
 
 test.each(["lando", "docker"])(
@@ -236,7 +364,7 @@ test.each(["lando", "docker"])(
     await writeFile(modern, payload);
     // When: prune is asked to remove the missing-root identity, not the live root.
     const outcome = await Effect.runPromise(
-      pruneAppliedPlanState(f.paths, f.store, {
+      pruneEntry(f, {
         appId: "alpha",
         appName: "alpha",
         providerId: provider,
@@ -271,7 +399,7 @@ test("does not delete a live podman record for a stale missing-root candidate", 
   await writeFile(record, payload);
   // When
   const outcome = await Effect.runPromise(
-    pruneAppliedPlanState(f.paths, f.store, {
+    pruneEntry(f, {
       appId: "alpha",
       appName: "alpha",
       providerId: "podman",
@@ -322,7 +450,7 @@ test.each(["lando", "podman"])(
     const result = await f.run();
     // Then: the stale app is removed and the live one stays.
     expect(result.pruned?.map((entry) => entry.appId)).toEqual(["alpha"]);
-    expect((await readAppliedPlansFromUserData(f.root)).map((entry) => entry.appId)).toEqual(["other"]);
+    expect(await readStoredAppIds(f.root, f.paths, f.store, [provider])).toEqual(["other"]);
   },
 );
 
@@ -338,7 +466,7 @@ const writePodmanRecord = async (path: string, version: number, data: unknown) =
 
 const prunePodman = (f: Awaited<ReturnType<typeof fixture>>, appRoot: string) =>
   Effect.runPromise(
-    pruneAppliedPlanState(f.paths, f.store, {
+    pruneEntry(f, {
       appId: "alpha",
       appName: "alpha",
       providerId: "podman",
@@ -518,7 +646,7 @@ test.each(
 
     // When
     const outcome = await Effect.runPromise(
-      pruneAppliedPlanState(f.paths, f.store, {
+      pruneEntry(f, {
         appId: "alpha",
         appName: "alpha",
         providerId: provider,
@@ -547,7 +675,7 @@ test.each(["lando", "docker"])(
 
     // When
     const outcome = await Effect.runPromise(
-      pruneAppliedPlanState(f.paths, f.store, {
+      pruneEntry(f, {
         appId: "alpha",
         appName: "alpha",
         providerId: provider,
@@ -585,12 +713,14 @@ test("prunes an unrelated candidate while protecting a future-version podman rec
     listServicesWithPrune({
       userDataRoot: f.root,
       userCacheRoot: f.root,
-      discoverContainersEvidence: async () => ({
-        apps: [],
-        confirmedProviderIds: ["podman", "lando"],
-        ownedResources: [],
-      }),
     }).pipe(
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        makeInventoryRegistry(f.paths, f.store, {
+          providerIds: ["podman", "lando"],
+          confirmedProviderIds: ["podman", "lando"],
+        }),
+      ),
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(

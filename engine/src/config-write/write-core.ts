@@ -7,7 +7,7 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Predicate, Result, Schema } from "effect";
-import { listAddressedByKey, parsePathSegments, resolveSelector } from "./dot-path";
+import { type SegmentMismatch, parsePathSegments, resolveSelector, segmentMismatch } from "./dot-path";
 import { type ValueType, parseTypedValue } from "./value-parse";
 
 export type { ValueType } from "./value-parse";
@@ -34,7 +34,38 @@ export const parseConfigPath = (
   return Result.succeed(segments);
 };
 
-/** The selector's segments for this document; a key segment cannot address an existing list. */
+const mismatchRefusal = (
+  mismatch: SegmentMismatch,
+  parent: ValidationIssuePath,
+): { readonly met: string; readonly by: string; readonly expected: string; readonly remediation: string } => {
+  switch (mismatch.met) {
+    case "list":
+      return {
+        met: "a list",
+        by: "key",
+        expected: "Expected a list index.",
+        remediation: `Address list items by index, for example \`${formatValidationIssuePath([...parent, 0])}\`.`,
+      };
+    case "map":
+      return {
+        met: "a map",
+        by: "index",
+        expected: "Expected a map key.",
+        remediation: `Address map entries by key, for example \`${formatValidationIssuePath([...parent, "NAME"])}\`.`,
+      };
+    case "scalar": {
+      const container = mismatch.by === "key" ? "map" : "list";
+      return {
+        met: `a ${mismatch.scalar}`,
+        by: mismatch.by,
+        expected: `Expected a ${container}.`,
+        remediation: `Set \`${formatValidationIssuePath(parent)}\` itself to replace the ${mismatch.scalar} with a ${container}.`,
+      };
+    }
+  }
+};
+
+/** The selector's segments for this document; a segment cannot change the kind of an existing value it meets. */
 export const resolveConfigPath = (
   tree: unknown,
   key: string,
@@ -42,16 +73,18 @@ export const resolveConfigPath = (
 ): Result.Result<ValidationIssuePath, LandofileWriteValidationError> => {
   const path = resolveSelector(tree, key);
   if (path === undefined) return parseConfigPath(key, file);
-  const position = listAddressedByKey(tree, path);
-  if (position === undefined) return Result.succeed(path);
-  const list = formatValidationIssuePath(path.slice(0, position));
+  const mismatch = segmentMismatch(tree, path);
+  if (mismatch === undefined) return Result.succeed(path);
+  const parent = path.slice(0, mismatch.position);
+  const refusal = mismatchRefusal(mismatch, parent);
+  const named = parent.length === 0 ? "The config root" : `\`${formatValidationIssuePath(parent)}\``;
   return Result.fail(
     new LandofileWriteValidationError({
-      message: `\`${list}\` is a list, so \`${key}\` cannot address it by key.`,
+      message: `${named} is ${refusal.met}, so \`${key}\` cannot address it by ${refusal.by}.`,
       file,
       path: key,
-      issues: [validationIssue(path.slice(0, position + 1), "Expected a list index.")],
-      remediation: `Address list items by index, for example \`${list}[0]\`.`,
+      issues: [validationIssue(path.slice(0, mismatch.position + 1), refusal.expected)],
+      remediation: refusal.remediation,
     }),
   );
 };

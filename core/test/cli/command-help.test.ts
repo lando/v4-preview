@@ -4,7 +4,7 @@ import { ToolingInputRevision } from "@lando/sdk/schema";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { type ToolingHelpEntry, renderCommandHelp, renderToolingHelp } from "../../src/cli/cli-help.ts";
 import { commandStructureExample } from "../../src/cli/compiled-argv.ts";
-import { shouldStyleHelp } from "../../src/cli/help-style.ts";
+import { helpColorMode, shouldStyleHelp } from "../../src/cli/help-style.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
 
 const requireBuiltIn = (token: string) => {
@@ -70,6 +70,12 @@ describe("renderCommandHelp", () => {
     expect(rows).toContain(
       "--since <value> Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.",
     );
+  });
+
+  test("advertises the attached bind syntax for scratch", () => {
+    const help = renderCommandHelp(requireBuiltIn("apps:scratch:start"));
+
+    expect(flagRows(help).map((row) => row.split(" ")[0])).toContain("--mount-cwd=<container-path>");
   });
 
   test("omits the $ prefix from USAGE when rendering start", () => {
@@ -181,6 +187,7 @@ describe("renderCommandHelp", () => {
       "--json [fields]",
       "--jq",
       "--renderer",
+      "--color",
       "--verbose",
       "--log-level",
       "--debug",
@@ -589,7 +596,7 @@ describe("command help color", () => {
     // Given the same style gate the helpers must honor
     const styled = shouldStyleHelp({
       isTTY: true,
-      env: { NO_COLOR: "1" },
+      colorMode: helpColorMode({ NO_COLOR: "1" }),
       rendererMode: "lando",
     });
 

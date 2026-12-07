@@ -275,7 +275,8 @@ describe("compileEffectiveTooling", () => {
     {
       name: "the primary service",
       landofile: {
-        services: { web: { type: "node", primary: true } },
+        primary: "web",
+        services: { web: { type: "node" } },
         tooling: { vite: { cmd: [":node-local", "vite"] } },
       },
     },

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createCatalogFixture } from "./fixtures/catalog-fixture.ts";
+import { sourceCliTestTimeout } from "./subprocess-support.ts";
 
 test("deprecated plugin aliases preserve canonical identity and emit their notice", async () => {
   const f = await createCatalogFixture();
@@ -25,47 +26,51 @@ test("deprecated plugin aliases preserve canonical identity and emit their notic
   }
 });
 
-test("scenario 4: descriptor aliases route and reserved aliases report their owners", async () => {
-  const f = await createCatalogFixture();
-  try {
-    await f.install("@example/first", [
-      { id: "fx:inspect", summary: "Inspect fixture.", aliases: ["fx:i"], topLevelAlias: "inspect" },
-      { id: "fx:blocked", summary: "Blocked alias.", topLevelAlias: "start" },
-    ]);
-    expect((await f.invoke(["app:cache:refresh"])).exit).toBe(0);
-    for (const token of ["inspect", "fx:i"]) {
-      const result = await f.invoke([token, "--format=json"]);
-      expect(result.exit, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout).result).toBe("@example/first");
-      expect(JSON.parse(result.stdout).command).toBe("fx:inspect");
+test(
+  "scenario 4: descriptor aliases route and reserved aliases report their owners",
+  async () => {
+    const f = await createCatalogFixture();
+    try {
+      await f.install("@example/first", [
+        { id: "fx:inspect", summary: "Inspect fixture.", aliases: ["fx:i"], topLevelAlias: "inspect" },
+        { id: "fx:blocked", summary: "Blocked alias.", topLevelAlias: "start" },
+      ]);
+      expect((await f.invoke(["app:cache:refresh"])).exit).toBe(0);
+      for (const token of ["inspect", "fx:i"]) {
+        const result = await f.invoke([token, "--format=json"]);
+        expect(result.exit, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout).result).toBe("@example/first");
+        expect(JSON.parse(result.stdout).command).toBe("fx:inspect");
+      }
+      const help = JSON.parse((await f.invoke(["help", "--format=json"])).stdout).result;
+      expect(help.all).toContainEqual(
+        expect.objectContaining({
+          canonicalId: "fx:inspect",
+          typeable: "inspect",
+          extras: expect.arrayContaining(["fx:i"]),
+        }),
+      );
+      expect(help.pluginMetadata.diagnostics).toContainEqual(
+        expect.objectContaining({
+          _tag: "CommandAliasConflictError",
+          message: "Alias start for fx:blocked (@example/first) is ignored because app:start owns it.",
+          winner: { source: "built-in", commandId: "app:start" },
+          loser: { pluginName: "@example/first", source: "app", commandId: "fx:blocked" },
+        }),
+      );
+      const all = await f.invoke(["help", "--all"]);
+      expect(all.stdout).toContain(
+        "Plugin command conflicts:\n  Alias start for fx:blocked (@example/first) is ignored because app:start owns it.",
+      );
+      expect(
+        JSON.parse((await f.invoke(["start", "--help", "--format=json"])).stdout).result.target.canonicalId,
+      ).toBe("app:start");
+    } finally {
+      await f.cleanup();
     }
-    const help = JSON.parse((await f.invoke(["help", "--format=json"])).stdout).result;
-    expect(help.all).toContainEqual(
-      expect.objectContaining({
-        canonicalId: "fx:inspect",
-        typeable: "inspect",
-        extras: expect.arrayContaining(["fx:i"]),
-      }),
-    );
-    expect(help.pluginMetadata.diagnostics).toContainEqual(
-      expect.objectContaining({
-        _tag: "CommandAliasConflictError",
-        message: "Alias start for fx:blocked (@example/first) is ignored because app:start owns it.",
-        winner: { source: "built-in", commandId: "app:start" },
-        loser: { pluginName: "@example/first", source: "app", commandId: "fx:blocked" },
-      }),
-    );
-    const all = await f.invoke(["help", "--all"]);
-    expect(all.stdout).toContain(
-      "Plugin command conflicts:\n  Alias start for fx:blocked (@example/first) is ignored because app:start owns it.",
-    );
-    expect(
-      JSON.parse((await f.invoke(["start", "--help", "--format=json"])).stdout).result.target.canonicalId,
-    ).toBe("app:start");
-  } finally {
-    await f.cleanup();
-  }
-});
+  },
+  sourceCliTestTimeout(6),
+);
 
 test("scenario 5: tooling keeps a plugin alias without failing refresh", async () => {
   const f = await createCatalogFixture();

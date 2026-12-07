@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { buildDrupalJourneyPlan, classifyDrupalJourney } from "./drupal-journey.ts";
 import { buildRailsJourneyPlan, classifyRailsJourney } from "./rails-journey.ts";
 import {
+  DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS,
   DRUPAL_JOURNEY_START_TIMEOUT_MS,
   type WorkflowPerformanceCommand,
   type WorkflowPerformanceCommandResult,
@@ -94,6 +95,9 @@ export const buildMeasuredCommands = (input: {
     // Drupal start runs the recipe scaffold build.app step; raise only that command's budget.
     if (lane.id === "drupal-journey" && step.id === "start") {
       return { ...command, timeoutMs: DRUPAL_JOURNEY_START_TIMEOUT_MS };
+    }
+    if (lane.id === "drupal-journey" && step.id === "site-install") {
+      return { ...command, timeoutMs: DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS };
     }
     return command;
   });

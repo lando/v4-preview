@@ -36,6 +36,11 @@ describe("guideCommandArgv", () => {
     ],
     ["lando x a#b a~b", ["lando", "x", "a#b", "a~b"]],
     ["lando x '[0]' '{a,b}' '*' '!'", ["lando", "x", "[0]", "{a,b}", "*", "!"]],
+    ["lando exec -- printf 'a\\\nb'", ["lando", "exec", "--", "printf", "a\\\nb"]],
+    ["A\\\n B=1", ["A", "B=1"]],
+    ["FOO\\=1 lando version", ["FOO=1", "lando", "version"]],
+    ["'FOO'=1 lando version", ["FOO=1", "lando", "version"]],
+    ['""FOO=1 lando version', ["FOO=1", "lando", "version"]],
   ] as const)("reads %j as a shell does", (command, expected) => {
     expect(argv(command)).toEqual([...expected]);
   });
@@ -61,6 +66,11 @@ describe("guideCommandArgv", () => {
     ["lando x #comment", { reason: "shell-syntax", index: 8, character: "#" }],
     ["LANDO_PROVIDER=test lando version", { reason: "shell-syntax", index: 14, character: "=" }],
     ["  A=1 lando version", { reason: "shell-syntax", index: 3, character: "=" }],
+    ["\\\nFOO=bar lando version", { reason: "shell-syntax", index: 5, character: "=" }],
+    ["  \\\n  A=1 lando version", { reason: "shell-syntax", index: 7, character: "=" }],
+    ["F\\\nOO=bar lando version", { reason: "shell-syntax", index: 5, character: "=" }],
+    ["FOO\\\n=bar lando version", { reason: "shell-syntax", index: 5, character: "=" }],
+    ["FOO='bar' lando version", { reason: "shell-syntax", index: 3, character: "=" }],
     ["   ", { reason: "empty-command", index: 0, character: " " }],
     ["", { reason: "empty-command", index: 0, character: "" }],
   ] as const)("rejects %j", (command, expected) => {

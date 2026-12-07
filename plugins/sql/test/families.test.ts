@@ -82,9 +82,9 @@ describe("family command builders", () => {
   test("loadCommand runs the family's client and mysql runs mysql directly", () => {
     const flags = ["-h", "127.0.0.1", "-P", "43210", "-u", "alice"];
     expect(loadCommand("mariadb", creds)).toEqual(
-      mysqlFamilyToolArgv("mariadb", "client", [...flags, "--skip-ssl-verify-server-cert", "appdb"]),
+      mysqlFamilyToolArgv("mariadb", "client", [...flags, "--skip-ssl-verify-server-cert", "--", "appdb"]),
     );
-    expect(loadCommand("mysql", creds)).toEqual(["mysql", ...flags, "appdb"]);
+    expect(loadCommand("mysql", creds)).toEqual(["mysql", ...flags, "--", "appdb"]);
   });
 
   test("loadCommand never puts the password on argv", () => {
@@ -118,6 +118,7 @@ describe("family command builders", () => {
       "--quick",
       "--set-gtid-purged=OFF",
       "--no-tablespaces",
+      "--",
       "appdb",
     ]);
   });
@@ -135,6 +136,7 @@ describe("family command builders", () => {
         "--single-transaction",
         "--quick",
         "--no-tablespaces",
+        "--",
         "appdb",
       ]),
     );
@@ -183,6 +185,7 @@ describe("family command builders", () => {
       "43210",
       "-u",
       "alice",
+      "--",
       "appdb",
     ]);
   });
@@ -265,7 +268,7 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-tAc",
-      "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'",
+      "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
     ]);
     const mongoCount = countCommand("mongodb", creds);
     expect(mongoCount).toEqual([
@@ -286,6 +289,7 @@ describe("family command builders", () => {
       "-C",
       "-b",
       "-r1",
+      "-x",
       "-d",
       "appdb",
       "-Q",
@@ -319,7 +323,7 @@ describe("family command builders", () => {
       "-d",
       "appdb",
       "-c",
-      "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO alice;",
+      'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO "alice";',
     ]);
     const mongoReset = resetCommand("mongodb", creds);
     expect(mongoReset).toEqual([

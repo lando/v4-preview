@@ -1,0 +1,10 @@
+{
+  "Name": "remote-tls",
+  "Metadata": {},
+  "Endpoints": {
+    "docker": {
+      "Host": "tcp://203.0.113.10:2376",
+      "SkipTLSVerify": true
+    }
+  }
+}

@@ -52,6 +52,7 @@ import type {
   ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
+  PendingStartScopeError,
   ProviderConfigError,
   ProviderUnavailableError,
   ProxyApplyError,
@@ -66,7 +67,6 @@ import type {
   RouterPortsExhausted,
   RouterWatcherError,
   ScratchAppError,
-  ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
   SecretNotFoundError,
   SecretReferenceInvalidError,
@@ -284,6 +284,7 @@ export type StartAppError =
   | FileSyncStartError
   | FileSyncStopError
   | GlobalAutoStartError
+  | PendingStartScopeError
   | SecretNotFoundError
   | SecretStoreUnavailableError
   | SecretReferenceInvalidError
@@ -458,20 +459,13 @@ export interface ToolingOptions {
 }
 
 export type ToolingError =
-  | AppPlacementError
+  | StartAppError
   | CommandAliasConflictError
-  | UserLandofileError
-  | AppPlannerError
-  | ProviderSelectionError
   | ProviderError
-  | LandofileEventLifecycleReentryError
-  | LandofileEventInvocationDepthError
-  | LandofileEventStepFailedError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
   | ShellExecError
   | ShellScriptOutsideRootError
-  | ToolingCompileError
   | ToolingDisabledError
   | ToolingInputError
   | ToolingExecError;
@@ -674,7 +668,6 @@ export type ScratchAcquireError =
   | ScratchAppError
   | AppPlacementError
   | ScratchSourceUnresolvedError
-  | ScratchIsolationConflictError
   | LandofileVersionConstraintError;
 
 /**

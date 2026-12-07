@@ -56,6 +56,7 @@ export type SqlMover = {
     reference: string,
     scope: SnapshotFilter,
   ) => Effect.Effect<SnapshotInfo, unknown>;
+  readonly removeSnapshot: (handle: SnapshotHandle) => Effect.Effect<void, unknown>;
   readonly pruneSnapshots: (policy: PrunePolicy) => Effect.Effect<ReadonlyArray<SnapshotId>, unknown>;
 };
 

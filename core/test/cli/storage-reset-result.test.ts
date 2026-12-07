@@ -47,7 +47,13 @@ const result: StorageResetAppResult = {
   },
 };
 
-const decorated: RenderContext = { mode: "lando", format: "text", columns: 80, isTTY: true, noColor: false };
+const decorated: RenderContext = {
+  mode: "lando",
+  format: "text",
+  columns: 80,
+  isTTY: true,
+  colorMode: "auto",
+};
 
 test.each([undefined, decorated])("reports mount and outcome for each reset or kept store (%j)", (ctx) => {
   const output = renderStorageResetResult(result, ctx);

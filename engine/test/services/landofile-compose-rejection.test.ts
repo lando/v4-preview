@@ -52,8 +52,10 @@ const expectRejection = (error: unknown, expected: ExpectedRejection): void => {
   else expect(error.remediation).toBe(expected.remediation);
 };
 
-const yamlService = (...lines: readonly string[]): string =>
-  ["name: compose-rejection", "services:", "  web:", "    type: node:22", ...lines, ""].join("\n");
+const yamlServiceOfType = (type: string, ...lines: readonly string[]): string =>
+  ["name: compose-rejection", "services:", "  web:", `    type: ${type}`, ...lines, ""].join("\n");
+
+const yamlService = (...lines: readonly string[]): string => yamlServiceOfType("node:22", ...lines);
 
 describe("Landofile Compose rejection surface", () => {
   test("rejects extends before generic schema decoding", async () => {
@@ -224,7 +226,7 @@ describe("Landofile Compose rejection surface", () => {
       // Given
       const { exit } = await loadYamlExit(
         dir,
-        yamlService("    type: php", "    webroot: /app/public", "    appMount: false"),
+        yamlServiceOfType("php", "    webroot: /app/public", "    appMount: false"),
       );
 
       // When / Then

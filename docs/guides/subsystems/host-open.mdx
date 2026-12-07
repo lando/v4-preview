@@ -75,6 +75,8 @@ Lando recreates a host-proxy service's container only when what the container se
 
 ## Troubleshoot the host-proxy session
 
+Moving or deleting the app directory ends its host-proxy session. If you move the app and still need host callbacks, run `lando start` from its new directory.
+
 Starting an app with host-proxy-enabled services needs a host-proxy transport session. If that session cannot start, `lando start` can fail with `HostProxyTransportUnavailableError`. `lando doctor` checks the RPC transport separately from [host DNS resolution](./host-dns.mdx): its `provider` section reports `host-proxy-transport`, `host-proxy-state`, and `host-proxy-allowlist` checks.
 
 Run doctor on the host to inspect those checks. A stale generated allowlist produces a `host-proxy-allowlist` warning even without an active session; a current allowlist produces no finding. Transport checks apply when a worker is expected:

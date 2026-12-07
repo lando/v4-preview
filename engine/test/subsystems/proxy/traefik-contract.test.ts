@@ -73,7 +73,7 @@ test("bundled Traefik satisfies the RouterService contract suite", async () => {
     }),
   );
 
-  expect(files.size).toBe(0);
+  expect([...files.keys()]).toEqual(["/lando/global/proxy-traefik/dynamic/.lando-port-acquisition.json"]);
   expect(runtime.snapshots.some(({ routers }) => routers.length === 3)).toBe(true);
   expect(runtime.snapshots.at(-1)?.routers).toHaveLength(1);
 });

@@ -162,9 +162,9 @@ test.each([
   expect(harness.lifecycle()).toEqual(["lock"]);
 });
 
-test("refuses a stdin seed into a non-empty database before pulling stdin", async () => {
+test.each(["mysql:8.0", "postgres:16"])("refuses a stdin seed into a non-empty %s database", async (type) => {
   // Given a fresh initialization record but a database that already has tables.
-  const harness = makeSqlTestDeps({ password: "test-only", countStdout: "3" });
+  const harness = makeSqlTestDeps({ type, password: "test-only", countStdout: "1" });
   let pulled = false;
   const stdin = Stream.fromEffect(
     Effect.sync(() => {

@@ -29,7 +29,7 @@ test.each(["sidecar", "host"] as const)(
       extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } },
       services: {
         [web.name]: { ...web, extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode } } },
-        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other"), primary: false },
+        [ServiceName.make("other")]: { ...web, name: ServiceName.make("other") },
       },
     };
     const applied: AppPlan[] = [];

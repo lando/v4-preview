@@ -23,7 +23,6 @@ const webPlan: ServicePlan = {
   name: web,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node"],
   environment: {},
@@ -53,7 +52,7 @@ const basePlan = (): AppPlan => ({
 
 const snapshot = (overrides: Partial<ProviderRuntimeSnapshot> = {}): ProviderRuntimeSnapshot => ({
   providerId,
-  runtimeObserved: true,
+  runtimeObservation: { state: "running" },
   appliedPlans: [],
   services: [],
   volumes: [],

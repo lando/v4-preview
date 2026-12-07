@@ -23,6 +23,7 @@ describe("provider-lando bringDown", () => {
 
     await Effect.runPromise(bringUp(plan, { api: fake.api }));
     const first = await Effect.runPromise(bringDown(plan, { api: fake.api, eventService }));
+    const firstBatch = events.length;
     const second = await Effect.runPromise(bringDown(plan, { api: fake.api, eventService }));
 
     expect(first.changed).toBe(true);
@@ -34,16 +35,18 @@ describe("provider-lando bringDown", () => {
     expect(fake.calls.some((call) => call.method === "DELETE" && call.path.startsWith("/volumes/"))).toBe(
       false,
     );
-    expect(events.map((event) => event._tag)).toEqual([
-      "pre-service-stop",
-      "post-service-stop",
-      "pre-service-stop",
-      "post-service-stop",
-      "pre-service-stop",
-      "post-service-stop",
-      "pre-service-stop",
-      "post-service-stop",
-    ]);
+    // Each service publishes one paired stop lifecycle per call; concurrent services may interleave.
+    expect(events).toHaveLength(firstBatch * 2);
+    for (const batch of [events.slice(0, firstBatch), events.slice(firstBatch)]) {
+      expect(batch).toHaveLength(Object.keys(plan.services).length * 2);
+      for (const service of Object.values(plan.services)) {
+        expect(
+          batch
+            .filter((event) => "serviceName" in event && event.serviceName === service.name)
+            .map((event) => event._tag),
+        ).toEqual(["pre-service-stop", "post-service-stop"]);
+      }
+    }
   });
 
   test("global stop failures suggest global cleanup without claiming app volume flags", async () => {

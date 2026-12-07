@@ -37,7 +37,6 @@ const service: ServicePlan = {
   name: serviceName,
   type: "node",
   provider,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},

@@ -103,10 +103,10 @@ const forkLandofile = [
   "name: forkme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "",
 ].join("\n");

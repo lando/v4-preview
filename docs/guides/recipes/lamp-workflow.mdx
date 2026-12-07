@@ -17,7 +17,7 @@ lando start
 
 The named init creates `lamp-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, and webroot `.`. Apache serves PHP on `appserver`, and MariaDB is up after start. Drop an `index.php` in the project root, then open a URL from `lando info`.
 
-If something else owns 80 or 443, Lando picks the next free port (usually `:8080` / `:8443`) and `lando info` shows it. Once the app is running, `lando open --print` prints that same URL, port included.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. Once the app is running, `lando open --print` prints that same URL, port included.
 
 ## Serve a simple PHP page
 

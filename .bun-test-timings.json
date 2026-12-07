@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "core/test/build/x-extension-wire-artifact-repair.test.ts": 791431,
+    "core/test/build/x-extension-wire-artifact-repair.test.ts": 169772,
     "core/test/build/x-extension-typed-checkpoint.test.ts": 95527,
     "core/test/scripts/dev-guides.test.ts": 82263,
     "engine/test/operations/start-selected.test.ts": 54449,

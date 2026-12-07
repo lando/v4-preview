@@ -17,11 +17,16 @@ import { SENTINEL } from "./secret-lexeme.ts";
 
 // The lookbehind replaces `\b`: a scheme starts at the maximal run of scheme
 // characters, so a failing run is not retried at every word boundary inside it.
+// The user may be empty: `redis://:password@host` is the password-only form.
+// Password characters extend to the last `@` before the authority ends (`/`,
+// `?`, `#`, whitespace, or enclosing delimiter) so a raw `@` inside a password
+// never exposes its tail. Both branches of the password alternation are
+// disjoint on `'`, keeping the regex strictly linear.
 export const URL_USERINFO_PATTERN =
-  /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:\[redacted\]|[^/\s:@])+:(?:\[redacted\]|[^/\s@])+@/gu;
+  /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/\s?#:@<>`{}"',]*:(?:[^/\s?#<>`{}"']|["'](?![,:}\])\s]|$))[^/\s?#<>`{}"']*(?:["'](?![,:}\])\s]|$)[^/\s?#<>`{}"']*)*@/gu;
 
 const ENCODED_URL_USERINFO_PATTERN =
-  /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*%3A%2F%2F)(?:\[redacted\]|\[(?!redacted\])|[^&\s"'\]}{%]|%(?!3A))*(?:%3A)(?:\[redacted\]|\[(?!redacted\])|[^&\s"'\]}{%]|%(?!40))*(?:%40)/giu;
+  /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*%3A%2F%2F)(?:\[redacted\]|\[(?!redacted\])|[^&\s"'[\]}{%]|%(?!3A|2F|3F|23|40))*(?:%3A)(?:\[redacted\]|\[(?!redacted\])|[^&\s"'[\]}{%]|%(?!2F|3F|23))*(?:%40)/giu;
 
 const ENCODED_URL_MARKER = /%3a%2f%2f/iu;
 
@@ -36,7 +41,8 @@ export const URL_USERINFO_REPLACEMENTS: readonly BoundedPatternReplacement[] = [
 /** Mask every URL userinfo credential in `text`; no open state, no scanner. */
 export const redactUrlUserinfo = (text: string): string => {
   let output = text;
-  if (output.includes("://")) output = output.replace(URL_USERINFO_PATTERN, keepScheme);
+  if (output.includes("@") && output.includes("://"))
+    output = output.replace(URL_USERINFO_PATTERN, keepScheme);
   // Every encoded `@` is `%40`, so its absence rules the whole class out.
   if (output.includes("%40") && ENCODED_URL_MARKER.test(output))
     output = output.replace(ENCODED_URL_USERINFO_PATTERN, keepEncodedScheme);

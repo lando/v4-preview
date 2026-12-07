@@ -23,7 +23,7 @@ const pathsLayer = Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: da
 const dataRootLabels = { [LANDO_DATA_ROOT_LABEL]: dataRoot };
 const snapshot = (appRoot = root, cache = false, runtimeObserved = true): ProviderRuntimeSnapshot => ({
   providerId,
-  runtimeObserved,
+  runtimeObservation: { state: runtimeObserved ? "running" : "unobserved" },
   appliedPlans: [],
   services: [
     {

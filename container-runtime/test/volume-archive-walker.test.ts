@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ArchiveFormatError } from "@lando/sdk/errors";
 import { VolumeArchiveGate } from "../src/volume-archive-gate.ts";
 import { VolumeArchiveWalker } from "../src/volume-archive-walker.ts";
@@ -115,18 +118,33 @@ describe("volume archive gate", () => {
     return `${length}${body}`;
   };
 
-  describe("volume archive gate", () => {
-    test("accepts base-256 sizes and GNU/pax long names", () => {
-      const longName = `${"a".repeat(120)}.txt`;
-      accepts(
-        archiveOf([
-          { name: "./", typeflag: "5" },
-          { name: "PaxHeader", typeflag: "x", data: paxRecord("path", longName) },
-          { name: "truncated-name", data: "pax" },
-        ]),
-      );
-      accepts(archiveOf([{ name: "LongLink", typeflag: "L", data: longName }, { name: "short" }]));
-    });
+  test.each([
+    [
+      "a reserved path record without its newline",
+      "x",
+      paxRecord("path", ".lando-volume-witness.json").replace(/\n$/u, "X"),
+    ],
+    ["a record without an equals sign", "g", "11 comment\n"],
+    ["a record with an empty key", "x", "9 =value\n"],
+  ])("refuses %s before forwarding the member", (_label, typeflag, data) => {
+    const gate = new VolumeArchiveGate("fixture.tar");
+    const archive = archiveOf([
+      { name: "PaxHeader", typeflag, data },
+      { name: "safe", data: "payload" },
+    ]);
+    expect(() => gate.push(archive)).toThrow(ArchiveFormatError);
+  });
+
+  test("accepts GNU and PAX long names", () => {
+    const longName = `${"a".repeat(120)}.txt`;
+    accepts(
+      archiveOf([
+        { name: "./", typeflag: "5" },
+        { name: "PaxHeader", typeflag: "x", data: paxRecord("path", longName) },
+        { name: "truncated-name", data: "pax" },
+      ]),
+    );
+    accepts(archiveOf([{ name: "LongLink", typeflag: "L", data: longName }, { name: "short" }]));
   });
 
   test.each([
@@ -173,6 +191,32 @@ describe("volume archive gate", () => {
     expect(reject(archive)).toBeInstanceOf(ArchiveFormatError);
   });
 });
+
+const acceptsWriterArchive = (command: readonly string[]): void => {
+  const root = mkdtempSync(join(tmpdir(), "lando-volume-tar-"));
+  try {
+    const name = `${"a".repeat(120)}.txt`;
+    writeFileSync(join(root, name), "payload");
+    symlinkSync(name, join(root, "alias"));
+    const result = Bun.spawnSync([...command, "-cf", "-", "-C", root, name, "alias"]);
+    expect(result.exitCode).toBe(0);
+    const gate = new VolumeArchiveGate("writer.tar");
+    expect(Buffer.concat([gate.push(result.stdout), gate.finish()])).toEqual(Buffer.from(result.stdout));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+const tar = Bun.which("tar");
+const gnuTar = tar !== null && Bun.spawnSync([tar, "--version"]).stdout.toString().includes("GNU tar");
+test.skipIf(!gnuTar || process.platform === "win32")(
+  "forwards GNU tar PAX long paths and link targets unchanged",
+  () => acceptsWriterArchive(["tar", "--format=pax", "--blocking-factor=1"]),
+);
+test.skipIf(Bun.which("busybox") === null || process.platform === "win32")(
+  "forwards BusyBox tar GNU long paths and link targets unchanged",
+  () => acceptsWriterArchive(["busybox", "tar"]),
+);
 
 describe("volume archive gate trailing bytes", () => {
   test("drops bytes after the end blocks so a large suffix stays bounded", () => {

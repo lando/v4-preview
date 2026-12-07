@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 
+import { DuplicateMappingKey } from "../schema/duplicate-mapping-key.ts";
 import { LandofileLayer } from "../schema/landofile-reference.ts";
 import { ValidationIssue, ValidationIssuePath } from "../schema/validation-issue.ts";
 
@@ -43,10 +44,13 @@ export class LandofileParseError extends Schema.TaggedError<LandofileParseError>
     description: "Document declaring a failed eager expression, when different from its referenced file.",
   }),
   layer: Schema.optional(LandofileLayer).annotate({
-    description: "Declaring layer of a failed load expression.",
+    description: "Declaring Landofile layer of a failed source parse or load expression.",
   }),
   line: Schema.UndefinedOr(Schema.Number),
   column: Schema.UndefinedOr(Schema.Number),
+  duplicateKey: Schema.optionalKey(DuplicateMappingKey).annotate({
+    description: "Both keys' positions when a YAML mapping repeats a key.",
+  }),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   cause: Schema.optional(Schema.Unknown),
 }) {}

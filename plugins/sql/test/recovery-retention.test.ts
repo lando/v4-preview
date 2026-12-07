@@ -226,6 +226,42 @@ describe("automatic SQL recovery retention", () => {
   });
 });
 
+test("confirmed prune removes only the confirmed snapshots when one is saved during the prompt", async () => {
+  // Given: two manual snapshots, and a third saved by another process while the prompt is open.
+  const fixture = await makeRetentionTestDeps();
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1000);
+      const older = yield* fixture.snapshot("manual");
+      yield* TestClock.setTime(2000);
+      const newer = yield* fixture.snapshot("manual");
+      let savedDuringPrompt: string | undefined;
+      const deps = {
+        ...fixture.deps,
+        confirm: () =>
+          Effect.gen(function* () {
+            yield* TestClock.setTime(3000);
+            savedDuringPrompt = (yield* fixture.snapshot("manual")).id;
+            return true;
+          }),
+      };
+
+      // When: the user confirms keeping the newest manual snapshot.
+      const result = yield* executeDbCommand(deps, { action: "prune", yes: false, keepLatest: 1 });
+      const listed = yield* fixture.mover.listSnapshots({});
+      if (savedDuringPrompt === undefined) throw new Error("the prompt did not open");
+      return { older, newer, savedDuringPrompt, result, listed };
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  // Then: exactly the confirmed candidate is deleted, and both newer snapshots survive.
+  expect(outcome.result.pruneCandidates).toEqual([outcome.older.id]);
+  expect(outcome.result.prunedSnapshotIds).toEqual([outcome.older.id]);
+  expect(outcome.listed.map((snapshot) => snapshot.id).sort()).toEqual(
+    [outcome.newer.id, outcome.savedDuringPrompt].sort(),
+  );
+});
+
 test("explicit recovery prune can preview and remove an upgrade restore point", async () => {
   const fixture = await makeRetentionTestDeps();
   const point = await Effect.runPromise(

@@ -5,7 +5,14 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
-import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type CurrentExecutableAppPlan,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import {
   AppPlanner,
   type RuntimeProviderShape,
@@ -21,7 +28,24 @@ const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0x80, 0xfe, 
 const providerId = ProviderId.make("test");
 const serviceName = ServiceName.make("appserver");
 
-import type { CurrentExecutableAppPlan } from "@lando/sdk/schema";
+const service: ServicePlan = {
+  name: serviceName,
+  type: "node",
+  provider: providerId,
+  environment: {},
+  mounts: [],
+  endpoints: [],
+  routes: [],
+  dependsOn: [],
+  hostAliases: [],
+  metadata: {
+    resolvedAt: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
+    source: "exec-binary-pipe.test",
+    runtime: 4,
+  },
+  extensions: {},
+};
+const web = ServiceName.make("web");
 
 const plan: CurrentExecutableAppPlan = {
   valueModel: 1,
@@ -30,34 +54,12 @@ const plan: CurrentExecutableAppPlan = {
   slug: "exec-binary-pipe",
   root: AbsolutePath.make("/tmp/exec-binary-pipe"),
   provider: providerId,
-  services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "node",
-      provider: providerId,
-      primary: true,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
-        source: "exec-binary-pipe.test",
-        runtime: 4,
-      },
-      extensions: {},
-    },
-  },
+  primaryService: serviceName,
+  services: { [web]: { ...service, name: web }, [serviceName]: service },
   routes: [],
   stores: [],
   fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
-    source: "exec-binary-pipe.test",
-    runtime: 4,
-  },
+  metadata: service.metadata,
   extensions: {},
 };
 
@@ -166,7 +168,7 @@ describe("piped exec binary archives", () => {
     );
 
     // When
-    await Effect.runPromise(
+    const result = await Effect.runPromise(
       Effect.scoped(
         Layer.build(runtime.layer).pipe(
           Effect.map((context) => Context.add(context, AppPlanner, { plan: () => Effect.succeed(plan) })),
@@ -185,7 +187,8 @@ describe("piped exec binary archives", () => {
       ),
     );
 
-    // Then: no PTY, stdin bytes reach the provider, stdout bytes leave the sink intact.
+    // Then: exec uses the elected service without a PTY and preserves the bytes.
+    expect(result.service).toBe("appserver");
     expect(ttys).toEqual([undefined]);
     expect(receivedStdin).toHaveLength(1);
     expect(receivedStdin[0]).toEqual(payload);

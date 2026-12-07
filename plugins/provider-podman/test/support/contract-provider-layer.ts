@@ -17,6 +17,9 @@ export const makeProviderLayer = (options: NonNullable<Parameters<typeof provide
     Layer.provide(
       providerLayer({
         resolveContainerHelper: resolveBuiltContainerHelperForTest,
+        ...(process.env.LANDO_USER_DATA_ROOT === undefined
+          ? {}
+          : { fileModeStagingRoot: process.env.LANDO_USER_DATA_ROOT }),
         ...options,
         ...supervisedExecFixtureOptions(options.podmanApi),
         appliedPlanState:

@@ -133,3 +133,31 @@ test("rejects reserved descriptor data produced by a helper", () => {
   // Then
   expect(Result.isFailure(compiled)).toBe(true);
 });
+
+test.each([
+  ["{{ which('git') }}", 'Expression helper "which" does not run at this field.'],
+  ["${HOME}", "`${HOME}` is shell syntax Lando does not expand."],
+])("refuses an authored snapshot literal %s with the shared expression wording", (text, message) => {
+  // Given: the literal fills services.web.command, which no recipe expression may read the host from.
+  const fixture = snapshot({
+    kind: "ObjectLiteral",
+    entries: [
+      {
+        key: "services",
+        value: {
+          kind: "ObjectLiteral",
+          entries: [
+            {
+              key: "web",
+              value: { kind: "ObjectLiteral", entries: [{ key: "command", value: encoded(text) }] },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  // When
+  const compiled = renderCompiledRecipeSnapshot(fixture, {}, context);
+  // Then
+  expect(compiled).toMatchObject({ _tag: "Failure", failure: { reason: "render-output-invalid", message } });
+});

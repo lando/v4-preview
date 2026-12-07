@@ -24,10 +24,10 @@ Save this as `.lando.yml`:
 
 ```yaml fixture="tanstack-start-demo/.lando.yml"
 name: tanstack-start-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     environment:
       DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
@@ -179,10 +179,10 @@ Replace `.lando.yml` with this version. It keeps the same database settings, sta
 
 ```yaml fixture="tanstack-start-demo/files/lando.serve.yml.txt"
 name: tanstack-start-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     command: [":node-install-run", "dev"]
     readiness:
@@ -208,7 +208,7 @@ lando info
 
 Open the `web` URL from `lando info`, including any port it shows. The home page should list `Ship the guide`. That checks that the proxy reaches Vite and the server function can read Postgres. The `/ready` probe by itself doesn't check the database schema.
 
-`:node-install-run` installs packages, then runs `dev` each time the container starts. Use `lando stop` to stop the app. The launcher forwards the stop signal to the whole script process group so Vite receives it too.
+`:node-install-run` installs packages, then runs `dev` each time the container starts. Use `lando stop` to stop the app. Vite gets the stop signal even though the package manager started it; see [Stop a service cleanly](./stop-cleanly.mdx).
 
 ## Check the production build
 

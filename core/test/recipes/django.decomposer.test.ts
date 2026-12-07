@@ -75,7 +75,6 @@ describe("django decomposition", () => {
           framework: "django",
           port: 8000,
           environment: {
-            DJANGO_SETTINGS_MODULE: "config.settings",
             DATABASE_URL:
               "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
             REDIS_URL: "redis://cache:6379",
@@ -116,11 +115,10 @@ describe("django decomposition", () => {
     expect<unknown>(authoring.services.worker).toEqual({
       type: "python:3.12",
       framework: "django",
-      command: "exec celery -A config worker --loglevel=info",
+      command: "celery -A config worker --loglevel=info",
       endpoints: [],
       restart: "unless-stopped",
       environment: {
-        DJANGO_SETTINGS_MODULE: "config.settings",
         DATABASE_URL:
           "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
         REDIS_URL: "redis://cache:6379",
@@ -130,12 +128,11 @@ describe("django decomposition", () => {
   });
 
   test.each([defaults, withWorker])(
-    "injects datastore connection environment when options are %j",
+    "injects datastore connection environment without DJANGO_SETTINGS_MODULE when options are %j",
     (options) => {
       // Given the Celery option, when the recipe is decomposed.
       const result = decompose(options);
       const environment = {
-        DJANGO_SETTINGS_MODULE: "config.settings",
         DATABASE_URL:
           "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
         REDIS_URL: "redis://cache:6379",

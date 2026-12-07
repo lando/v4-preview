@@ -64,6 +64,7 @@ export {
   isLegacyTagged,
   parseLegacyLandofile,
 } from "./legacy/index.ts";
+export { splitMappingEntry } from "./mapping-entry.ts";
 export {
   isLandofileOverride,
   isLandofileReset,
@@ -93,7 +94,6 @@ export {
   type ParseOptions,
   detectLandofileTags,
   parseLandofile,
-  splitMappingEntry,
 } from "./parser.ts";
 export {
   expandRouteSchemes,
@@ -104,3 +104,8 @@ export {
   routeInputObject,
   routeMatchKey,
 } from "./route-input.ts";
+export {
+  SECRET_BINDING_SITES,
+  SECRET_BINDING_SITES_SUGGESTION,
+  eligibleBindingPath,
+} from "./secret-binding-sites.ts";

@@ -28,6 +28,17 @@ export interface GlobalDistResult {
   readonly serviceIds: ReadonlyArray<string>;
 }
 
+export interface GlobalPublishEngine {
+  readonly providerId: ProviderId;
+  readonly fingerprint?: string;
+  readonly rootless: boolean;
+}
+
+export interface GlobalPublicationEvidence {
+  readonly owned: ReadonlyArray<PortNumber>;
+  readonly running: ReadonlyArray<PortNumber>;
+}
+
 export class GlobalAppService extends Context.Service<
   GlobalAppService,
   {
@@ -36,6 +47,10 @@ export class GlobalAppService extends Context.Service<
     readonly ensureRoot: Effect.Effect<void, GlobalAppError, Scope.Scope>;
     /** Make the global service provider reachable before probing provider-host ports. */
     readonly ensureProviderReady?: Effect.Effect<void, GlobalAppError | AppPlacementError>;
+    /** Describe the desired engine; only prepare it when requesting readiness. */
+    readonly publishEngine?: (options: {
+      readonly ready: boolean;
+    }) => Effect.Effect<GlobalPublishEngine, GlobalAppError | AppPlacementError>;
     /**
      * Provider holding the applied global plan for the canonical global root, else the host provider.
      * Reads applied state only; never constructs or initializes a runtime.
@@ -58,11 +73,17 @@ export class GlobalAppService extends Context.Service<
     readonly occupiedPublishPorts?: (
       ports: ReadonlyArray<PortNumber>,
     ) => Effect.Effect<ReadonlyArray<PortNumber>, GlobalAppError | AppPlacementError>;
-    /** Published TCP ports held by running Lando global services. */
+    /** Ownership-verified TCP publications. Includes stopped services when the provider can verify them. */
     readonly ownedPublishPorts?: (
       service: ServiceName,
       ports: ReadonlyArray<PortNumber>,
     ) => Effect.Effect<ReadonlyArray<PortNumber>, GlobalAppError>;
+    /** Inspect owned TCP publications and identify which are assigned to a running service. */
+    readonly observePublishPorts?: (
+      service: ServiceName,
+      ports: ReadonlyArray<PortNumber>,
+      bindAddress?: string,
+    ) => Effect.Effect<GlobalPublicationEvidence, GlobalAppError>;
     readonly regenerateDist: (input?: {
       readonly services?: Record<string, ServiceConfig>;
       readonly content?: string;

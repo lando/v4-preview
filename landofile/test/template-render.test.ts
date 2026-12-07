@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { LandofileParseError } from "@lando/sdk/errors";
+import { valueOriginAt } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { PluginManifest } from "@lando/sdk/schema";
 import type { CompiledTemplate, TemplateEngine } from "@lando/sdk/template";
 import { Effect, Result, Schema } from "effect";
 
+import { recordEnvironment } from "../src/environment-dependencies.ts";
+import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
+import { prepareLandofileContent } from "../src/source.ts";
 import { buildTemplateEngineRegistry, renderLandofileTemplate } from "../src/template-render.ts";
 
 const ctx = (env: Record<string, string> = {}): TemplateRenderContext => ({
@@ -63,9 +67,25 @@ describe("buildTemplateEngineRegistry (injected modules)", () => {
     // When: a registry is built from those modules.
     const registry = buildTemplateEngineRegistry(modules);
 
-    // Then: only the contributed engine is present.
-    expect([...registry.keys()]).toEqual(["fake"]);
+    // Then: the built-in and contributed engines are present.
+    expect([...registry.keys()]).toEqual(["lando", "fake"]);
     expect(registry.get("fake")?.id).toBe("fake");
+  });
+
+  test("a contribution cannot replace the reserved lando engine", async () => {
+    const plugin = moduleWithEngine("@lando/replacement", "lando");
+    const registry = buildTemplateEngineRegistry([plugin]);
+    expect(registry.get("lando")).not.toBe(plugin.templateEngines?.get("lando"));
+
+    const rendered = await Effect.runPromise(
+      renderLandofileTemplate({
+        filePath: "/app/.lando.yml",
+        content: "template: lando\nname: {{ upper(env.APP) }}",
+        registry: new Map([["lando", fakeEngine("lando")]]),
+        context: ctx({ APP: "demo" }),
+      }),
+    );
+    expect(rendered).toBe("\nname: DEMO");
   });
 
   test("first-wins when two modules contribute the same engine id", () => {
@@ -103,6 +123,79 @@ describe("buildTemplateEngineRegistry (injected modules)", () => {
   });
 });
 
+test("template rendering records only the environment keys it reads", async () => {
+  const environmentRecorder = recordEnvironment({ INSTANCE_NAME: "sample", OTHER: "ignored" });
+  const rendered = await Effect.runPromise(
+    renderLandofileTemplate({
+      filePath: ".lando.yml",
+      content: "template: lando\nname: {{ env.INSTANCE_NAME }}\n",
+      environmentRecorder,
+    }),
+  );
+  expect(rendered).toContain("name: sample");
+  expect(environmentRecorder.dependencies()).toEqual({ _tag: "Names", names: ["INSTANCE_NAME"] });
+});
+
+test("keeps the rendered literal key as its provenance path", async () => {
+  const path = ["services", "web", "environment", "KEY{{ literal }}"];
+  const prepared = await Effect.runPromise(
+    prepareLandofileContent(
+      "/app/.lando.yml",
+      'template: lando\nname: app\nservices:\n  web:\n    environment:\n      "KEY{{{{ literal }}": world\n',
+      { appRoot: "/app", layer: "canonical", policy: DEFAULT_LANDOFILE_LOAD_POLICY },
+    ),
+  );
+  expect(valueOriginAt(prepared.value.provenance.origins, path).source).toEqual({
+    file: "/app/.lando.yml",
+    layer: "canonical",
+    path,
+  });
+});
+
+test("each authored entry keeps its provenance when brace counts differ", async () => {
+  const prepared = await Effect.runPromise(
+    prepareLandofileContent(
+      "/app/.lando.yml",
+      [
+        "template: lando",
+        "name: app",
+        "x-keys:",
+        '  "KEY{{{{":',
+        "    first: value",
+        '  "KEY{{{{{{{{":',
+        "    second: value",
+      ].join("\n"),
+      { appRoot: "/app", layer: "canonical", policy: DEFAULT_LANDOFILE_LOAD_POLICY },
+    ),
+  );
+  for (const path of [
+    ["x-keys", "KEY{{", "first"],
+    ["x-keys", "KEY{{{{", "second"],
+  ])
+    expect(valueOriginAt(prepared.value.provenance.origins, path).source.path).toEqual(path);
+});
+
+test("rejects differently spelled keys that become equal after rendering", async () => {
+  const path = ["services", "web", "environment", "KEY{{ literal }}"];
+  const failure = await Effect.runPromise(
+    prepareLandofileContent(
+      "/app/.lando.yml",
+      [
+        "template: lando",
+        "name: app",
+        "services:",
+        "  web:",
+        "    environment:",
+        '      "KEY{{{{ literal }}": first',
+        String.raw`      "KEY\u007b\u007b literal }}": second`,
+      ].join("\n"),
+      { appRoot: "/app", layer: "canonical", policy: DEFAULT_LANDOFILE_LOAD_POLICY },
+    ).pipe(Effect.flip),
+  );
+  expect(failure.message).toContain("same key after template rendering");
+  expect(failure).toMatchObject({ issues: [{ path, source: { file: "/app/.lando.yml", path } }] });
+});
+
 describe("renderLandofileTemplate (injected module registry)", () => {
   test("renders via an engine contributed by injected modules", async () => {
     // Given: a registry built from a fake handlebars-like module.
@@ -121,6 +214,19 @@ describe("renderLandofileTemplate (injected module registry)", () => {
     // Then: the injected engine renders and the directive line is blanked.
     expect(Result.isSuccess(result)).toBe(true);
     if (Result.isSuccess(result)) expect(result.success).toBe("\nname: demo");
+  });
+
+  test("a contributed engine still owns the unreserved handlebars id", async () => {
+    const registry = buildTemplateEngineRegistry([moduleWithEngine("@lando/custom-engine", "handlebars")]);
+    const result = await Effect.runPromise(
+      renderLandofileTemplate({
+        filePath: "/app/.lando.yml",
+        content: "template: handlebars\nname: {{env.APP}}",
+        registry,
+        context: ctx({ APP: "demo" }),
+      }),
+    );
+    expect(result).toBe("\nname: demo");
   });
 
   test("unknown engine fails with LandofileParseError when modules lack it", async () => {

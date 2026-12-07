@@ -14,7 +14,7 @@ export const selectedAppliedRecord = (
   runtime: AppPlan,
   applied: AppPlan | undefined,
 ): AppPlan => {
-  const { fileSyncPolicy, ...planLevel } = desired;
+  const { fileSyncPolicy, primaryService, ...planLevel } = desired;
   const selected = new Set(Object.keys(runtime.services));
   const routes = [
     ...(applied?.routes ?? []).filter((route) => !selected.has(route.service)),
@@ -36,6 +36,11 @@ export const selectedAppliedRecord = (
   );
   return {
     ...planLevel,
+    ...(primaryService !== undefined &&
+    (Object.hasOwn(services, primaryService) ||
+      (applied?.id === desired.id && Object.hasOwn(applied.services, primaryService)))
+      ? { primaryService }
+      : {}),
     routes,
     services,
     fileSync: runtime.fileSync,

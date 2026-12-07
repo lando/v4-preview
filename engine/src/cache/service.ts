@@ -4,6 +4,7 @@ import { CacheService } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Clock, type Context, Effect, Layer, Ref, Schema } from "effect";
 
+import { AppPlanCacheWriter } from "./app-plan-writer.ts";
 import { writeAtomicCacheFile } from "./atomic.ts";
 
 interface CacheEntry {
@@ -80,11 +81,14 @@ const makeCacheServiceLayer = (privateFileAccess: PrivateFileAccess) =>
     ),
   );
 
-export const layerWithPrivateFileAccess: Layer.Layer<CacheService, never, PrivateFileAccessService> =
-  Layer.unwrap(
-    Effect.map(PrivateFileAccessService, (privateFileAccess) => makeCacheServiceLayer(privateFileAccess)),
-  );
+const cacheLayer = Layer.unwrap(
+  Effect.map(PrivateFileAccessService, (privateFileAccess) => makeCacheServiceLayer(privateFileAccess)),
+);
 
-export const layer = layerWithPrivateFileAccess.pipe(Layer.provide(PrivateFileAccessService.layer));
+// Runtime composition owns one writer alongside the cache and its shared private-file worker.
+export const layerWithPrivateFileAccess = Layer.merge(cacheLayer, AppPlanCacheWriter.layer);
 
-export { CacheService };
+export const layer = cacheLayer.pipe(Layer.provide(PrivateFileAccessService.layer));
+
+export { AppPlanCacheDrainBudget } from "./app-plan-writer.ts";
+export { AppPlanCacheWriter, CacheService };

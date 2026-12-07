@@ -100,7 +100,8 @@ export const listSpec: LandoCommandSpec<ListServicesResult> = {
       filtered: appsListHasFiltersFromInput(input),
     }),
   completion: (result) =>
-    result.pruneFailures !== undefined && result.pruneFailures.length > 0
+    (result.pruneFailures !== undefined && result.pruneFailures.length > 0) ||
+    (result.inventoryFailures !== undefined && result.inventoryFailures.length > 0)
       ? { ok: false, exitCode: 1 }
       : { ok: true, exitCode: 0 },
 };

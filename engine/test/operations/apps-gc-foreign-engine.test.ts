@@ -69,7 +69,7 @@ const fixture = (
   const snapshots = (): readonly ProviderRuntimeSnapshot[] => [
     {
       providerId,
-      runtimeObserved: true,
+      runtimeObservation: { state: "running" },
       appliedPlans: plans,
       services: plans
         .filter((entry) => entry.id !== "elsewhere")

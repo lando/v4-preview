@@ -98,7 +98,7 @@ for (const file of readdirSync(corpus).sort()) {
   });
 }
 
-import { Evaluator, Lexer, Parser, data } from "@actions/expressions";
+import { data } from "@actions/expressions";
 import { BasicExpressionToken } from "@actions/workflow-parser/templates/tokens/basic-expression-token";
 import { MappingToken } from "@actions/workflow-parser/templates/tokens/mapping-token";
 import { SequenceToken } from "@actions/workflow-parser/templates/tokens/sequence-token";
@@ -128,26 +128,60 @@ it("preserves a complete long valid workflow path and explicitly rejects oversiz
   expect(oversized.source.file.endsWith(" [source name truncated]")).toBe(true);
   expect(oversized.source.file.length).toBeLessThan(4200);
 });
-it("evaluates upstream multiline expression tokens with shared template budgets", async () => {
+it.each([
+  ["|", "          hello ${{ 42 }}\n          second\n\n", "hello 42\nsecond\n"],
+  [">", "          hello ${{ 42 }}\n          second\n\n", "hello 42 second\n"],
+  [">-", "          hello ${{ 42 }}\n          second\n\n", "hello 42 second"],
+  ["|+", "          hello ${{ 42 }}\n          second\n\n", "hello 42\nsecond\n\n"],
+  [
+    ">2+",
+    "          hello ${{ 42 }}\n            indented\n          next ${{ 43 }}\n\n          last\n\n",
+    "hello 42\n  indented\nnext 43\nlast\n\n",
+  ],
+])("preserves YAML %s script bytes through interpolation and aliasing", async (header, body, expected) => {
+  const content = workflow(`      - &step\n        run: ${header}\n${body}      - *step\n`);
   const parsed = await Effect.runPromise(
-    parseWorkflowLanguage("ci.yml", workflow("      - run: >\n          hello ${{ 'world' }}\n")),
+    parseWorkflowLanguage("ci.yml", header === ">2+" ? content.replaceAll("\n", "\r\n") : content),
   );
   const jobs = parsed.token.assertMapping("root").find("jobs")?.assertMapping("jobs");
   const job = jobs?.find("test")?.assertMapping("test");
-  const run = job?.find("steps")?.assertSequence("steps").get(0).assertMapping("step").find("run");
-  expect(run).toBeDefined();
-  if (run instanceof BasicExpressionToken) {
-    const expected = new Evaluator(
-      new Parser(new Lexer(run.expression).lex().tokens, [], []).parse(),
-      new data.Dictionary(),
-    ).evaluate();
+  const steps = job?.find("steps")?.assertSequence("steps");
+  if (steps === undefined) throw new Error("steps required");
+  expect(steps.count).toBe(2);
+  for (const step of steps) {
+    const run = step.assertMapping("step").find("run");
+    if (!(run instanceof BasicExpressionToken)) throw new Error("run expression required");
     const actual = await Effect.runPromise(
       evaluateTemplate(run, new data.Dictionary(), { source: parsed.source }),
     );
-    expect(actual.coerceString()).toBe(expected.coerceString());
-    // Pinned upstream known limitation: interpolation in a folded block retains indentation.
-    expect(actual.coerceString()).toBe("          hello world\n");
+    expect(actual.coerceString()).toBe(expected);
   }
+});
+
+it("preserves folded script bytes when reading composite action metadata", async () => {
+  const parsed = await Effect.runPromise(
+    parseActionLanguage(
+      "action.yml",
+      "name: Local\ndescription: Local action\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: >-\n        echo ${{ 42 }}\n        second\n",
+    ),
+  );
+  const run = parsed.token
+    .assertMapping("root")
+    .find("runs")
+    ?.assertMapping("runs")
+    .find("steps")
+    ?.assertSequence("steps")
+    .get(0)
+    .assertMapping("step")
+    .find("run");
+  if (!(run instanceof BasicExpressionToken)) throw new Error("run expression required");
+  const actual = await Effect.runPromise(
+    evaluateTemplate(run, new data.Dictionary(), { source: parsed.source }),
+  );
+  expect(actual.coerceString()).toBe("echo 42 second");
+});
+
+it("enforces shared template budgets", async () => {
   const sequence = new SequenceToken(undefined, undefined, undefined);
   sequence.add(
     new BasicExpressionToken(

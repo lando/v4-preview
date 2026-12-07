@@ -8,6 +8,7 @@ import {
   LandofileLoadOutsideRootError,
 } from "../errors/index.ts";
 import { type EnvironmentValue, normalizeEnvironmentValue } from "../schema/environment-value.ts";
+import { numberText } from "../yaml/index.ts";
 import type { ExpressionNode, ExpressionTemplate, PathSegment, ShellParamSegment } from "./ast.ts";
 import {
   bindingExpressionError,
@@ -321,13 +322,16 @@ const resolveSegments = (
   target: ResolvedValue,
   segments: ReadonlyArray<PathSegment>,
   state: EvaluationState,
+  environmentRoot = false,
 ): ResolvedValue => {
   let current = target;
+  let atEnvironmentRoot = environmentRoot;
   for (const segment of segments) {
     if (isMissing(current)) return MISSING;
-    if (isEnvironmentBinding(current))
+    if (!atEnvironmentRoot && isEnvironmentBinding(current))
       throw bindingExpressionError("Member and index access cannot consume a binding.", state.options);
     current = readDynamicSegment(current, segment, state);
+    atEnvironmentRoot = false;
   }
   return current;
 };
@@ -338,6 +342,7 @@ const resolvePath = (
 ): ResolvedValue => {
   const head = readOwnEnumerable(state.context, node.head, state);
   if (
+    node.head !== "env" &&
     node.head !== "service" &&
     node.head !== "services" &&
     node.head !== "secrets" &&
@@ -347,7 +352,15 @@ const resolvePath = (
       "Untrusted expression scopes cannot supply reserved binding tags.",
       state.options,
     );
-  return resolveSegments(head, node.segments, state);
+  const resolved = resolveSegments(head, node.segments, state, node.head === "env");
+  // Environment values are strings; inspect only the selected member rather
+  // than enumerating the dependency-recording environment proxy.
+  if (node.head === "env" && containsReservedBinding(resolved))
+    throw bindingExpressionError(
+      "Untrusted expression scopes cannot supply reserved binding tags.",
+      state.options,
+    );
+  return resolved;
 };
 
 const resolveObjectLiteral = (
@@ -741,8 +754,8 @@ const stringifyForTemplate = (value: ResolvedValue, state: EvaluationState): str
     );
   if (value === null) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint")
-    return String(value);
+  if (typeof value === "number") return numberText(value);
+  if (typeof value === "boolean" || typeof value === "bigint") return String(value);
 
   try {
     const encoded = JSON.stringify(value);
@@ -914,7 +927,11 @@ const buildUrl = (value: Record<string, unknown>, state: EvaluationState): strin
   const hostname = typeof value.hostname === "string" ? value.hostname : undefined;
   const host = typeof value.host === "string" ? value.host : undefined;
   const port =
-    typeof value.port === "string" || typeof value.port === "number" ? String(value.port) : undefined;
+    typeof value.port === "number"
+      ? numberText(value.port)
+      : typeof value.port === "string"
+        ? value.port
+        : undefined;
   const pathname = typeof value.pathname === "string" ? value.pathname : "";
   const hash = typeof value.hash === "string" ? value.hash : "";
   let search = typeof value.search === "string" ? value.search : "";
@@ -927,7 +944,7 @@ const buildUrl = (value: Record<string, unknown>, state: EvaluationState): strin
         typeof queryValue === "number" ||
         typeof queryValue === "boolean"
       ) {
-        params.set(key, String(queryValue));
+        params.set(key, typeof queryValue === "number" ? numberText(queryValue) : String(queryValue));
       }
     }
     const encoded = params.toString();
@@ -1446,6 +1463,28 @@ const evaluateTemplateSync = (
     }
   }
   return checkOutput(output, state);
+};
+
+/** The whole-file engine uses one counter even as lexical bindings change. */
+export const makeWholeFileExpressionEvaluator = (limits: EvaluationBudget, filePath: string) => {
+  const budget: BudgetState = { limits, steps: 0, depth: 0 };
+  const options: EvaluateExpressionOptions = { filePath, budget: limits };
+  return (
+    node: ExpressionNode,
+    context: ExpressionContext,
+    mode: "text" | "condition" | "collection",
+  ): Result.Result<unknown, LandofileExpressionEvaluationError> => {
+    const state: EvaluationState = { context, options, budget };
+    try {
+      const value = requireResolved(resolveNode(node, state), state);
+      if (mode === "text") return Result.succeed(checkOutput(stringifyForTemplate(value, state), state));
+      if (containsReservedBinding(value))
+        throw bindingExpressionError("Template blocks cannot consume bindings.", options);
+      return Result.succeed(mode === "condition" ? isTruthy(value) : checkOutput(value, state));
+    } catch (cause) {
+      return Result.fail(wrapUnknownEvaluationError(options, cause));
+    }
+  };
 };
 
 const renderShellParam = (segment: ShellParamSegment, state: EvaluationState): string => {

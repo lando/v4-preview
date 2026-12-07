@@ -53,9 +53,10 @@ export const resolveAppCommandHelpAliases = Effect.fnUntraced(function* (
   ReadonlyArray<readonly [string, string]> | undefined,
   CacheError | CommandAliasConflictError | CommandAliasTargetError
 > {
-  const appRoot = yield* findAppRoot(options.cwd);
+  const invocation = yield* CliInvocation;
+  const appRoot = yield* findAppRoot(options.cwd ?? invocation.cwd);
   if (appRoot === undefined) return undefined;
-  const env = (yield* CliInvocation).env;
+  const env = invocation.env;
   const roots = resolveLandoRoots({ env });
   const cache = yield* readFreshAppCommandCacheForCwd({
     cwd: appRoot,
@@ -98,7 +99,8 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
   const name = toolingName(token);
 
-  const appRoot = yield* findAppRoot(options.cwd);
+  // The invocation, not the process, says where the command runs: in-process hosts never chdir.
+  const appRoot = yield* findAppRoot(options.cwd ?? (yield* CliInvocation).cwd);
   if (appRoot === undefined) return { _tag: "not-tooling" } as const;
 
   const receipt = yield* readCliAppCommandCache({
@@ -200,6 +202,13 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   }
 
   if (name === undefined) {
+    if (catalogEntry?.source === "tooling") {
+      // A fresh catalog can own a colon alias for a task, but nested scripts keep their canonical route.
+      const task = cache.entries.find(
+        (candidate) => candidate.id === catalogEntry.id && candidate.sourceKind === "tooling",
+      );
+      if (task !== undefined) return normalizedToolingRoute(task, cache.aliasPolicy);
+    }
     if (!aliasesEnabled && isKnownAlias) return { _tag: "alias-disabled", token } as const;
     return { _tag: "not-tooling" } as const;
   }

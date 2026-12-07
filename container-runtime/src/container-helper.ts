@@ -22,7 +22,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { type ContainerHelperArtifact, type MountPlan, mountTargetCovers } from "@lando/sdk/schema";
 
 export const CONTAINER_HELPER_FILE = "lando-container-helper";
-const CONTAINER_HELPER_TARGET = "/run/lando/helper";
+export const CONTAINER_HELPER_TARGET = "/run/lando/helper";
 
 /** The directory a provider bind-mounts at `CONTAINER_HELPER_TARGET`. */
 export const containerHelperDirectory = (helper: ContainerHelperArtifact): string => {
@@ -86,7 +86,7 @@ const CONTAINER_HELPER_COMMAND_ENGINES = "engines";
 
 // Native healthchecks store argv at create time, before any particular helper
 // digest is known. Resolve the current binary inside the existing directory mount.
-export const CONTAINER_HELPER_PROBE_EXECUTABLE = `${CONTAINER_HELPER_TARGET}/${CONTAINER_HELPER_COMMAND_ENGINES}/${CONTAINER_HELPER_FILE}`;
+export const CONTAINER_HELPER_ENGINE_EXECUTABLE = `${CONTAINER_HELPER_TARGET}/${CONTAINER_HELPER_COMMAND_ENGINES}/${CONTAINER_HELPER_FILE}`;
 
 export const containerHelperCommandMount = (helper: ContainerHelperArtifact, name: string): string =>
   join(containerHelperDirectory(helper), CONTAINER_HELPER_COMMAND_SHIMS, name);
@@ -94,6 +94,13 @@ export const containerHelperCommandMount = (helper: ContainerHelperArtifact, nam
 /** The container path the shim executes; the helper dispatches on its basename. */
 export const containerHelperCommandEngine = (name: string): string =>
   `${CONTAINER_HELPER_TARGET}/${CONTAINER_HELPER_COMMAND_ENGINES}/${name}`;
+
+// Older Lando versions can republish the shared engine link, but not this role link.
+export const CONTAINER_HELPER_SERVICE_RUN = "lando-service-run";
+
+export const CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE = containerHelperCommandEngine(
+  CONTAINER_HELPER_SERVICE_RUN,
+);
 
 export const containerHelperCommandShim = (name: string): string =>
   `#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${containerHelperCommandEngine(name)} "$@"\n`;

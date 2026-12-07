@@ -24,9 +24,18 @@ describe("@lando/sdk package exports", () => {
     // Then: the shared lexer remains available alongside the emitter.
     expect(Object.keys(yaml).sort()).toEqual([
       "YamlEmitError",
+      "YamlScalarSyntaxError",
+      "decimalNumberText",
+      "decodeYamlDoubleQuoted",
+      "decodeYamlQuotedScalar",
+      "decodeYamlSingleQuoted",
       "emitYamlDocument",
       "isYamlPlainSafe",
+      "numberText",
+      "plainYamlScalarProblem",
       "quoteYamlScalar",
+      "resolveYamlPlainKey",
+      "resolveYamlPlainScalar",
       "stripYamlLineComment",
       "yamlMappingKeyText",
       "yamlScalarText",
@@ -435,7 +444,6 @@ describe("@lando/sdk package exports", () => {
     expect(errors.ScratchSourceUnresolvedError).toBeDefined();
     expect(errors.ScratchAppNotFoundError).toBeDefined();
     expect(errors.ScratchAppIdInvalidError).toBeDefined();
-    expect(errors.ScratchIsolationConflictError).toBeDefined();
     expect(errors.RecipeSourceError).toBeDefined();
     expect(errors.RecipeChoicesError).toBeDefined();
     expect(errors.InteractionRequiredError).toBeDefined();

@@ -84,43 +84,43 @@ const invoke = async (root: string, cacheRoot: string, argv: readonly string[]) 
   return { code, stdout, stderr };
 };
 
-test("nested task machine help advertises a token accepted by the unchanged dispatcher", async () => {
-  // Given
-  await withCachedTasks(async (root, cacheRoot) => {
-    // When
-    const result = await invoke(root, cacheRoot, ["help", "app:db:wait", "--format=json"]);
-    // Then
-    expect(result.code, result.stderr).toBe(0);
-    const envelope: unknown = JSON.parse(result.stdout);
-    expect(envelope).toMatchObject({
-      ok: true,
-      result: {
-        target: {
-          typeable: "app:db:wait",
-          extras: [],
-          runs: { kind: "commands", steps: 1, targets: [{ kind: "primary" }], program: "echo" },
+test.each(["app:db:wait", "db:wait"])(
+  "nested task machine help for %s advertises its canonical id",
+  async (token) => {
+    // Given
+    await withCachedTasks(async (root, cacheRoot) => {
+      // When
+      const result = await invoke(root, cacheRoot, ["help", token, "--format=json"]);
+      // Then
+      expect(result.code, result.stderr).toBe(0);
+      const envelope: unknown = JSON.parse(result.stdout);
+      expect(envelope).toMatchObject({
+        ok: true,
+        result: {
+          target: {
+            typeable: "app:db:wait",
+            extras: [],
+            runs: { kind: "commands", steps: 1, targets: [{ kind: "primary" }], program: "echo" },
+          },
         },
-      },
-    });
-    const { result: help } = Schema.decodeUnknownSync(
-      Schema.Struct({ result: Schema.Struct({ target: Schema.Struct({ typeable: Schema.String }) }) }),
-    )(envelope);
-    expect(
-      await Effect.runPromise(
-        resolveToolingRoute(help.target.typeable, { cwd: root, cacheRoot }).pipe(
-          Effect.provideService(CliInvocation, {
-            ...processInvocationDefaults,
-            cwd: root,
-            env: invocationEnv(root, cacheRoot),
-          }),
+      });
+      const { result: help } = Schema.decodeUnknownSync(
+        Schema.Struct({ result: Schema.Struct({ target: Schema.Struct({ typeable: Schema.String }) }) }),
+      )(envelope);
+      expect(
+        await Effect.runPromise(
+          resolveToolingRoute(help.target.typeable, { cwd: root, cacheRoot }).pipe(
+            Effect.provideService(CliInvocation, {
+              ...processInvocationDefaults,
+              cwd: root,
+              env: invocationEnv(root, cacheRoot),
+            }),
+          ),
         ),
-      ),
-    ).toMatchObject({ _tag: "tooling", commandId: "app:db:wait" });
-    expect(await Effect.runPromise(resolveToolingRoute("db:wait", { cwd: root, cacheRoot }))).toEqual({
-      _tag: "not-tooling",
+      ).toMatchObject({ _tag: "tooling", commandId: "app:db:wait" });
     });
-  });
-});
+  },
+);
 
 test("nested task text help uses its callable canonical id", async () => {
   // Given

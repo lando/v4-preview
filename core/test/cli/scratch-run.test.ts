@@ -73,6 +73,7 @@ import {
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
@@ -457,11 +458,11 @@ describe("scratchRun", () => {
           join(dir, ".lando.yml"),
           [
             "name: scratch-secret",
+            "primary: web",
             "services:",
             "  web:",
             "    type: compose",
             "    home: false",
-            "    primary: true",
             "    image: alpine:latest",
             "    environment:",
             "      TOKEN: '${secret:SCRATCH_TOKEN}'",
@@ -576,11 +577,11 @@ describe("scratchRun", () => {
         join(dir, ".lando.yml"),
         [
           "name: scratch-build",
+          "primary: web",
           "services:",
           "  web:",
           "    type: compose",
           "    home: false",
-          "    primary: true",
           "    build:",
           "      context: .",
           "      dockerfile: Dockerfile",
@@ -847,7 +848,7 @@ describe("scratchRun", () => {
       expect(captured[0]?.source).toEqual({ kind: "recipe", ref: "toolbox" });
       expect(captured[0]?.isolate).toBe("cwd");
       expect(captured[0]?.detached).toBe(false);
-      expect(captured[0]?.mountCwd).toEqual({});
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
     });
   });
@@ -874,7 +875,7 @@ describe("scratchRun", () => {
         ).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       expect(captured[0]?.isolate).toBe("baked");
-      expect(captured[0]?.mountCwd).toBeUndefined();
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
     });
   });
 
@@ -1788,6 +1789,69 @@ describe("scratch run streaming spec", () => {
         if (stdoutDescriptor === undefined) Reflect.deleteProperty(process.stdout, "isTTY");
         else Object.defineProperty(process.stdout, "isTTY", stdoutDescriptor);
         input.destroy();
+      }
+    });
+  });
+
+  test("#2947 honors injected CliInvocation.io for piped and interactive stdin without probing or mutating process.stdin", async () => {
+    await withTempProject(async () => {
+      let rawSet = false;
+      const processStdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        setRawMode: () => {
+          rawSet = true;
+        },
+      });
+      const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
+      if (stdinDescriptor === undefined) throw new TypeError("missing stdin descriptor");
+      Object.defineProperty(process, "stdin", { configurable: true, value: processStdin });
+      try {
+        for (const scenario of [
+          { stdinIsTTY: false, stdoutIsTTY: true, stdin: "injected-piped\n", expectedTty: false },
+          { stdinIsTTY: true, stdoutIsTTY: true, stdin: "injected-tty\n", expectedTty: true },
+        ] as const) {
+          const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
+          const layer = makeHarnessLayer(recorded, {
+            execStream: (_target, spec) =>
+              Stream.unwrap(
+                Effect.promise(async () => {
+                  let received = "";
+                  if (spec.stdinStream !== undefined)
+                    for await (const bytes of spec.stdinStream) received += new TextDecoder().decode(bytes);
+                  return Stream.fromIterable<ExecChunk>([
+                    { kind: "stdout", chunk: new TextEncoder().encode(received) },
+                    { exitCode: 0 },
+                  ]);
+                }),
+              ),
+          });
+          const io = createBufferedRendererIO({
+            stdinIsTTY: scenario.stdinIsTTY,
+            stdoutIsTTY: scenario.stdoutIsTTY,
+            stdin: scenario.stdin,
+          });
+          const invocation = { ...processInvocationContext(), io };
+          const result = await Effect.runPromise(
+            appsScratchRunSpec
+              .run({
+                argv: ["cat"],
+                flags: { "no-mount": true },
+                hostIo: "cli",
+              })
+              .pipe(
+                Effect.provide(layer),
+                Effect.provide(testSupportLayer()),
+                Effect.provideService(CliInvocation, invocation),
+              ),
+          );
+          expect(result.stdout).toBe(scenario.stdin);
+          expect(recorded.execCalls[0]?.tty === true).toBe(scenario.expectedTty);
+          expect(recorded.execCalls[0]?.stdinStream).toBe(io.stdin);
+        }
+        expect(rawSet).toBe(false);
+      } finally {
+        Object.defineProperty(process, "stdin", stdinDescriptor);
+        processStdin.destroy();
       }
     });
   });

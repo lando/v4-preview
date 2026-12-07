@@ -1,17 +1,10 @@
-import { NoOperationTraceWriter, convertWorkflowTemplate, parseWorkflow } from "@actions/workflow-parser";
-import { parseAction } from "@actions/workflow-parser/actions/action-parser";
-import { getActionSchema } from "@actions/workflow-parser/actions/action-schema";
+import { convertWorkflowTemplate } from "@actions/workflow-parser";
 import { convertActionTemplate } from "@actions/workflow-parser/actions/action-template";
 import { ErrorPolicy } from "@actions/workflow-parser/model/convert";
-import {
-  TemplateContext,
-  TemplateValidationErrors,
-} from "@actions/workflow-parser/templates/template-context";
-import { getWorkflowSchema } from "@actions/workflow-parser/workflows/workflow-schema";
 import { Effect } from "effect";
-import { limits } from "../diagnostics.ts";
 import { LanguageError, languageError, languageSource } from "./errors.ts";
 import { preflightLanguage } from "./preflight.ts";
+import { readYamlTemplate } from "./yaml-reader.ts";
 
 // One upstream token reader for inspection and bounded pure planning. The caller
 // selects and completes its explicit structural policy before supplying this guard.
@@ -20,31 +13,21 @@ export const readLanguageTokens = (
   content: string,
   kind: "workflow" | "action",
   guard: ReturnType<typeof preflightLanguage>,
-) => {
-  const context = new TemplateContext(
-    new TemplateValidationErrors(limits.errors + 1, 200),
-    kind === "workflow" ? getWorkflowSchema() : getActionSchema(),
-    new NoOperationTraceWriter(),
-  );
-  const result =
-    kind === "workflow" ? parseWorkflow({ name, content }, context) : parseAction({ name, content }, context);
-  return { ...result, source: languageSource({ file: name }), ...guard };
-};
+) => ({ ...readYamlTemplate(name, content, kind), source: languageSource({ file: name }), ...guard });
 const parse = (name: string, content: string, kind: "workflow" | "action") =>
   Effect.try({
     try: () => {
-      const guard = preflightLanguage(name, content, "bounded-language");
-      const result = readLanguageTokens(name, content, kind, guard);
-      const context = result.context;
+      const guard = preflightLanguage(name, content, "reject-warnings");
+      const { context, value, ...metadata } = readLanguageTokens(name, content, kind, guard);
       const first = context.errors.getErrors()[0];
-      if (first !== undefined || result.value === undefined) {
+      if (first !== undefined || value === undefined) {
         // Upstream diagnostic text is inspected only to classify a fixed code, never emitted.
         const code = first?.message.includes("already defined")
           ? "workflow-duplicate-key"
           : "workflow-invalid";
         throw languageError(code, { file: name, ...(first?.range?.start ?? {}) });
       }
-      return { token: result.value, context, source: languageSource({ file: name }), ...guard };
+      return { token: value, context, ...metadata };
     },
     catch: (error) =>
       error instanceof LanguageError ? error : languageError("parser-failure", { file: name }),

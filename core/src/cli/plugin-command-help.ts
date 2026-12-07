@@ -1,5 +1,6 @@
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { renderPluginTopicHelp } from "./cold-path-output";
+import { invocationColorMode } from "./color-selection";
 import { activeRendererMode, activeResultFormat, emitResultLine } from "./compiled-runtime";
 import { landoFlagsForPolicy, specOwnerPolicy } from "./flag-claims";
 import { commandResultFormats, isEnvelopeResultFormat } from "./format-flags";
@@ -18,8 +19,8 @@ const renderHelpFailure = (error: PluginCommandDiagnostic, context?: CliInvocati
     ...(context === undefined ? {} : { context }),
     commandId: "cli:help",
     error,
-    rendererMode: activeRendererMode,
-    resultFormat: activeResultFormat,
+    rendererMode: activeRendererMode(),
+    resultFormat: activeResultFormat(),
   });
 
 export const tryPluginCommandHelp = async (
@@ -43,7 +44,8 @@ export const tryPluginCommandHelp = async (
   const aliases = row.tokens?.filter((token) => token !== row.id) ?? [];
   const name = typeableName({ canonicalId: row.id, builtInAliases: aliases });
   const definitions = pluginFlagDefinitions(spec);
-  if (isEnvelopeResultFormat(activeResultFormat)) {
+  const format = activeResultFormat();
+  if (isEnvelopeResultFormat(format)) {
     await printMachineHelpTarget(
       {
         canonicalId: row.id,
@@ -58,7 +60,7 @@ export const tryPluginCommandHelp = async (
         input: commandHelpInput(spec, definitions),
         landoFlags: landoFlagsForPolicy(specOwnerPolicy(spec, definitions)),
       },
-      activeResultFormat,
+      format,
       catalog.context,
     );
   } else {
@@ -68,8 +70,8 @@ export const tryPluginCommandHelp = async (
           aliases,
           styled: shouldStyleHelp({
             isTTY: catalog.context?.io.stdoutIsTTY === true,
-            env: catalog.context?.env ?? {},
-            rendererMode: activeRendererMode,
+            colorMode: invocationColorMode(catalog.context),
+            rendererMode: activeRendererMode(),
           }),
         }),
         catalog.context,
@@ -104,8 +106,8 @@ export const printPluginTopicHelp = async (
       renderPluginTopicHelp(token, topic.description, pluginHelpRows(listing.rows), {
         style: shouldStyleHelp({
           isTTY: catalog.context?.io.stdoutIsTTY === true,
-          env: catalog.context?.env ?? {},
-          rendererMode: activeRendererMode,
+          colorMode: invocationColorMode(catalog.context),
+          rendererMode: activeRendererMode(),
         }),
       }),
       catalog.context,

@@ -30,7 +30,7 @@ export const runBoundPostInit = Effect.fn("RecipeInitPipeline.postInit")(functio
     const verifyScript = async (signal: AbortSignal) => {
       if (action.type !== "bun" || action.verb !== "script") return;
       if (origin.kind !== "directory") throw options.postFailure(`postInit[${index}] (script origin)`);
-      await run(resolveRecipeDeclarationPath(origin, action.script), { signal });
+      await run(resolveRecipeDeclarationPath(origin, action.script, [...entry.prefix, "script"]), { signal });
       const content = await readAuxiliaryScaffoldContent({
         file: { src: action.script, dest: action.script },
         appName: plan.appName,

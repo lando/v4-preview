@@ -154,15 +154,36 @@ export const StopEnvelope = Schema.Struct({
   }),
 });
 
-export const waitForText = async (path: string, timeoutMs: number, what: string): Promise<string> => {
+const pollFile = async (
+  path: string,
+  timeoutMs: number,
+  what: string,
+  ready: (text: string) => boolean,
+): Promise<string> => {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
     const file = Bun.file(path);
-    if (await file.exists()) return await file.text();
+    if (await file.exists()) {
+      const text = await file.text();
+      if (ready(text)) return text;
+    }
     await Bun.sleep(500);
   }
   throw new Error(`timed out after ${timeoutMs}ms waiting for ${what} at ${path}`);
 };
+
+/** Waits for a `touch` marker, whose content is always empty. */
+export const waitForFile = async (path: string, timeoutMs: number, what: string): Promise<void> => {
+  await pollFile(path, timeoutMs, what, () => true);
+};
+
+/**
+ * Waits for an evidence file to hold text. A job's `> file` redirect creates the
+ * file before the command writes, and the next tick truncates it again, so an
+ * empty read means "not written yet".
+ */
+export const waitForText = (path: string, timeoutMs: number, what: string): Promise<string> =>
+  pollFile(path, timeoutMs, what, (text) => text.length > 0);
 
 export const reserveLoopbackPort = (): number => {
   const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });

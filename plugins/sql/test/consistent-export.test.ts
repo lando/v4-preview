@@ -46,6 +46,7 @@ test("omits MySQL-only GTID flags when building a MariaDB export", () => {
       "--single-transaction",
       "--quick",
       "--no-tablespaces",
+      "--",
       "appdb",
     ]),
   );

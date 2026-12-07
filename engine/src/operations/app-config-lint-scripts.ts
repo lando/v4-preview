@@ -13,7 +13,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
   const inspection = yield* inspectBunShellScripts({ appRoot: dirname(landofilePath) });
   const fileSystem = yield* Effect.serviceOption(FileSystem);
   const findings: ConfigLintViolation[] = inspection.problems.map(
-    ({ file, path, reason, message, suggestion, line, column }) => ({
+    ({ file, path, reason, message, suggestion, line, column, duplicateKey }) => ({
       rule: "script.front-matter",
       ...(reason === undefined ? {} : { reason }),
       severity: "error",
@@ -23,6 +23,7 @@ export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(f
       source: { layer: "script", file, path },
       ...(line === undefined ? {} : { line }),
       ...(column === undefined ? {} : { column }),
+      ...(duplicateKey === undefined ? {} : { duplicateKey }),
     }),
   );
   for (const script of inspection.scripts) {

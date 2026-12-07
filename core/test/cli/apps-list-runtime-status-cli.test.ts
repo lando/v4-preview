@@ -9,6 +9,97 @@ import { Schema } from "effect";
 
 import { AppsListResultSchema, appliedPlansDirectory } from "../../src/cli/commands/list.ts";
 
+const makeAppliedPlanEnvelope = (id: string, appRoot: string) => ({
+  version: 1,
+  data: {
+    id,
+    name: id,
+    slug: id,
+    root: appRoot,
+    provider: "lando",
+    services: {
+      web: {
+        name: "web",
+        type: "lando.app",
+        provider: "lando",
+        primary: true,
+        artifact: { kind: "ref", ref: "nginx:alpine" },
+        environment: {},
+        mounts: [],
+        endpoints: [],
+        routes: [],
+        dependsOn: [],
+        hostAliases: [],
+        metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-cli.test", runtime: 4 },
+        extensions: {},
+      },
+    },
+    routes: [],
+    stores: [],
+    fileSync: [],
+    metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: "apps-list-cli.test", runtime: 4 },
+    extensions: {},
+  },
+});
+
+const respondMockEngine = (
+  url: string | undefined,
+  containers: ReadonlyArray<{
+    readonly Id: string;
+    readonly Names: ReadonlyArray<string>;
+    readonly State: string;
+    readonly Labels: Record<string, string>;
+  }>,
+  response: import("node:http").ServerResponse,
+): void => {
+  if (url?.startsWith("/_ping") === true) {
+    response.setHeader("content-type", "text/plain");
+    response.end("OK");
+    return;
+  }
+  response.setHeader("content-type", "application/json");
+  if (url?.startsWith("/volumes") === true) {
+    response.end(JSON.stringify({ Volumes: [] }));
+    return;
+  }
+  if (
+    url?.includes("/libpod/info") === true ||
+    url?.includes("/info") === true ||
+    url?.includes("/version") === true
+  ) {
+    response.end(
+      JSON.stringify({
+        Version: "6.0.0",
+        ServerVersion: "27.0.0",
+        ApiVersion: "1.44",
+        version: { Version: "6.0.0" },
+        host: { os: "linux", arch: "amd64", cgroupVersion: "v2", security: { rootless: true } },
+      }),
+    );
+    return;
+  }
+  if (url?.includes("/containers/json") === true) {
+    response.end(JSON.stringify(containers));
+    return;
+  }
+  const match = containers.find((container) => url?.includes(`/containers/${container.Id}/json`) === true);
+  if (match !== undefined) {
+    response.end(
+      JSON.stringify({
+        Id: match.Id,
+        Name: match.Names[0] ?? `/${match.Id}`,
+        State: { Status: match.State, Running: match.State === "running" },
+        Config: { Labels: match.Labels },
+        HostConfig: {},
+        Mounts: [],
+        NetworkSettings: { Ports: {} },
+      }),
+    );
+    return;
+  }
+  response.end(JSON.stringify(containers));
+};
+
 for (const state of ["running", "exited"] as const) {
   test.skipIf(process.platform === "win32")(
     `source CLI reports runtime status when the fake API is ${state}`,
@@ -20,39 +111,30 @@ for (const state of ["running", "exited"] as const) {
         userCacheRoot: join(root, "cache"),
         userConfRoot: join(root, "conf"),
       });
-      const server = createServer((request, response) => {
-        response.setHeader("content-type", "application/json");
-        response.end(
-          JSON.stringify(
-            request.url?.startsWith("/volumes")
-              ? { Volumes: [] }
-              : [
-                  {
-                    State: state,
-                    Labels: {
-                      "dev.lando.app": "retained",
-                      "dev.lando.data-root": paths.roots.userDataRoot,
-                      "dev.lando.app-root": root,
-                      "dev.lando.provider": "lando",
-                      "dev.lando.service": "web",
-                    },
-                  },
-                ],
-          ),
-        );
-      });
+      const containers = [
+        {
+          Id: "retained-web-id",
+          Names: ["/lando-retained-web"],
+          State: state,
+          Labels: {
+            "dev.lando.app": "retained",
+            "dev.lando.data-root": paths.roots.userDataRoot,
+            "dev.lando.app-root": root,
+            "dev.lando.provider": "lando",
+            "dev.lando.service": "web",
+          },
+        },
+      ];
+      const server = createServer((request, response) =>
+        respondMockEngine(request.url, containers, response),
+      );
       try {
         const dir = appliedPlansDirectory(paths.roots.userDataRoot);
         await mkdir(dir, { recursive: true });
         await mkdir(dirname(paths.providerSocketPath), { recursive: true });
         await writeFile(
           join(dir, "retained.json"),
-          JSON.stringify({
-            id: "retained",
-            root,
-            provider: "lando",
-            services: { web: {} },
-          }),
+          JSON.stringify(makeAppliedPlanEnvelope("retained", root)),
         );
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject);
@@ -85,8 +167,7 @@ for (const state of ["running", "exited"] as const) {
         ]);
 
         // Then the registered result schema preserves the runtime status in the envelope.
-        expect(exitCode).toBe(0);
-        expect(stderr).toBe("");
+        expect({ exitCode, stderr, stdout }).toMatchObject({ exitCode: 0, stderr: "" });
         const envelope = Schema.decodeUnknownSync(
           Schema.fromJsonString(
             Schema.Struct({
@@ -138,41 +219,26 @@ test.skipIf(process.platform === "win32")(
       userCacheRoot: join(root, "cache"),
       userConfRoot: join(root, "conf"),
     });
-    const server = createServer((request, response) => {
-      response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify(
-          request.url?.startsWith("/volumes")
-            ? { Volumes: [] }
-            : [
-                {
-                  State: "running",
-                  Labels: {
-                    "dev.lando.app": "retained",
-                    "dev.lando.data-root": paths.roots.userDataRoot,
-                    "dev.lando.app-root": root,
-                    "dev.lando.provider": "lando",
-                    "dev.lando.service": "web",
-                  },
-                },
-              ],
-        ),
-      );
-    });
+    const containers = [
+      {
+        Id: "retained-web-id",
+        Names: ["/lando-retained-web"],
+        State: "running",
+        Labels: {
+          "dev.lando.app": "retained",
+          "dev.lando.data-root": paths.roots.userDataRoot,
+          "dev.lando.app-root": root,
+          "dev.lando.provider": "lando",
+          "dev.lando.service": "web",
+        },
+      },
+    ];
+    const server = createServer((request, response) => respondMockEngine(request.url, containers, response));
     try {
       const dir = appliedPlansDirectory(paths.roots.userDataRoot);
       await mkdir(dir, { recursive: true });
       await mkdir(dirname(paths.providerSocketPath), { recursive: true });
-      await writeFile(
-        join(dir, "retained.json"),
-        JSON.stringify({
-          id: "retained",
-          name: "retained",
-          root,
-          provider: "lando",
-          services: { web: {} },
-        }),
-      );
+      await writeFile(join(dir, "retained.json"), JSON.stringify(makeAppliedPlanEnvelope("retained", root)));
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         server.listen(paths.providerSocketPath, resolve);
@@ -252,60 +318,49 @@ test.skipIf(process.platform === "win32")(
     });
     const appRoot = join(root, "legacy-app");
     await mkdir(appRoot, { recursive: true });
-    const server = createServer((request, response) => {
-      response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify(
-          request.url?.startsWith("/volumes")
-            ? { Volumes: [] }
-            : [
-                {
-                  State: "running",
-                  Labels: {
-                    "dev.lando.app": "legacy",
-                    "dev.lando.app-root": appRoot,
-                    "dev.lando.provider": "lando",
-                    "dev.lando.service": "web",
-                  },
-                },
-                {
-                  State: "running",
-                  Labels: {
-                    "dev.lando.app": "local",
-                    "dev.lando.data-root": paths.roots.userDataRoot,
-                    "dev.lando.app-root": join(root, "local-app"),
-                    "dev.lando.provider": "lando",
-                    "dev.lando.service": "web",
-                  },
-                },
-                {
-                  State: "running",
-                  Labels: {
-                    "dev.lando.app": "peer",
-                    "dev.lando.data-root": `${paths.roots.userDataRoot}-peer`,
-                    "dev.lando.app-root": join(root, "peer-app"),
-                    "dev.lando.provider": "lando",
-                    "dev.lando.service": "web",
-                  },
-                },
-              ],
-        ),
-      );
-    });
+    const containers = [
+      {
+        Id: "legacy-web-id",
+        Names: ["/lando-legacy-web"],
+        State: "running",
+        Labels: {
+          "dev.lando.app": "legacy",
+          "dev.lando.app-root": appRoot,
+          "dev.lando.provider": "lando",
+          "dev.lando.service": "web",
+        },
+      },
+      {
+        Id: "local-web-id",
+        Names: ["/lando-local-web"],
+        State: "running",
+        Labels: {
+          "dev.lando.app": "local",
+          "dev.lando.data-root": paths.roots.userDataRoot,
+          "dev.lando.app-root": join(root, "local-app"),
+          "dev.lando.provider": "lando",
+          "dev.lando.service": "web",
+        },
+      },
+      {
+        Id: "peer-web-id",
+        Names: ["/lando-peer-web"],
+        State: "running",
+        Labels: {
+          "dev.lando.app": "peer",
+          "dev.lando.data-root": `${paths.roots.userDataRoot}-peer`,
+          "dev.lando.app-root": join(root, "peer-app"),
+          "dev.lando.provider": "lando",
+          "dev.lando.service": "web",
+        },
+      },
+    ];
+    const server = createServer((request, response) => respondMockEngine(request.url, containers, response));
     try {
       const dir = appliedPlansDirectory(paths.roots.userDataRoot);
       await mkdir(dir, { recursive: true });
       await mkdir(dirname(paths.providerSocketPath), { recursive: true });
-      await writeFile(
-        join(dir, "legacy.json"),
-        JSON.stringify({
-          id: "legacy",
-          name: "legacy",
-          root: appRoot,
-          provider: "lando",
-          services: { web: {} },
-        }),
-      );
+      await writeFile(join(dir, "legacy.json"), JSON.stringify(makeAppliedPlanEnvelope("legacy", appRoot)));
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         server.listen(paths.providerSocketPath, resolve);

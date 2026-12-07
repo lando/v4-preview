@@ -54,7 +54,6 @@ export const checkProviderStartupDns = Effect.fnUntraced(function* (
       [consumer]: {
         ...base,
         name: consumer,
-        primary: false,
         dependsOn: [{ service, condition: "service_completed_successfully", required: true }],
       },
     },

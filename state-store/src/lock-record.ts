@@ -20,7 +20,7 @@ export const peekAdvisoryLockRecord = (path: string): AdvisoryLockRecord | null 
   try {
     const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      checkSentinel(fstatSync(fd));
+      if (!checkSentinel(fstatSync(fd))) return null;
       const bytes = Buffer.alloc(4096);
       const count = readSync(fd, bytes, 0, bytes.length, 0);
       return count === bytes.length ? null : Option.getOrNull(parseRecord(bytes.toString("utf8", 0, count)));

@@ -11,7 +11,7 @@ import {
   SnapshotInfo,
   snapshotHandle,
 } from "@lando/sdk/schema";
-import type { DataMover, StateStoreShape } from "@lando/sdk/services";
+import type { StateStoreShape } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Schema } from "effect";
 
@@ -36,7 +36,6 @@ export type SqliteRecoveryReason = typeof SqliteSnapshotInfo.Type.metadata.recov
 export type SqliteSnapshotDeps = SqliteHelperDeps & {
   readonly paths: SqliteHelperDeps["paths"] & { readonly snapshotsDir: string };
   readonly stateStore: StateStoreShape;
-  readonly removeSnapshot?: DataMover["Service"]["removeSnapshot"];
 };
 
 export const sqliteSnapshotVolume = (plan: SqlPlan, path: string) => ({

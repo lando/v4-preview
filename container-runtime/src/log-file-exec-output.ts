@@ -37,10 +37,12 @@ export const makeHelperExecOutputDecoder = (providerId: string, redactor: Redact
     if (mode === "unknown") mode = chunk[0] === 1 || chunk[0] === 2 ? "framed" : "raw";
     if (mode === "raw") return [{ kind: "stdout", payload: chunk }];
 
-    return decodeAttach(chunk).map((frame) =>
-      frame.stream === "stdout"
-        ? { kind: "stdout", payload: frame.payload }
-        : { kind: "error", error: stderrFrameError(providerId, frame.payload, redactor) },
-    );
+    return decodeAttach
+      .feed(chunk)
+      .map((frame) =>
+        frame.stream === "stdout"
+          ? { kind: "stdout", payload: frame.payload }
+          : { kind: "error", error: stderrFrameError(providerId, frame.payload, redactor) },
+      );
   };
 };

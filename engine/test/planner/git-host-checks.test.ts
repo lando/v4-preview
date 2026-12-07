@@ -58,7 +58,6 @@ const service = Schema.decodeUnknownSync(ServicePlan)({
   name: "web",
   type: "node",
   provider: "lando",
-  primary: true,
   environment: {},
   mounts: [
     {

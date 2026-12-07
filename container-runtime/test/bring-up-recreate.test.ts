@@ -10,6 +10,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { Cause, DateTime, Effect, Exit, Schema } from "effect";
+import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { HOST_PROXY_TRANSPORT_EXTENSION_KEY, VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
@@ -65,7 +66,6 @@ const planWithHostPort = (hostPort: number): AppPlan => {
     name: serviceName,
     type: "web",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
     environment: {},
     mounts: [],
@@ -483,7 +483,7 @@ describe("Podman publish-port recreate", () => {
     );
   });
 
-  test.each(["environment", "command"] as const)(
+  test.each(["environment", "command", "SSH key bind"] as const)(
     "recreates with the new create config when %s changes with reconcile=false",
     async (field) => {
       // Given an original container created through the same fake API.
@@ -500,12 +500,25 @@ describe("Podman publish-port recreate", () => {
       await Effect.runPromise(bringUp(original, { api: fake.api, ctx, reconcile: false }));
       const environment = { MODE: field === "environment" ? "after" : "before" };
       const command = field === "command" ? ["sleep", "120"] : ["sleep", "60"];
+      const keyMount: ServicePlan["mounts"] =
+        field === "SSH key bind"
+          ? [
+              {
+                type: "bind",
+                source: String.raw`C:\Users\Lando Dev\.ssh`,
+                target: PortablePath.make("/root/.ssh"),
+                readOnly: true,
+                realization: "passthrough",
+                createHostPath: false,
+              },
+            ]
+          : [];
       const updated: AppPlan = {
         ...base,
-        services: { [serviceName]: { ...service, environment, command } },
+        services: { [serviceName]: { ...service, environment, command, mounts: keyMount } },
       };
 
-      // When ordinary start applies a change to only the environment or command.
+      // When ordinary start applies a change to only one create-config field.
       await Effect.runPromise(bringUp(updated, { api: fake.api, ctx, reconcile: false }));
 
       // Then the old container is removed between creates and the replacement uses the new config.
@@ -519,7 +532,25 @@ describe("Podman publish-port recreate", () => {
       }).toMatchObject({
         createCount: 2,
         lifecycle: ["POST", "DELETE", "POST"],
-        lastConfig: { Env: [`MODE=${environment.MODE}`], Cmd: command },
+        lastConfig: {
+          Env: [`MODE=${environment.MODE}`],
+          Cmd: command,
+          ...(field === "SSH key bind"
+            ? {
+                HostConfig: {
+                  Mounts: [
+                    {
+                      Type: "bind",
+                      Source: String.raw`C:\Users\Lando Dev\.ssh`,
+                      Target: "/root/.ssh",
+                      ReadOnly: true,
+                      BindOptions: { CreateMountpoint: false },
+                    },
+                  ],
+                },
+              }
+            : {}),
+        },
       });
     },
   );
@@ -1109,6 +1140,38 @@ test("reports a host-port recovery replacement of a container that existed befor
   });
   const result = await Effect.runPromise(bringUp(base, { api: fake.api, ctx, reconcile: false }));
   expect(result.services).toEqual({ web: { action: "replaced", reason: "host-port" } });
+});
+
+test("host-port recovery of a supervised service keeps the container when the image cannot be read", async () => {
+  const assigned = assignedHostPortPlan();
+  const service = assigned.services[serviceName];
+  if (service === undefined) throw new Error("Test service is missing.");
+  const plan: AppPlan = {
+    ...assigned,
+    services: {
+      [serviceName]: {
+        ...service,
+        command: "nginx -g 'daemon off;'",
+        extensions: { [COMMAND_SUPERVISION_EXTENSION_KEY]: "service-run" },
+      },
+    },
+  };
+  // The fake engine answers image inspection with HTTP 500.
+  const fake = makeFakeApi({
+    deleteStatus: 204,
+    running: false,
+    failStartWithBindRejection: true,
+    existingPlan: plan,
+    networkExists: true,
+    existingNetworks: ["recreate-ports-network"],
+  });
+  const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api, ctx, reconcile: false }));
+  expect(Exit.isFailure(exit)).toBe(true);
+  expect(fake.calls.some((call) => call.path.startsWith("/images/"))).toBe(true);
+  expect(fake.calls.some((call) => call.method === "DELETE" && call.path.startsWith("/containers/"))).toBe(
+    false,
+  );
+  expect(createCalls(fake.calls)).toEqual([]);
 });
 
 test("reports uncovered engine-named volumes only if inspect finds no Lando creation labels", async () => {

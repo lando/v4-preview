@@ -39,10 +39,11 @@ Open the route shown by `lando info` after the server starts.
 With `--answer=database=sqlite`, generate Rails with `--database=sqlite3`
 instead. Rails adds the `sqlite3` gem and uses `storage/development.sqlite3`.
 Lando declares that file on `web` and omits the database service. SQLite uses the
-generated `config/database.yml`; the recipe does not set `DATABASE_URL` for it.
+generated `config/database.yml`; the recipe does not set `PG*` or `DATABASE_URL`
+variables for it.
 See [Use SQLite](../../docs/guides/recipes/rails-workflow.mdx#use-sqlite).
 
-The generated Landofile keeps `framework: rails` and writes `webroot: public`, port `3000`, `RAILS_ENV: development`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. Edit those fields directly. `port:` sets the endpoint and `PORT`; the Rails preset defaults `BINDING=0.0.0.0`. `rails server` reads both, so it needs no bind flags. An authored `PORT` must equal the planned port or planning fails; `BINDING` remains overridable. `webroot` is Ruby service context, not Rails server configuration.
+The generated Landofile keeps `framework: rails` and writes `webroot: public`, port `3000`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. It leaves `RAILS_ENV` unset so Rails defaults to `development` while tests select `test`. Edit those fields directly. `port:` sets the endpoint and `PORT`; the Rails preset defaults `BINDING=0.0.0.0`. `rails server` reads both, so it needs no bind flags. An authored `PORT` must equal the planned port or planning fails; `BINDING` remains overridable. `webroot` is Ruby service context, not Rails server configuration.
 
 After start, run app tooling inside the web service:
 
@@ -54,11 +55,11 @@ lando rake
 
 `lando rake` runs the Rake your app's bundle locks. Once `rails new` has written `Gemfile.lock`, it goes through `bundle exec`, so `lando rake db:migrate` uses the same Rake version as the app. Before that, with only the recipe's minimal Gemfile, it runs the image's own Rake. `lando rails` and `lando bundle` run those commands directly.
 
-With PostgreSQL, `web` starts with `DATABASE_URL` pointing at the `database` service and `REDIS_URL` pointing at `cache`. ActiveRecord reads `DATABASE_URL` on its own, so `lando rails db:prepare` connects without a `database.yml` edit. The URL is built from the database service's resolved credentials and its planned port, with the user, password, and database name each percent-encoded, so it follows an authored `creds:` block or `port:` on `database`. A `creds.password` written as a `${secret:...}` reference resolves when `web` is created, never into the plan. `lando info` shows the user and database name and redacts the rest.
+With PostgreSQL, `web` starts with libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, and `PGPASSWORD`) pointing at the `database` service and `REDIS_URL` pointing at `cache`, while `database` uses `creds.database: app_development`. Because `DATABASE_URL` stays unset, `config/database.yml` keeps `app_development` for development and `app_test` for tests, so `lando rails db:prepare`, `lando rails test`, and `lando psql` work without a `database.yml` edit. `PGUSER`, `PGPASSWORD`, and `PGPORT` follow an authored `creds:` block or `port:` on `database`. A `creds.password` written as a `${secret:...}` reference resolves when `web` is created, never into the plan. `lando info` shows the user and database name (`app_development`) and redacts non-default or secret passwords; the published development default (`lando`) prints as-is.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](/guides/recipes/rails-workflow/).
+For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](../../docs/guides/recipes/rails-workflow.mdx). For test database isolation, see [Run Rails tests](../../docs/guides/recipes/rails-testing.mdx).
 
 ## Choose Redis persistence
 

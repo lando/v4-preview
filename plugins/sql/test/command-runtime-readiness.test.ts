@@ -58,7 +58,6 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
           name: service,
           type: "php:8.3",
           provider: providerId,
-          primary: true,
           sqlite: { path: "db.sqlite" },
           artifact: { kind: "ref", ref: "php:8.3" },
           environment: {},

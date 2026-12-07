@@ -1,9 +1,10 @@
 import { Effect, Result } from "effect";
-import { mapFailures } from "../command-result/failure.ts";
 import { ServiceStartError } from "../errors/provider.ts";
 import { type AppPlan, ServiceName } from "../schema/index.ts";
 import type { RuntimeProviderShape } from "../services/index.ts";
-import { TEST_SERVICE_NAME, makeTestServicePlan, mapProviderFailure, requireContract } from "./_shared.ts";
+import { TEST_SERVICE_NAME, makeTestServicePlan, requireContract } from "./_shared.ts";
+import { providerContractStep } from "./provider-contract-step.ts";
+import { waitForProviderFixture } from "./provider-fixture-logs.ts";
 
 export const checkHealthyDependencyContinuation = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
@@ -23,7 +24,6 @@ export const checkHealthyDependencyContinuation = Effect.fnUntraced(function* (
       [dependency]: {
         ...service,
         name: dependency,
-        primary: false,
         readiness: {
           kind: "command",
           command: ["true"],
@@ -58,7 +58,7 @@ export const checkHealthyDependencyContinuation = Effect.fnUntraced(function* (
             }),
         }),
       ),
-    );
+    ).pipe(providerContractStep("apply with blocked healthy dependency continuation"));
     yield* requireContract(
       Result.isFailure(blocked) &&
         blocked.failure._tag === "ServiceStartError" &&
@@ -68,10 +68,10 @@ export const checkHealthyDependencyContinuation = Effect.fnUntraced(function* (
     );
     const retained = yield* provider
       .inspect({ app: plan.id, service: dependency, plan: gated })
-      .pipe(mapFailures(mapProviderFailure("blocked apply preserves the running dependency")));
+      .pipe(providerContractStep("blocked apply preserves the running dependency"));
     const notStarted = yield* Effect.result(
       provider.inspect({ app: plan.id, service: consumer, plan: gated }),
-    );
+    ).pipe(providerContractStep("inspect consumer before continuation"));
     yield* requireContract(
       observedId !== undefined &&
         retained.containerId === observedId &&
@@ -87,16 +87,19 @@ export const checkHealthyDependencyContinuation = Effect.fnUntraced(function* (
       continueHealthyDependency: () => Effect.succeed(undefined),
     };
     yield* Effect.scoped(provider.apply(gated, ready)).pipe(
-      mapFailures(mapProviderFailure("retry releases the prepared consumer")),
+      providerContractStep("retry releases the prepared consumer"),
     );
     yield* Effect.scoped(
       provider.apply(gated, { ...ready, continueHealthyDependency: () => Effect.succeed(block) }),
-    ).pipe(mapFailures(mapProviderFailure("kept consumers do not invoke their continuation")));
+    ).pipe(providerContractStep("kept consumers do not invoke their continuation"));
+    for (const service of [dependency, consumer]) {
+      yield* waitForProviderFixture(provider, { app: plan.id, service, plan: gated });
+    }
   }).pipe(
     Effect.ensuring(
       provider
         .bringDown({ app: plan.id, plan: gated }, { containers: "remove", volumes: false })
-        .pipe(Effect.ignore),
+        .pipe(providerContractStep("bringDown removes healthy dependency fixture"), Effect.ignore),
     ),
   );
 });

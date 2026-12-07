@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { AbsolutePath, type AppPlan, type BindMountPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { applyMountCwd, isolateScratchMounts } from "../../src/scratch-app/mount-isolation.ts";
+import { isolateScratchMounts, rebindScratchAppMounts } from "../../src/scratch-app/mount-isolation.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { plan, service } from "../operations/info-storage-fixture.ts";
 
@@ -56,15 +56,15 @@ test.each([
       root: AbsolutePath.make(root),
       services: {
         [service.name]: service,
-        [name]: { ...service, name, primary: false, mounts: [relativeBind, absolute] },
+        [name]: { ...service, name, mounts: [relativeBind, absolute] },
       },
       fileSync: [{ engineId: "mutagen", session }],
     };
     // When bare cwd isolation is applied.
-    const result = applyMountCwd(input, undefined, cwd);
+    const result = rebindScratchAppMounts(input, cwd);
     // Then the relative bind is plain passthrough, independent of its container target.
-    expect(result?.services[name]?.mounts[0]).toMatchObject({ source: expected, realization: "passthrough" });
-    expect(result?.services[name]?.mounts[0]).not.toHaveProperty("mountKey");
+    expect(result.services[name]?.mounts[0]).toMatchObject({ source: expected, realization: "passthrough" });
+    expect(result.services[name]?.mounts[0]).not.toHaveProperty("mountKey");
     expect(result?.services[name]?.mounts[1]).toEqual(absolute);
     expect(result?.fileSync).toEqual([]);
   },

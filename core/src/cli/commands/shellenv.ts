@@ -5,6 +5,9 @@ import { makeLandoPaths, resolveLandoRoots } from "@lando/paths";
 
 export type ShellenvShell = "posix" | "powershell";
 
+export const shellenvDataRoot = (env: NodeJS.ProcessEnv = process.env): string =>
+  resolveLandoRoots({ env }, ["userDataRoot"]).userDataRoot;
+
 export const defaultShellenvShell = (
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
@@ -125,7 +128,7 @@ export const shellenvCurrentExecutablePath = (
 };
 
 export const shellenvBinDir = (
-  userDataRoot = resolveLandoRoots().userDataRoot,
+  userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
   const paths = makeLandoPaths({ userDataRoot });
@@ -172,7 +175,7 @@ export const shellenvBinDir = (
 };
 
 export const renderPosixShellenv = (
-  userDataRoot = resolveLandoRoots().userDataRoot,
+  userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
   const binDir = shellenvBinDir(userDataRoot, currentExecutablePath);
@@ -206,7 +209,7 @@ export const renderPosixShellenv = (
 };
 
 export const renderPowerShellShellenv = (
-  userDataRoot = resolveLandoRoots().userDataRoot,
+  userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
   const selectedPath = shellenvBinDir(userDataRoot, currentExecutablePath);
@@ -219,7 +222,7 @@ export const renderPowerShellShellenv = (
 
 export const renderShellenv = (
   shell: ShellenvShell = defaultShellenvShell(),
-  userDataRoot = resolveLandoRoots().userDataRoot,
+  userDataRoot = shellenvDataRoot(),
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string =>
   shell === "powershell"

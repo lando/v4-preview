@@ -28,10 +28,10 @@ Add per-service patterns under `services.<name>.appMount.excludes` in your Lando
 If a path must stay on the host even though the service type excludes it, add it to `services.<name>.appMount.includes`. An include that names the exclude, such as `node_modules` on a Node service, keeps all of that directory on the host. A deeper path, such as `node_modules/@acme/ui`, keeps only that directory on the host while the rest of `node_modules/` stays in the service. Includes are literal paths relative to the mount: an absolute path, `..`, or a glob character fails `lando app:config:lint`.
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     appMount:
       target: /app
       excludes:
@@ -48,10 +48,10 @@ From the app directory, run `lando app:config:lint --format=json`, then `lando s
 To give one service its own `vendor`, exclude it there:
 
 ```yaml
+primary: app
 services:
   app:
     type: "php:8.4"
-    primary: true
     appMount:
       target: /app
       excludes:
@@ -73,10 +73,10 @@ Set `appMount: false` when a service does not use your app's code. Lando mounts 
 Lando mounts every path a service gets from the shallowest to the deepest, so a deeper path always shows through the one above it. To put a host directory inside an excluded directory, mount it at its own path:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     mounts:
       - source: ./packages/ui
         target: /app/node_modules/@acme/ui

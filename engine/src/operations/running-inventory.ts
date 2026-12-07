@@ -1,24 +1,20 @@
 import { SCRATCH_LABEL } from "@lando/container-runtime/labels";
-import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import { AppResolveError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, LANDO_DATA_ROOT_LABEL, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import {
   GlobalAppService,
   type ProviderRuntimeSnapshot,
-  RuntimeProviderRegistry,
   ScratchAppService,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { globalObserveProviderId } from "../global-app/placement.ts";
-import { TeardownProvider } from "../providers/app-placement.ts";
 import { matchesAppPlanIdentity } from "../providers/app-plan-identity.ts";
 import { readAcceleratedStartInventory } from "./accelerated-start-inventory.ts";
 import { digest } from "./accelerated-start-record.ts";
 import { appRootIdentityKey } from "./app-root-identity.ts";
-import { appliedStateIssueError } from "./applied-state-issue.ts";
-import { currentDataRoot, scopeRuntimeSnapshot } from "./data-root-scope.ts";
-import { providerInventoryFailure, unobservedRuntimeError } from "./poweroff-failures.ts";
+import { type InventoryIssueRecord, observeHostInventory } from "./host-inventory.ts";
+import { providerInventoryFailure } from "./poweroff-failures.ts";
 
 type InventoryFailure = {
   readonly kind: "user" | "scratch";
@@ -46,66 +42,6 @@ const QUIESCENT_SERVICE_STATUSES: ReadonlySet<ServiceRuntimeInfo["status"]> = ne
   "exited",
   "dead",
 ]);
-
-const readProviderSnapshots = Effect.fnUntraced(function* (journalProviders: ReadonlySet<string>) {
-  const registry = yield* RuntimeProviderRegistry;
-  const failures: InventoryFailure[] = [];
-  const snapshots: ProviderRuntimeSnapshot[] = [];
-  const idsResult = yield* registry.list.pipe(Effect.result);
-  const ids = Result.isSuccess(idsResult) ? idsResult.success : [];
-  if (Result.isFailure(idsResult)) failures.push(providerInventoryFailure("providers", idsResult.failure));
-
-  for (const id of ids) {
-    const state = yield* registry.appliedStateInventory(id).pipe(Effect.result);
-    if (Result.isFailure(state)) failures.push(providerInventoryFailure(String(id), state.failure));
-    else
-      for (const issue of state.success.unreadable)
-        failures.push(
-          providerInventoryFailure(String(id), appliedStateIssueError(id, issue, "lando poweroff")),
-        );
-    const ownership =
-      registry.hasRecordedOwnership === undefined
-        ? undefined
-        : yield* registry.hasRecordedOwnership(id).pipe(Effect.result);
-    if (ownership !== undefined && Result.isFailure(ownership))
-      failures.push(providerInventoryFailure(String(id), ownership.failure));
-    const hasRecordedHoldings =
-      journalProviders.has(String(id)) ||
-      Result.isFailure(state) ||
-      state.success.plans.length > 0 ||
-      state.success.unreadable.length > 0 ||
-      (ownership !== undefined && (Result.isFailure(ownership) || ownership.success));
-
-    // Scope each observation so a broken provider cannot hide another provider's workloads.
-    const observed = yield* (registry.observeRuntime ?? Effect.succeed([])).pipe(
-      Effect.provideService(TeardownProvider, id),
-      Effect.result,
-    );
-    if (Result.isFailure(observed) && hasRecordedHoldings) {
-      failures.push(providerInventoryFailure(String(id), observed.failure));
-      continue;
-    }
-    if (Result.isSuccess(observed)) {
-      const providerSnapshots = observed.success.filter((snapshot) => snapshot.providerId === id);
-      snapshots.push(...providerSnapshots);
-      if (providerSnapshots.some((snapshot) => snapshot.runtimeObserved)) continue;
-    }
-    const status = yield* registry.select(id).pipe(
-      Effect.flatMap((provider) => provider.getStatus),
-      Effect.result,
-    );
-    if (Result.isFailure(status)) {
-      if (hasRecordedHoldings) failures.push(providerInventoryFailure(String(id), status.failure));
-      continue;
-    }
-    if (status.success.state === "idle") continue;
-    if (Result.isFailure(observed)) failures.push(providerInventoryFailure(String(id), observed.failure));
-    else if (hasRecordedHoldings)
-      failures.push(providerInventoryFailure(String(id), unobservedRuntimeError(id)));
-  }
-
-  return { snapshots, failures };
-});
 
 const userTargetKey = (providerId: ProviderId, appRoot: AbsolutePath): string =>
   `${String(providerId)}\0${appRoot}`;
@@ -295,10 +231,22 @@ const resolveGlobalStopTarget = Effect.fnUntraced(function* (snapshots: readonly
 export const readRunningInventory = Effect.fnUntraced(function* () {
   const journalRead = yield* readAcceleratedStartInventory(false).pipe(Effect.result);
   const journalRecords = Result.isSuccess(journalRead) ? journalRead.success.records : [];
-  const inventory = yield* readProviderSnapshots(
-    new Set(journalRecords.map((journal) => journal.providerId)),
-  );
-  const failures = [...inventory.failures];
+  const inventory = yield* observeHostInventory({
+    retryCommand: "lando poweroff",
+    journalProviders: new Set(journalRecords.map((journal) => journal.providerId)),
+  });
+
+  const failures: InventoryIssueRecord[] = [];
+  if (inventory.listError !== undefined) {
+    failures.push(providerInventoryFailure("providers", inventory.listError));
+  }
+  for (const item of inventory.appliedStateErrors) {
+    failures.push(providerInventoryFailure(String(item.providerId), item.error));
+  }
+  for (const item of inventory.newerVersionIssues) {
+    failures.push(providerInventoryFailure(String(item.providerId), item.error));
+  }
+  failures.push(...inventory.unobservedHoldingsFailures);
   if (Result.isFailure(journalRead)) failures.push(providerInventoryFailure("journals", journalRead.failure));
   else {
     for (const unreadable of journalRead.success.unreadable)
@@ -315,44 +263,18 @@ export const readRunningInventory = Effect.fnUntraced(function* () {
         }),
       });
   }
-  const scope = yield* Effect.result(currentDataRoot);
-  if (Result.isFailure(scope)) failures.push(providerInventoryFailure("data-root", scope.failure));
-  const registry = yield* RuntimeProviderRegistry;
-  const ownershipFailures = new Set<ProviderId>();
-  const snapshots = Result.isSuccess(scope)
-    ? yield* Effect.forEach(inventory.snapshots, (snapshot) =>
-        Effect.gen(function* () {
-          const roots = new Set(
-            snapshot.services.flatMap((service) =>
-              service.appRoot !== undefined && service.labels?.[LANDO_DATA_ROOT_LABEL] === undefined
-                ? [service.appRoot]
-                : [],
-            ),
-          );
-          const summaries = yield* Effect.forEach(roots, (root) =>
-            (registry.resourceOwnership?.(snapshot.providerId, root) ?? Effect.succeed(undefined)).pipe(
-              Effect.catch((error) => {
-                if (!ownershipFailures.has(snapshot.providerId)) {
-                  ownershipFailures.add(snapshot.providerId);
-                  failures.push(providerInventoryFailure(snapshot.providerId, error));
-                }
-                return Effect.succeed(undefined);
-              }),
-            ),
-          );
-          return scopeRuntimeSnapshot(
-            snapshot,
-            scope.success,
-            summaries.flatMap(adoptionReceiptsFromSummary),
-          );
-        }),
-      )
-    : [];
-  const targets = deriveRunningTargets(snapshots, journalRecords);
+  if (inventory.dataRootError !== undefined) {
+    failures.push(providerInventoryFailure("data-root", inventory.dataRootError));
+  }
+  for (const [providerId, error] of inventory.ownershipErrors) {
+    failures.push(providerInventoryFailure(providerId, error));
+  }
+
+  const targets = deriveRunningTargets(inventory.snapshots, journalRecords);
   return {
     userTargets: targets.userTargets,
     failures: [...failures, ...targets.failures],
-    resolveGlobalTarget: resolveGlobalStopTarget(snapshots),
+    resolveGlobalTarget: resolveGlobalStopTarget(inventory.snapshots),
     // User stop hooks can change the scratch list before poweroff reaches that phase.
     readScratch: readScratchTargets(targets.scratchObserved),
   };

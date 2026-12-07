@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ import {
   writeWorkerRecord as writeWorkerRecordWithPrivateFileAccess,
 } from "@lando/engine/subsystems/host-proxy/worker-state";
 import { readWorkerRecordStateAt } from "@lando/engine/subsystems/host-proxy/worker-state-file";
-import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
+import { makeLandoPaths, normalizeHostPlatform, sanitizeAppName } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { encodeCommandResult } from "@lando/sdk/command-result";
 import {
@@ -47,7 +47,9 @@ import { Cause, DateTime, Effect, Exit, Fiber, Schema } from "effect";
 import "../../../src/runtime/engine-composition.ts";
 import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
-const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
+const appRoot = mkdtempSync(join(tmpdir(), "lando-worker-app-"));
+afterAll(() => rm(appRoot, { recursive: true, force: true }));
+const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(appRoot) };
 const spacedApp = {
   kind: "user" as const,
   id: "demo app",
@@ -57,7 +59,7 @@ const plan: AppPlan = {
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
-  root: AbsolutePath.make("/srv/apps/demo"),
+  root: app.root,
   provider: ProviderId.make("lando"),
   services: {},
   routes: [],
@@ -75,12 +77,11 @@ const servicePlan = (name: string, target: string, eligible = true): ServicePlan
   name: ServiceName.make(name),
   type: "node",
   provider: ProviderId.make("lando"),
-  primary: name === "appserver",
   environment: {},
   mounts: [
     {
       type: "bind",
-      source: AbsolutePath.make("/srv/apps/demo"),
+      source: app.root,
       target: PortablePath.make(target),
       readOnly: false,
       excludes: [],
@@ -102,7 +103,7 @@ const servicePlan = (name: string, target: string, eligible = true): ServicePlan
 });
 
 const tempRoot = async (): Promise<string> => mkdtemp(join(tmpdir(), "lando-host-proxy-worker-"));
-const spawnedPids = new Set<number>();
+const spawnedWorkers = new Set<Awaited<ReturnType<typeof defaultSpawnWorker>>>();
 const startDetachedHostProxyWorker = (
   options: Omit<
     Parameters<typeof startDetachedHostProxyWorkerWithPrivateFileAccess>[0],
@@ -118,7 +119,7 @@ const startDetachedHostProxyWorker = (
     privateFileAccess: options.privateFileAccess ?? ownerOnlyFileAccess,
     spawnWorker: async (spec) => {
       const worker = await (options.spawnWorker ?? defaultSpawnWorker)(spec);
-      if (options.spawnWorker === undefined) spawnedPids.add(worker.pid);
+      if (options.spawnWorker === undefined) spawnedWorkers.add(worker);
       return worker;
     },
   });
@@ -166,17 +167,6 @@ const fakeShim = async (root: string): Promise<string> => {
   return path;
 };
 
-const killLeakedWorkers = async (): Promise<void> => {
-  for (const pid of spawnedPids) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch (cause) {
-      if (!(cause instanceof Error && hasNodeCode(cause, "ESRCH"))) throw cause;
-    }
-  }
-  spawnedPids.clear();
-};
-
 const hasNodeCode = (cause: unknown, code: string): boolean =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === code;
 
@@ -198,7 +188,11 @@ const waitForPidExit = async (pid: number): Promise<void> => {
   throw new Error(`Process ${pid} stayed alive after host-proxy shutdown.`);
 };
 
-afterEach(killLeakedWorkers);
+afterEach(async () => {
+  const workers = [...spawnedWorkers];
+  spawnedWorkers.clear();
+  await Promise.all(workers.map((worker) => worker.terminate()));
+});
 
 test.each(["interruption", "failure"] as const)(
   "ownership record write %s preserves worker ownership semantics",
@@ -1000,7 +994,6 @@ console.log(JSON.stringify({
       await first.close().catch(() => undefined);
     } finally {
       await rm(root, { recursive: true, force: true });
-      await killLeakedWorkers();
     }
   });
 
@@ -1126,7 +1119,7 @@ console.log(JSON.stringify({
               eventPath,
             ],
           });
-          spawnedPids.add(worker.pid);
+          spawnedWorkers.add(worker);
           return worker;
         },
       };
@@ -1233,8 +1226,13 @@ console.log(JSON.stringify({
       "name: demo\nservices:\n  appserver:\n    type: nginx\nproxy:\n  appserver:\n    - demo.lndo.site\n",
     );
     const eventPath = join(root, "generations.jsonl");
+    const baseService = servicePlan("appserver", "/app");
     const service: ServicePlan = {
-      ...servicePlan("appserver", "/app"),
+      ...baseService,
+      mounts: baseService.mounts.map((mount) => ({
+        ...mount,
+        source: localApp.root,
+      })),
       endpoints: [
         {
           kind: "internal" as const,
@@ -1261,12 +1259,13 @@ console.log(JSON.stringify({
         },
       ],
     };
+    const hostPlatform = normalizeHostPlatform();
     const paths = {
       ...makeLandoPaths({ userDataRoot: root }).roots,
       userConfRoot: join(root, "conf"),
       userCacheRoot: join(root, "cache"),
       systemPluginRoot: join(root, "plugins"),
-      platform: "linux",
+      platform: hostPlatform,
     };
     const options = {
       app: localApp,
@@ -1284,7 +1283,7 @@ console.log(JSON.stringify({
             eventPath,
           ],
         });
-        spawnedPids.add(worker.pid);
+        spawnedWorkers.add(worker);
         return worker;
       },
     };
@@ -1334,7 +1333,7 @@ console.log(JSON.stringify({
             userDataRoot: paths.userDataRoot,
             systemPluginRoot: paths.systemPluginRoot,
           },
-          platform: "linux",
+          platform: hostPlatform,
         })),
       );
       await writeFile(join(paths.userConfRoot, "config.yml"), "router:\n  httpPort: invalid\n");
@@ -1686,7 +1685,7 @@ console.log(JSON.stringify({
       hostProxyMountInfoFromPlan({ ...plan, services: { [first.name]: first, [second.name]: second } }),
     ).toEqual({
       containerRoot: "/workspace",
-      hostRoot: "/srv/apps/demo",
+      hostRoot: app.root,
     });
   });
 
@@ -1695,7 +1694,7 @@ console.log(JSON.stringify({
 
     expect(hostProxyMountInfoFromPlan({ ...plan, services: { [service.name]: service } })).toEqual({
       containerRoot: "/app",
-      hostRoot: "/srv/apps/demo",
+      hostRoot: app.root,
     });
   });
 });

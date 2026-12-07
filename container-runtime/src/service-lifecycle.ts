@@ -283,7 +283,8 @@ export const bringDownObservedContainer = Effect.fnUntraced(function* (
       remediation: `Inspect container ${containerId} with your container runtime and ${verb} it there, or restore its ${ownershipProblem} label so it matches the observed app, root, and service.`,
     });
   const result = yield* bringDownContainer(identity, containers, { api: { request }, ctx: options.ctx });
-  return { service, containerId, action: result.action, shutdownObservations: result.shutdownObservations };
+  const { changed: _, ...receipt } = result;
+  return { service, containerId, ...receipt };
 });
 
 /** The `bringDown` answer when the provider was handed no plan and holds no applied record. */

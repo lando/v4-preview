@@ -4,7 +4,7 @@ import type { LandofileParseError, LandofileValidationError } from "@lando/sdk/e
 import { mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import { hasLegacyRawKeys } from "../legacy-keys.ts";
-import { legacyLoadFailure } from "../legacy-load-failure.ts";
+import { isDuplicateKeyFailure, legacyLoadFailure } from "../legacy-load-failure.ts";
 import { type SourceDocument, authoredDocumentFrom } from "../provenance.ts";
 import { prepareLandofileSource, readFileContent, resolveLandofileSourceExpressions } from "../source.ts";
 import { validateLandofile } from "../validation.ts";
@@ -15,6 +15,7 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
   appRoot: string,
   documents: readonly SourceDocument[] = [],
 ) {
+  if (isDuplicateKeyFailure(error)) return yield* Effect.fail(error);
   const file = error._tag === "LandofileValidationError" ? error.file : error.filePath;
   if (file.endsWith(".ts")) return yield* Effect.fail(error);
   const retained = documents.find((source) => source.file === file);

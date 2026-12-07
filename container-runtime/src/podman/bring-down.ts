@@ -2,9 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   type AppPlan,
-  type ContainerBringDownReceipt,
   type ContainerDisposition,
-  type ServiceShutdownObservation,
   type VolumeRemovalCounts,
   landoOwnedNetworkNames,
   volumesRemovedAny,
@@ -24,8 +22,14 @@ import { missingApi } from "../engine-errors.ts";
 import type { HelperReclaimOptions } from "../helper-owner.ts";
 import { inspectOwnedNativeId, isSharedNetwork, networkOwnershipLabels } from "../native-ownership.ts";
 import { redactDetails, redactorFor, withApiReason } from "../redact.ts";
+import {
+  SERVICE_STOP_CONCURRENCY,
+  planServiceStops,
+  runServiceStopSchedule,
+} from "../service-stop-schedule.ts";
 import { retainShutdownObservations } from "../stop-container.ts";
 import { type SkippedVolume, deleteVolumeSnapshot } from "../teardown-volumes.ts";
+import { type ContainersResult, foldServiceStopOutcomes } from "./bring-down-report.ts";
 import { planVolumeDeletions } from "./plan-volume-deletions.ts";
 import {
   bringDownStaleServiceContainers,
@@ -48,12 +52,6 @@ const STOP_REMEDIATION = "Run `lando doctor` to inspect the runtime, then retry 
 const GLOBAL_STOP_REMEDIATION =
   "Run `lando global:status` to inspect global services, then retry `lando global:stop`.";
 
-interface ContainersResult {
-  readonly changed: boolean;
-  readonly receipts: readonly ContainerBringDownReceipt[];
-  readonly shutdownObservations: readonly ServiceShutdownObservation[];
-}
-
 interface RemoveResult extends ContainersResult {
   readonly volumesRemoved: VolumeRemovalCounts;
   readonly skipped?: readonly SkippedVolume[];
@@ -70,6 +68,8 @@ export interface BringDownOptions {
   readonly helperReclaim?: HelperReclaimOptions;
   readonly purgeCaches?: boolean;
   readonly adoptionReceipts?: readonly AdoptionReceipt[];
+  /** Supplies dependency edges only, never extra services. */
+  readonly recordedPlan?: AppPlan;
 }
 
 interface BringDownDeps {
@@ -153,36 +153,17 @@ const bringDownServiceContainers = Effect.fnUntraced(function* (
   },
 ): Effect.fn.Return<ContainersResult, ProviderError> {
   const { api, ctx, options } = input;
-  const shutdownObservations: ServiceShutdownObservation[] = [];
   const containers = yield* listLabeledServiceContainers(api, ctx, plan.id);
+  // Check for cycles before touching stale containers.
+  const stops = planServiceStops(plan, options.recordedPlan);
   const stales = selectStaleServiceContainers(plan, ctx.providerId, containers, options.adoptionReceipts);
   const stale = yield* bringDownStaleServiceContainers(api, ctx, plan, { containers: stales, disposition });
-  let changed = stale.changed;
-  const receipts: ContainerBringDownReceipt[] = [...stale.receipts];
-  const seen = new Set(stale.receipts.flatMap((receipt) => receipt.containerId ?? []));
-  shutdownObservations.push(...stale.shutdownObservations);
-  const observedStale = new Set(stale.receipts.map((receipt) => String(receipt.service)));
-  for (const service of Object.values(plan.services).reverse()) {
-    const result = yield* stopService(plan, service, { ...options, containers: disposition, api, ctx }).pipe(
-      mapFailures((error) => retainShutdownObservations(error, shutdownObservations)),
-    );
-    changed = changed || result.changed;
-    if (result.containerId !== undefined && seen.has(result.containerId)) continue;
-    // The old-named container already reported this service; its absent planned name adds nothing.
-    const reportedStale = observedStale.has(String(service.name));
-    shutdownObservations.push(
-      ...result.shutdownObservations.filter(
-        (observation) => !(reportedStale && observation.reason === "container-absent"),
-      ),
-    );
-    if (result.containerId === undefined) {
-      if (!reportedStale) receipts.push({ service: service.name, action: result.action });
-      continue;
-    }
-    seen.add(result.containerId);
-    receipts.push({ service: service.name, containerId: result.containerId, action: result.action });
-  }
-  return { changed, receipts, shutdownObservations };
+  const outcomes = yield* runServiceStopSchedule(plan, {
+    concurrency: SERVICE_STOP_CONCURRENCY,
+    stops,
+    stop: (service) => stopService(plan, service, { ...options, containers: disposition, api, ctx }),
+  });
+  return yield* foldServiceStopOutcomes(stale, outcomes, ctx);
 });
 
 const requireApi = (

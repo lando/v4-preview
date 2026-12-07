@@ -241,7 +241,7 @@ test.each([
   if (Object.values(context).some((stores) => stores.length > 0)) {
     expect(error.remediation).toContain(storageResetStartRemediation);
     expect(error.remediation).toContain("`lando start --debug --trace`");
-    expect(error.remediation).toContain("https://github.com/AaronFeledy/core4/issues");
+    expect(error.remediation).toContain("https://github.com/lando/v4-preview/issues");
     expect(error.remediation).not.toContain("Rerun the command");
   } else {
     expect(error.remediation).toBe(internalErrorRemediation);

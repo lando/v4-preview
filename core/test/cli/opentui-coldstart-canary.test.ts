@@ -98,7 +98,8 @@ const forbiddenRuntimeImport = (path: string): boolean =>
   path.startsWith("@oclif/") ||
   path.startsWith("@opentui/") ||
   path === "@lando/sdk" ||
-  path.startsWith("@lando/sdk/") ||
+  // The dependency-free YAML namespace is cold-safe; its own imports are still walked here.
+  (path.startsWith("@lando/sdk/") && path !== "@lando/sdk/yaml") ||
   bundledPluginPackages.some((packageName) => path === packageName || path.startsWith(`${packageName}/`));
 
 describe("OpenTUI cold-start canary", () => {
@@ -118,6 +119,7 @@ describe("OpenTUI cold-start canary", () => {
       join(repoRoot, "core", "src"),
       join(repoRoot, "sdk", "src"),
       join(repoRoot, "container-runtime", "src"),
+      join(repoRoot, "scaffold", "src"),
       ...pluginSrcDirs,
     ];
     const opentuiImports: Array<{ readonly file: string; readonly path: string; readonly kind: string }> = [];
@@ -220,6 +222,15 @@ describe("OpenTUI cold-start canary", () => {
       expect(generatedCompositionImports).toEqual([]);
     },
   );
+
+  test("the cold recipe catalog follows the scaffold package without loading the compiled manifests", () => {
+    const closure = collectStaticClosure(join(repoRoot, "core", "src", "recipes", "catalog.ts"), repoRoot);
+    expect(closure.files.has(join(repoRoot, "scaffold", "src", "generated", "catalog.ts"))).toBe(true);
+    expect(closure.files.has(join(repoRoot, "scaffold", "src", "generated", "bundled-recipes.ts"))).toBe(
+      false,
+    );
+    expect(closure.imports.filter((edge) => forbiddenRuntimeImport(edge.path))).toEqual([]);
+  });
 
   test("the binary entry static closure excludes the runtime dispatcher", () => {
     const closure = collectStaticClosure(join(repoRoot, "core", "bin", "lando.ts"), repoRoot);

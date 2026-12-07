@@ -43,12 +43,12 @@ describe("conservative structural redaction", () => {
       kind: Schema.Literal("fields"),
       fields: Schema.Record(Schema.String, Schema.String),
     });
-    const redactor = createRedactor("secrets", { values: ["private-key", "fields"] });
+    const redactor = createRedactor("secrets", { values: ["internal-label", "fields"] });
 
     // When
     const redacted = redactValueWithPolicy(redactor, structuralRedaction(schema, "type"), {
       kind: "fields",
-      fields: { "private-key": "ok" },
+      fields: { "internal-label": "ok" },
     });
 
     // Then

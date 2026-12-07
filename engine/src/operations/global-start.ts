@@ -1,6 +1,7 @@
 import { routerEnabled } from "@lando/engine/config/router-config";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
 import {
+  appliedGlobalRouterStartupPlan,
   recordGlobalRouterStartupPlan,
   routerBackingServices,
 } from "@lando/engine/global-app/router-admission";
@@ -209,9 +210,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
           },
           (plan) => withBuildProvider(builds.build(plan), provider),
         );
-        yield* recordGlobalRouterStartupPlan({
-          services: Object.fromEntries(applied.services.map((service) => [service.name, service])),
-        });
+        yield* recordGlobalRouterStartupPlan(appliedGlobalRouterStartupPlan(loaded.plan, applied.services));
         const outcome = yield* completeStartup({
           policy: "global-groups",
           operation: "start",

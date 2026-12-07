@@ -1,18 +1,19 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import {
-  type AppliedStateVersionError,
-  ProviderUnavailableError,
-  type StateStoreError,
-} from "@lando/sdk/errors";
+import { type AppliedStateVersionError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import type {
-  AppId,
-  AppPlan,
-  AppliedAppPlan,
-  AppliedStateInventory,
-  UnreadableAppliedState,
+import {
+  type AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  type AppliedStateInventory,
+  ProviderId,
+  type UnreadableAppliedState,
 } from "@lando/sdk/schema";
-import { AppPlanSanitizer } from "@lando/sdk/services";
+import {
+  AppPlanSanitizer,
+  type PruneAppliedPlanOutcome,
+  type PruneAppliedPlanTarget,
+} from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 
 import { AppliedPlan, AppliedPlans, requireMigrated } from "./applied-state-codec.ts";
@@ -98,6 +99,10 @@ interface AppliedPlanOperations {
     stateStore: PluginStateStore,
     appId: AppId,
   ) => Effect.Effect<void, AppliedPlanStoreError>;
+  readonly pruneAppliedPlan: (
+    stateStore: PluginStateStore,
+    target: PruneAppliedPlanTarget,
+  ) => Effect.Effect<PruneAppliedPlanOutcome, StateStoreError>;
 }
 
 export interface PerAppAppliedPlanStore extends AppliedPlanOperations {
@@ -154,6 +159,54 @@ export function makeAppliedPlanStore(
       remediation: `Check permissions for the provider-${options.providerId} plugin state directory and retry.`,
       cause,
     });
+
+  const protectOrFail = (
+    cause: StateStoreError,
+    appId: AppId,
+  ): Effect.Effect<PruneAppliedPlanOutcome, StateStoreError> => {
+    const record = options.layout === "record";
+    const root = record ? "apps" : "plan";
+    const fallbackPath =
+      cause.path ?? (record ? APPLIED_PLANS_KEY : `${APPLIED_PLAN_NAMESPACE}/${appId}.json`);
+    const read = classifyAppliedStateStoreError(cause, root, fallbackPath);
+    if (read.status === "newer-version") {
+      return Effect.succeed({
+        status: "protected",
+        failure: {
+          reason: "newer-version",
+          providerId: ProviderId.make(options.providerId),
+          path: read.path,
+          appId,
+          storedVersion: read.storedVersion,
+          supportedVersion: read.supportedVersion,
+          ...(read.writtenBy === undefined ? {} : { writtenBy: read.writtenBy }),
+          message: cause.message,
+          remediation: cause.remediation,
+        },
+      });
+    }
+    const isCorrupt = cause.reason === "decode" || cause.reason === "version";
+    if (record && isCorrupt) {
+      const wrapped = appliedStateInspectError({
+        providerId: options.providerId,
+        layout: "record",
+        operation: "remove",
+        read,
+        appId,
+        cause,
+      });
+      return Effect.fail(
+        new StateStoreError({
+          reason: cause.reason,
+          operation: cause.operation,
+          path: read.path,
+          remediation: wrapped.remediation,
+          cause: wrapped,
+        }),
+      );
+    }
+    return Effect.fail(cause);
+  };
 
   if (options.layout === "per-app") {
     const open = (stateStore: PluginStateStore, appId: AppId) =>
@@ -213,6 +266,25 @@ export function makeAppliedPlanStore(
         open(stateStore, appId).pipe(
           Effect.flatMap((bucket) => bucket.remove),
           mapFailures((cause) => mutationError("remove", cause, appId)),
+        ),
+      pruneAppliedPlan: (stateStore, target) =>
+        open(stateStore, target.appId).pipe(
+          Effect.flatMap((bucket) =>
+            bucket.mutate<boolean>((plan) => {
+              if (
+                plan === null ||
+                plan.id !== target.appId ||
+                (plan.identity?.appRoot ?? plan.root) !== target.appRoot
+              ) {
+                return Effect.succeed({ _tag: "Keep", result: false });
+              }
+              return Effect.succeed({ _tag: "Remove", result: true });
+            }),
+          ),
+          Effect.map(
+            (removed): PruneAppliedPlanOutcome => (removed ? { status: "removed" } : { status: "kept" }),
+          ),
+          Effect.catchTag("StateStoreError", (cause) => protectOrFail(cause, target.appId)),
         ),
     };
   }
@@ -303,6 +375,29 @@ export function makeAppliedPlanStore(
           }),
         ),
         mapFailures((cause) => mutationError("remove", cause)),
+      ),
+    pruneAppliedPlan: (stateStore, target) =>
+      open(stateStore).pipe(
+        Effect.flatMap((bucket) =>
+          bucket.mutate<boolean>((current) => {
+            const entry =
+              current === null || !Object.hasOwn(current, target.appId) ? undefined : current[target.appId];
+            if (
+              current === null ||
+              entry === undefined ||
+              entry.id !== target.appId ||
+              (entry.identity?.appRoot ?? entry.root) !== target.appRoot
+            ) {
+              return Effect.succeed({ _tag: "Keep", result: false });
+            }
+            const { [target.appId]: _removed, ...remaining } = current;
+            return Effect.succeed({ _tag: "Set", value: remaining, result: true });
+          }),
+        ),
+        Effect.map(
+          (removed): PruneAppliedPlanOutcome => (removed ? { status: "removed" } : { status: "kept" }),
+        ),
+        Effect.catchTag("StateStoreError", (cause) => protectOrFail(cause, target.appId)),
       ),
   };
 }

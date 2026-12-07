@@ -177,7 +177,7 @@ test("Given an unchanged templated Landofile, when render inputs change, then th
       {
         sourceName: ".lando.yml",
         source: [
-          "template: handlebars",
+          "template: lando",
           "name: templated-alias",
           "commandAliases:",
           "  custom:",

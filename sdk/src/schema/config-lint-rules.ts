@@ -58,7 +58,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["fragment", "effective", "planning"],
     severities: ["error"],
     summary:
-      "Unknown keys, invalid service keys, wrong literal types, and missing required fields in authored files, effective configuration, or the final plan; unsupported planning operations.",
+      "Unknown keys, invalid service keys, wrong literal types, and missing required fields in authored files, effective configuration, or the final plan; malformed expressions, expressions naming an unknown scope or helper, and expressions whose result a field does not accept; unsupported planning operations.",
     examplePaths: ["services.web.imgae"],
     reasons: [
       { id: "environment.bare-entry", summary: "An environment list entry has no `=`." },
@@ -107,8 +107,14 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service-type configuration: native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
-    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints"],
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
+    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints", "primary"],
+    reasons: [
+      {
+        id: "unknown-primary-service",
+        summary: "The app primary names a service the effective app does not define.",
+      },
+    ],
   },
   "landofile.hostname": {
     stages: ["resolve", "planning"],
@@ -151,6 +157,51 @@ export const CONFIG_LINT_RULES = {
     summary:
       "A PHP service sets a name in its container environment that the app's `phpunit.xml` or `phpunit.xml.dist` also sets for tests. A non-forced entry leaves the container's value winning; a forced entry leaves the container's value in `$_SERVER`, which Laravel reads before `getenv()`. An `<env>` without a `value` attribute declares nothing; an explicit `value=\"\"` warns unless the name is one of Drupal core's environment-supplied placeholders.",
     examplePaths: ["services.appserver.environment.DB_CONNECTION"],
+  },
+  "service.rails-database": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A Rails service (`framework: rails`) with `config/database.yml` sets `DATABASE_URL` or `RAILS_ENV=development` in its container environment, configures colliding `development` and `test` database names (including after PostgreSQL's 63-byte UTF-8 truncation), or targets a different PostgreSQL development database than the app's PostgreSQL service `creds.database`.",
+    examplePaths: [
+      "services.web.environment.DATABASE_URL",
+      "services.web.environment.RAILS_ENV",
+      "services.database.creds.database",
+    ],
+  },
+  "service.framework-env": {
+    stages: ["planning"],
+    severities: ["warning"],
+    summary:
+      "A service exports a framework or test-selector environment variable that shadows project or test-runner defaults: `DJANGO_SETTINGS_MODULE` on a Python service when `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, or `manage.py` selects settings; `FLASK_APP` on a Python service when `.flaskenv` sets it or `FLASK_APP=app` disagrees with `wsgi.py`; `NODE_ENV=development` on a Node service; or `DATABASE_URL` on a PHP service when `.env.test` or `.env.test.local` sets `DATABASE_URL`.",
+    examplePaths: [
+      "services.web.environment.DJANGO_SETTINGS_MODULE",
+      "services.web.environment.FLASK_APP",
+      "services.api.environment.NODE_ENV",
+      "services.appserver.environment.DATABASE_URL",
+    ],
+    reasons: [
+      {
+        id: "django-settings-module",
+        summary:
+          "A Python service exports `DJANGO_SETTINGS_MODULE`, shadowing `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, or `manage.py`.",
+      },
+      {
+        id: "flask-app",
+        summary:
+          "A Python service exports `FLASK_APP`, shadowing `.flaskenv` or Flask's `wsgi.py` auto-discovery.",
+      },
+      {
+        id: "node-env-development",
+        summary:
+          "A Node service exports `NODE_ENV=development`, preventing test runners from defaulting `NODE_ENV` to `test`.",
+      },
+      {
+        id: "php-test-database-url",
+        summary:
+          "A PHP service exports `DATABASE_URL`, overriding `DATABASE_URL` in `.env.test` or `.env.test.local`.",
+      },
+    ],
   },
   "service.system-database": {
     stages: ["planning"],
@@ -287,6 +338,33 @@ export const CONFIG_LINT_RULES = {
     summary:
       "Double-quoted escapes change a value, or an unquoted or double-quoted value contains `${`, which env files never interpolate.",
     examplePaths: ["serviceDefaults.env_file[0]", "services.web.env_file[0]"],
+  },
+  "env.committed-secret-literal": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary:
+      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, or a URL with a password for a host outside the app.",
+    examplePaths: [
+      "services.web.environment.STRIPE_SECRET_KEY",
+      "services.web.environment.DATABASE_URL",
+      "tooling.deploy.env.GITHUB_TOKEN",
+      "events.post-start[0].env.DB_PASSWORD",
+    ],
+    reasons: [
+      {
+        id: "committed-file",
+        summary:
+          "The value is in .lando.yml, .lando.base.yml, .lando.dist.yml, .lando.upstream.yml, or a file they include, and git does not ignore that file.",
+      },
+      {
+        id: "local-file-not-ignored",
+        summary: "The value is in .lando.local.yml or .lando.user.yml, and git does not ignore that file.",
+      },
+      {
+        id: "local-file-tracked",
+        summary: "The value is in .lando.local.yml or .lando.user.yml, and git tracks that file.",
+      },
+    ],
   },
   "unsupported-expression": {
     stages: ["load", "global-config"],

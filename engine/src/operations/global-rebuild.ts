@@ -1,5 +1,8 @@
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
-import { revalidateAppliedGlobalRouterStartup } from "@lando/engine/global-app/router-admission";
+import {
+  appliedGlobalRouterStartupPlan,
+  revalidateAppliedGlobalRouterStartup,
+} from "@lando/engine/global-app/router-admission";
 import { captureGlobalStartupAdmission } from "@lando/engine/global-app/startup-admission";
 import { completeStartup } from "@lando/engine/lifecycle/startup-completion";
 import { collectObservedConnections, startedServices } from "@lando/engine/operations/connection-collector";
@@ -179,9 +182,9 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           (plan) => builder.build(plan, { refresh: true }),
         );
         const router = yield* RouterService;
-        const revalidateRouter = revalidateAppliedGlobalRouterStartup({
-          services: Object.fromEntries(applied.services.map((service) => [service.name, service])),
-        });
+        const revalidateRouter = revalidateAppliedGlobalRouterStartup(
+          appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
+        );
         const outcome = yield* completeStartup({
           policy: "global-groups",
           operation: "rebuild",

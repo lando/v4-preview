@@ -29,7 +29,7 @@ const session = (over: Partial<TunnelSession> = {}): TunnelSession => ({
 });
 
 const ctx = (over: Partial<RenderContext> = {}): RenderContext => ({
-  noColor: false,
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns: 80,

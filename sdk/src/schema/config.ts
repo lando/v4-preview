@@ -292,13 +292,25 @@ export const DebuggerConfig = Schema.Struct({
 });
 export type DebuggerConfig = typeof DebuggerConfig.Type;
 
+export const InstallationRouterConfig = Schema.Struct({
+  ...RouterConfig.fields,
+  portHelper: Schema.Boolean.pipe(
+    withDefaultKey(true, {
+      description: "Allow Lando to install and activate the host port helper for HTTP and HTTPS.",
+    }),
+  ),
+}).annotate({ identifier: "InstallationRouterConfig", title: "Installation Router Config" });
+export type InstallationRouterConfig = typeof InstallationRouterConfig.Type;
+
 /**
  * Global configuration resolved at the `global` bootstrap level.
  *
  * `renderer` selects the CLI output mode (`lando`/`json`/`plain`/`verbose`)
  * with precedence flag > env > config > default.
  * `logLevel` is an optional string (`none`/`error`/`warn`/`info`/`debug`/`trace`).
- * Both stay strings here so presentation can fall back to defaults; the global
+ * `color` selects the color mode (`auto`/`always`/`never`) with precedence
+ * flag > env > config > host conventions.
+ * All three stay strings here so presentation can fall back to defaults; the global
  * config decoder reports values outside those sets as issues.
  */
 export const GlobalConfig = Schema.Struct({
@@ -365,6 +377,10 @@ export const GlobalConfig = Schema.Struct({
     description:
       "Diagnostic log level: none, error, warn, info, debug, or trace. Config validation reports other values, and logging falls back to the default level.",
   }),
+  color: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Default CLI color mode: auto, always, or never. Config validation reports other values, and output falls back to the host's color conventions.",
+  }),
   allowLoadOutsideRoot: Schema.Boolean.pipe(
     withDefaultKey(false, {
       description: "Allow Landofile load/import paths outside the app root (default false).",
@@ -402,7 +418,7 @@ export const GlobalConfig = Schema.Struct({
   ).annotate({
     description: "Global ingress proxy settings (global proxy). Distinct from network.proxy HTTP egress.",
   }),
-  router: Schema.optionalKey(RouterConfig).annotate({
+  router: Schema.optionalKey(InstallationRouterConfig).annotate({
     description: "Global shared-router bind address and port policy (global router).",
   }),
   scanner: Schema.optionalKey(ScannerConfig).annotate({
@@ -443,5 +459,10 @@ export const GlobalConfig = Schema.Struct({
   tracing: Schema.optionalKey(TracingConfig).annotate({
     description: "Global tracing export policy (global tracing).",
   }),
-}).pipe(Schema.annotateEncoded({ landoAuthoredInput: "GlobalConfig" }));
+})
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "GlobalConfig" }))
+  .annotate({
+    description:
+      "Lando-wide configuration for user preferences, service defaults and providers, paths and command presentation. App-specific configuration is declared separately in a Landofile.",
+  });
 export type GlobalConfig = typeof GlobalConfig.Type;

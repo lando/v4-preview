@@ -8,6 +8,7 @@ import {
   isCoreServiceEnvKey,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
+import { serviceSupervisionIdentity } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
@@ -100,10 +101,17 @@ export const createConfigFingerprint = (
   service: ServicePlan,
   labels: Readonly<Record<string, string>>,
 ): string => {
+  const supervision = serviceSupervisionIdentity(service);
   // Canonical intent, not one dialect's request body, so every provider fingerprints the same knobs.
-  const knobs = composeKnobIdentity(service, (message, details) => {
-    throw new ContainerPlanError(message, details);
-  });
+  // A supervised service's stop tuple below owns the two stop knobs, so their authored spelling
+  // cannot cause drift; an unsupervised service keeps the preserved-knob identity it always had.
+  const knobs = composeKnobIdentity(
+    service,
+    (message, details) => {
+      throw new ContainerPlanError(message, details);
+    },
+    supervision === undefined ? [] : ["stop_signal", "stop_grace_period"],
+  );
   const integrationLabels = containerIntegrationLabels(service.environment, {}, service.extensions);
   const sshAgentActive = integrationLabels[SSH_AGENT_OVERLAY_LABEL] === "true";
   const gpgAgentActive = integrationLabels[GPG_AGENT_OVERLAY_LABEL] === "true";
@@ -123,6 +131,9 @@ export const createConfigFingerprint = (
     artifact: artifactIdentity(service.artifact),
     command: normalizeCommand(service.command),
     entrypoint: normalizeEntrypoint(service.entrypoint),
+    // Supervision changes the create request's entrypoint and stop contract;
+    // the inspected image entrypoint and helper digest stay out of identity.
+    supervision,
     init: service.init,
     user: service.user === "" ? undefined : service.user,
     // The mapping is part of what was created; a plan that gains, loses, or

@@ -73,7 +73,7 @@ variants:
           sourceKind: "local",
           packageName: "child",
           assets: [],
-          configLayers: resolution.configLayers,
+          configLayers: resolution.configLayers.map(({ value }) => value),
         }),
       );
       const output = Result.getOrThrow(renderRecipeSnapshot(manifest.snapshot, { enabled }));

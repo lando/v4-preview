@@ -33,7 +33,7 @@ Use the URLs and connection details from `lando info` to reach your services. Wh
 | `lando doctor` | Report setup, provider, proxy, and cert health. Alias of `meta:doctor`. |
 | `lando poweroff -y` | Stop every Lando app on this host. Alias of `apps:poweroff`. |
 | `lando list` | List apps belonging to this Lando data root. Alias of `apps:list`. |
-| `lando share` | Start a public tunnel. Use `--target` for a non-primary service or extra port. Alias of `app:share`. |
+| `lando share` | Start a public tunnel. Use [`--target`](./share-target.mdx) to select a service port, route, or loopback URL. Alias of `app:share`. |
 
 ## Fix a mistyped command
 
@@ -83,7 +83,7 @@ If a `post-stop` step fails after the app stops, `lando stop` still exits zero. 
 
 All of these keep named volumes. `lando stop` and `lando restart` keep unchanged containers along with their anonymous volumes; a command that removes a container drops that container's anonymous volumes. For what counts as retained storage, how to declare it, and how to read `services[].mounts` in `lando info --format=json`, see [Keep data across stop, restart, and destroy](../tutorial/app-lifecycle.mdx#keep-data-across-stop-restart-and-destroy).
 
-The `stopped:` and `destroyed:` lines repeat how the runtime said each container ended, such as `app (exit 143)` after SIGTERM, and `--format=json` carries the same facts under `result.shutdownObservations`. Lando reports the code; it does not decide whether the stop was clean. Exit `0` is not proof your app finished its cleanup, and `137` alone is not proof Lando killed it. Only an explicit `OOMKilled` report or a failed inspection adds a warning. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports).
+The `stopped:` and `destroyed:` lines repeat how the runtime said each container ended, such as `app (exit 143)` after SIGTERM, and `--format=json` carries the same facts under `result.shutdownObservations`. Lando reports the code; it does not decide whether the stop was clean. Exit `0` is not proof your app finished its cleanup, and `137` alone is not proof Lando killed it. Only an explicit `OOMKilled` report or a failed inspection adds a warning. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) for stop order and shutdown results.
 
 ### Start one service
 
@@ -284,7 +284,7 @@ lando poweroff -y
 | Status | Meaning |
 | --- | --- |
 | `active` | At least one container for this app is running. This does not mean every service is healthy. |
-| `stopped` | The app's provider answered discovery with no running containers, or an absent endpoint and stopped managed machine establish idle on macOS or Windows. |
+| `stopped` | The app's provider answered discovery with no running containers, or its managed runtime is positively identified as idle. |
 | `unknown` | Lando could not observe the provider or establish that it runs no workloads. Read failures and an unresponsive live runtime remain unknown. |
 
 Use `lando list --format=json` for the same `status` on each entry in `result.apps`.
@@ -322,6 +322,12 @@ even when it can't list an app from them. In JSON output these warnings
 appear in `appliedStateIssues`. They don't affect the exit status.
 The `Pruned N` line ignores `--status` and `--path`; it counts every pruned
 record, not the filtered table.
+
+`lando list` queries every installed runtime provider registered on the host,
+including third-party provider plugins. If a provider's saved applied state is
+corrupt or unreadable (rather than written by a newer Lando), the command still
+lists healthy apps, reports those failures under `inventoryFailures` with
+remediation, and exits `1`.
 
 ## Jump to an app folder
 

@@ -1,7 +1,12 @@
 import { dirname } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { BunShellScriptFrontMatterError, LandofileParseError, NotImplementedError } from "@lando/sdk/errors";
-import { BunShellScriptFrontMatter, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
+import {
+  BunShellScriptFrontMatter,
+  type ConfigLintViolation,
+  validationIssue,
+  validationIssuesFromCause,
+} from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { sourceCoordinates } from "./lint-source.ts";
 import { parseLandofile } from "./parser.ts";
@@ -15,6 +20,7 @@ export interface BunShellFrontMatterProblem {
   readonly message: string;
   readonly line?: number;
   readonly column?: number;
+  readonly duplicateKey?: ConfigLintViolation["duplicateKey"];
   readonly suggestion: string;
   readonly error: BunShellScriptFrontMatterError | NotImplementedError;
 }
@@ -108,25 +114,19 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
     file: scriptPath,
     cwd: dirname(scriptPath),
     content: contentYaml,
+    coordinates: { space: "authored", columnOffset: 2 },
   }).pipe(
     mapFailures((cause) => {
-      const column = cause.column === undefined ? undefined : cause.column + 2;
       const location =
-        cause.line === undefined
+        cause.line === undefined || cause.duplicateKey !== undefined
           ? ""
-          : `line ${cause.line}${column === undefined ? "" : `, column ${column}`}: `;
+          : `line ${cause.line}${cause.column === undefined ? "" : `, column ${cause.column}`}: `;
       return new BunShellScriptFrontMatterError({
         message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
         path: scriptPath,
         issues: [validationIssue([], `${location}${cause.message}`)],
         remediation: FRONT_MATTER_REMEDIATION,
-        cause: new LandofileParseError({
-          message: cause.message,
-          filePath: scriptPath,
-          line: cause.line,
-          column,
-          remediation: cause.remediation,
-        }),
+        cause,
       });
     }),
     Effect.result,
@@ -141,6 +141,9 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
           ...(cause instanceof LandofileParseError && cause.line !== undefined ? { line: cause.line } : {}),
           ...(cause instanceof LandofileParseError && cause.column !== undefined
             ? { column: cause.column }
+            : {}),
+          ...(cause instanceof LandofileParseError && cause.duplicateKey !== undefined
+            ? { duplicateKey: cause.duplicateKey, message: cause.message, suggestion: cause.remediation }
             : {}),
         },
       ],

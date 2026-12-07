@@ -11,10 +11,10 @@ Add `type: python:3.12` to your primary service in `.lando.yml`. Python has no b
 
 ```yaml
 name: python-demo
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true
 ```
 
 Add `framework:` when you want FastAPI, Django, or Flask defaults for port and env. Keep-alive still runs until you set `command:` or serve with `lando exec`.
@@ -22,10 +22,10 @@ Add `framework:` when you want FastAPI, Django, or Flask defaults for port and e
 Python publishes its port endpoint but has no default healthcheck or readiness probe, including for authored worker commands. Add `readiness:` when you want start to wait for application readiness; use `healthcheck:` separately for native ongoing monitoring. Without an effective readiness command, Lando checks that the process stays running. The slim image has no `curl`, so probe with Python itself in argv form. This example serves the app directory with Python's built-in HTTP server:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true
     port: 8000
     command: [python, -m, http.server, "{{ service.port }}"]
     readiness: [python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:{{ service.port }}/')"]
@@ -35,11 +35,11 @@ For an existing FastAPI project, save this complete service and tooling configur
 
 ```yaml
 name: python-fastapi
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
 tooling:
   pip:
@@ -53,7 +53,9 @@ tooling:
     cmd: python
 ```
 
-The `django` preset sets `DJANGO_SETTINGS_MODULE=config.settings`, and `flask` sets `FLASK_APP=app`. Without a framework, the service stays plain Python.
+The `django` preset uses port `8000` and leaves `DJANGO_SETTINGS_MODULE` unset so `manage.py`, `pytest.ini`, and `pyproject.toml` choose your settings module. The `flask` preset uses port `5000`, sets `FLASK_RUN_HOST=0.0.0.0`, and derives `FLASK_RUN_PORT` from `port:` while leaving `FLASK_APP` unset so Flask auto-discovers `wsgi.py`, `app.py`, or `.flaskenv`. Without a framework, the service stays plain Python. If you export `DJANGO_SETTINGS_MODULE` or `FLASK_APP` in `services.<name>.environment` and it conflicts with those project files, `lando app:config:lint` (`service.framework-env`) and `lando start` (`LANDO_FRAMEWORK_ENV_SHADOWED`) warn you.
+
+If a Python worker needs to finish its current job before exiting, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal).
 
 ## Pass `port:` to your Python server
 
@@ -77,7 +79,7 @@ lando start
 lando info
 ```
 
-If host ports 80 or 443 are taken, `lando info` shows fallback ports such as `:8080` and `:8443`.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 <Guide>
   <Scenario id="happy-path" render>
@@ -122,6 +124,32 @@ If host ports 80 or 443 are taken, `lando info` shows fallback ports such as `:8
       <UseFixture name="python-unsupported-webroot" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="framework-presets-do-not-shadow" render={false} reason="Verify django and flask presets plan their expected default ports (8000 and 5000)">
+    <Step name="plan-django-and-flask">
+      <UseFixture name="python-presets" />
+      <Run command="lando app:config:lint --format=json" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\"django_app\"[\\s\\S]*?\"port\":8000" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\"flask_app\"[\\s\\S]*?\"port\":5000" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="framework-presets-live-env" layer="e2e" timeout={600000} render={false} reason="Prove django and flask containers omit DJANGO_SETTINGS_MODULE and FLASK_APP while keeping Flask host and port defaults">
+    <Step name="check-preset-runtime-env">
+      <UseFixture name="python-presets" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec django_app -- printenv DJANGO_SETTINGS_MODULE" expectExit={1} />
+      <Verify command="lando exec django_app -- printenv PORT" expect={{ stdout: { regex: "^8000\\s*$" } }} />
+      <Verify command="lando exec flask_app -- printenv FLASK_APP" expectExit={1} />
+      <Verify command="lando exec flask_app -- printenv FLASK_RUN_HOST" expect={{ stdout: { regex: "^0\\.0\\.0\\.0\\s*$" } }} />
+      <Verify command="lando exec flask_app -- printenv FLASK_RUN_PORT" expect={{ stdout: { regex: "^5000\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -170,11 +198,11 @@ If only the named service uses the environment, `lando storage:reset -s app` res
 Declare `fastapi` and `uvicorn` as project dependencies in `pyproject.toml`, and put `main.py` with an ASGI object named `app` in your app root. Set `command` in the Landofile so Lando starts Uvicorn through the project environment:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
     command: [":python-local", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "{{ service.port }}"]
 ```
@@ -188,7 +216,7 @@ Open the URL `lando info` prints. A tiny `main.py` that returns JSON is enough t
 
 <Scenario id="python-local" render={false} reason="Check Python launcher lowering without fetching dependencies">
   <Step name="start-with-a-launcher-command">
-    <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: python-launcher\nservices:\n  app:\n    type: python:3.12\n    framework: fastapi\n    primary: true\n    port: 8000\n    command: [\":python-local\", \"uvicorn\", \"main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"{{ service.port }}\"]\ntooling:\n  pytest:\n    service: app\n    cmd: [\":python-local\", \"pytest\"]\n    wrapper: true\n"));
+    <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: python-launcher\nprimary: app\nservices:\n  app:\n    type: python:3.12\n    framework: fastapi\n    port: 8000\n    command: [\":python-local\", \"uvicorn\", \"main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"{{ service.port }}\"]\ntooling:\n  pytest:\n    service: app\n    cmd: [\":python-local\", \"pytest\"]\n    wrapper: true\n"));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
   </Step>
@@ -204,20 +232,20 @@ expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"python -I -S -c 
 Same service type. Swap the framework and start the server you run through the project environment:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: django
-    primary: true
     command: [":python-local", "python", "manage.py", "runserver", "0.0.0.0:{{ service.port }}"]
 ```
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: flask
-    primary: true
     command: [":python-local", "flask", "run"]
 ```
 
@@ -288,6 +316,32 @@ services:
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="framework-env-shadow-flask" render={false} reason="Exporting FLASK_APP alongside .flaskenv triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: flask-env-shadow\nservices:\n  app:\n    type: python:3.12\n    framework: flask\n    environment:\n      FLASK_APP: app\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".flaskenv"), "FLASK_APP=wsgi:app\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const lintBody = JSON.parse(lint.stdout).result;
+expect(lintBody.valid).toBe(true);
+expect(lintBody.violations).toContainEqual(expect.objectContaining({
+  rule: "service.framework-env",
+  reason: "flask-app",
+  severity: "warning",
+  path: ["services", "app", "environment", "FLASK_APP"],
+}));
+const start = yield* context.runCli("lando start --format=json");
+expect(start.exitCode, start.stderr).toBe(0);
+const startEnvelope = JSON.parse(start.stdout.trim().split("\n").at(-1) ?? "{}").envelope;
+expect(startEnvelope.warnings).toContainEqual(expect.objectContaining({
+  code: "LANDO_FRAMEWORK_ENV_SHADOWED",
+  context: expect.objectContaining({ service: "app", issue: "flask-app", name: "FLASK_APP" }),
+}));
+yield* context.runCli("lando destroy -y");
+}`} />
     </Step>
   </Scenario>
 </Guide>

@@ -1,7 +1,7 @@
 import { readdir, rmdir } from "node:fs/promises";
 import { UpdateResultSchema, makeUpdateHandoff } from "@lando/engine/operations/update";
 import { CORE_VERSION } from "@lando/engine/version";
-import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
+import { type LandoRoots, updateHandoffDir } from "@lando/paths";
 import { StateStore } from "@lando/sdk/services";
 import { isNewerVersionStoreError } from "@lando/state-store";
 import * as StateStoreLayer from "@lando/state-store/service";
@@ -12,7 +12,10 @@ import { extractFormatFlags, resolveResultFormat, supportsResultFormat } from ".
 import { runWithRendererHandling } from "./renderer-boundary.ts";
 import { resolveCliRendererMode } from "./renderer-mode-resolution.ts";
 
-export const surfaceDeferredUpdateReceipts = async (argv: ReadonlyArray<string>): Promise<boolean> => {
+export const surfaceDeferredUpdateReceipts = async (
+  argv: ReadonlyArray<string>,
+  roots: LandoRoots,
+): Promise<boolean> => {
   const flags = argv.slice(0, argv.indexOf("--") === -1 ? undefined : argv.indexOf("--"));
   if (flags.some((arg) => arg === "--dry-run" || arg.startsWith("--dry-run="))) return false;
   const formatFlags = extractFormatFlags(argv);
@@ -23,10 +26,10 @@ export const surfaceDeferredUpdateReceipts = async (argv: ReadonlyArray<string>)
   // rather than remapping it into a format the user did not ask for; the
   // requested command then refuses the format on its own terms.
   if (!supportsResultFormat(undefined, format)) return false;
+  const handoffDir = updateHandoffDir(roots.userDataRoot);
   const receipt = await Effect.runPromise(
     Effect.gen(function* () {
       const handoff = makeUpdateHandoff(yield* StateStore);
-      const handoffDir = updateHandoffDir(resolveLandoRoots().userDataRoot);
       const names = yield* Effect.tryPromise(() =>
         readdir(handoffDir).catch((cause: unknown) => {
           if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
@@ -43,9 +46,9 @@ export const surfaceDeferredUpdateReceipts = async (argv: ReadonlyArray<string>)
         if (result !== undefined) return result;
       }
       return undefined;
-    }).pipe(Effect.provide(StateStoreLayer.layerWith({ writer: CORE_VERSION }))),
+    }).pipe(Effect.provide(StateStoreLayer.layerAt(roots, { writer: CORE_VERSION }))),
   );
-  await rmdir(updateHandoffDir(resolveLandoRoots().userDataRoot)).catch((cause: unknown) => {
+  await rmdir(handoffDir).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && (cause.code === "ENOTEMPTY" || cause.code === "ENOENT"))
       return;
     throw cause;

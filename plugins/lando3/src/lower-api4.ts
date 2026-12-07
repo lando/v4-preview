@@ -150,7 +150,7 @@ export const lowerApi4Service = (
       );
     } else if (value !== undefined) patch[key] = value;
   }
-  for (const key of ["user", "primary", "hostnames", "certs", "volumes", "networks"]) {
+  for (const key of ["user", "hostnames", "certs", "volumes", "networks"]) {
     if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
   }
   if (service.working_dir !== undefined) {

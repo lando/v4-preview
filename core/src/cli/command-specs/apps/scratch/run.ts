@@ -1,5 +1,7 @@
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { StreamFrame } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { CliInvocation } from "../../../../runtime/invocation-context";
 import {
   type ScratchRunError,
   type ScratchRunResult,
@@ -9,7 +11,7 @@ import {
   scratchRunOptionsFromInput,
   scratchRunRedactionTokens,
 } from "../../../commands/scratch-run";
-import { attachExecHostIo, toolingHostStdin } from "../../../exec-host-io";
+import { resolveCliExecHostIo, resolveCliToolingStdinMode, toolingHostStdin } from "../../../exec-host-io";
 import { isMachineResultFormat } from "../../../format-flags";
 import type { LandoCommandSpec } from "../../../spec/command-base";
 import { commandResultFormat } from "../../../spec/input-coercion";
@@ -32,7 +34,9 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
     from: Flags.string({
       description: "Recipe reference for the disposable scratch app (default: the bundled toolbox).",
     }),
-    service: Flags.string({ description: "Service to run the command in (default: the primary service)." }),
+    service: Flags.string({
+      description: "Service to run the command in (default: the app's primary service).",
+    }),
     "no-mount": Flags.boolean({
       description: "Do not mount the current working directory into the scratch app.",
       default: false,
@@ -45,28 +49,38 @@ export const appsScratchRunSpec: LandoCommandSpec<ScratchRunResult, ScratchRunEr
   },
   streaming: StreamFrame,
   streamingMode: "live",
-  run: (input) => {
+  run: Effect.fn("ScratchRunCommand.run")(function* (input: unknown) {
     const options = scratchRunOptionsFromInput(input);
     const nonInteractive =
       typeof input === "object" &&
       input !== null &&
       "interaction" in input &&
       input.interaction === "non-interactive";
-    if (!execInputUsesCliHostIo(input) || nonInteractive) return scratchRun(options);
+    if (!execInputUsesCliHostIo(input) || nonInteractive) return yield* scratchRun(options);
+    const invocation = yield* CliInvocation;
     const machineFormat = isMachineResultFormat(commandResultFormat(input));
     const rendererMode =
       typeof input === "object" && input !== null && "rendererMode" in input ? input.rendererMode : undefined;
-    const mode = toolingHostStdin(!machineFormat && rendererMode !== "json");
+    const mode = resolveCliToolingStdinMode(
+      invocation,
+      !machineFormat && rendererMode !== "json",
+      toolingHostStdin,
+    );
     const hostIo =
       mode === "none"
         ? {}
-        : attachExecHostIo({
-            command: options.command,
-            tty: mode === "keyboard",
+        : resolveCliExecHostIo({
+            invocation,
+            base: {
+              ...(options.signal === undefined ? {} : { signal: options.signal }),
+              command: options.command,
+            },
+            machine: false,
             interactive: mode === "keyboard",
-          });
-    return scratchRun({ ...options, ...hostIo, hostIo: "cli", machineFormat });
-  },
+            ttyRequested: mode === "keyboard",
+          }).options;
+    return yield* scratchRun({ ...options, ...hostIo, hostIo: "cli", machineFormat });
+  }),
   redactionTokens: (value) => scratchRunRedactionTokens(value),
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
 };

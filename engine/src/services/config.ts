@@ -80,7 +80,10 @@ export const layerFromSources = Layer.effectContext(
     const { config: loaded, warnings } = decoded.success;
     const platform =
       captured.platform ??
-      normalizeHostPlatform({ platform: captured.rootOverrides?.platform, env: captured.env });
+      normalizeHostPlatform({
+        platform: captured.rootOverrides?.platform,
+        env: captured.rootOverrides?.platform === undefined ? captured.env : captured.rootOverrides.env,
+      });
     let warningsPending = true;
     const snapshot = GlobalConfigSnapshot.of({
       config: loaded,

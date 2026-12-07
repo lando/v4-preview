@@ -50,6 +50,8 @@ services:
 
 Set `command:` to your project's development-server command. The example uses `dotnet run --no-launch-profile`, which lets ASP.NET Core use the port Lando supplies. Run `lando start` after saving the Landofile, then `lando info --format=json` to find the app route.
 
+If ASP.NET Core needs more time to shut down, [set the stop grace period](./stop-cleanly.mdx#set-the-signal-and-grace-period).
+
 ## Pass `port:` to ASP.NET Core
 
 ASP.NET Core 8+ reads `ASPNETCORE_HTTP_PORTS` and binds HTTP on all interfaces at that port. See the [.NET listener reference](../../reference/service-listeners.mdx#dotnet) for the default port and projected variable.

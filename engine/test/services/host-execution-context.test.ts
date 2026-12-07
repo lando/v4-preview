@@ -2,8 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProcessRunner, type ProcessStreamEvent } from "@lando/sdk/services";
+import { HostEnvironment, ProcessRunner, type ProcessStreamEvent } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
+import {
+  HostExecutionDefaults,
+  captureScopedHostExecutionContext,
+  resolveScopedHostEnv,
+} from "../../src/services/host-execution-context.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 
 for (const capture of [false, true]) {
@@ -133,3 +138,28 @@ test.skipIf(process.platform === "win32").each([
     }
   },
 );
+
+test("resolveScopedHostEnv and captureScopedHostExecutionContext prefer HostEnvironment over HostExecutionDefaults", async () => {
+  const defaults = {
+    cwd: "/scoped/app",
+    platform: "linux" as const,
+    env: { SHARED: "from-defaults", ONLY_DEFAULT: "1" },
+  };
+  const resolved = await Effect.runPromise(
+    resolveScopedHostEnv({ SHARED: "from-fallback" }).pipe(
+      Effect.provideService(HostExecutionDefaults, defaults),
+      Effect.provideService(HostEnvironment, { SHARED: "from-host-env" }),
+    ),
+  );
+  expect(resolved).toEqual({ SHARED: "from-host-env" });
+
+  const captured = await Effect.runPromise(
+    captureScopedHostExecutionContext({}).pipe(
+      Effect.provideService(HostExecutionDefaults, defaults),
+      Effect.provideService(HostEnvironment, { SHARED: "from-host-env" }),
+    ),
+  );
+  expect(captured.requestedCwd).toBe("/scoped/app");
+  expect(captured.env).toEqual({ SHARED: "from-host-env" });
+  expect(captured.env).not.toHaveProperty("ONLY_DEFAULT");
+});

@@ -178,6 +178,7 @@ describe("Engine package seam", () => {
     expect(workspacePeerDependencies).toEqual([]);
     expect(runtimeDependencies).toEqual([
       ["effect", "catalog:"],
+      ["jsonc-parser", "3.3.1"],
       // The range moves with dependency updates; the seam only requires semver 7 at runtime.
       ["semver", expect.stringMatching(/^\^7\./)],
     ]);

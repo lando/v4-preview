@@ -25,6 +25,12 @@ export {
   mysqlFamilyToolShellWord,
 } from "./mysql-family-tools.ts";
 export {
+  quoteMssqlIdentifier,
+  quoteMssqlString,
+  quoteMysqlIdentifier,
+  quotePostgresIdentifier,
+} from "./quoting.ts";
+export {
   defaultDatabaseName,
   isSystemDatabase,
   systemDatabaseNames,

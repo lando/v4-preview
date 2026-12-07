@@ -59,7 +59,10 @@ const remainingDataVolumesForRoot = Effect.fnUntraced(function* (root: AbsoluteP
         names.add(`unobserved:${snapshot.providerId}`);
       // Lando inventories every volume before creating it, so a provider whose runtime cannot be
       // observed holds this folder's data only if its ownership inventory still lists the folder.
-      if (!snapshot.runtimeObserved && (yield* unobservedProviderMayHoldData(snapshot.providerId, root)))
+      if (
+        snapshot.runtimeObservation.state !== "running" &&
+        (yield* unobservedProviderMayHoldData(snapshot.providerId, root))
+      )
         names.add(`unobserved:${snapshot.providerId}`);
       for (const volume of snapshot.volumes) {
         const name = ownedDataVolumeName(volume, root);

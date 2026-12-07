@@ -3,11 +3,10 @@
  *
  * `setup` provisions the pinned mkcert binary through `Downloader`, creates the
  * local root when `CAROOT` has none, and installs that root into the host trust
- * stores unless the caller opts out. Trusting the root in the system store is a
- * host change that `planHostChanges` proposes read-only and `setup` applies only
- * when the run approved it (`system-store-change.ts`): Lando pipes the verified
- * root to fixed root commands, so the downloaded binary never runs as root, and
- * outside Windows mkcert never runs `-install` at all.
+ * stores unless the caller opts out. `planHostChanges` proposes system trust,
+ * the WSL Windows user-store import, and the NSS tool install read-only; setup
+ * applies only approved changes. Lando pipes the verified root to fixed system
+ * store commands, so mkcert never runs as root or runs `-install` outside Windows.
  *
  * Every trust store the authority manages (the system store, each Linux
  * browser NSS database, each Homebrew CA bundle, and the Windows store under
@@ -38,15 +37,18 @@ import { type ToolError, resolveHostKey } from "@lando/sdk/tool-provisioning";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { type Context, Effect } from "effect";
 
+import { mkcertCaRoot } from "./caroot-location.ts";
 import type { HostEnv } from "./homebrew-trust.ts";
 import { hostTrustsPem } from "./host-trust.ts";
 import { makeIssueCert, makeIssueInto } from "./issuance.ts";
 import { CA_ID, type MkcertContext, caError, makeRunMkcert } from "./mkcert-command.ts";
+import { INSTALL_NSS_CERTUTIL } from "./nss-tool-change.ts";
 import { MKCERT_TOOL_VERSION, mkcertInstallPath, provisionMkcert } from "./provision.ts";
 import { makeMkcertRoot } from "./root.ts";
 import { makeSystemStoreChange } from "./system-store-change.ts";
 import { TRUST_SYSTEM_STORE } from "./system-store-declaration.ts";
 import { makeTrustStores, markChanges } from "./trust-stores.ts";
+import { TRUST_WINDOWS_USER_STORE, makeWindowsStoreChange } from "./windows-store-change.ts";
 import { WSL_WINDOWS_TRUST_PATHS, type WindowsTrustPaths } from "./windows-trust.ts";
 
 export { CA_ID } from "./mkcert-command.ts";
@@ -67,7 +69,7 @@ export interface MkcertCertificateAuthorityOptions {
   readonly linuxSystemBundles?: ReadonlyArray<string> | undefined;
   /** WSL interop markers and the `certutil.exe` fallback; defaults to the WSL paths. */
   readonly windowsTrustPaths?: WindowsTrustPaths | undefined;
-  /** Whether a host path exists, for finding the Linux anchor store; defaults to the real host. */
+  /** Whether a host path exists, for finding the Linux anchor store and package manager. */
   readonly exists?: ((path: string) => boolean) | undefined;
 }
 
@@ -95,6 +97,7 @@ export const makeMkcertCertificateAuthority = (
     platform,
     linuxSystemBundles: options.linuxSystemBundles,
     windowsPaths: options.windowsTrustPaths ?? WSL_WINDOWS_TRUST_PATHS,
+    exists: options.exists,
   });
   const { caRoot, currentRoot, ensureRoot, readRoot } = makeMkcertRoot(
     context,
@@ -127,6 +130,10 @@ export const makeMkcertCertificateAuthority = (
       }),
     ).pipe(Effect.provideService(Downloader, options.downloader), mapFailures(provisionError));
 
+  const ensuredRoot = Effect.gen(function* () {
+    const caroot = yield* caRoot;
+    return { caroot, root: yield* ensureRoot(caroot) };
+  });
   const systemStore = makeSystemStoreChange({
     platform,
     env,
@@ -134,10 +141,13 @@ export const makeMkcertCertificateAuthority = (
     exists: options.exists ?? existsSync,
     readRoot,
     inspect: stores.inspectSystem,
-    ensuredRoot: Effect.gen(function* () {
-      const caroot = yield* caRoot;
-      return { caroot, root: yield* ensureRoot(caroot) };
-    }),
+    ensuredRoot,
+  });
+  const windowsStore = makeWindowsStoreChange({
+    trust: stores.windows,
+    caroot: Effect.sync(() => mkcertCaRoot("wsl", env)),
+    readRoot,
+    ensuredRoot,
   });
 
   /** Apply the approved system-store change; a stale one leaves the store untrusted, which setup reports. */
@@ -153,7 +163,13 @@ export const makeMkcertCertificateAuthority = (
 
   return CertificateAuthority.of({
     id: CA_ID,
-    planHostChanges: systemStore.plan().pipe(Effect.withSpan("CertificateAuthority.planHostChanges")),
+    planHostChanges: Effect.gen(function* () {
+      return [
+        ...(yield* systemStore.plan()),
+        ...(yield* windowsStore.plan()),
+        ...(yield* stores.planNssToolInstall()),
+      ];
+    }).pipe(Effect.withSpan("CertificateAuthority.planHostChanges")),
     setup: Effect.fn("CertificateAuthority.setup")(function* (setupOptions: CaSetupOptions) {
       yield* provision(setupOptions.force);
       const caroot = yield* caRoot;
@@ -164,7 +180,25 @@ export const makeMkcertCertificateAuthority = (
       }
       // A system store that already trusts the root needs no change, so reruns never ask for sudo.
       if (before.system.state !== "trusted") yield* trustSystemStore(setupOptions.hostChanges);
-      return { trustStores: markChanges(before.rows, yield* stores.repair(caroot, root, before)) };
+      const hostChanges = setupOptions.hostChanges;
+      if (hostChanges?.approved(TRUST_WINDOWS_USER_STORE) !== undefined) {
+        yield* hostChanges.apply(TRUST_WINDOWS_USER_STORE).pipe(
+          Effect.catchTag("HostChangeStaleError", () => Effect.void),
+          Effect.catchTag("HostChangeFailedError", (error) =>
+            error.changeId === TRUST_WINDOWS_USER_STORE && error.stepId === "import"
+              ? Effect.void
+              : Effect.fail(error),
+          ),
+        );
+      }
+      let nss = before.nss;
+      if (hostChanges?.approved(INSTALL_NSS_CERTUTIL) !== undefined) {
+        yield* hostChanges.apply(INSTALL_NSS_CERTUTIL);
+        nss = yield* stores.inspectNss(root);
+      }
+      return {
+        trustStores: markChanges(before.rows, yield* stores.repair(caroot, root, { ...before, nss })),
+      };
     }),
     root: currentRoot.pipe(
       Effect.map(({ root }) => root),

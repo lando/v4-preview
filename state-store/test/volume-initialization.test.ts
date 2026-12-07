@@ -163,6 +163,15 @@ test("retire removes the matching generation and is settled when already absent"
     expect(await Effect.runPromise(state.retire)).toBe(true);
   }));
 
+test("retiring a missing record is settled and writes nothing", () => {
+  // Given no stored record for the volume
+  const current = null;
+  // When the record is retired
+  const write = planVolumeInitializationWrite(current, identity, { operation: "retire" });
+  // Then the settled operation keeps the (absent) record instead of removing a missing file
+  expect(write).toEqual({ _tag: "Keep", result: true });
+});
+
 test("retire refuses a replacement generation at the same coordination key", () =>
   isolated(async (store) => {
     const original = await Effect.runPromise(volumeInitialization(store, identity));

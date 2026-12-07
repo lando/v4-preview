@@ -103,21 +103,44 @@ test("attributes YAML parse errors to the physical script line", async () => {
   }
 });
 
-test.each([
-  "description: first\ndescription: second",
-  "description: |\n  block",
-  "description: 'it''s west'",
-])("uses exactly the shared restricted YAML semantics: %s", async (content) => {
-  // Given
-  const expected = await Effect.runPromise(
-    parseLandofile({ file: "/app/test.bun.sh", cwd: "/app", content }),
-  );
-  const script = ["# ---", ...content.split("\n").map((line) => `# ${line}`), "# ---", "echo ok"].join("\n");
-  // When
-  const result = await Effect.runPromise(parseBunShellScriptFrontMatter("/app/test.bun.sh", script));
-  // Then
-  expect(expected).toEqual(result);
+test("attributes a duplicate front matter key to its physical script line", async () => {
+  const { path, result } = await parse(["description: first", "description: second"]);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      path,
+      issues: [{ message: expect.stringContaining('"description"') }],
+      cause: {
+        _tag: "LandofileParseError",
+        filePath: path,
+        line: 5,
+        column: 3,
+        duplicateKey: {
+          coordinateSpace: "authored",
+          first: { line: 4, column: 3 },
+          repeated: { line: 5, column: 3 },
+        },
+      },
+    },
+  });
 });
+
+test.each(["description: |\n  block", "description: 'it''s west'"])(
+  "uses exactly the shared restricted YAML semantics: %s",
+  async (content) => {
+    // Given
+    const expected = await Effect.runPromise(
+      parseLandofile({ file: "/app/test.bun.sh", cwd: "/app", content }),
+    );
+    const script = ["# ---", ...content.split("\n").map((line) => `# ${line}`), "# ---", "echo ok"].join(
+      "\n",
+    );
+    // When
+    const result = await Effect.runPromise(parseBunShellScriptFrontMatter("/app/test.bun.sh", script));
+    // Then
+    expect(expected).toEqual(result);
+  },
+);
 
 test.each(["aliases:\n  - ship", "sources:\n  - src", "engine: bun"])(
   "preserves unsupported top-level classification for %s",

@@ -158,7 +158,6 @@ export const resolveSeed = Effect.fnUntraced(function* (
       appRoot,
       appName,
       ...(input.dataName === undefined ? {} : { dataName: input.dataName }),
-      primary: name === "web",
       metadata: input.metadata,
       ...(input.host === undefined ? {} : { host: input.host }),
       ...(input.provider === undefined ? {} : { provider: input.provider }),

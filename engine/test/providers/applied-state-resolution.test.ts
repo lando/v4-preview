@@ -216,7 +216,7 @@ test("host info observes label-owned services with no applied plan when state is
     {
       providerId: ProviderId.make("docker"),
       appliedPlans: [],
-      runtimeObserved: true,
+      runtimeObservation: { state: "running" },
       services: [service],
       volumes: [],
     },
@@ -560,7 +560,7 @@ test.each([
     name: "host observation",
     run: (providers: ReadonlyArray<RuntimeProviderShape>) =>
       observeProviderRuntime(providers).pipe(Effect.asVoid),
-    filter: { includeUnplanned: true },
+    filter: { includeUnplanned: true, includeScratch: true },
   },
   {
     name: "exact teardown",
@@ -808,14 +808,14 @@ describe("observeProviderRuntime", () => {
         {
           providerId: plan.provider,
           appliedPlans: [plan],
-          runtimeObserved: available,
+          runtimeObservation: { state: available ? "running" : "unobserved" },
           services: available ? [service] : [],
           volumes: available ? [volume] : [],
         },
         {
           providerId: ProviderId.make("docker"),
           appliedPlans: [],
-          runtimeObserved: false,
+          runtimeObservation: { state: "unobserved" },
           services: [],
           volumes: [],
         },
@@ -1476,4 +1476,18 @@ test("an engine replaced at the same address is foreign, never observed", () => 
   });
   // Endpoint equality may let a per-app operation reconcile; it never proves absence.
   expect(evidence.kind).toBe("foreign");
+});
+
+test("observeProviderRuntime reports unavailable with cause when runtimeStatus fails", async () => {
+  const error = unavailable("docker", "getStatus");
+  const failing = {
+    ...provider("docker"),
+    appliedStateInventory: Effect.succeed({ plans: [], unreadable: [] }),
+    runtimeStatus: Effect.fail(error),
+  };
+  const [snapshot] = await Effect.runPromise(observeProviderRuntime([failing]));
+  expect(snapshot).toMatchObject({
+    providerId: ProviderId.make("docker"),
+    runtimeObservation: { state: "unavailable", error },
+  });
 });

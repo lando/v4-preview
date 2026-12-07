@@ -23,11 +23,34 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * engine/src/scratch-app/owned-cleanup.ts, destroy.ts, identity.ts, landofile.ts,
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
- * logs-input.ts; plugins/proxy-traefik, plugins/ca-mkcert, plugins/renderer-lando,
+ * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
  * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
  * engine/src/operations files, engine/src/planner, landofile/src; and bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
+  {
+    feature: "macos-loopback-forwarder-inspection",
+    guide: "docs/guides/subsystems/proxy-traefik.mdx",
+    sources: [
+      "plugins/proxy-traefik/src/doctor-loopback-forwarder.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-host.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-plan.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-plist.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-readiness.ts",
+      "plugins/proxy-traefik/src/loopback-forwarder-script.ts",
+    ],
+  },
+  {
+    feature: "global-config-file",
+    guide: "docs/guides/config/global-config.mdx",
+    sources: [
+      "paths/src/yaml-min.ts",
+      "paths/src/yaml-keys.ts",
+      "paths/src/config-sources.ts",
+      "engine/src/config/global-config.ts",
+      "engine/src/operations/config.ts",
+    ],
+  },
   {
     feature: "data-helper-reclaim",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
@@ -36,6 +59,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/helper-owner.ts",
       "container-runtime/src/stale-data-helpers.ts",
     ],
+  },
+  {
+    feature: "service-stop-order",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["container-runtime/src/service-stop-schedule.ts"],
   },
   {
     feature: "storage-reset",
@@ -55,7 +83,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
-    sources: ["engine/src/scratch-app/fork-copy.ts", "engine/src/scratch-app/fork-source.ts"],
+    sources: [
+      "engine/src/scratch-app/fork-author-dependencies.ts",
+      "engine/src/scratch-app/fork-author-layout.ts",
+      "engine/src/scratch-app/fork-copy.ts",
+      "engine/src/scratch-app/fork-copy-warning.ts",
+      "engine/src/scratch-app/fork-input-exclusions.ts",
+      "engine/src/scratch-app/fork-policy.ts",
+      "engine/src/scratch-app/fork-source.ts",
+    ],
   },
   {
     feature: "scratch-gc",
@@ -78,7 +114,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-mounts-hostnames",
     guide: "docs/guides/scratch/mount-and-share-flags.mdx",
-    sources: ["engine/src/scratch-app/mount-isolation.ts", "engine/src/scratch-app/hostnames.ts"],
+    sources: [
+      "core/src/cli/command-specs/apps/scratch/start.ts",
+      "engine/src/scratch-app/hostnames.ts",
+      "engine/src/scratch-app/isolation-options.ts",
+      "engine/src/scratch-app/mount-isolation.ts",
+    ],
   },
   {
     feature: "scratch-run",
@@ -104,6 +145,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "phpunit-env-shadow",
     guide: "docs/guides/recipes/laravel-testing.mdx",
     sources: ["engine/src/operations/phpunit-env-shadow.ts"],
+  },
+  {
+    feature: "rails-database-env",
+    guide: "docs/guides/recipes/rails-testing.mdx",
+    sources: ["engine/src/operations/rails-database-env.ts"],
+  },
+  {
+    feature: "framework-env-shadow",
+    guide: "docs/guides/recipes/django-workflow.mdx",
+    sources: ["engine/src/operations/framework-env-shadow.ts"],
   },
   {
     feature: "service-dotenv",
@@ -195,6 +246,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/service-lando/src/services/node-tooling.ts",
       "plugins/service-lando/src/services/node-versions.ts",
       "plugins/service-lando/src/services/node-yarn-linker.ts",
+    ],
+  },
+  {
+    feature: "service-stop-signals",
+    guide: "docs/guides/services/stop-cleanly.mdx",
+    sources: [
+      "container-runtime/src/command-supervision.ts",
+      "container-runtime/src/stop-signal.ts",
+      "engine/src/planner/command-supervision.ts",
+      "core/container-helper/service_run_args_linux.go",
+      "core/container-helper/service_run_linux.go",
+      "core/container-helper/service_run_shutdown_linux.go",
     ],
   },
   {
@@ -377,6 +440,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/language/errors.ts",
       "plugins/github-actions/src/language/parse.ts",
       "plugins/github-actions/src/language/preflight.ts",
+      "plugins/github-actions/src/language/yaml-reader.ts",
       "plugins/github-actions/src/list.ts",
       "plugins/github-actions/src/operations.ts",
       "plugins/github-actions/src/preflight.ts",
@@ -384,6 +448,37 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/schema.ts",
       "plugins/github-actions/src/source-context.ts",
     ],
+  },
+  {
+    feature: "expressions",
+    guide: "docs/guides/landofile/expressions.mdx",
+    sources: [
+      "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/expressions/admission.ts",
+      "sdk/src/expressions/cause-text.ts",
+      "sdk/src/expressions/parser.ts",
+      "sdk/src/expressions/string-escape.ts",
+      "sdk/src/expressions/tag-scanner.ts",
+    ],
+  },
+  {
+    feature: "recipe-compiled-serialization",
+    guide: "docs/guides/recipes/remote-sources.mdx",
+    sources: [
+      "core/src/recipes/compiled-decomposer.ts",
+      "core/src/recipes/compile-diagnostics.ts",
+      "core/src/recipes/compiled-source.ts",
+      "core/src/recipes/acquire.ts",
+      "sdk/src/schema/recipe-source-compiler.ts",
+      "sdk/src/schema/recipe-source-layers.ts",
+      "landofile/src/expression-source.ts",
+      "landofile/src/serializer.ts",
+    ],
+  },
+  {
+    feature: "recipe-composition",
+    guide: "docs/guides/recipes/extending-recipes.mdx",
+    sources: ["core/src/recipes/manifest/flatten.ts", "core/src/recipes/manifest/merge.ts"],
   },
   {
     feature: "cli-poweroff",
@@ -426,6 +521,41 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/command-specs/app/config/lint.ts"],
   },
   {
+    feature: "secret-literal-lint",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["landofile/src/lint-secret-literals.ts"],
+  },
+  {
+    feature: "app-primary-service",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
+    feature: "landofile-duplicate-keys",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/landofile/mapping-entry.ts", "sdk/src/landofile/parse-diagnostic.ts"],
+  },
+  {
+    feature: "landofile-scalar-rules",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["sdk/src/yaml/scalar-codec.ts"],
+  },
+  {
+    feature: "landofile-config-edit-regions",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["engine/src/config-write/yaml-locate.ts"],
+  },
+  {
+    feature: "landofile-author-packages",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
+  },
+  {
+    feature: "bun-shell-front-matter",
+    guide: "docs/guides/tooling/bun-shell-scripts.mdx",
+    sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
+  },
+  {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
     sources: ["core/src/cli/command-specs/app/config/translate.ts"],
@@ -439,5 +569,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "cli-mcp",
     guide: "docs/guides/agent-native/mcp.mdx",
     sources: ["core/src/cli/command-specs/meta/mcp.ts"],
+  },
+  {
+    feature: "docker-endpoint-selection",
+    guide: "docs/guides/setup/provider-selection.mdx",
+    sources: [
+      "plugins/provider-docker/src/docker-endpoint.ts",
+      "plugins/provider-docker/src/docker-endpoint-check.ts",
+    ],
+  },
+  {
+    feature: "color-selection",
+    guide: "docs/guides/cli/verbosity-and-debug.mdx",
+    sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
   },
 ];

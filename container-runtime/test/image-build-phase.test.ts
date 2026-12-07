@@ -32,7 +32,6 @@ test("derived Dockerfiles contain only build-phase steps", async () => {
     name: serviceName,
     type: "php:8.2",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
     environment: {},
     mounts: [],

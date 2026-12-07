@@ -37,7 +37,6 @@ const plan = Schema.decodeUnknownSync(AppPlan)({
       name: "web",
       type: "lando",
       provider: "lando",
-      primary: true,
       environment: {},
       mounts: [],
       endpoints: [],

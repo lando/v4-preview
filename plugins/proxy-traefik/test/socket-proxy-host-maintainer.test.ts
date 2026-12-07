@@ -89,6 +89,34 @@ test("omits the uninstall step outside Linux and WSL", async () => {
   ).toEqual([]);
 });
 
+test.skipIf(process.platform === "win32")(
+  "does not offer removal of symlinked units with owned bytes",
+  async () => {
+    const fixture = sandbox();
+    try {
+      populate(fixture, realpathSync(fixture.userDataRoot));
+      const [unit] = fixture.unitPaths;
+      if (unit === undefined) throw new Error("Expected a socket helper unit.");
+      const destination = join(fixture.root, "target-unit");
+      writeFileSync(destination, readFileSync(unit, "utf8"));
+      rmSync(unit);
+      symlinkSync(destination, unit);
+
+      const [step] = await Effect.runPromise(
+        fixture.maintainer.uninstall.plan({
+          platform: "linux",
+          userDataRoot: fixture.userDataRoot,
+          receipts: [],
+        }),
+      );
+      expect(step?.status).toBe("manual");
+      expect(step?.change).toBeUndefined();
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  },
+);
+
 test.each(["owned", "foreign"])(
   "preserves %s artifacts when privileged removal is unavailable or forbidden",
   async (kind) => {

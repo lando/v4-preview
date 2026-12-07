@@ -97,6 +97,7 @@ export const makeRetentionTestDeps = async (
       ),
     listSnapshots: mover.listSnapshots,
     resolveSnapshot: mover.resolveSnapshot,
+    removeSnapshot: mover.removeSnapshot,
     pruneSnapshots: mover.pruneSnapshots,
     publish: (event: Parameters<typeof harness.deps.publish>[0]) =>
       Effect.sync(() => {

@@ -241,7 +241,7 @@ const writeVolumeList = (
     );
     switch (entry.type) {
       case "bind":
-        if (entry.bind !== undefined) lines.push("        bind:", "          create_host_path: false");
+        lines.push("        bind:", `          create_host_path: ${entry.bind.create_host_path}`);
         break;
       case "volume":
         if (entry.volume !== undefined)

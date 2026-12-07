@@ -1,5 +1,4 @@
 import { type ExecAppError, type ExecAppServices, execApp } from "@lando/engine/operations/exec";
-import { isStdioRendererIO } from "@lando/renderer/io";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 
 import { NotImplementedError } from "@lando/sdk/errors";
@@ -7,7 +6,7 @@ import { ExecAppResult, StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import { renderExecAppResult } from "../../commands/exec";
-import { attachExecHostIo, withInheritedStdinRawMode } from "../../exec-host-io";
+import { resolveCliExecHostIo, withInheritedStdinRawMode } from "../../exec-host-io";
 import { isMachineResultFormat } from "../../format-flags";
 import { serviceLoginShellCommand, withSessionNoHistoryEnv } from "../../service-login-shell";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../../spec/command-base";
@@ -67,17 +66,14 @@ export const sshSpec: LandoCommandSpec<ExecAppResult, ExecAppError | NotImplemen
       ...(user === undefined ? {} : { user }),
     };
     if (!execInputUsesCliHostIo(input)) return yield* execApp({ ...base, interactive: false, tty: false });
-    if (!isStdioRendererIO(invocation.io))
-      return yield* execApp({
-        ...base,
-        tty: !machine && invocation.io.stdoutIsTTY === true,
-        interactive: !machine && invocation.io.stdinIsTTY === true,
-        ...(invocation.io.stdin === undefined ? {} : { stdinStream: invocation.io.stdin }),
-      });
-    if (machine) return yield* execApp(attachExecHostIo({ ...base, interactive: false, tty: false }));
-    const interactive = invocation.io.stdinIsTTY === true;
-    const attached = attachExecHostIo({ ...base, tty: true, interactive });
-    return yield* withInheritedStdinRawMode(attached.tty === true && interactive, execApp(attached));
+    const resolved = resolveCliExecHostIo({
+      invocation,
+      base,
+      machine,
+      interactive: !machine && invocation.io.stdinIsTTY === true,
+      ttyRequested: true,
+    });
+    return yield* withInheritedStdinRawMode(resolved.rawMode, execApp(resolved.options));
   }),
   completion: (result) => commandCompletionFromExitCode(result.exitCode),
   render: (result) => renderExecAppResult(result),

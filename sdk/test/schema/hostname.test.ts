@@ -98,16 +98,20 @@ function* stringsUpTo(alphabet: string, length: number, prefix = ""): Iterable<s
   for (const character of alphabet) yield* stringsUpTo(alphabet, length - 1, prefix + character);
 }
 
-test("matches the router's wildcard expression for every short pattern and hostname", () => {
+test("matches the router's expression for every admissible pattern up to 5 characters of ab*-. and every hostname up to 5 characters of ab-._", () => {
+  // Given every admissible route hostname and every short request host over small alphabets
   const hostnames = [...stringsUpTo("ab-._", 5)];
-  for (const pattern of stringsUpTo("a-.*", 4)) {
-    if (!isWildcardHostname(pattern)) continue;
+  const patterns = [...stringsUpTo("ab*-.", 5)].filter(Schema.is(RouteHostname));
+  // When Lando's matcher and the expression the router loads judge each pair
+  const disagreements = patterns.flatMap((pattern) => {
     const expression = new RegExp(routeHostnameMatchSource(pattern), "u");
-    expect(hostnames.filter((hostname) => hostnameMatchesRoute(hostname, pattern))).toEqual(
-      hostnames.filter((hostname) => expression.test(hostname)),
+    return hostnames.flatMap((hostname) =>
+      hostnameMatchesRoute(hostname, pattern) === expression.test(hostname) ? [] : [{ pattern, hostname }],
     );
-  }
-});
+  });
+  // Then they agree on every pair
+  expect(disagreements).toEqual([]);
+}, 30_000);
 
 test("rejects a long hostname against a many-wildcard near miss", () => {
   expect(hostnameMatchesRoute(`${"a".repeat(62)}b.x`, `${"*-".repeat(30)}a.x`)).toBe(false);

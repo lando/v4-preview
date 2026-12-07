@@ -1,3 +1,4 @@
+import { type ServiceRunStatus, isIdleRunStatus } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import {
@@ -7,12 +8,37 @@ import {
   joinFor,
   routingStateFile,
 } from "./proxy-paths.ts";
-import type { TraefikProxyDependencies } from "./proxy-types.ts";
+import type { ProxyFileSystem, TraefikProxyDependencies } from "./proxy-types.ts";
 import { isOwnerRouteFileName, parseRouteFileMetadata } from "./route-file-metadata.ts";
 import { DEFAULT_AUTHORITY_PORTS, authorityPortsFrom, persistedAuthorities } from "./routing.ts";
 
 const isConcurrentRemoval = (cause: unknown): boolean =>
   typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "FileNotFoundError";
+
+const readMarkerPorts = (fileSystem: ProxyFileSystem, path: string) =>
+  fileSystem.readText(path).pipe(
+    Effect.map((text) => authorityPortsFrom(text.split("\n"))),
+    Effect.catch((cause) => (isConcurrentRemoval(cause) ? Effect.succeed(undefined) : Effect.fail(cause))),
+  );
+
+/** Ingress evidence for a different pair cannot survive a new acquisition. */
+export const invalidateStaleRoutingMarker = Effect.fnUntraced(function* (
+  { fileSystem, paths }: Pick<TraefikProxyDependencies, "fileSystem" | "paths">,
+  pair: { readonly httpPort: number; readonly httpsPort: number },
+) {
+  const path = routingStateFile(paths);
+  if (!(yield* fileSystem.exists(path))) return;
+  const ports = yield* readMarkerPorts(fileSystem, path);
+  if (ports !== undefined && (ports.http !== pair.httpPort || ports.https !== pair.httpsPort)) {
+    yield* fileSystem
+      .remove(path)
+      .pipe(Effect.catch((cause) => (isConcurrentRemoval(cause) ? Effect.void : Effect.fail(cause))));
+  }
+});
+
+/** Only a container that provably holds no runtime resources is `stopped`; a restarting or paused one may still own its ports. */
+export const traefikStateFromRun = (status: ServiceRunStatus): "running" | "stopped" | "unknown" =>
+  status === "running" ? "running" : isIdleRunStatus(status) ? "stopped" : "unknown";
 
 export const observeTraefikState = Effect.fn("TraefikRouter.observeState")(function* (
   dependencies: Pick<TraefikProxyDependencies, "readTraefikState">,
@@ -31,23 +57,10 @@ export const persistedStatus = Effect.fnUntraced(function* (dependencies: Traefi
 
   const marker = yield* dependencies.fileSystem.exists(statePath);
   const runtime = marker ? yield* observeTraefikState(dependencies) : "unknown";
-  const markerText =
-    marker && runtime === "running"
-      ? yield* dependencies.fileSystem
-          .readText(statePath)
-          .pipe(
-            Effect.catch((cause) =>
-              isConcurrentRemoval(cause) ? Effect.succeed(undefined) : Effect.fail(cause),
-            ),
-          )
-      : undefined;
-  const running = markerText !== undefined;
-  if (marker && runtime !== "running")
-    yield* dependencies.fileSystem
-      .remove(statePath)
-      .pipe(Effect.catch((cause) => (isConcurrentRemoval(cause) ? Effect.void : Effect.fail(cause))));
-  const ports =
-    markerText !== undefined ? authorityPortsFrom(markerText.split("\n")) : DEFAULT_AUTHORITY_PORTS;
+  const markerPorts =
+    runtime === "running" ? yield* readMarkerPorts(dependencies.fileSystem, statePath) : undefined;
+  const running = markerPorts !== undefined;
+  const ports = markerPorts ?? DEFAULT_AUTHORITY_PORTS;
   const routeFiles = (yield* dependencies.fileSystem.readDir(directory)).filter(
     (file) => file.startsWith(ROUTE_FILE_PREFIX) && file.endsWith(ROUTE_FILE_SUFFIX),
   );

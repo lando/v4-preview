@@ -75,7 +75,7 @@ Lando refuses to write a dump to a terminal, so redirect or pipe stdout. To feed
 
 A dump that fails partway has already sent part of its bytes downstream, and Lando exits non-zero. In a pipeline, check the export's exit status before trusting the output, for example with `set -o pipefail` in bash. If the reader closes early, as `| head` does, Lando stops the dump and exits with status 141.
 
-Scripts and agents that need the structured result can still ask for it. With `-`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. `--format=ndjson` is the easiest to read there, because every line it writes is one JSON frame:
+Scripts and agents that need the structured result can still ask for it. With `db:export -`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. That holds for failures and wherever the flag sits: `lando --format=json --log-level=bogus db:export - > dump.sql` reports the bad log level on stderr and writes nothing to `dump.sql`. `--format=ndjson` writes one JSON frame per line:
 
 ```sh
 set -o pipefail
@@ -321,6 +321,12 @@ lando db:reset --yes
       <Verify command="lando db:export - --format=json --log-level=bogus" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
       <Run command="lando db:export - --format=json --renderer=bogus" expectExit={2} />
       <Verify command="lando db:export - --format=json --renderer=bogus" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"RendererSelectionError\"" } }} />
+    </Step>
+    <Step name="leading-selection-failures">
+      <Verify command="lando --format=json --log-level=bogus db:export -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:export -- -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:export --service database -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:import -" expectExit={2} expect={{ stdout: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" }, stderr: "" }} />
     </Step>
   </Scenario>
 

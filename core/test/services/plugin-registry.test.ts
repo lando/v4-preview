@@ -28,7 +28,6 @@ const EXPECTED_BUNDLED_PLUGIN_NAMES: ReadonlyArray<string> = [
   "@lando/proxy-traefik",
   "@lando/ssh-agent",
   "@lando/secret-store-1password",
-  "@lando/template-handlebars",
   "@lando/template-mustache",
   "@lando/sql",
   "@lando/schedule",
@@ -1339,7 +1338,7 @@ describe("PluginRegistryLayer.layer", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(PluginLoadError);
-        expect(failure.value.pluginName).toBe("not-bundled");
+        expect(failure.value).toMatchObject({ pluginName: "not-bundled" });
       }
     }
   });

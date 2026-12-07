@@ -16,13 +16,13 @@ lando plugin:add <tunnel-service-plugin>
 
 Or `lando setup --provider=<provider-with-tunnels>`. Without a plugin, `share`, `share:list`, and `share:stop` fail with `TunnelProviderUnavailableError`.
 
-Before sharing, start the app and check `lando info` from its directory. Make sure the selected service is safe to expose publicly. `lando share` opens a public tunnel to the current app. Omit `--target` and Lando uses the first route from the app plan. On a TTY, text output also prints a QR for the public URL; JSON and pipes stay URL-only. Loopback URLs and hostnames under `lndo.site` or your configured `proxy.defaultDomain` stay URL-only too: a QR does not make a local address reachable from your phone.
+Before sharing, start the app and check `lando info` from its directory. Make sure the selected service is safe to expose publicly. `lando share` opens a public tunnel to the current app. On a TTY, text output also prints a QR for the public URL; JSON and pipes stay URL-only. Loopback URLs and hostnames under `lndo.site` or your configured `proxy.defaultDomain` stay URL-only too: a QR does not make a local address reachable from your phone.
 
 ```sh
 lando share
 ```
 
-To share something other than the first route, select it with `--target`.
+Use `--target` to choose a specific service port, route, or loopback URL.
 
 ## Point `--target` at a service port
 
@@ -30,10 +30,10 @@ The following Landofile fragment names two Node services. It does not install or
 
 ```yaml
 name: share-target-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   storybook:
     type: "node:22"
 ```
@@ -61,7 +61,18 @@ lando info
 lando share --help
 ```
 
-`info` prints services and URLs. The default share target is the first of those routes. `--help` restates the three `--target` forms.
+`lando info` shows services and URLs. Without `--target`, Lando considers the
+[primary service's](../landofile/your-landofile.mdx#choose-the-default-service)
+routes if it has any. Lando prefers routes to the service's generated TLS
+listener when it has one, or to its primary or only HTTP(S) listener
+otherwise. If no route targets the preferred listener, Lando prefers the
+service's HTTPS routes over its HTTP-only routes. If the primary has no
+routes or there is no primary, Lando considers all app routes. If the
+candidates have just one distinct hostname and path,
+Lando shares that route. HTTP and HTTPS for the same hostname and path count
+as one. If there are no routes, the router is disabled, or more than one
+hostname and path remains, Lando shares the app itself. `--help` lists the
+three `--target` forms.
 
 For an explicit QR of the app's own URL, use `lando open --qr` in a terminal. It prints a QR even for a local hostname, without opening a browser. The other device still needs [network access and DNS for that hostname](../subsystems/external-access.mdx).
 

@@ -1,4 +1,9 @@
-import type { AppPlan, AppRef, ServiceShutdownObservation } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  AppRef,
+  ContainerBringDownReceipt,
+  ServiceShutdownObservation,
+} from "@lando/sdk/schema";
 import {
   PathsService,
   RouterService,
@@ -15,6 +20,7 @@ import { cleanupAgentRelayState } from "../subsystems/ssh-agent/cleanup.ts";
 import { UNAVAILABLE_ID } from "../subsystems/unavailable.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
+import { mergeContainerReceipts } from "./stop-receipts.ts";
 
 const removeStrayAppContainers = Effect.fnUntraced(function* (provider: RuntimeProviderShape, plan: AppPlan) {
   if (plan.id === "global") return undefined;
@@ -22,6 +28,7 @@ const removeStrayAppContainers = Effect.fnUntraced(function* (provider: RuntimeP
     .list({ app: plan.id, includeUnplanned: true })
     .pipe(Effect.catch(() => Effect.succeed([])));
   const sources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
+  const containers: ContainerBringDownReceipt[] = [];
   for (const service of observed) {
     if (
       service.containerId !== undefined &&
@@ -29,11 +36,12 @@ const removeStrayAppContainers = Effect.fnUntraced(function* (provider: RuntimeP
       service.appRoot === (plan.identity?.appRoot ?? plan.root) &&
       !Object.hasOwn(plan.services, service.service)
     ) {
-      const removal = yield* provider.bringDownObserved(service, "remove");
-      sources.push(removal.shutdownObservations);
+      const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(service, "remove");
+      sources.push(shutdownObservations);
+      containers.push(receipt);
     }
   }
-  return mergeShutdownObservations(...sources);
+  return { containers, shutdownObservations: mergeShutdownObservations(...sources) };
 });
 
 export const destroyPlannedProvider = Effect.fn("AppOperation.destroyPlannedProvider")(function* (
@@ -42,7 +50,7 @@ export const destroyPlannedProvider = Effect.fn("AppOperation.destroyPlannedProv
 ) {
   const target = teardown.target;
   yield* verifyActiveVolumeCoordination(provider);
-  const strayObservations = yield* removeStrayAppContainers(provider, target.plan);
+  const strays = yield* removeStrayAppContainers(provider, target.plan);
   const outcome = yield* provider.bringDown(
     { app: target.plan.id, plan: target.plan },
     {
@@ -52,8 +60,17 @@ export const destroyPlannedProvider = Effect.fn("AppOperation.destroyPlannedProv
       removeState: true,
     },
   );
-  const shutdownObservations = mergeShutdownObservations(strayObservations, outcome.shutdownObservations);
-  return shutdownObservations === undefined ? outcome : { ...outcome, shutdownObservations };
+  return {
+    outcome,
+    containers: mergeContainerReceipts(
+      strays?.containers,
+      "containers" in outcome ? outcome.containers : undefined,
+    ),
+    shutdownObservations: mergeShutdownObservations(
+      strays?.shutdownObservations,
+      outcome.shutdownObservations,
+    ),
+  };
 });
 
 /**

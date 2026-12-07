@@ -3,6 +3,8 @@ import {
   type DatabaseFamily,
   type MysqlFamily,
   mysqlFamilyToolArgv,
+  quoteMysqlIdentifier,
+  quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
 // allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
@@ -84,6 +86,15 @@ const mysqlClient = (
     ...extra,
   ]);
 
+/**
+ * psql and pg_dump read a `-d` value holding `=` or a URI prefix as a connection string, so such a
+ * name goes in as a quoted `dbname` setting, which libpq never expands a second time.
+ */
+const postgresDatabaseArgument = (database: string): string =>
+  database.includes("=") || /^postgres(?:ql)?:\/\//u.test(database)
+    ? `dbname='${database.replaceAll(/['\\]/gu, "\\$&")}'`
+    : database;
+
 const postgresClient = (creds: SqlCommandCreds, extra: ReadonlyArray<string>): ReadonlyArray<string> => [
   "psql",
   "-X",
@@ -94,7 +105,7 @@ const postgresClient = (creds: SqlCommandCreds, extra: ReadonlyArray<string>): R
   "-U",
   creds.user,
   "-d",
-  creds.database,
+  postgresDatabaseArgument(creds.database),
   ...extra,
 ];
 
@@ -135,6 +146,7 @@ export const dumpCommand = (
         "--quick",
         ...(family === "mysql" ? ["--set-gtid-purged=OFF"] : []),
         "--no-tablespaces",
+        "--",
         creds.database,
       ]);
     case "postgres":
@@ -149,7 +161,7 @@ export const dumpCommand = (
         "-U",
         creds.user,
         "-d",
-        creds.database,
+        postgresDatabaseArgument(creds.database),
       ];
     case "mongodb":
       return mongoTool("mongodump --archive", `--db=${quoteShell(creds.database)}`);
@@ -166,7 +178,7 @@ export const loadCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, [creds.database]);
+      return mysqlClient(family, creds, ["--", creds.database]);
     case "postgres":
       return postgresClient(creds, []);
     case "mongodb":
@@ -197,7 +209,7 @@ export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "postgres":
       return postgresClient(creds, [
         "-tAc",
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'",
+        "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
       ]);
     case "mongodb":
       return mongoShell("db.getCollectionNames().length");
@@ -271,12 +283,12 @@ export const resetCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "mariadb":
       return mysqlClient(family, creds, [
         "-e",
-        `DROP DATABASE IF EXISTS \`${creds.database}\`; CREATE DATABASE \`${creds.database}\`;`,
+        `DROP DATABASE IF EXISTS ${quoteMysqlIdentifier(creds.database)}; CREATE DATABASE ${quoteMysqlIdentifier(creds.database)};`,
       ]);
     case "postgres":
       return postgresClient(creds, [
         "-c",
-        `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO ${creds.user};`,
+        `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO ${quotePostgresIdentifier(creds.user)};`,
       ]);
     case "mongodb":
       return mongoShell("db.dropDatabase()");

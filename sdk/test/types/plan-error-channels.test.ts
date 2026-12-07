@@ -55,6 +55,7 @@ import type {
   ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
+  PendingStartScopeError,
   ProviderConfigError,
   ProviderUnavailableError,
   ProxyApplyError,
@@ -444,7 +445,7 @@ describe("SDK plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("StartAppError retains its pre-refactor members", () => {
+  test("StartAppError retains its existing members and reports a pending scope refusal", () => {
     assertType<
       Equal<
         StartAppError,
@@ -460,6 +461,7 @@ describe("SDK plan-carrying error channels", () => {
         | import("@lando/sdk/errors").AppResolveError
         | import("@lando/sdk/errors").ManagedFileError
         | ServiceNotFoundError
+        | PendingStartScopeError
       >
     >(true);
     expect(true).toBe(true);
@@ -496,8 +498,8 @@ describe("SDK plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("ToolingError retains its pre-refactor members", () => {
-    assertType<Equal<ToolingError, LegacyToolingError | import("@lando/sdk/errors").AppPlacementError>>(true);
+  test("ToolingError retains its existing members and carries every selected-start failure", () => {
+    assertType<Equal<ToolingError, LegacyToolingError | StartAppError>>(true);
     expect(true).toBe(true);
   });
 

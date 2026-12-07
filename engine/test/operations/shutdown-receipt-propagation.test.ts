@@ -1,12 +1,19 @@
 import { expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServiceShutdownObservation, appIdentityKey } from "@lando/sdk/schema";
+import {
+  DestroyAppResult,
+  ProviderId,
+  ServiceName,
+  type ServiceShutdownObservation,
+  StopAppResult,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
@@ -41,8 +48,7 @@ const stopProvider = (bringDown: RuntimeProviderShape["bringDown"]) => ({
   bringDown,
 });
 
-test("stop preserves provider destroy shutdownObservations on the public receipt", async () => {
-  // Given a destroy receipt that contributes attributed exit facts.
+test("stop preserves attributed exit facts and request timing through its public result codec", async () => {
   const observed = [
     exited({ appId: plan.id, service: ServiceName.make("web"), containerId: "web-1", exitCode: 0 }),
   ];
@@ -55,7 +61,12 @@ test("stop preserves provider destroy shutdownObservations on the public receipt
           Effect.succeed({
             kind: "stopped" as const,
             containers: [
-              { service: ServiceName.make("web"), containerId: "web-1", action: "stopped" as const },
+              {
+                service: ServiceName.make("web"),
+                containerId: "web-1",
+                action: "stopped" as const,
+                stopRequest: { elapsedMs: 1456, gracePeriodSeconds: 10 },
+              },
             ],
             shutdownObservations: observed,
           }),
@@ -69,15 +80,20 @@ test("stop preserves provider destroy shutdownObservations on the public receipt
   // Then the public stop receipt carries the provider observations and receipts unchanged.
   expect(result.shutdownObservations).toEqual(observed);
   expect(result.servicesStopped).toEqual(["web"]);
-  expect(result.containers).toEqual([
-    { service: ServiceName.make("web"), containerId: "web-1", action: "stopped" },
+  expect(Schema.encodeSync(StopAppResult)(result).containers).toEqual([
+    {
+      service: "web",
+      containerId: "web-1",
+      action: "stopped",
+      stopRequest: { elapsedMs: 1456, gracePeriodSeconds: 10 },
+    },
   ]);
 });
 
 test("stop reports only services whose running container it stopped", async () => {
   // Given a two-service app where worker's container is already gone and cron's already exited.
-  const worker = { ...web, name: ServiceName.make("worker"), primary: false };
-  const cron = { ...web, name: ServiceName.make("cron"), primary: false };
+  const worker = { ...web, name: ServiceName.make("worker") };
+  const cron = { ...web, name: ServiceName.make("cron") };
   const twoServices = { ...plan, services: { ...plan.services, [worker.name]: worker, [cron.name]: cron } };
   const containers = [
     { service: cron.name, containerId: "cron-1", action: "already-stopped" as const },
@@ -205,7 +221,7 @@ test("destroy preserves an empty contributed observation array", async () => {
   expect(result.shutdownObservations).toEqual([]);
 });
 
-test("destroy merges stray-container observations ahead of planned destroy observations", async () => {
+test("destroy retains stray and planned container timings through its public result codec", async () => {
   // Given a planned destroy observation plus a stray leftover service observation.
   const plannedObs = exited({
     appId: destroyPlan.id,
@@ -246,13 +262,22 @@ test("destroy merges stray-container observations ahead of planned destroy obser
                 bringDownObserved: (observed: ServiceRuntimeInfo) =>
                   Effect.succeed({
                     service: observed.service,
+                    containerId: "leftover-1",
                     action: "removed" as const,
+                    stopRequest: { elapsedMs: 1000 },
                     shutdownObservations: [strayObs],
                   }),
                 bringDown: () =>
                   Effect.succeed({
                     kind: "removed" as const,
-                    containers: [],
+                    containers: [
+                      {
+                        service: plannedObs.service,
+                        containerId: "web-planned",
+                        action: "removed" as const,
+                        stopRequest: { elapsedMs: 250 },
+                      },
+                    ],
                     volumesRemoved: { data: 0, cache: 0 },
                     shutdownObservations: [plannedObs],
                   }),
@@ -267,4 +292,9 @@ test("destroy merges stray-container observations ahead of planned destroy obser
   );
   expect(result.outcome).toBe("destroyed");
   expect(result.shutdownObservations).toEqual([strayObs, plannedObs]);
+  expect(result.servicesDestroyed).toEqual(["web", "leftover"]);
+  expect(Schema.encodeSync(DestroyAppResult)(result).containers).toEqual([
+    { service: "leftover", containerId: "leftover-1", action: "removed", stopRequest: { elapsedMs: 1000 } },
+    { service: "web", containerId: "web-planned", action: "removed", stopRequest: { elapsedMs: 250 } },
+  ]);
 });

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import * as Schema from "effect/Schema";
+import { managedIssueListArgs, ownedReportIssues, reportCode } from "./managed-report-issue.ts";
 
 const marker = "<!-- lando-dependency-audit:v1 -->";
 const title = "Dependency audit findings";
@@ -11,18 +12,6 @@ const Advisory = Schema.Struct({
   vulnerable_versions: Schema.String,
 });
 const Report = Schema.Record(Schema.String, Schema.Array(Advisory));
-const Issues = Schema.Array(
-  Schema.Array(
-    Schema.Struct({
-      number: Schema.Number,
-      title: Schema.String,
-      body: Schema.NullOr(Schema.String),
-      state: Schema.Literals(["open", "closed"]),
-      pull_request: Schema.optionalKey(Schema.Unknown),
-      user: Schema.Struct({ login: Schema.String }),
-    }),
-  ),
-);
 
 export class DependencyAuditError extends Error {
   override readonly name = "DependencyAuditError";
@@ -30,10 +19,6 @@ export class DependencyAuditError extends Error {
     super(detail);
   }
 }
-
-// Numeric entities keep advisory-supplied markup, mentions, and control characters inert.
-const escapeText = (text: string): string =>
-  Array.from(text, (character) => `&#${character.codePointAt(0)};`).join("");
 
 export async function reportDependencyAudit(cwd = process.cwd()): Promise<void> {
   const manifest = Schema.decodeUnknownSync(
@@ -84,7 +69,7 @@ export async function reportDependencyAudit(cwd = process.cwd()): Promise<void> 
     "",
     ...findings.map(
       (finding) =>
-        `- ${escapeText(finding.name)}: ${escapeText(finding.severity)}; ${escapeText(finding.title)}; vulnerable ${escapeText(finding.vulnerable_versions)}; ${escapeText(finding.url)}`,
+        `- ${reportCode(finding.name)}: ${reportCode(finding.severity)}; ${reportCode(finding.title)}; vulnerable ${reportCode(finding.vulnerable_versions)}; ${reportCode(finding.url)}`,
     ),
     "",
     "Managed by the scheduled dependency audit. Ignored advisories follow package.json's audit policy.",
@@ -108,18 +93,7 @@ export async function reportDependencyAudit(cwd = process.cwd()): Promise<void> 
     if (code !== 0) throw new DependencyAuditError(`gh ${args[0]} failed (${code}): ${error}`);
     return output;
   };
-  // Paginated REST listing includes closed issues and avoids the search index's create lag.
-  const issues = Schema.decodeUnknownSync(Issues)(
-    JSON.parse(await gh(["api", "--paginate", "--slurp", `repos/${repo}/issues?state=all&per_page=100`])),
-  )
-    .flat()
-    .filter(
-      (issue) =>
-        issue.pull_request === undefined &&
-        issue.title === title &&
-        issue.user.login === "github-actions[bot]" &&
-        issue.body?.startsWith(`${marker}\n`),
-    );
+  const issues = ownedReportIssues(await gh(managedIssueListArgs(repo)), { title, marker });
   if (issues.length > 1)
     throw new DependencyAuditError("Multiple managed audit issues found; reconcile manually.");
   const issue = issues[0];

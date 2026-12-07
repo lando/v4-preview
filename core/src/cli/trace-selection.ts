@@ -1,5 +1,6 @@
 import type { GlobalConfig } from "@lando/sdk/schema";
 
+import { currentInvocationSession } from "./invocation-session-state";
 import { scanLandoFlags } from "./lando-flags";
 
 export interface TraceSelection {
@@ -53,8 +54,7 @@ export const resolveTrace = (
   };
 };
 
-let active: TraceSelection | undefined;
 export const setActiveTrace = (selection: TraceSelection | undefined): void => {
-  active = selection;
+  currentInvocationSession().trace = selection;
 };
-export const activeTrace = (): TraceSelection | undefined => active;
+export const activeTrace = (): TraceSelection | undefined => currentInvocationSession().trace;

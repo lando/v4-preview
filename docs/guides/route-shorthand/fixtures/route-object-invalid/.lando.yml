@@ -1,7 +1,7 @@
 name: route-object-invalid
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     routes:
       - hostname: app.lndo.site:8080/api

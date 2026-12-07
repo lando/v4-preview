@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
 import type { UninstallOptions } from "../../src/operations/uninstall.ts";
 import {
   type RemoveRuntimeDirDeps,
@@ -29,6 +30,18 @@ export const makeUninstallRoots = (prefix = "lando-uninstall-") => {
     userConfRoot: join(root, "config"),
     shellProfilePath: join(root, ".profile"),
   };
+};
+
+/** macOS default roots under a sandbox home, where the config and data roots are one directory. */
+export const makeDarwinDefaultUninstallRoots = (prefix = "lando-uninstall-darwin-") => {
+  const roots = makeUninstallRoots(prefix);
+  const { userConfRoot, userDataRoot, userCacheRoot } = makeLandoPaths({
+    platform: "darwin",
+    home: roots.root,
+    env: {},
+    sources: { user: false, env: false },
+  }).roots;
+  return { ...roots, userConfRoot, userDataRoot, userCacheRoot };
 };
 
 export const sandboxUninstallOptions = (

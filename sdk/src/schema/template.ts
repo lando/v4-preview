@@ -19,6 +19,12 @@ export const TemplateRenderContext = Schema.Struct({
   landofile: Schema.optionalKey(LandofileShape),
   /** Provider id, if selected. */
   provider: Schema.optionalKey(ProviderId),
+  /** Caller-provided values available to a whole-file render. */
+  vars: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Unknown).annotate({
+      description: "Caller-provided values for whole-file rendering.",
+    }),
+  ),
   /** Render scope tag for cache keying (`landofile`, `recipe`, `mount`, …). */
   scope: Schema.String,
 });

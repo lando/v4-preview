@@ -91,10 +91,21 @@ describe("authoring expression slots", () => {
     expect(classification).toBe("plain");
   });
 
-  test.each(["path=${1:-/}; echo ${path}", "${@}", "${value%/*}"])(
-    "preserves shell-only text %s",
+  test("classifies Actions-style text as plain and decodes a neighboring authoring tag", () => {
+    const literal = "${{ fromJSON('{{') }}";
+    const mixed = `${literal}{{ env.NAME }}`;
+    expect(authoring.classifyAuthoringSource(literal)).toBe("plain");
+    expect(Schema.decodeUnknownSync(authoring.authoringExpressionSlot("string"))(mixed)).toMatchObject({
+      form: "composite",
+      scopes: ["env"],
+      template: { segments: [{ kind: "LiteralSegment", text: literal }, { kind: "InterpolationSegment" }] },
+    });
+  });
+
+  test.each(["path=${1:-/}; echo ${path}", "${@}", "${value%/*}", "${FOO:=x}"])(
+    "classifies shell text the loader cannot parse, %s, as invalid",
     (source) => {
-      expect(authoring.isPlainAuthoringString(source)).toBe(true);
+      expect(authoring.classifyAuthoringSource(source)).toBe("invalid");
     },
   );
 

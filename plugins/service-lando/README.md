@@ -110,7 +110,7 @@ names and rootless mode are not proof of effective bind permission.
 
 ## Language runtime listeners
 
-Set `port:` to change the internal HTTP endpoint and the corresponding process variables together. The generated [service listener reference](https://aaronfeledy.github.io/core4/reference/service-listeners/) lists default ports, port and bind variables, host defaults, secondary listeners, and launcher or custom-image requirements for each family and variant.
+Set `port:` to change the internal HTTP endpoint and the corresponding process variables together. The generated [service listener reference](https://lando.github.io/v4-preview/reference/service-listeners/) lists default ports, port and bind variables, host defaults, secondary listeners, and launcher or custom-image requirements for each family and variant.
 
 Each runtime exports its `ListenerContract` constants from its service module. The feature validates authored port variables through `validateEffective` before plan-cache lookup. A malformed value or one unequal to the planned port fails at `services.<name>.environment.<VAR>`, including inherited `appEnv` and env-file values. Set `port:` instead. Authored host variables still win over the ordinary defaults in the reference.
 

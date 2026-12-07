@@ -1,6 +1,7 @@
 import { type ConfigLayer, configRecord, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { AgentEnvPatternError, ConfigError } from "@lando/sdk/errors";
 import {
+  COLOR_MODES,
   GlobalConfig,
   HostEvents,
   LOG_LEVELS,
@@ -16,7 +17,7 @@ import {
 import { Result, Schema, type SchemaIssue } from "effect";
 import { hostEventsShellIssues } from "../planner/host-shell-issues.ts";
 import { findAgentEnvPatternNames } from "./agent-env.ts";
-import { attributeConfigIssue, globalConfigIssuesError } from "./global-config-errors.ts";
+import { attributeConfigIssue, globalConfigIssuesError, rejectedEnvIssues } from "./global-config-errors.ts";
 
 const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []): readonly string[] => {
   switch (issue._tag) {
@@ -53,13 +54,7 @@ export const decodeGlobalConfigSources = (
   const path = file !== undefined && "file" in file ? file.file : "";
   for (const layer of stack) {
     if ("error" in layer && layer.error !== undefined) {
-      return Result.fail(
-        new ConfigError({
-          path: layer.file,
-          message: `Invalid YAML in config file ${layer.file}: ${layer.error}`,
-          remediation: `Fix the YAML syntax with \`lando config edit\` or edit ${layer.file} directly.`,
-        }),
-      );
+      return Result.fail(new ConfigError(layer.error));
     }
   }
   const merged = mergeGlobalConfigSources(stack);
@@ -149,6 +144,8 @@ export const decodeGlobalConfigSources = (
     });
   if (typeof tree.logLevel === "string" && !LOG_LEVELS.some((level) => level === tree.logLevel))
     issues.push({ path: ["logLevel"], kind: "value", message: `Expected one of ${LOG_LEVELS.join(", ")}.` });
+  if (typeof tree.color === "string" && !COLOR_MODES.some((mode) => mode === tree.color))
+    issues.push({ path: ["color"], kind: "value", message: `Expected one of ${COLOR_MODES.join(", ")}.` });
   if (Result.isFailure(decoded))
     issues.push(...validationIssuesFromCause(decoded.failure, { input: schemaTree }));
   else if (decoded.success.hostEvents !== undefined && hostIssues.length === 0)
@@ -191,10 +188,11 @@ export const decodeGlobalConfigSources = (
       }
     }
   }
-  if (issues.length > 0)
+  const rejected = rejectedEnvIssues(stack);
+  if (issues.length > 0 || rejected.length > 0)
     return Result.fail(
       globalConfigIssuesError(
-        issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))),
+        [...issues.map((issue) => attributeConfigIssue(issue, merged.originAt(issue.path))), ...rejected],
         path,
         cause,
       ),

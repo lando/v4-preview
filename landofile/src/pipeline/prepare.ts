@@ -1,4 +1,5 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import {
   type ValueOrigins,
   type ValueWithOrigins,
@@ -23,6 +24,7 @@ export const prepareOverlay = Effect.fnUntraced(function* (
   value: unknown,
   source: Omit<AuthoredOrigin, "path">,
   authored: unknown = value,
+  wholeFileLando = false,
 ): Effect.fn.Return<PreparedOverlay, LandofileValidationError> {
   const fail = (path: readonly (string | number)[], message: string): never => {
     const remediation = "Correct the authored value or override its containing mapping.";
@@ -40,8 +42,15 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         const plain = isLandofileOverride(cursor.value) ? cursor.value.value : cursor.value;
         if (Array.isArray(plain) && typeof key === "number" && key < plain.length)
           return { value: plain[key], path: [...cursor.path, key] };
-        if (isPlainRecord(plain) && Object.hasOwn(plain, key))
-          return { value: plain[String(key)], path: [...cursor.path, key] };
+        if (isPlainRecord(plain)) {
+          if (wholeFileLando && typeof key === "string") {
+            // A longer literal key can equal another key’s escaped spelling.
+            const spelling = encodeExpressionLiteral(key);
+            if (spelling !== key && Object.hasOwn(plain, spelling))
+              return { value: plain[spelling], path: [...cursor.path, key] };
+          }
+          if (Object.hasOwn(plain, key)) return { value: plain[String(key)], path: [...cursor.path, key] };
+        }
         return cursor;
       };
       const visit = (

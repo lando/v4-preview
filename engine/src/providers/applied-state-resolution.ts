@@ -23,6 +23,7 @@ import type {
   ListFilter,
   ProviderError,
   ProviderRuntimeSnapshot,
+  ProviderStatus,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
@@ -58,22 +59,102 @@ export type AppliedStateProvider = Pick<
   readonly readEngineIdentity?: Effect.Effect<EngineIdentity | undefined, ProviderError>;
   readonly canCleanupOwnedResources?: Effect.Effect<boolean, ProviderError>;
   readonly runtimeOnline?: Effect.Effect<boolean, ProviderError>;
+  readonly runtimeStatus?: Effect.Effect<ProviderStatus, ProviderError>;
 };
 
 const emptyInventory: AppliedStateInventory = { plans: [], unreadable: [] };
 
-const runtimeEvidence = (provider: AppliedStateProvider, filter: ListFilter, teardown = false) => {
+type RuntimeEvidenceResult = Pick<ProviderRuntimeSnapshot, "runtimeObservation" | "services" | "volumes">;
+
+const runtimeEvidence = (
+  provider: AppliedStateProvider,
+  filter: ListFilter,
+  teardown = false,
+): Effect.Effect<RuntimeEvidenceResult, ProviderError> => {
+  if (provider.runtimeStatus !== undefined) {
+    if (teardown) {
+      return provider.runtimeStatus.pipe(
+        Effect.flatMap(
+          (status): Effect.Effect<RuntimeEvidenceResult, ProviderError> =>
+            status.state === "running"
+              ? Effect.all({
+                  runtimeObservation: Effect.succeed({ state: "running" as const }),
+                  services: provider.list(filter),
+                  volumes: provider.listVolumes({}),
+                })
+              : Effect.succeed({
+                  runtimeObservation: { state: "idle" as const },
+                  services: [],
+                  volumes: [],
+                }),
+        ),
+      );
+    }
+    return provider.runtimeStatus.pipe(
+      Effect.result,
+      Effect.flatMap((result): Effect.Effect<RuntimeEvidenceResult, ProviderError> => {
+        if (Result.isFailure(result)) {
+          return Effect.succeed({
+            runtimeObservation: { state: "unavailable" as const, error: result.failure },
+            services: [],
+            volumes: [],
+          });
+        }
+        return result.success.state === "running"
+          ? Effect.all({
+              runtimeObservation: Effect.succeed({ state: "running" as const }),
+              services: provider.list(filter),
+              volumes: provider.listVolumes({}),
+            })
+          : Effect.succeed({
+              runtimeObservation: { state: "idle" as const },
+              services: [],
+              volumes: [],
+            });
+      }),
+    );
+  }
   const online = provider.runtimeOnline ?? provider.isAvailable;
-  return (teardown ? online : online.pipe(Effect.catch(() => Effect.succeed(false)))).pipe(
-    Effect.flatMap((available) =>
-      available
+  if (teardown) {
+    return online.pipe(
+      Effect.flatMap(
+        (available): Effect.Effect<RuntimeEvidenceResult, ProviderError> =>
+          available
+            ? Effect.all({
+                runtimeObservation: Effect.succeed({ state: "running" as const }),
+                services: provider.list(filter),
+                volumes: provider.listVolumes({}),
+              })
+            : Effect.succeed({
+                runtimeObservation: { state: "unobserved" as const },
+                services: [],
+                volumes: [],
+              }),
+      ),
+    );
+  }
+  return online.pipe(
+    Effect.result,
+    Effect.flatMap((result): Effect.Effect<RuntimeEvidenceResult, ProviderError> => {
+      if (Result.isFailure(result)) {
+        return Effect.succeed({
+          runtimeObservation: { state: "unavailable" as const, error: result.failure },
+          services: [],
+          volumes: [],
+        });
+      }
+      return result.success
         ? Effect.all({
-            runtimeObserved: Effect.succeed(true),
+            runtimeObservation: Effect.succeed({ state: "running" as const }),
             services: provider.list(filter),
             volumes: provider.listVolumes({}),
           })
-        : Effect.succeed({ runtimeObserved: false, services: [], volumes: [] }),
-    ),
+        : Effect.succeed({
+            runtimeObservation: { state: "unobserved" as const },
+            services: [],
+            volumes: [],
+          });
+    }),
   );
 };
 
@@ -205,8 +286,15 @@ export const observeProviderRuntime = (
         Effect.map((inventory) => inventory.plans),
         Effect.catchIf(isToleratedAppliedStateObservationFailure, () => Effect.succeed([])),
       );
-      const runtime = yield* runtimeEvidence(provider, { includeUnplanned: true });
-      return { providerId: ProviderId.make(provider.id), appliedPlans, ...runtime };
+      const runtime = yield* runtimeEvidence(provider, {
+        includeUnplanned: true,
+        includeScratch: true,
+      });
+      return {
+        providerId: ProviderId.make(provider.id),
+        appliedPlans,
+        ...runtime,
+      };
     }),
   );
 
@@ -402,8 +490,11 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         Effect.result,
       ),
     );
-    const evidence = observations.map((result) =>
-      Result.isSuccess(result) ? result.success : { runtimeObserved: false, services: [], volumes: [] },
+    const evidence = observations.map(
+      (result): RuntimeEvidenceResult =>
+        Result.isSuccess(result)
+          ? result.success
+          : { runtimeObservation: { state: "unobserved" }, services: [], volumes: [] },
     );
     const candidates = groupOrphans(lookupRoot, observedProviders, evidence).filter((group) =>
       belongsToApp(group.providerId, group.appId),
@@ -424,7 +515,12 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
     const groups = candidates.filter((group) => !isProtected(group.providerId, group.appId));
     if (!teardown) {
       const placements = yield* Effect.forEach(observedProviders, (provider, index) =>
-        providerRecordEvidence(provider, lookupRoot, evidence[index]?.runtimeObserved === true, plans),
+        providerRecordEvidence(
+          provider,
+          lookupRoot,
+          evidence[index]?.runtimeObservation.state === "running",
+          plans,
+        ),
       );
       const refusal = unrecordedWorkloadRefusal({
         root: lookupRoot,

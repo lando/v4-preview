@@ -210,7 +210,7 @@ A variable that disagrees with the service's `port:`, or a value that isn't a po
 
 ## Mounts on `api: 4` services
 
-Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express:
+Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express. For native Lando 4 declarations, see [Choose mount and storage keys](./your-landofile.mdx#choose-mount-and-storage-keys).
 
 - `appMount`, `appmount`, and `app-mount` all set the app mount. When more than one is present, Lando 3 used the first of those three, and conversion drops the others. `mount` entries follow `mounts`, and `persistent-storage` entries follow `storage`.
 - `src` stands for `source`, and `destination` or `dest` stands for `target`.
