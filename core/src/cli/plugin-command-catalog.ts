@@ -17,6 +17,7 @@ import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help-rows";
 import { buildCommandCatalog, indexCommandView } from "./command-catalog";
+import type { AliasPolicyFailure } from "./config-cli-globals";
 import { loadPluginSpec } from "./event-command-target";
 import type { HelpTokenResolution } from "./help-command-descriptor";
 import { interruptOnAbort } from "./interrupt-on-abort";
@@ -56,6 +57,8 @@ export interface PluginCommandCatalogOptions {
   readonly context?: CliInvocationContext | undefined;
   /** The invocation's global alias policy; routing and help layer each app's policy over it. */
   readonly globalAliasPolicy?: CommandAliasPolicy | undefined;
+  /** Why the global `commandAliases` can't be trusted, which turns an unknown token into config loading's `ConfigError`. */
+  readonly aliasPolicyFailure?: AliasPolicyFailure | undefined;
 }
 
 /** One lazy graph and selected-spec memo per invocation, never shared between cwd/policies. */
@@ -64,6 +67,7 @@ export const createPluginCommandCatalog = ({
   acquireGraph = acquirePluginCommandMetadata,
   context,
   globalAliasPolicy,
+  aliasPolicyFailure,
 }: PluginCommandCatalogOptions = {}) => {
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
     const operation =
@@ -172,6 +176,7 @@ export const createPluginCommandCatalog = ({
   return {
     context,
     globalAliasPolicy,
+    aliasPolicyFailure,
     async list(namespace?: string): Promise<PluginCommandListing> {
       const result = await graph();
       if (result.status === "unavailable") return { rows: [], metadata: result };

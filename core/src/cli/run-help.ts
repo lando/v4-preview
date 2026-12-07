@@ -22,7 +22,7 @@ import { renderPreCommandFailure } from "./spec/command-boundary";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { resolveToolingRoute, toolingRouteFailure } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
-import { unknownCommandError } from "./unknown-command-error";
+import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
 export const rejectUnknownHelpFlags = async (
   argv: ReadonlyArray<string>,
@@ -177,12 +177,16 @@ export const dispatchHelpTarget = async (
     await printPluginTopicHelp(token, catalog);
     return;
   }
+  const aliasFailure = catalog.aliasPolicyFailure;
   await renderPreCommandFailure({
     ...(catalog.context === undefined ? {} : { context: catalog.context }),
     commandId: "cli:unknown-command",
-    error: unknownCommandError(token, await catalog.unknownCommandGuidance([token])),
+    error:
+      aliasFailure === undefined
+        ? unknownCommandError(token, await catalog.unknownCommandGuidance([token]))
+        : aliasPolicyFailureError(aliasFailure),
     rendererMode: activeRendererMode(),
     resultFormat: activeResultFormat(),
-    usage: true,
+    usage: aliasFailure === undefined,
   });
 };

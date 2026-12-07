@@ -52,6 +52,7 @@
     "./config/agent-env-policy": "./src/config/agent-env-policy.ts",
     "./config/config-file-error": "./src/config/config-file-error.ts",
     "./config/global-config": "./src/config/global-config.ts",
+    "./config/global-config-errors": "./src/config/global-config-errors.ts",
     "./config/proxy-default-domain": "./src/config/proxy-default-domain.ts",
     "./config/roots": "./src/config/roots.ts",
     "./config/router-config": "./src/config/router-config.ts",

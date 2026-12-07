@@ -25,7 +25,7 @@ import {
   runCompiledCommand,
   setActiveCommandId,
 } from "./compiled-runtime";
-import { type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
+import { type AliasPolicyFailure, type ConfigCliGlobals, readConfigCliGlobals } from "./config-cli-globals";
 import {
   type ToolingSelectionOwnership,
   renderAliasResolutionFailure,
@@ -76,7 +76,7 @@ import { refuseToolingInvocation } from "./tooling-refusal";
 import { toolingRouteFailure, toolingVersionRequested } from "./tooling-router";
 import { unavailableToolingError } from "./tooling-unavailable";
 import { setActiveTrace } from "./trace-selection";
-import { unknownCommandError } from "./unknown-command-error";
+import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
 export { normalizeCompiledCommandArgv } from "./compiled-normalize";
 export { compiledCommandInputFromArgv };
@@ -204,6 +204,7 @@ const runCompiledCli = async (
     signal,
     context,
     globalAliasPolicy: configGlobals.commandAliases,
+    aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
   const head = resolveInvocationHead(rawArgv);
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head);
@@ -343,6 +344,17 @@ const runCompiledCli = async (
 
   const failUnknown = (argv: ReadonlyArray<string>, suggest = true) =>
     failUnknownCommand(argv, catalog, suggest, context);
+  // A token nothing owns while the global alias policy is unknown: the alias the user meant never registered.
+  const failAliasPolicy = async (failure: AliasPolicyFailure) => {
+    setActiveCommandId("cli:unknown-command");
+    await renderPreCommandFailure({
+      context,
+      commandId: "cli:unknown-command",
+      error: aliasPolicyFailureError(failure),
+      rendererMode: activeRendererMode(),
+      resultFormat: activeResultFormat(),
+    });
+  };
 
   const runBuiltInOwner = async ({
     entry,
@@ -506,6 +518,11 @@ const runCompiledCli = async (
       const output = applyFailureOutputMode(rawArgv, context.env);
       const payloadStdout = output.rendererMode === "json" && (await inferStdout());
       currentInvocationSession().failureOutput = { ...failureOutput, payloadStdout };
+      // Discovery failed on the config the alias policy comes from: config loading's error says more.
+      if ("unavailable" in owner.row && catalog.aliasPolicyFailure?._tag === "unreadable") {
+        await failAliasPolicy(catalog.aliasPolicyFailure);
+        return;
+      }
       const outcome = await dispatchPluginUnavailable({
         token: owner.token,
         row: owner.row,
@@ -547,6 +564,10 @@ const runCompiledCli = async (
     case "unknown": {
       if (split.help) {
         await dispatchHelpTarget(owner.token, catalog, signal);
+        return;
+      }
+      if (catalog.aliasPolicyFailure !== undefined) {
+        await failAliasPolicy(catalog.aliasPolicyFailure);
         return;
       }
       await failUnknown([owner.token, ...tokens.argv]);
