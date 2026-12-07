@@ -50,6 +50,15 @@ export type CompletionWaitResult =
   | { readonly dependencyExit: DependencyExit }
   | { readonly dependencyUnavailable: { readonly reason: DependencyUnavailableReason } };
 
+/**
+ * A `depends_on` target outside the scheduled plan, as observed read-only. `Unplanned` means the
+ * whole plan names no such service, so the edge is ignored.
+ */
+export type UnscheduledDependency =
+  | { readonly _tag: "Running"; readonly service: ServicePlan }
+  | { readonly _tag: "Stopped" }
+  | { readonly _tag: "Unplanned" };
+
 export interface ScheduledStart {
   readonly changed: boolean;
   /** The service did not start because `admit` reported a failed required gate. */
@@ -89,6 +98,8 @@ export interface BlockedService {
   readonly lastError?: string;
   readonly dependencyExit?: DependencyExit;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
+  /** The dependency is outside the schedule and not running, so the gate had nothing to probe. */
+  readonly dependencyStopped?: true;
   readonly continuationError?: ServiceStartError;
 }
 
@@ -102,7 +113,7 @@ export type ServiceStartResult =
 
 /**
  * The verdict of a service's `service_healthy` gates, evaluated when the service is
- * about to start. `greenDependencies` lists the healthy edges whose gate passed.
+ * about to start. `greenDependencies` lists the scheduled healthy edges whose gate passed.
  */
 export type StartAdmission =
   | { readonly _tag: "Admitted"; readonly greenDependencies: ReadonlyArray<DependencyPlan> }
@@ -137,6 +148,14 @@ export interface ServiceStartHandlers<E, R> {
   readonly watchDependencyExit?: (service: ServicePlan) => Effect.Effect<DependencyWatchResult, E, R>;
   /** Waits for a one-shot service and returns verified exit evidence. */
   readonly waitForExit: (service: ServicePlan) => Effect.Effect<CompletionWaitResult, E, R>;
+  /**
+   * Observes a `depends_on` target outside the scheduled plan without changing it. A running
+   * target is probed like a scheduled one, so a `service_started` edge is met; a target without a
+   * running container fails the gate. Without this handler those edges are ignored.
+   */
+  readonly observeUnscheduledDependency?: (
+    service: ServiceName,
+  ) => Effect.Effect<UnscheduledDependency, E | ProviderError, R>;
 }
 
 /** The schedule node id that starts `service`. */
@@ -188,6 +207,7 @@ interface GateProbeResult {
   readonly lastError?: string;
   readonly dependencyExit?: DependencyExit;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
+  readonly dependencyStopped?: true;
 }
 
 const completionGateResult = (result: CompletionWaitResult): GateProbeResult => {
@@ -377,6 +397,7 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
   const healthyGates = new Map<string, Effect.Effect<GateProbeResult, E | ProviderError, R>>();
   const startFailures = new Map<string, Omit<GateProbeResult, "ok">>();
   const admissionFailures = new Set<string>();
+  const unscheduledGates = new Map<string, Effect.Effect<GateProbeResult, E | ProviderError, R>>();
   let changed = false;
 
   const recordGateOutcome = (nodeId: string, result: GateProbeResult): "succeeded" | "failed" => {
@@ -384,16 +405,50 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
     return result.ok ? "succeeded" : "failed";
   };
 
+  // Never starts, stops, or recreates the target; probed at most once per gate, like scheduled gates.
+  const unscheduledGate = Effect.fnUntraced(function* (edge: DependencyPlan) {
+    const observe = handlers.observeUnscheduledDependency;
+    if (observe === undefined || edge.condition === "service_completed_successfully") return undefined;
+    const condition = edge.condition;
+    const id = gateNodeId(String(edge.service), condition);
+    const known = unscheduledGates.get(id);
+    if (known !== undefined) return known;
+    const gate = yield* Effect.cached(
+      Effect.flatMap(
+        observe(edge.service),
+        (target): Effect.Effect<GateProbeResult, E | ProviderError, R> => {
+          switch (target._tag) {
+            case "Unplanned":
+              return Effect.succeed({ ok: true });
+            case "Stopped":
+              return Effect.succeed({ ok: false, dependencyStopped: true });
+            case "Running":
+              return condition === "service_healthy"
+                ? probeHealthy(target.service, handlers)
+                : Effect.succeed({ ok: true });
+          }
+        },
+      ),
+    );
+    unscheduledGates.set(id, gate);
+    return gate;
+  });
+
   const admit = (nodeId: string, dependent: ServicePlan) =>
     Effect.gen(function* (): Effect.fn.Return<StartAdmission, E | ProviderError, R> {
       const greenDependencies: DependencyPlan[] = [];
       for (const edge of dependent.dependsOn) {
-        if (edge.condition !== "service_healthy") continue;
-        const gate = healthyGates.get(gateNodeId(String(edge.service), edge.condition));
+        const scheduled = Object.hasOwn(plan.services, edge.service);
+        const gate = !scheduled
+          ? yield* unscheduledGate(edge)
+          : edge.condition === "service_healthy"
+            ? healthyGates.get(gateNodeId(String(edge.service), edge.condition))
+            : undefined;
         if (gate === undefined) continue;
         const { ok, ...outcome } = yield* gate;
-        if (ok) greenDependencies.push(edge);
-        else if (edge.required) {
+        // Continuations cover dependencies this schedule started, never unscheduled ones.
+        if (ok && scheduled) greenDependencies.push(edge);
+        else if (!ok && edge.required) {
           blocked.push({
             service: String(dependent.name),
             unmetGate: gateId(String(edge.service), edge.condition),
