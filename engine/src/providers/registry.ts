@@ -430,7 +430,7 @@ export const makeRuntimeProviderRegistry = (
           options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
         ) {
           const providerId = options?.providerId;
-          const appId = options?.appId;
+          const scope = options?.appId === undefined ? undefined : { appId: options.appId };
           const ids = providerId === undefined ? yield* providerIds : [providerId];
           const recordedSlots = yield* Effect.cached(journalSlots(root));
           const plans = yield* Effect.forEach(
@@ -438,13 +438,13 @@ export const makeRuntimeProviderRegistry = (
             Effect.fnUntraced(function* (id) {
               const { contribution, context } = yield* contributionFor(id);
               const inventory = yield* contribution
-                .appliedStateInventory(context, appId === undefined ? undefined : { appId })
+                .appliedStateInventory(context, scope)
                 .pipe(Effect.provideService(PathsService, paths));
               const matching = inventory.plans.filter(
                 (plan) =>
                   plan.provider === id &&
                   plan.identity?.appRoot === root &&
-                  (appId === undefined || plan.id === appId),
+                  (scope === undefined || plan.id === scope.appId),
               );
               if (options?.observe === true || inventory.unreadable.length === 0) return matching;
               const ownership = yield* contribution.resourceOwnership?.(context, root) ??
