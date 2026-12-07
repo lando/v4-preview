@@ -141,10 +141,22 @@ const describeAnalysis = (workflow: PlannedWorkflow): string[] =>
     `  ${reference(item.source)}  ${item.code}${item.cycle === undefined ? "" : `: ${item.cycle.map(safeText).join(" -> ")}`}`,
     ...wrap(safeText(item.remediation), "    "),
   ]);
+const assumed = (job: PlannedJob): string =>
+  job.condition.assumed === true ||
+  job.strategy.assumed === true ||
+  job.legs.some((leg) => leg.assumed === true)
+    ? "(assumed)"
+    : "";
 const describeJobs = (workflow: PlannedWorkflow): string[] => {
   const width = workflow.jobs.reduce((max, job) => Math.max(max, safeText(job.id).length), 0);
   return workflow.jobs.flatMap((job) => [
-    `  ${[safeText(job.id).padEnd(width), describeRunner(job), describeCondition(job), describeLegs(job)]
+    `  ${[
+      safeText(job.id).padEnd(width),
+      describeRunner(job),
+      describeCondition(job),
+      describeLegs(job),
+      assumed(job),
+    ]
       .filter((part) => part !== "")
       .join("  ")}`,
     ...describeUnresolved(job),
@@ -193,6 +205,7 @@ export const renderPlan = (report: WorkflowPlanReport): string => {
   return [
     `GitHub Actions plan (offline): ${event.mode} ${event.name}${describeTarget(event)}`,
     `${count(summary.workflows, "workflow")}: ${parts.join(", ")}`,
+    ...(event.assumptions.length === 0 ? [] : wrap(`Assuming ${list(event.assumptions)}.`, "")),
     ...report.workflows
       .filter((workflow) => !undeclared(workflow))
       .flatMap((workflow) => ["", ...describeWorkflow(workflow)]),
@@ -202,6 +215,9 @@ export const renderPlan = (report: WorkflowPlanReport): string => {
       "Matched against local YAML only; nothing was executed or fetched. GitHub delivery, default-branch rules, approvals, and repository settings were not checked.",
       "",
     ),
+    ...(event.assumptions.length === 0
+      ? []
+      : wrap("Rows marked (assumed) hold only under the --assume facts, not the event alone.", "")),
     ...(report.truncated ? wrap("Some values or legs were left out to fit the report budget.", "") : []),
   ].join("\n");
 };

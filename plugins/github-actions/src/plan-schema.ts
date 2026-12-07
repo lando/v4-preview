@@ -41,6 +41,8 @@ export const PlanWorkflowsOptions = Schema.Struct({
   job: Schema.optionalKey(Text),
   /** `axis=value` filters for the selected job's matrix legs. */
   matrix: Schema.optionalKey(Texts(64)),
+  /** `path=value` what-if facts the event cannot supply; `needs` paths require `workflow`. */
+  assume: Schema.optionalKey(Texts(64)),
 });
 export type PlanWorkflowsOptions = typeof PlanWorkflowsOptions.Type;
 export const decodePlanWorkflowsOptions = (input: unknown) =>
@@ -65,6 +67,8 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Depends = Schema.Array(ContextRoot);
 /** Context paths a runtime decision may read whose values are unknown; evaluation may stop sooner. */
 const References = Schema.Array(Schema.String);
+/** The decision holds only under the `--assume` facts: without them it stays undecided. */
+const Assumed = Schema.optionalKey(Schema.Literal(true));
 export const TriggerReason = Schema.Literals([
   "event-matched",
   "event-not-declared",
@@ -118,6 +122,7 @@ export const JobCondition = Schema.Struct({
   depends: Schema.optionalKey(Depends),
   references: Schema.optionalKey(References),
   source: Schema.optionalKey(SourceLocation),
+  assumed: Assumed,
 });
 export const JobStrategy = Schema.Struct({
   status: Schema.Literals(["known", "runtime", "not-applicable", "not-expanded"]),
@@ -125,6 +130,7 @@ export const JobStrategy = Schema.Struct({
   references: Schema.optionalKey(References),
   failFast: Schema.optionalKey(Schema.Boolean),
   maxParallel: Schema.optionalKey(Count),
+  assumed: Assumed,
 });
 const Runtime = Schema.Struct({ status: Schema.Literal("runtime"), depends: Depends });
 export const PlannedLeg = Schema.Struct({
@@ -142,6 +148,7 @@ export const PlannedLeg = Schema.Struct({
   ]),
   timeoutMinutes: Schema.optionalKey(Schema.Number),
   continueOnError: Schema.optionalKey(Schema.Boolean),
+  assumed: Assumed,
 });
 export type PlannedLeg = typeof PlannedLeg.Type;
 export const PlannedStep = Schema.Struct({
@@ -192,6 +199,8 @@ export const WorkflowPlanReport = Schema.Struct({
     schedule: Schema.optionalKey(Schema.String),
     changedFiles: Schema.Union([Schema.Literals(["unknown", "empty"]), Count]),
     vars: Schema.Array(Schema.String),
+    /** The `--assume` paths, never their values. Non-empty makes the report a what-if. */
+    assumptions: Schema.Array(Schema.String),
   }),
   workflows: Schema.Array(PlannedWorkflow),
   summary: Schema.Struct({

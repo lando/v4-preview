@@ -22,6 +22,12 @@ const reasons = [
   "matrix-requires-job",
   "invalid-matrix-flag",
   "matrix-no-match",
+  "invalid-assume-flag",
+  "duplicate-assumption",
+  "assume-requires-workflow",
+  "assume-not-applicable",
+  "assume-undeclared",
+  "assume-conflict",
 ] as const;
 export type PlanErrorReason = (typeof reasons)[number];
 const remedies: Record<PlanErrorReason, string> = {
@@ -53,6 +59,16 @@ const remedies: Record<PlanErrorReason, string> = {
   "matrix-requires-job": "Select the job with --job before filtering its legs with --matrix.",
   "invalid-matrix-flag": "Write each --matrix filter as axis=value.",
   "matrix-no-match": "No leg of the selected job matches every --matrix filter.",
+  "invalid-assume-flag":
+    "Write each --assume as needs.<job>.result=<success|failure|cancelled|skipped>, needs.<job>.outputs.<name>=<text>, or one of github.actor, github.triggering_actor, github.repository, github.repository_owner, github.head_ref, github.event.pull_request.draft, github.event.pull_request.head.repo.fork.",
+  "duplicate-assumption": "Assume each path once.",
+  "assume-requires-workflow":
+    "Job IDs belong to one workflow: pass --workflow .github/workflows/<file>.yml with a needs assumption.",
+  "assume-not-applicable": "This github fact exists only for pull_request events; remove the assumption.",
+  "assume-undeclared":
+    "Assume only jobs the workflow declares, and only outputs that job declares under outputs.",
+  "assume-conflict":
+    "The assumption contradicts the event, the workflow, or another assumption, such as a result for a job whose condition is already decided. Remove it or change it to agree.",
 };
 export class GithubActionsPlanError extends Schema.TaggedError<GithubActionsPlanError>()(
   "GithubActionsPlanError",
@@ -66,10 +82,17 @@ export class GithubActionsPlanError extends Schema.TaggedError<GithubActionsPlan
     flag: Schema.optionalKey(Schema.String),
     /** The matrix axes the selected job declares, for `matrix-no-match`. */
     axes: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** The assumed path an `--assume` failure is about; never its value. */
+    assumption: Schema.optionalKey(Schema.String),
   },
 ) {}
 export const planError = (
   reason: PlanErrorReason,
-  details: { readonly input?: string; readonly flag?: string; readonly axes?: readonly string[] } = {},
+  details: {
+    readonly input?: string;
+    readonly flag?: string;
+    readonly axes?: readonly string[];
+    readonly assumption?: string;
+  } = {},
 ): GithubActionsPlanError =>
   new GithubActionsPlanError({ message, reason, remediation: remedies[reason], ...details });

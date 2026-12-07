@@ -125,6 +125,7 @@ const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
         : { status: "runtime", depends: leg.runner.depends },
     ...(leg.timeoutMinutes.kind === "known" ? { timeoutMinutes: leg.timeoutMinutes.value } : {}),
     ...(leg.continueOnError.kind === "known" ? { continueOnError: leg.continueOnError.value } : {}),
+    ...(leg.assumed === undefined ? {} : { assumed: leg.assumed }),
   };
 };
 
@@ -190,6 +191,9 @@ export const projectJobIntent = Effect.fnUntraced(function* (
       status: condition.status,
       ...(condition.status === "runtime" ? projectUnresolved(projector, condition) : {}),
       ...(intent.conditionSource === undefined ? {} : { source: sourceLocation(intent.conditionSource) }),
+      ...(condition.status === "runtime" || condition.assumed === undefined
+        ? {}
+        : { assumed: condition.assumed }),
     },
     strategy:
       strategy.status === "known"
@@ -197,6 +201,7 @@ export const projectJobIntent = Effect.fnUntraced(function* (
             status: "known",
             failFast: strategy.failFast,
             ...(strategy.maxParallel === undefined ? {} : { maxParallel: strategy.maxParallel }),
+            ...(strategy.assumed === undefined ? {} : { assumed: strategy.assumed }),
           }
         : strategy.status === "runtime"
           ? { status: "runtime", ...projectUnresolved(projector, strategy) }

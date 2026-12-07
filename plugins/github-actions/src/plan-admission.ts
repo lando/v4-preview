@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { EventName, EventRequest } from "./events/index.ts";
 import type { InputValue } from "./events/inputs.ts";
+import { type Assumption, admitAssumptions } from "./plan-assume.ts";
 import { type GithubActionsPlanError, type PlanErrorReason, planError } from "./plan-errors.ts";
 import { type JsonValue, parseJson, payloadInputs, payloadText, readPayload } from "./plan-payload.ts";
 import type { PlanWorkflowsOptions } from "./plan-schema.ts";
@@ -21,6 +22,7 @@ export interface AdmittedRequest {
   readonly vars: Readonly<Record<string, string>>;
   readonly job?: string;
   readonly matrix: readonly MatrixFilter[];
+  readonly assumptions: readonly Assumption[];
 }
 
 const eventOptions = [
@@ -161,6 +163,10 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
     vars: yield* admitVars(options.vars ?? []),
     ...(options.job === undefined ? {} : { job: options.job }),
     matrix: yield* admitMatrix(options.matrix ?? [], options.job),
+    assumptions: yield* admitAssumptions(options.assume ?? [], {
+      event,
+      workflow: options.workflow !== undefined,
+    }),
   };
   return accepted;
 });
