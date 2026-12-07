@@ -188,6 +188,19 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
           usage: { kind: "helpers", holders: ["lando-helper"] },
           approval: "export-approval",
         },
+        {
+          store: "archive",
+          scope: "service",
+          usage: { kind: "helpers", holders: ["copy-in", "copy-out"] },
+        },
+        {
+          store: "jobs",
+          scope: "service",
+          usage: {
+            kind: "removed-service",
+            containers: [{ service: "worker", container: "abcdef0123456789" }],
+          },
+        },
       ],
     },
     createRedactor("secrets", { values: [secret] }),
@@ -201,6 +214,8 @@ test("the disclosure redacts secrets and escapes terminal controls in every line
     "Kept: queue (mounted by container queue\\u0007-1; run `lando start` to reconcile this app's containers, then rerun `lando storage:prune`)",
     "Kept: cache (mounted by container mine; remove containers Lando doesn't manage for this app with your container runtime, then rerun `lando storage:prune`)",
     "  export (creation date unknown; held only by Lando data helpers)",
+    expect.stringMatching(/^Kept: archive\b.*copy-in.*copy-out/u),
+    expect.stringMatching(/^Kept: jobs\b.*worker.*abcdef012345/u),
   ]);
 });
 

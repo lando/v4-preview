@@ -41,14 +41,17 @@ export const storagePruneConfirmation = (
         return usage.kind === "helpers"
           ? `  ${store} (${createdOn(createdAt, timeZone)}; held only by Lando data helpers)`
           : `  ${store} (${createdOn(createdAt, timeZone)})`;
+      const unproven = "Lando could not prove it created this volume";
       switch (usage.kind) {
         case "held":
           return `Kept: ${store} (mounted by container ${usage.holders.join(", ")}; ${heldAdvice(usage.heldBy, "rerun")})`;
         case "helpers":
+          return `Kept: ${store} (held only by Lando data helpers ${usage.holders.join(", ")}; ${unproven})`;
         case "removed-service":
+          return `Kept: ${store} (held only by ${leftoverContainers(usage.containers)}; ${unproven})`;
         case "unheld":
         case "unproven":
-          return `Kept: ${store} (Lando could not prove it created this volume)`;
+          return `Kept: ${store} (${unproven})`;
         default:
           return usage satisfies never;
       }
