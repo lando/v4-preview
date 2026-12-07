@@ -1,15 +1,8 @@
 import { join } from "node:path";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
-import { ConfigError, LandofileWriteValidationError, NotImplementedError } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { ConfigError, NotImplementedError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { findDiscoveredLandofilePath } from "../services/landofile-live.ts";
-import {
-  type ConfigSnapshot,
-  configSnapshotsMatch,
-  publishIfUnchanged,
-  readConfigSnapshotBytes,
-} from "./publish.ts";
 
 export const appConfigFileAtRoot = Effect.fnUntraced(function* (appRoot: string, subcommand: string) {
   const typescript = join(appRoot, ".lando.ts");
@@ -42,20 +35,6 @@ export const resolveAppConfigFile = Effect.fn("AppConfig.resolveFile")(function*
   return yield* appConfigFileAtRoot(appRoot, subcommand);
 });
 
-export const readAppConfigSnapshot = (file: string) =>
-  Effect.tryPromise({
-    try: () => readConfigSnapshotBytes(file),
-    catch: (cause) =>
-      new ConfigError({
-        message: `Failed to read ${file}`,
-        path: file,
-        cause,
-        remediation: `Fix permissions on ${file} or restore it from version control.`,
-      }),
-  });
-
-type MutationVerb = "set" | "unset" | "edit";
-
 export const mutableAppConfigText = (file: string, content: string, subcommand: "set" | "unset") => {
   const directive = detectTemplateDirective(content);
   return directive === undefined
@@ -68,49 +47,3 @@ export const mutableAppConfigText = (file: string, content: string, subcommand: 
         }),
       );
 };
-
-const staleAppConfig = (file: string, verb: MutationVerb) =>
-  new LandofileWriteValidationError({
-    file,
-    message:
-      verb === "edit"
-        ? "The app Landofile changed while the editor was open."
-        : `The app Landofile changed during config ${verb}.`,
-    issues: [validationIssue([], "The current Landofile no longer matches the original source.")],
-    remediation:
-      verb === "edit"
-        ? "Reopen `lando app:config edit` and apply your changes to the current file."
-        : `Review the current file, then retry \`lando app:config ${verb}\`.`,
-  });
-
-export const assertAppConfigSnapshot = (file: string, snapshot: ConfigSnapshot, verb: MutationVerb) =>
-  readAppConfigSnapshot(file).pipe(
-    Effect.flatMap((current) =>
-      configSnapshotsMatch(snapshot, current) ? Effect.void : Effect.fail(staleAppConfig(file, verb)),
-    ),
-  );
-
-export const writeAppConfigFile = (
-  appRoot: string,
-  file: string,
-  content: string,
-  snapshot: ConfigSnapshot,
-  verb: MutationVerb,
-) =>
-  appConfigFileAtRoot(appRoot, verb).pipe(
-    Effect.andThen(
-      publishIfUnchanged({
-        file,
-        content,
-        snapshot,
-        stale: () => staleAppConfig(file, verb),
-        writeFailure: (cause) =>
-          new ConfigError({
-            message: `Failed to write ${file}`,
-            path: file,
-            cause,
-            remediation: `Make ${file} and its parent directory writable, then retry.`,
-          }),
-      }),
-    ),
-  );

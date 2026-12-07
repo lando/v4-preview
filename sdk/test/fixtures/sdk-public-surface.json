@@ -777,6 +777,7 @@
       "ConfigTranslateError",
       "ConfigTranslateNoTranslatorsError",
       "ConfigTranslatorConflictError",
+      "ConfigWriteConflictError",
       "ContainerHelperUnavailableError",
       "DataChecksumMismatchError",
       "DataEndpointUnsupportedError",

@@ -58,14 +58,13 @@ test.each([
   expect((await readdir(dir)).filter((name) => name.includes(".tmp-"))).toEqual([]);
 });
 
-test("replaces a dangling symlink it read as absent", async () => {
+test("refuses to create over a dangling symlink that occupies the name", async () => {
   const file = join(dir, "config.yml");
   await symlink(join(dir, "missing.yml"), file);
   const snapshot = await readConfigSnapshotBytes(file);
   expect(snapshot).toBeUndefined();
-  expect(await publish(file, "a: 1\n", snapshot)).toBe("published");
-  expect((await lstat(file)).isFile()).toBe(true);
-  expect(await Bun.file(file).text()).toBe("a: 1\n");
+  expect(await publish(file, "a: 1\n", snapshot)).toBe("stale");
+  expect((await lstat(file)).isSymbolicLink()).toBe(true);
 });
 
 test("refuses when a dangling symlink's target appears after the read", async () => {

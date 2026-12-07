@@ -44,6 +44,7 @@
     "./config-write/dot-path": "./src/config-write/dot-path.ts",
     "./config-write/editor": "./src/config-write/editor.ts",
     "./config-write/key-schema": "./src/config-write/key-schema.ts",
+    "./config-write/mutation": "./src/config-write/mutation.ts",
     "./config-write/publish": "./src/config-write/publish.ts",
     "./config-write/readiness": "./src/config-write/readiness.ts",
     "./config-write/value-parse": "./src/config-write/value-parse.ts",

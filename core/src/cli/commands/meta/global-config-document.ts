@@ -1,52 +1,43 @@
 import { dirname, join } from "node:path";
-import {
-  type ConfigSnapshot,
-  configSnapshotText,
-  publishIfUnchanged,
-  readConfigSnapshotBytes,
-} from "@lando/engine/config-write/publish";
+import { type ConfigWriteAttempt, configStore } from "@lando/engine/config-write/mutation";
 import { assertConfigReadable } from "@lando/engine/config-write/readiness";
 import { emitConfigYaml, writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
+import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
 import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
 import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
-import { ConfigError, LandofileWriteValidationError, NotImplementedError } from "@lando/sdk/errors";
+import { ConfigError, type GlobalAppError, NotImplementedError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect, Predicate, Result } from "effect";
 
 type GlobalConfigVerb = "set" | "unset" | "edit";
 
-export const readGlobalSnapshot = (filePath: string) =>
-  assertConfigReadable(dirname(filePath)).pipe(
-    Effect.andThen(
-      Effect.tryPromise({
-        try: () => readConfigSnapshotBytes(filePath),
-        catch: (cause) =>
-          new ConfigError({
-            message: `Failed to read ${filePath}`,
-            path: filePath,
-            cause,
-            remediation: `Fix permissions on ${filePath} or recreate it with \`lando config set\`.`,
-          }),
-      }),
+export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
+  configStore({
+    file,
+    command: "lando global:config",
+    commandId: "global:config",
+    label: "global Landofile",
+    ready: requireMutableGlobalLandofile(file, verb).pipe(
+      Effect.andThen(assertConfigReadable(dirname(file))),
     ),
-  );
-
-export const staleGlobalConfig = (filePath: string, verb: GlobalConfigVerb) =>
-  new LandofileWriteValidationError({
-    file: filePath,
-    message:
-      verb === "edit"
-        ? "The global Landofile changed while the editor was open."
-        : `The global Landofile changed during global:config ${verb}.`,
-    issues: [validationIssue([], "The current global Landofile no longer matches the original source.")],
-    remediation:
-      verb === "edit"
-        ? "Reopen `lando global:config edit` and apply your changes to the current file."
-        : `Review the current file, then retry \`lando global:config ${verb}\`.`,
-  });
+    readFailure: (cause) =>
+      new ConfigError({
+        message: `Failed to read ${file}`,
+        path: file,
+        cause,
+        remediation: `Fix permissions on ${file} or recreate it with \`lando config set\`.`,
+      }),
+    writeFailure: (cause) =>
+      new ConfigError({
+        message: `Failed to write ${file}`,
+        path: file,
+        cause,
+        remediation: `Make ${file} writable, then retry the config write.`,
+      }),
+  }).lockedBy<GlobalAppError, GlobalMutationServices>((body) => withGlobalMutation(body));
 
 export const parseGlobalTree = Effect.fnUntraced(function* (filePath: string, content: string) {
   if (content.trim() === "") return {};
@@ -131,22 +122,23 @@ export const decodeGlobalConfigDocument = (filePath: string) => (next: unknown) 
     Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
   );
 
-export const globalConfigDocument = (file: string, verb: GlobalConfigVerb, snapshot: ConfigSnapshot) => ({
+export const globalConfigDocument = <ERead, EWrite, RRead>(
+  file: string,
+  verb: GlobalConfigVerb,
+  attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
+) => ({
   file,
-  readText: Effect.succeed(configSnapshotText(snapshot)).pipe(
-    Effect.flatMap((content) =>
-      verb !== "edit" && detectTemplateDirective(content) !== undefined
-        ? Effect.fail(
-            new NotImplementedError({
-              message: `\`lando global:config ${verb}\` does not support the templated Landofile at ${file}.`,
-              commandId: "global:config",
-              remediation:
-                "Use `lando global:config edit` to preserve the template directive and authored source.",
-            }),
-          )
-        : Effect.succeed(content),
-    ),
-  ),
+  readText:
+    verb !== "edit" && detectTemplateDirective(attempt.text) !== undefined
+      ? Effect.fail(
+          new NotImplementedError({
+            message: `\`lando global:config ${verb}\` does not support the templated Landofile at ${file}.`,
+            commandId: "global:config",
+            remediation:
+              "Use `lando global:config edit` to preserve the template directive and authored source.",
+          }),
+        )
+      : Effect.succeed(attempt.text),
   parse: (text: string) => parseGlobalTree(file, text),
   editCommand: "lando global:config edit",
   schema: "LandofileShape" as const,
@@ -156,18 +148,5 @@ export const globalConfigDocument = (file: string, verb: GlobalConfigVerb, snaps
       Effect.map(Result.succeed),
       Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
     ),
-  writeText: (path: string, content: string) =>
-    publishIfUnchanged({
-      file: path,
-      content,
-      snapshot,
-      stale: () => staleGlobalConfig(path, verb),
-      writeFailure: (cause) =>
-        new ConfigError({
-          message: `Failed to write ${path}`,
-          path,
-          cause,
-          remediation: `Make ${path} writable, then retry the config write.`,
-        }),
-    }),
+  writeText: attempt.writeText,
 });

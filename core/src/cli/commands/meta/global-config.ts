@@ -1,10 +1,10 @@
 import { dirname } from "node:path";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
-import { configSnapshotsMatch } from "@lando/engine/config-write/publish";
+import { editConfig, mutateConfig } from "@lando/engine/config-write/mutation";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
-import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
+import type { GlobalMutationServices } from "@lando/engine/global-app/mutation";
 import { readGlobalLandofile } from "@lando/engine/operations/global-plan";
 import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
@@ -18,9 +18,8 @@ import { renderConfigWriteResult } from "../config-write-render";
 import {
   compileGlobalConfigDocument,
   globalConfigDocument,
-  readGlobalSnapshot,
-  requireMutableGlobalLandofile,
-  staleGlobalConfig,
+  globalConfigStore,
+  type requireMutableGlobalLandofile,
 } from "./global-config-document";
 import type {
   GlobalConfigResult,
@@ -58,6 +57,7 @@ type GlobalConfigReadError = Effect.Error<
 >;
 type GlobalConfigWriteError =
   | import("@lando/sdk/errors").GlobalAppError
+  | import("@lando/sdk/errors").ConfigWriteConflictError
   | Effect.Error<ReturnType<typeof compileGlobalConfigDocument>>
   | Effect.Error<ReturnType<typeof requireMutableGlobalLandofile>>;
 
@@ -75,63 +75,62 @@ type GlobalConfigMutationReturn = Effect.fn.Return<
 
 const emptyGlobalLandofile: LandofileShape = { name: "global", runtime: 4, services: {} };
 
-export const globalConfigSet = Effect.fn("GlobalConfig.set")(
-  function* (options: GlobalConfigOptions, filePath: string): GlobalConfigMutationReturn {
-    yield* requireMutableGlobalLandofile(filePath, "set");
-    const key = options.key ?? options.path;
-    const raw = options.value;
-    if (key === undefined || raw === undefined) {
-      return yield* Effect.fail(
-        new LandofileWriteValidationError({
-          message: "`lando global:config set` requires a <key.path> and a <value>.",
-          file: filePath,
-          issues: [validationIssue([], "Missing key path or value.")],
-          remediation: "Usage: `lando global:config set <key.path> <value> [--type ...]`.",
-        }),
-      );
-    }
-    const outcome = yield* runSetVerb({
-      ...globalConfigDocument(filePath, "set", yield* readGlobalSnapshot(filePath)),
-      key,
-      raw,
-      type: options.type,
-      dryRun: options.dryRun === true,
-    });
-    return {
-      subcommand: "set",
-      key,
-      value: outcome.value,
-      changed: outcome.changed,
-      dryRun: outcome.dryRun,
-      filePath,
-    };
-  },
-  (effect, _options: GlobalConfigOptions, _filePath: string) => withGlobalMutation(effect),
-);
+export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
+  options: GlobalConfigOptions,
+  filePath: string,
+): GlobalConfigMutationReturn {
+  const key = options.key ?? options.path;
+  const raw = options.value;
+  if (key === undefined || raw === undefined) {
+    return yield* Effect.fail(
+      new LandofileWriteValidationError({
+        message: "`lando global:config set` requires a <key.path> and a <value>.",
+        file: filePath,
+        issues: [validationIssue([], "Missing key path or value.")],
+        remediation: "Usage: `lando global:config set <key.path> <value> [--type ...]`.",
+      }),
+    );
+  }
+  const dryRun = options.dryRun === true;
+  const outcome = yield* mutateConfig(
+    globalConfigStore(filePath, "set"),
+    { verb: "set", dryRun },
+    (attempt) =>
+      runSetVerb({ ...globalConfigDocument(filePath, "set", attempt), key, raw, type: options.type, dryRun }),
+  );
+  return {
+    subcommand: "set",
+    key,
+    value: outcome.value,
+    changed: outcome.changed,
+    dryRun: outcome.dryRun,
+    filePath,
+  };
+});
 
-export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(
-  function* (options: GlobalConfigOptions, filePath: string): GlobalConfigMutationReturn {
-    yield* requireMutableGlobalLandofile(filePath, "unset");
-    const key = options.key ?? options.path;
-    if (key === undefined) {
-      return yield* Effect.fail(
-        new LandofileWriteValidationError({
-          message: "`lando global:config unset` requires a <key.path>.",
-          file: filePath,
-          issues: [validationIssue([], "Missing key path.")],
-          remediation: "Usage: `lando global:config unset <key.path>`.",
-        }),
-      );
-    }
-    const outcome = yield* runUnsetVerb({
-      ...globalConfigDocument(filePath, "unset", yield* readGlobalSnapshot(filePath)),
-      key,
-      dryRun: options.dryRun === true,
-    });
-    return { subcommand: "unset", key, changed: outcome.changed, dryRun: outcome.dryRun, filePath };
-  },
-  (effect, _options: GlobalConfigOptions, _filePath: string) => withGlobalMutation(effect),
-);
+export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(function* (
+  options: GlobalConfigOptions,
+  filePath: string,
+): GlobalConfigMutationReturn {
+  const key = options.key ?? options.path;
+  if (key === undefined) {
+    return yield* Effect.fail(
+      new LandofileWriteValidationError({
+        message: "`lando global:config unset` requires a <key.path>.",
+        file: filePath,
+        issues: [validationIssue([], "Missing key path.")],
+        remediation: "Usage: `lando global:config unset <key.path>`.",
+      }),
+    );
+  }
+  const dryRun = options.dryRun === true;
+  const outcome = yield* mutateConfig(
+    globalConfigStore(filePath, "unset"),
+    { verb: "unset", dryRun },
+    (attempt) => runUnsetVerb({ ...globalConfigDocument(filePath, "unset", attempt), key, dryRun }),
+  );
+  return { subcommand: "unset", key, changed: outcome.changed, dryRun: outcome.dryRun, filePath };
+});
 
 export const globalConfigValidate = Effect.fn("GlobalConfig.validate")(function* (
   filePath: string,
@@ -144,7 +143,6 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
   options: GlobalConfigOptions,
   filePath: string,
 ): GlobalConfigMutationReturn {
-  yield* requireMutableGlobalLandofile(filePath, "edit");
   const env = (yield* CliInvocation).env;
   const runner =
     options.editorRunner ??
@@ -153,26 +151,26 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
         ? { env }
         : { env: { ...env, EDITOR: options.editor, VISUAL: options.editor } },
     );
-  const snapshot = yield* readGlobalSnapshot(filePath);
-  const document = globalConfigDocument(filePath, "edit", snapshot);
-  const source = yield* document.readText;
-  const edited = yield* Effect.promise(() =>
-    runner({
-      name: "lando-global-config",
-      content: source.trim() === "" ? "name: global\nruntime: 4\n" : source,
-      cwd: dirname(filePath),
-    }),
-  );
-  const outcome = yield* withGlobalMutation(
-    Effect.gen(function* () {
-      if (!configSnapshotsMatch(snapshot, yield* readGlobalSnapshot(filePath)))
-        return yield* Effect.fail(staleGlobalConfig(filePath, "edit"));
-      return yield* runEditVerb({
-        ...document,
-        dryRun: options.dryRun === true,
-        openEditor: () => Effect.succeed(edited),
+  const dryRun = options.dryRun === true;
+  const outcome = yield* editConfig(
+    globalConfigStore(filePath, "edit"),
+    {
+      dryRun,
+      openEditor: (text) =>
+        runner({
+          name: "lando-global-config",
+          content: text.trim() === "" ? "name: global\nruntime: 4\n" : text,
+          cwd: dirname(filePath),
+        }),
+    },
+    (attempt) => {
+      const { edited } = attempt;
+      return runEditVerb({
+        ...globalConfigDocument(filePath, "edit", attempt),
+        dryRun,
+        openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
       });
-    }),
+    },
   );
   return { subcommand: "edit", ...outcome, filePath };
 });

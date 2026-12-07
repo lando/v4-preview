@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
@@ -313,12 +313,47 @@ describe("meta config edit via injected editor seam", () => {
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: {
-        _tag: "LandofileWriteValidationError",
+        _tag: "ConfigWriteConflictError",
         message: "The global config changed while the editor was open.",
-        remediation: "Reopen `lando config edit` and apply your changes to the current file.",
+        remediation: "Run `lando config edit` again and apply your changes to the current file.",
       },
     });
     expect(await readConfig()).toBe(intervening);
+  });
+});
+
+describe("meta config symlinked config.yml", () => {
+  test("set and edit refuse to replace the link", async () => {
+    const target = join(dir, "dotfiles.yml");
+    await writeFile(target, "renderer: json\n");
+    await symlink(target, configPath());
+    const set = await run(
+      Effect.result(config({ subcommand: "set", key: "renderer", value: "plain", configPath: configPath() })),
+    );
+    const edit = await run(
+      Effect.result(
+        config({
+          subcommand: "edit",
+          configPath: configPath(),
+          editorRunner: async () => {
+            throw new Error("The editor must not open on a symlinked config.yml.");
+          },
+        }),
+      ),
+    );
+    for (const [outcome, verb] of [
+      [set, "set"],
+      [edit, "edit"],
+    ] as const)
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "NotImplementedError",
+          message: `\`lando config ${verb}\` does not write through the symbolic link at ${configPath()}.`,
+        },
+      });
+    expect((await lstat(configPath())).isSymbolicLink()).toBe(true);
+    expect(await readFile(target, "utf8")).toBe("renderer: json\n");
   });
 });
 
