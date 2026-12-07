@@ -25,6 +25,7 @@ import {
 } from "@lando/sdk/schema";
 import { Context, Effect, Option, Schema } from "effect";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
+import { eventCommandOwner } from "./event-command-owner";
 import { resolveEventScriptTarget } from "./event-script-target";
 import type { LandoCommandSpec } from "./spec/command-spec";
 import { commandTypoBudget } from "./unknown-command-error";
@@ -309,20 +310,25 @@ export const resolveEventCommandTarget = (
       }),
     );
   }
-  const builtIn = builtIns.find((candidate) => candidate.spec.id === command);
+  const pluginCommands = Option.isSome(graph) ? graph.value.commands : [];
+  const owner = eventCommandOwner(command, {
+    builtIns,
+    taskNames: Object.keys(tooling ?? {}),
+    plugins: pluginCommands,
+  });
+  const builtIn =
+    owner === "built-in" ? builtIns.find((candidate) => candidate.spec.id === command) : undefined;
   if (builtIn !== undefined) {
     return Effect.succeed({ kind: "built-in", spec: builtIn.spec, builtIn });
   }
-  const plugin = Option.isSome(graph)
-    ? graph.value.commands.find((candidate) => candidate.id === command)
-    : undefined;
-  if (plugin !== undefined) {
-    return loadPluginSpec(plugin.id, plugin.pluginName, plugin.load, plugin.descriptor).pipe(
-      Effect.map((spec) => ({ kind: "plugin", spec })),
+  const plugin =
+    owner === "plugin" ? pluginCommands.find((candidate) => candidate.id === command) : undefined;
+  const loadPlugin = (candidate: NonNullable<typeof plugin>) =>
+    loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor).pipe(
+      Effect.map((spec): EventCommandTarget => ({ kind: "plugin", spec })),
     );
-  }
   const toolingName = isToolingTarget(command) ? command.slice(4) : undefined;
-  const task = toolingName === undefined ? undefined : tooling?.[toolingName];
+  const task = toolingName === undefined || owner !== "tooling" ? undefined : tooling?.[toolingName];
   if (task !== undefined && plan !== undefined && toolingName !== undefined) {
     return Effect.map(
       Effect.fromResult(normalizeToolingTask(toolingName, task, { path: plan.metadata.source })),
@@ -335,13 +341,19 @@ export const resolveEventCommandTarget = (
       }),
     );
   }
+  const unclaimed: Effect.Effect<
+    EventCommandTarget,
+    PluginDescriptorMismatchError | PluginLoadError | ToolingCommandLookupError
+  > =
+    plugin === undefined
+      ? Effect.fail(lookupFailure({ command, builtIns, graph, tooling }))
+      : loadPlugin(plugin);
+  // A script is tooling too, so it outranks a plugin command with the same id.
   if (plan !== undefined && toolingName !== undefined)
     return resolveEventScriptTarget(toolingName, plan).pipe(
-      Effect.flatMap((target) =>
-        target === undefined
-          ? Effect.fail(lookupFailure({ command, builtIns, graph, tooling }))
-          : Effect.succeed(target),
+      Effect.flatMap((target): typeof unclaimed =>
+        target === undefined ? unclaimed : Effect.succeed(target),
       ),
     );
-  return Effect.fail(lookupFailure({ command, builtIns, graph, tooling }));
+  return unclaimed;
 };
