@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PortablePath, type ServicePlan } from "@lando/sdk/schema";
 import { containerHostConfigFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
-import { ctx, service, withService } from "./fixtures/environment-values.ts";
+import { service, withService } from "./fixtures/environment-values.ts";
 
 const bindCases = [
   { label: "colon in source", source: "/host/my:site", target: "/app" },
@@ -53,22 +52,6 @@ describe("bind path encoding (#2959)", () => {
           }
         : { Binds: [entry.short], Mounts: undefined },
     );
-  });
-
-  test.each(bindCases)("Compose preserves $label", (entry) => {
-    const plan = withService(bindService(entry.source, entry.target));
-
-    const document: unknown = Bun.YAML.parse(renderCompose(plan, ctx));
-
-    expect(document).toHaveProperty("services.web.volumes", [
-      entry.short ?? {
-        type: "bind",
-        source: entry.source,
-        target: entry.target,
-        read_only: true,
-        bind: { create_host_path: true },
-      },
-    ]);
   });
 
   test("asks the engine to create a missing host directory for a long bind", async () => {

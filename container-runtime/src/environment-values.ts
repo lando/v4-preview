@@ -1,5 +1,5 @@
 import { EnvironmentValueResolutionError, PlanReplanRequiredError } from "@lando/sdk/errors";
-import type { AppPlan, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 
 /** Observation is intentionally broader than permission to create containers. */
 export const requireCurrentCreationPlan = (plan: AppPlan): void => {
@@ -29,7 +29,3 @@ export const literalServiceEnvironment = (service: ServicePlan): Readonly<Record
       return [variable, value];
     }),
   );
-
-/** Preview only: descriptor identity is visible without looking up secret bytes. */
-export const previewEnvironmentValue = (value: EnvironmentValue): string =>
-  typeof value === "string" ? value : JSON.stringify(value);

@@ -141,7 +141,6 @@ export type PodmanHttpResponse = EngineHttpResponse;
 export type { ImagePullFrame, PullImageDeps, PulledImage } from "@lando/container-runtime/image-pull";
 export type { BringDownOptions } from "@lando/container-runtime/podman/bring-down";
 export type { BringUpOptions, StartFailureRemediation } from "@lando/container-runtime/podman/bring-up";
-export type { EmitComposeOptions, EmitComposeResult } from "@lando/container-runtime/podman/compose";
 export type { ContainerDiedEventsOptions } from "@lando/container-runtime/podman/container-events";
 export type { ExecOptions } from "@lando/container-runtime/podman/exec";
 export type { InspectOptions } from "@lando/container-runtime/podman/inspect";
@@ -207,7 +206,6 @@ export {
   planPrerequisiteHostChanges,
   readLinuxHostRelease,
 } from "./prerequisite-provision.ts";
-export { composePath, emitCompose, renderCompose } from "./provider-context.ts";
 export type {
   RootlessPrerequisite,
   RootlessProbeResults,

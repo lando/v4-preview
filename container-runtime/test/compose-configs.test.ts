@@ -17,7 +17,6 @@ import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fing
 import { prepareFileModeMounts } from "../src/file-mode-mounts.ts";
 import { bindMountStrings, commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 
 const ctx = { providerId: "podman", remediation: "Retry.", env: {} };
 
@@ -128,7 +127,6 @@ describe("planned config binds", () => {
     };
     // When
     const host = containerHostConfigFragment(prepared, service);
-    const compose = renderCompose({ ...prepared, services: { [service.name]: service } }, ctx);
     // Then
     expect(host.Mounts).toEqual([
       {
@@ -139,8 +137,6 @@ describe("planned config binds", () => {
         BindOptions: { CreateMountpoint: false },
       },
     ]);
-    expect(compose).toContain(`source: "${f.copy(prepared)}"`);
-    expect(compose).not.toContain("/extra");
   });
 
   test("prepares a private read-only copy without chmodding the source", async () => {
@@ -155,14 +151,13 @@ describe("planned config binds", () => {
     expect((await stat(join(f.root, "data", "file-mode-mounts"))).mode & 0o777).toBe(0o700);
   });
 
-  test("refuses synchronous file-mode rendering before provider preparation", async () => {
+  test("refuses synchronous file-mode lowering before provider preparation", async () => {
     // Given
     await using f = await fixture();
     // When / Then
     expect(() => containerHostConfigFragment(f.plan, f.service)).toThrow(
       "File-mode binds require provider preparation",
     );
-    expect(() => renderCompose(f.plan, ctx)).toThrow("File-mode binds require provider preparation");
   });
 
   test("publishes a new immutable copy when source content changes", async () => {

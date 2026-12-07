@@ -63,7 +63,7 @@ Lando 3 API-4 and raw-service conversion maps every supported top-level `healthc
 
 A type-owned command probe can carry `target: EndpointRef` for one of its declared listeners. Port and transport identify the listener. The shared compiler supplies `LANDO_PROBE_HOST` and `LANDO_PROBE_PORT` from managed network intent: the service alias on a private bridge, or its canonical qualified alias on a shared-only network. It never discovers an interface address or falls back to loopback. Unavailable topology and reserved or overridden service DNS fail planning before provider action. A contributed probe keeps dialling the service's own listener even when the author narrowed or hid its `endpoints:`, because those replace exposure and routing, not the port the daemon listens on. Custom untargeted commands receive no injected target.
 
-Direct runner calls with a targeted probe must pass the full app plan as the fourth argument: `runner.run(probe, appPlan.id, serviceName, appPlan)`. Provider create requests, Compose output, dependency gates, and the engine runner share the compiler, so their target and command cannot drift independently.
+Direct runner calls with a targeted probe must pass the full app plan as the fourth argument: `runner.run(probe, appPlan.id, serviceName, appPlan)`. Provider create requests, dependency gates, and the engine runner share the compiler, so their target and command cannot drift independently.
 
 ## Distinguish inspection from a successful gate
 

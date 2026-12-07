@@ -7,7 +7,6 @@ import {
 import { AppPlan, CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { containerCreateBodyFragment, mergeAppliedPlan } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 import { ctx, fakeEngine, legacyPlan, plan, service, withService } from "./fixtures/environment-values.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -271,24 +270,4 @@ test("partial apply cannot certify retained legacy services", () => {
   expect(() => containerCreateBodyFragment(merged, retained)).toThrow(PlanReplanRequiredError);
   expect(mergeAppliedPlan(previous, plan, { complete: true }).valueModel).toBe(1);
   expect(mergeAppliedPlan(legacyPlan(), plan).valueModel).toBe(1);
-});
-
-test("compose preview explicitly lowers typed descriptors as quoted data without lookup", () => {
-  // Given
-  const desired = withService(bindingService);
-  // When
-  const yaml = renderCompose(desired, ctx);
-  const document = Bun.YAML.parse(yaml);
-  // Then
-  expect(document).toMatchObject({
-    services: {
-      web: {
-        environment: {
-          TOKEN: JSON.stringify(bindingService.environment.TOKEN),
-          URL: JSON.stringify(bindingService.environment.URL),
-        },
-      },
-    },
-  });
-  expect(yaml).not.toContain("[object Object]");
 });

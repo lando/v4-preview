@@ -15,7 +15,6 @@ import {
   containerPortBindings,
   fingerprintPlannedPublishPorts,
 } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 import {
   inspectHostPortForEndpoint,
   probeUnpinnedServicePublishPorts,
@@ -70,20 +69,6 @@ test("emits one API binding when aliases describe one physical publication", () 
   const config = containerHostConfigFragment(plan, desired);
   // Then
   expect(config).toHaveProperty("PortBindings", { "8080/tcp": [{ HostIp: "127.0.0.1", HostPort: "18080" }] });
-});
-
-test("emits one Compose binding when aliases describe one physical publication", () => {
-  // Given
-  const desired = { ...service, endpoints: [publication, alias] };
-  // When
-  const compose = Bun.YAML.parse(
-    renderCompose(
-      { ...plan, services: { [service.name]: desired } },
-      { providerId: "podman", remediation: "Retry.", env: {} },
-    ),
-  );
-  // Then
-  expect(compose).toHaveProperty("services.web.ports", ["127.0.0.1:18080:8080"]);
 });
 
 test("keeps physical fingerprints stable when facets or application metadata change", () => {
