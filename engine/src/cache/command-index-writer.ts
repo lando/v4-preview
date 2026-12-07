@@ -16,7 +16,6 @@ import {
   deriveAppCommandEntriesFingerprint,
   deriveAppCommandToolingFingerprint,
   encodeAppCommandIndex,
-  normalizeAppCommandAliasPolicy,
 } from "./command-index.ts";
 import {
   type CommandIndexScopeOptions,
@@ -159,7 +158,7 @@ const writeAppCommandCacheTask = async (
       : options.provenance.environmentDependencies;
   const sourceEnvironment = { ...dependencies, hash: commandEnvironmentHash(dependencies, options.env) };
   const entriesFingerprint = deriveAppCommandEntriesFingerprint(options.entries);
-  const aliasPolicy = normalizeAppCommandAliasPolicy(options.landofile);
+  const aliasPolicy = options.landofile.commandAliases;
   const versionConstraints = versionConstraintsFor(options.provenance, options.landofile, filePath);
   if (hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION, options.env)) return undefined;
   const sourceLocalIncludePaths = localIncludePathsForLandofile(options.landofile, options.provenance);
