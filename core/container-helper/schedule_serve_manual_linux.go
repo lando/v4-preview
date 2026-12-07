@@ -72,18 +72,28 @@ func (s *scheduleServer) admit(conn *scheduleConn, name string) {
 	}
 }
 
+// grant starts a manual run only once its GO is queued, so a GO that cannot
+// be built or queued leaves the job's slot and record untouched.
 func (s *scheduleServer) grant(conn *scheduleConn, state *scheduleJobState) {
 	now := time.Now()
-	conn.phase, conn.job, conn.began = scheduleConnHolding, state, now
-	conn.entry = scheduleRunEntry{RunID: newScheduleRunID(), Trigger: scheduleTriggerManual, StartedAt: scheduleTimestamp(now)}
-	state.holders++
-	s.record.start(state.job.name, conn.entry)
-	s.dirty = true
-	fmt.Fprintf(s.streams.stderr, "lando: started scheduled job %s (%s, run %s).\n", state.job.name, conn.entry.Trigger, conn.entry.RunID[:8])
-	conn.send(scheduleFrameGo, scheduleGoPayload{
-		RunID: conn.entry.RunID, StartedAt: conn.entry.StartedAt,
+	entry := scheduleRunEntry{RunID: newScheduleRunID(), Trigger: scheduleTriggerManual, StartedAt: scheduleTimestamp(now)}
+	frame, err := newScheduleFrame(scheduleFrameGo, scheduleGoPayload{
+		RunID: entry.RunID, StartedAt: entry.StartedAt,
 		Env: s.launch.env, Cwd: s.launch.cwd, Umask: s.launch.umask,
 	})
+	if err != nil {
+		s.reject(conn, scheduleRejectInvalidRequest, fmt.Sprintf(
+			"the environment of scheduled job %s is too large to hand to a manual run (%v); shrink the service's environment", state.job.name, err))
+		return
+	}
+	if !conn.queue(frame) {
+		return
+	}
+	conn.phase, conn.job, conn.began, conn.entry = scheduleConnHolding, state, now, entry
+	state.holders++
+	s.record.start(state.job.name, entry)
+	s.dirty = true
+	fmt.Fprintf(s.streams.stderr, "lando: started scheduled job %s (%s, run %s).\n", state.job.name, entry.Trigger, entry.RunID[:8])
 }
 
 // releaseManual records a holder's result and frees its slot; the caller

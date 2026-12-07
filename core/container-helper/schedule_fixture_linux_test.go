@@ -59,12 +59,18 @@ func (f *scheduleFixture) path(name string) string { return filepath.Join(f.work
 
 func (f *scheduleFixture) start(args ...string) *scheduleProcess {
 	f.t.Helper()
+	return f.startWithEnv(nil, args...)
+}
+
+// startWithEnv starts the helper with env added to the test's environment.
+func (f *scheduleFixture) startWithEnv(env []string, args ...string) *scheduleProcess {
+	f.t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	cmd := exec.Command(binary, append([]string{"-test.run=^TestScheduleHelperProcess$", "--"}, args...)...)
-	cmd.Env = append(os.Environ(), "LANDO_TEST_SCHEDULE=1")
+	cmd.Env = append(append(os.Environ(), env...), "LANDO_TEST_SCHEDULE=1")
 	cmd.Dir = f.work
 	stdout, err := os.CreateTemp(f.work, "stdout-*")
 	if err != nil {
@@ -107,11 +113,15 @@ func scheduleJobText(name, schedule, overlap string, run any) string {
 }
 
 func (f *scheduleFixture) serve(jobs ...string) *scheduleProcess {
+	return f.serveWithEnv(nil, jobs...)
+}
+
+func (f *scheduleFixture) serveWithEnv(env []string, jobs ...string) *scheduleProcess {
 	args := []string{"schedule-serve", "--state", f.state, "--zone", "UTC"}
 	for _, job := range jobs {
 		args = append(args, "--job", job)
 	}
-	process := f.start(args...)
+	process := f.startWithEnv(env, args...)
 	f.waitFor(filepath.Join(f.state, scheduleSocketFile), process)
 	return process
 }

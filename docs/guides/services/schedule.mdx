@@ -352,7 +352,7 @@ lando logs --service appserver-schedule-node
 
 The schedule zone for a service's jobs comes from `TZ` under that service's `environment:`, written there as a plain string. A leading `:` is ignored. Without it, jobs run on UTC. A `TZ` that arrives another way, such as an `env_file` or a value Lando computes, doesn't set the schedule zone. There is no app-wide timezone key; see [Set the timezone](./timezone.mdx).
 
-The schedule zone decides when jobs run, and `lando schedule:list` works out next runs in it. Lando times jobs with zone data that ships with Lando, not with the image's, so a job starts at the same moments whatever image the service uses. The image needs no timezone database for that.
+The schedule zone decides when jobs run, and `lando schedule:list` works out next runs in it. Lando times jobs with zone data that ships with Lando, so a job starts at the same moments whatever image the service uses. The image needs no timezone database for that.
 
 What a job sees is up to the image. A job's environment is the service's, `TZ` included, so `date` inside a job reads the image's own timezone database, as the service's processes do. On an image without one, such as bare Alpine, `date` prints UTC even though the job started on Chicago time. To give the service and its jobs local time, add the database to the service's image. The sidecar has the same image build steps, so its jobs get it too:
 
@@ -575,7 +575,7 @@ The scheduler is the sidecar's only process, so if it exits, the sidecar stops a
 
 The sidecar uses the same `restart:` policy as its parent service. A service you set to `restart: unless-stopped` gets a scheduler that comes back on its own. Lando adds no restart policy of its own, so without one a stopped scheduler stays stopped until the next `lando start`.
 
-The scheduler exits right away when it can't start: when it can't create or write its history directory under `/tmp`, for example on an image without a writable `/tmp`, when Lando's zone data lacks the service's zone, or when it can't read its job table. The sidecar then stops, `lando schedule:list` shows it `exited`, and its log has one line that starts with `lando: scheduled jobs cannot start:` and names the cause. When the job table is the cause, that line tells you to run `lando restart`.
+The scheduler exits right away when it can't start: when it can't create or write its history directory under `/tmp`, for example on an image without a writable `/tmp`, when neither Lando's zone data nor the image's timezone database has the service's zone, or when it can't read its job table. The sidecar then stops, `lando schedule:list` shows it `exited`, and its log has one line that starts with `lando: scheduled jobs cannot start:` and names the cause. When the job table is the cause, that line tells you to run `lando restart`.
 
 ## Fix a rejected schedule
 

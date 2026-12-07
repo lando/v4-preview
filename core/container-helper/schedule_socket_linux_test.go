@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,5 +120,48 @@ func TestScheduleSocketClosesConnectionsPastTheLimit(t *testing.T) {
 	extra := dialScheduleRaw(t, f)
 	if _, err := extra.next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("connection past the limit: err=%v", err)
+	}
+}
+
+func TestScheduleSocketRejectsAManualRunWhoseEnvironmentIsTooLargeAndLeavesTheJobFree(t *testing.T) {
+	f := newScheduleFixture(t)
+	// Over 1 MiB in all, each variable within the kernel's 128 KiB limit.
+	var env []string
+	for index := range 9 {
+		env = append(env, fmt.Sprintf("LANDO_TEST_BULK_%d=%s", index, strings.Repeat("x", 120_000)))
+	}
+	server := f.serveWithEnv(env, scheduleJobText("job", scheduleEverySecond, "skip", "true"))
+	client := f.run("job", "touch", "manual-ran")
+	if code := client.wait(); code != 125 || !strings.Contains(client.stderrText(), "lando: cannot run scheduled job job: the environment of scheduled job job is too large") {
+		t.Fatalf("exit=%d stderr=%q", code, client.stderrText())
+	}
+	rejectedAt := len(server.stderrText())
+	scheduleEventually(t, "a timed run after the rejection", func() bool {
+		return strings.Contains(server.stderrText()[rejectedAt:], "lando: started scheduled job job (timer, run ")
+	})
+	if strings.Contains(server.stderrText(), "(manual, run ") {
+		t.Fatalf("a rejected manual run was started: %q", server.stderrText())
+	}
+	if _, err := os.Stat(f.path("manual-ran")); !os.IsNotExist(err) {
+		t.Fatal("the rejected manual run's command ran")
+	}
+}
+
+func TestScheduleGrantThatCannotQueueGoLeavesTheJobFree(t *testing.T) {
+	state := &scheduleJobState{job: scheduleJob{name: "job", overlap: scheduleOverlapSkip}}
+	server := &scheduleServer{
+		streams: helperIO{stderr: io.Discard}, byName: map[string]*scheduleJobState{"job": state},
+		record: scheduleRecord{Jobs: map[string]*scheduleJobRecord{"job": {Running: []scheduleRunEntry{}}}},
+	}
+	// No buffer and no writer: the frame cannot be queued, as for a broken peer.
+	broken := &scheduleConn{out: make(chan scheduleFrame)}
+	server.admit(broken, "job")
+	if state.holders != 0 || len(server.record.Jobs["job"].Running) != 0 || broken.phase != scheduleConnFinished {
+		t.Fatalf("holders=%d running=%+v phase=%d", state.holders, server.record.Jobs["job"].Running, broken.phase)
+	}
+	next := &scheduleConn{out: make(chan scheduleFrame, 4)}
+	server.admit(next, "job")
+	if frame := <-next.out; frame.kind != scheduleFrameGo || state.holders != 1 {
+		t.Fatalf("frame=%d holders=%d", frame.kind, state.holders)
 	}
 }

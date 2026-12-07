@@ -175,3 +175,13 @@ func TestScheduleServeSecondSchedulerExitsOneAndLeavesTheFirstIntact(t *testing.
 		t.Fatalf("first exit=%d", code)
 	}
 }
+
+func TestScheduleServeExitsSixtyFourForAZoneNeitherTheHelperNorTheImageKnows(t *testing.T) {
+	f := newScheduleFixture(t)
+	server := f.start("schedule-serve", "--state", f.state, "--zone", "Mars/Olympus_Mons", "--job", scheduleJobText("a", scheduleEverySecond, "skip", "true"))
+	code, stderr := server.wait(), server.stderrText()
+	if code != 64 || !strings.HasPrefix(stderr, "lando: scheduled jobs cannot start: time zone Mars/Olympus_Mons ") ||
+		!strings.Contains(stderr, errScheduleZoneUnknown.Error()) || strings.Count(stderr, "\n") != 1 {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+}

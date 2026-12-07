@@ -202,21 +202,29 @@ func startScheduleConn(conn *net.UnixConn, events chan<- scheduleEvent) *schedul
 	return c
 }
 
-// send queues a frame; the loop never blocks on a peer. A connection is sent
-// at most three frames, so the queue only fills for a broken peer.
+// send queues a frame; the loop never blocks on a peer.
 func (c *scheduleConn) send(kind scheduleFrameKind, payload any) {
-	if c.phase == scheduleConnFinished {
-		return
-	}
 	frame, err := newScheduleFrame(kind, payload)
 	if err != nil {
 		c.finish()
 		return
 	}
+	c.queue(frame)
+}
+
+// queue reports whether the frame was queued, finishing the connection when
+// it was not. A connection is sent at most three frames, so the queue only
+// fills for a broken peer.
+func (c *scheduleConn) queue(frame scheduleFrame) bool {
+	if c.phase == scheduleConnFinished {
+		return false
+	}
 	select {
 	case c.out <- frame:
+		return true
 	default:
 		c.finish()
+		return false
 	}
 }
 
