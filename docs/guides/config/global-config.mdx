@@ -549,6 +549,46 @@ lando config get router --source raw --format=json
     </Step>
   </Scenario>
 
+### Check global command aliases
+
+`commandAliases` sets top-level command shortcuts for every app and for directories outside an app. Each app's Landofile `commandAliases` layers over it; [Set aliases for every app](../tooling/defaults-and-aliases.mdx#set-aliases-for-every-app) covers the merge rule. A global `custom` target must be a built-in or installed plugin command id. `lando config set` refuses any other target, and `lando config validate` reports one that arrived another way, such as a hand edit or a `LANDO_CONFIG__` variable. A binding to an app's tooling task such as `app:greet` fails at the issue path `commandAliases.custom.hi`, and the remediation names the closest built-in and plugin ids:
+
+```sh
+lando config set commandAliases.custom.hi app:greet
+lando config validate
+```
+
+Other commands keep loading config with such a binding, so removing a plugin doesn't stop Lando. Using the alias fails with `CommandAliasTargetError` instead.
+
+`lando config set` and `lando config validate` also refuse a `custom` key or `disabled` entry for a name no alias setting moves, such as `scratch` or `start`; [Remap a command](../tooling/defaults-and-aliases.mdx#remap-a-command) lists them.
+
+  <Scenario id="validate-command-alias-targets" render>
+    <Step name="accept-a-built-in-target">
+      <Run command="lando config set commandAliases.custom.up app:start" />
+      <Verify command="lando config validate --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="refuse-a-task-target">
+      <Verify command="lando config set commandAliases.custom.hi app:greet --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\"Choose a built-in or installed plugin command id such as [^\"]*\"[\\s\\S]*\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
+    </Step>
+    <Hidden reason="Validate reports a target from any layer; runtime loading tolerates it and the alias refuses">
+      <Step name="validate-reports-unknown-target">
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"hi\"\\]" } }} />
+        <Verify command="lando config get logLevel --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} />
+        <Verify command="lando hi --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"custom\":{\"hi\":\"app:greet\"}}" }} expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandAliasTargetError\"" } }} />
+      </Step>
+      <Step name="refuse-a-reserved-global-alias">
+        <Verify command="lando config set commandAliases.custom.scratch meta:version --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"scratch\"\\]" } }} />
+      </Step>
+      <Step name="refuse-a-fixed-global-alias">
+        <Verify command="lando config set commandAliases.custom.start meta:version --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"custom\",\"start\"\\]" } }} />
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES: "{\"disabled\":[\"destroy\"]}" }} expectExit={1} expect={{ stdout: { regex: "\"path\":\\[\"commandAliases\",\"disabled\",0\\]" } }} />
+      </Step>
+      <Step name="refuse-a-per-entry-alias-variable">
+        <Verify command="lando config validate --format=json" env={{ LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI: "meta:version" }} expectExit={1} expect={{ stdout: { regex: "set LANDO_CONFIG__COMMAND_ALIASES__CUSTOM to the whole JSON object instead\\.\",\"source\":\\{\"layer\":\"env\",\"variable\":\"LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
 ## Repair an invalid global config
 
 Every command that needs global config fails the same way when any layer doesn't decode: one `ConfigError` at exit `1`, raised before the command runs. That covers `lando info`, `lando start`, `lando app:config:lint`, and the resolved `lando config` views. Nothing deletes or rewrites a file for you.

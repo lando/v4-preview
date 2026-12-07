@@ -213,6 +213,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "global-command-aliases",
+    guide: "docs/guides/tooling/defaults-and-aliases.mdx",
+    sources: [
+      "core/src/cli/config-cli-globals.ts",
+      "engine/src/commands/alias-policy.ts",
+      "engine/src/commands/global-alias-policy.ts",
+    ],
+  },
+  {
     feature: "global-config-file",
     guide: "docs/guides/config/global-config.mdx",
     sources: [
@@ -222,6 +231,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/config/config-file-error.ts",
       "paths/src/overlay.ts",
       "engine/src/config/global-config.ts",
+      "engine/src/config/global-config-aliases.ts",
+      "engine/src/config/global-config-warnings.ts",
       "engine/src/operations/config.ts",
     ],
   },
