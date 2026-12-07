@@ -169,25 +169,26 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
     onExcessProperty: "error",
     errors: "all",
   }).pipe(
-    mapFailures(
-      (cause) =>
-        new BunShellScriptFrontMatterError({
-          message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
-          path: scriptPath,
-          issues: (Schema.isSchemaError(cause)
-            ? landofileIssuesFromSchema(cause.issue, parsed)
-            : validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." })
-          ).map((issue) => ({
-            ...issue,
-            reason: issue.reason ?? "invalid-front-matter",
-            suggestion:
-              issue.suggestion ??
-              (issue.reason === undefined ? FRONT_MATTER_REMEDIATION : "Correct the reported field."),
-            source: { layer: "script" as const, file: scriptPath, path: issue.path },
-          })),
-          remediation: "Correct the reported front-matter fields.",
-        }),
-    ),
+    mapFailures((cause) => {
+      // Only a reason-bearing leaf has a repair written for its field; any other leaf, such as
+      // an unknown key, gets the front-matter shape, because Landofile suggestions name Landofile homes.
+      const issues = (
+        Schema.isSchemaError(cause)
+          ? landofileIssuesFromSchema(cause.issue, parsed)
+          : validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." })
+      ).map((issue) => ({
+        ...issue,
+        reason: issue.reason ?? "invalid-front-matter",
+        suggestion: (issue.reason === undefined ? undefined : issue.suggestion) ?? FRONT_MATTER_REMEDIATION,
+        source: { layer: "script" as const, file: scriptPath, path: issue.path },
+      }));
+      return new BunShellScriptFrontMatterError({
+        message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
+        path: scriptPath,
+        issues,
+        remediation: issues[0]?.suggestion ?? FRONT_MATTER_REMEDIATION,
+      });
+    }),
     Effect.result,
   );
   if (decoded._tag === "Failure") {

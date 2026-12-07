@@ -130,6 +130,7 @@ test("refuses an env name containing = at its key without quoting the value", as
 test.each([
   ["echo ok", "missing-front-matter"],
   ["# ---\n# description: valid\necho ok", "invalid-front-matter"],
+  ["# ---\n# zzzbogus: 1\n# ---\necho ok", "invalid-front-matter"],
 ])("reports structural remediation for %s", async (content, reason) => {
   const result = await Effect.runPromise(inspectBunShellScriptFrontMatter("/app/test.bun.sh", content));
   expect(result.problems).toMatchObject([
