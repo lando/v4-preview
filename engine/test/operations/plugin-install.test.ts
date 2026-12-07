@@ -51,7 +51,7 @@ test("restores previous registry bytes when install recording publishes then rej
     await expect(
       Effect.runPromise(
         finalizePluginInstall(
-          { pluginsRoot, entry, stagedPath },
+          { pluginsRoot, entry, stagedPath, cacheRoot: join(root, "cache") },
           {
             writeFileAtomic: async (path, installed) => {
               await writeFileAtomic(path, installed);
@@ -95,6 +95,7 @@ test("refuses to install over a linked plugin with a typed error and keeps the l
       Effect.flip(
         finalizePluginInstall({
           pluginsRoot,
+          cacheRoot: join(root, "cache"),
           entry: { name: "example", version: "1.0.0", path: join(pluginsRoot, "example", "1.0.0") },
         }),
       ),

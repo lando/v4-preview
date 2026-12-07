@@ -31,7 +31,7 @@ import {
   sourceContentHash,
 } from "./command-index-source.ts";
 import { type CommandScriptFingerprint, commandScriptFingerprints } from "./command-script-freshness.ts";
-import { appCommandCachePath, appToolingCompilationCachePath, resolveUserCacheRoot } from "./paths.ts";
+import { appCommandCachePath, appToolingCompilationCachePath } from "./paths.ts";
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
 export {
@@ -46,13 +46,12 @@ export { readDataIdentityFingerprint } from "./command-index-source.ts";
  * Plugin-set changes (install/link/unlink/remove/trust) call this so the next
  * tooling path rebuilds against the current contribution set.
  */
-export const invalidateAppToolingCaches = (
-  options: { readonly cacheRoot?: string } = {},
-): Effect.Effect<void, never> =>
+export const invalidateAppToolingCaches = (options: {
+  readonly cacheRoot: string;
+}): Effect.Effect<void, never> =>
   Effect.tryPromise({
     try: async () => {
-      const cacheRoot = options.cacheRoot ?? resolveUserCacheRoot();
-      const appsRoot = join(cacheRoot, "apps");
+      const appsRoot = join(options.cacheRoot, "apps");
       const entries = await readdir(appsRoot, { withFileTypes: true }).catch((cause) => {
         if (isMissingFile(cause)) return [];
         throw cause;
