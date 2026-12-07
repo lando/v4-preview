@@ -84,7 +84,6 @@ export const recipeTsConsentMessage = (path: string, imports: readonly string[])
   ].join("\n");
 };
 
-/** Succeed only when the consent policy, or the person it asks, allows evaluating this recipe.ts. */
 export const requireRecipeTsConsent = Effect.fnUntraced(function* (
   consent: RecipeTsConsent,
   request: { readonly path: string; readonly imports: readonly string[] },

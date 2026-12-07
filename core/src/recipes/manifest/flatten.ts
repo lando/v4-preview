@@ -165,7 +165,6 @@ const flattenRaw = Effect.fnUntraced(function* (
   return composeRecipeSources(ancestors.sources, declaration);
 });
 
-/** Caller-supplied flatten options; the recipe.ts consent policy is always required. */
 export type FlattenRecipeOptions = Partial<FlattenRecipeContext> &
   Pick<FlattenRecipeContext, "recipeTsConsent">;
 
