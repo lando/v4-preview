@@ -17,31 +17,34 @@ import {
 } from "@lando/engine/planner/effective-tooling";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
 import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-shadows";
+import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
 import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { provenanceOf } from "@lando/landofile/provenance";
+import { normalizeHostPlatform } from "@lando/paths";
 import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
-import type {
-  CacheError,
-  CommandAliasConflictError,
-  CommandAliasTargetError,
-  EventError,
-  LandoCommandError,
-  PluginManifestError,
-  SubscriberLevelMismatchError,
-  ToolingCompileError,
+import {
+  type CacheError,
+  type CommandAliasConflictError,
+  type CommandAliasTargetError,
+  type EventError,
+  type LandoCommandError,
+  type PluginManifestError,
+  ProviderUnavailableError,
+  type SubscriberLevelMismatchError,
+  type ToolingCompileError,
 } from "@lando/sdk/errors";
 import { type LandoCommandWarning, ValidationIssue } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   LandofileService,
+  PathsService,
   PluginRegistry,
   type ProviderError,
-  RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 /** Rebuilds the app plan and command index caches without contacting the provider. */
 import { Effect, Option, Schema } from "effect";
@@ -129,7 +132,7 @@ type AppCacheRefreshError =
   | EventError
   | LandoCommandError;
 
-type AppCacheRefreshServices = AppPlanner | LandofileService | PluginRegistry | RuntimeProviderRegistry;
+type AppCacheRefreshServices = AppPlanner | LandofileService | PluginRegistry;
 
 export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult): string =>
   `refreshed: ${result.app} (${result.commandsCompiled} command${result.commandsCompiled === 1 ? "" : "s"})`;
@@ -139,12 +142,28 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
 ): Effect.fn.Return<AppCacheRefreshResult, AppCacheRefreshError, AppCacheRefreshServices> {
   const landofileService = yield* LandofileService;
   const pluginRegistry = yield* PluginRegistry;
-  const registry = yield* RuntimeProviderRegistry;
   const planner = yield* AppPlanner;
   const env = options.env ?? (yield* CliInvocation).env;
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
-  const capabilities = yield* registry.capabilities;
+  // Planning must not initialize the provider: use the offline declaration, as app:config:lint does.
+  const providerId = landofile.document.provider ?? (yield* hostProviderId);
+  const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
+  const capabilities = pluginRegistry.declaredProviderCapabilities?.(
+    providerId,
+    paths?.platform ?? normalizeHostPlatform(),
+  );
+  if (capabilities === undefined) {
+    return yield* Effect.fail(
+      new ProviderUnavailableError({
+        providerId: String(providerId),
+        operation: "capabilities",
+        message: `Provider ${providerId} has no offline capability declaration.`,
+        remediation:
+          "Install or select a provider with an offline capability declaration, then retry app:cache:refresh.",
+      }),
+    );
+  }
   const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
   const plan = yield* planner.plan(landofile, capabilities);
   yield* publishHostShellWarnings(plan);

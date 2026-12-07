@@ -14,7 +14,7 @@ import {
 import { AppPlanner, LandofileService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
 import { appCommandCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
-import { CacheError } from "@lando/sdk/errors";
+import { CacheError, LandofileValidationError } from "@lando/sdk/errors";
 import { ValidationIssue } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Layer, Result, Schema } from "effect";
@@ -164,6 +164,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -174,7 +175,7 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
+              capabilities: Effect.die("live provider capabilities must not be read"),
               select: () => {
                 selectCalls += 1;
                 return Effect.die("provider must not be selected");
@@ -203,6 +204,60 @@ describe("lando app:cache:refresh", () => {
 
         const appStat = await stat(result.appCommandCachePath ?? "");
         expect(appStat.size).toBeGreaterThan(0);
+      } finally {
+        await rm(cacheRoot, { recursive: true, force: true });
+      }
+    });
+  });
+
+  test("reports Landofile validation instead of reading live provider capabilities", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(join(dir, ".lando.yml"), "name: invalid-cache-refresh\n");
+      const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
+      const validation = new LandofileValidationError({
+        message: "Landofile has invalid values.",
+        file: join(dir, ".lando.yml"),
+        issues: [],
+        remediation: "Fix the Landofile and retry.",
+      });
+
+      try {
+        const layer = Layer.mergeAll(
+          Layer.succeed(
+            LandofileService,
+            LandofileService.of({
+              discover: Effect.succeed(
+                literalLandofile({ name: "invalid-cache-refresh", services: {} }, dir),
+              ),
+            }),
+          ),
+          Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.fail(validation) })),
+          Layer.succeed(
+            PluginRegistry,
+            PluginRegistry.of({
+              list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
+              load: () => Effect.die("plugin load must not run"),
+              loadServiceType: () => Effect.die("service type load must not run"),
+              loadServiceFeature: () => Effect.die("service feature load must not run"),
+              loadAppFeature: () => Effect.die("service feature load must not run"),
+            }),
+          ),
+          Layer.succeed(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              list: Effect.succeed([providerId]),
+              capabilities: Effect.die("live provider capabilities must not be read"),
+              select: () => Effect.die("provider must not be selected"),
+            }),
+          ),
+        );
+
+        const failure = await Effect.runPromise(
+          Effect.flip(refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer))),
+        );
+
+        expect(failure).toBe(validation);
       } finally {
         await rm(cacheRoot, { recursive: true, force: true });
       }
@@ -252,6 +307,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -262,7 +318,7 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
+              capabilities: Effect.die("live provider capabilities must not be read"),
               select: () => Effect.die("provider must not be selected"),
             }),
           ),

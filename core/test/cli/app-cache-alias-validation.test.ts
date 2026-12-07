@@ -140,6 +140,7 @@ const withRefreshFixture = async <T>(
             contributes: { commands: [{ id: "db:seed", summary: "Seed database." }] },
           },
         ]),
+        declaredProviderCapabilities: () => capabilities,
         load: () => Effect.die("plugin load must not run"),
         loadServiceType: () => Effect.die("service type load must not run"),
         loadServiceFeature: () => Effect.die("service feature load must not run"),
