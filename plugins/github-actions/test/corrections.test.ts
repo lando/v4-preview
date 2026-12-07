@@ -234,7 +234,7 @@ it("incomplete needs enumeration defers while result access and short circuits s
     ["needs.build.*", "needs.build.*"],
     ["needs.*.*", "needs.*.*"],
     ["toJSON(needs.*)", "needs.*"],
-  ])
+  ] as const)
     expect(await run(evaluateContextExpression(text, "job.if", facts, source, success))).toEqual({
       kind: "deferred",
       reason: "context-unavailable",

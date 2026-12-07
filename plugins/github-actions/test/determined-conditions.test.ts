@@ -151,15 +151,16 @@ it("bounds, redacts, and budgets the unresolved paths it reports", async () => {
   const [first] = intents;
   if (first === undefined || first.condition.status !== "runtime")
     throw new Error("expected a runtime condition");
+  const { condition } = first;
   const charged = async (references: readonly string[]) => {
     const fresh = Effect.runSync(makeProjector());
     const start = fresh.budget.remaining;
     await Effect.runPromise(
-      projectJobIntent(fresh, "ci.yml", { ...first, condition: { ...first.condition, references } }, []),
+      projectJobIntent(fresh, "ci.yml", { ...first, condition: { ...condition, references } }, []),
     );
     return start - fresh.budget.remaining;
   };
-  expect((await charged(first.condition.references)) - (await charged([]))).toBe(
-    rows[0]?.condition.references?.join("").length,
+  expect((await charged(condition.references)) - (await charged([]))).toBe(
+    Array.from({ length: 16 }, (_, index) => `vars.V${index}`).join("").length,
   );
 });

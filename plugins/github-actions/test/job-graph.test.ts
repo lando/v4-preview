@@ -154,7 +154,9 @@ it("ignores caller needs guesses and rejects completion before readiness", async
   const initial = await Effect.runPromise(
     scheduleWorkflow(workflow, {
       maxParallel: 1,
-      facts: { needs: { build: { result: "success", outputs: { allow: "yes" } } } },
+      facts: {
+        needs: { build: { result: "success", outputs: { values: { allow: "yes" }, complete: true } } },
+      },
     }),
   );
   expect(initial.jobs.find((job) => job.id === "after")?.state).toBe("deferred");
