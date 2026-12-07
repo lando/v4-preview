@@ -617,4 +617,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/cli/verbosity-and-debug.mdx",
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
   },
+  {
+    feature: "project-agent-skills",
+    guide: "docs/guides/agent-native/project-skills.mdx",
+    sources: [
+      "core/src/cli/command-specs/app/agent/skills/*.ts",
+      "core/src/cli/commands/agent-skills.ts",
+      "engine/src/operations/agent-skills.ts",
+      "engine/src/operations/agent-skills-pack.ts",
+    ],
+  },
 ];
