@@ -157,7 +157,7 @@ const reasonSuggestion = (
     case "environment.null-value": {
       if (typeof key !== "string") return undefined;
       const host = hostEnvMember(key);
-      return `Write ${yamlMappingKeyText(key)}: "" for a literal empty value.${host === undefined ? "" : ` Use ${host} to read the host value.`}`;
+      return `Write ${yamlMappingKeyText(key, "")}: "" for a literal empty value.${host === undefined ? "" : ` Use ${host} to read the host value.`}`;
     }
     case "key.renamed":
       return issue.suggestion;

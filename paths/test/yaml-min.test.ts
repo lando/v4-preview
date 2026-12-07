@@ -152,6 +152,11 @@ describe("parseMinimalYaml", () => {
     expect(parseMinimalYaml("cmd: x#y")).toEqual({ cmd: "x#y" });
   });
 
+  test.each(["\u00a0", "\u3000"])("keeps a hash after non-YAML whitespace %j", (separator) => {
+    const value = `word${separator}#42`;
+    expect(parseMinimalYaml(`cmd: ${value} # comment`)).toEqual({ cmd: value });
+  });
+
   test("keeps a URL fragment and strips the trailing comment", () => {
     expect(parseMinimalYaml("url: http://h/#frag # c")).toEqual({ url: "http://h/#frag" });
   });

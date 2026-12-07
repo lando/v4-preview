@@ -6,6 +6,7 @@ import {
   plainYamlScalarProblem,
   resolveYamlPlainKey,
   resolveYamlPlainScalar,
+  stripYamlLineComment,
 } from "@lando/sdk/yaml";
 import { MinimalYamlError, type YamlLocation, checkJsonKeys, recordKey } from "./yaml-keys.ts";
 
@@ -81,41 +82,7 @@ const decodeKey = (key: string, at: YamlLocation): string => {
 /** Track quotes in quoted scalars and JSON flow values, not apostrophes in plain text. */
 const stripInlineComment = (line: string): string => {
   const valueStart = VALUE_PREFIX.exec(line)?.[0].length ?? 0;
-  const value = line.slice(valueStart);
-  const quoted = /^["'[{]/.test(value);
-  if (!quoted) {
-    for (let index = valueStart; index < line.length; index += 1) {
-      if (line[index] === "#" && (index === valueStart || /\s/.test(line[index - 1] ?? ""))) {
-        return line.slice(0, index);
-      }
-    }
-    return line;
-  }
-  let inSingle = false;
-  let inDouble = false;
-  for (let index = valueStart; index < line.length; index += 1) {
-    const char = line[index];
-    if (inDouble && char === "\\") {
-      index += 1;
-      continue;
-    }
-    if (char === "'" && !inDouble) {
-      if (inSingle && line[index + 1] === "'") {
-        index += 1;
-        continue;
-      }
-      inSingle = !inSingle;
-      continue;
-    }
-    if (char === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (char === "#" && !inSingle && !inDouble && (index === 0 || /\s/.test(line[index - 1] ?? ""))) {
-      return line.slice(0, index);
-    }
-  }
-  return line;
+  return line.slice(0, valueStart) + stripYamlLineComment(line.slice(valueStart));
 };
 
 const toLines = (text: string): ReadonlyArray<ParsedLine> => {

@@ -211,6 +211,29 @@ expect(JSON.stringify(warnings)).not.toMatch(/warning-(value|typo)-canary/);
 `} displayCode="lando config --format=json" />
     </Step>
   </Scenario>
+  <Scenario id="unicode-value-comments" render={false} reason="Preserve non-YAML whitespace and the following hash in config values">
+    <Step name="read-literal-hash">
+      <Run runtime="library" code={`const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const conf = join(context.testDir, "config");
+yield* Effect.promise(() => fs.mkdir(conf));
+const value = "word" + String.fromCharCode(0xa0) + "#42";
+yield* Effect.promise(() => fs.writeFile(join(conf, "config.yml"), [
+  "serviceDefaults:",
+  "  environment:",
+  "    TEAM: " + value + " # note",
+  "",
+].join(String.fromCharCode(10))));
+const run = yield* context.runCli("lando config get serviceDefaults.environment --format=json", { env: {
+  LANDO_USER_CONF_ROOT: conf,
+  LANDO_USER_DATA_ROOT: join(context.testDir, "data"),
+  LANDO_USER_CACHE_ROOT: join(context.testDir, "cache"),
+} });
+expect(run.exitCode).toBe(0);
+expect(JSON.parse(run.stdout).result.value).toEqual({ TEAM: value });
+`} displayCode="lando config get serviceDefaults.environment --format=json" />
+    </Step>
+  </Scenario>
 
 `defaultProviderId` is the provider `lando setup` persisted. `LANDO_PROVIDER` overrides it per command and never writes it. See [What persists](../setup/provider-selection.mdx#what-persists).
 
