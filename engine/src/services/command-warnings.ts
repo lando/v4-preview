@@ -4,9 +4,10 @@ import {
   commandWarningOmission,
   mapFailures,
 } from "@lando/sdk/command-result";
+import { canonicalJson } from "@lando/sdk/digest";
 import type { EventError } from "@lando/sdk/errors";
 import { MessageWarnEvent, commandWarningEvent } from "@lando/sdk/events";
-import type { CommandWarning } from "@lando/sdk/schema";
+import type { CommandWarning, ValidationIssue } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Effect, Schema } from "effect";
 import { eventError } from "./event-validation.ts";
@@ -77,9 +78,11 @@ const byKey = (left: string, right: string): number => (left < right ? -1 : left
 const commandWarningKey = (warning: CommandWarning): string => {
   const context = Object.entries(warning.context ?? {}).sort(([left], [right]) => byKey(left, right));
   const remediation = warning.remediation === undefined ? ["absent"] : ["present", warning.remediation];
-  return context.length === 0
-    ? JSON.stringify([warning.code, [], warning.message, remediation])
-    : JSON.stringify([warning.code, context]);
+  const identity =
+    context.length === 0 ? [warning.code, [], warning.message, remediation] : [warning.code, context];
+  return warning.issues === undefined
+    ? JSON.stringify(identity)
+    : canonicalJson([...identity, warning.issues]);
 };
 
 const encoder = new TextEncoder();
@@ -115,6 +118,7 @@ export const makeCommandWarnings = (options?: CommandWarningsOptions): CommandWa
         message: warning.message,
         ...(warning.remediation === undefined ? {} : { remediation: warning.remediation }),
         ...(warning.context === undefined ? {} : { context: { ...warning.context } }),
+        ...(warning.issues === undefined ? {} : { issues: structuredClone(warning.issues) }),
       };
       const key = commandWarningKey(owned);
       if (admitted.has(key)) return false;
@@ -176,11 +180,13 @@ const ownedWarning = (event: {
   readonly code?: string | undefined;
   readonly remediation?: string | undefined;
   readonly context?: Readonly<Record<string, string>> | undefined;
+  readonly issues?: readonly ValidationIssue[];
 }): CommandWarning => ({
   code: event.code ?? UNCODED_WARNING_CODE,
   message: event.body,
   ...(event.remediation === undefined ? {} : { remediation: event.remediation }),
   ...(event.context === undefined ? {} : { context: { ...event.context } }),
+  ...(event.issues === undefined ? {} : { issues: structuredClone(event.issues) }),
 });
 
 /** Event delivery can carry either the encoded or the decoded timestamp; delivery uses an instant. */

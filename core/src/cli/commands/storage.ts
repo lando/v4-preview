@@ -2,9 +2,9 @@ import type { previewAppStorageReset } from "@lando/engine/operations/storage-re
 import { displayWidth, padEndToWidth } from "@lando/renderer/console-layout";
 import { type SummarySection, formatQuietSummary } from "@lando/renderer/summary";
 import type { StorageListResult, StorageResetAppResult } from "@lando/sdk/app";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { Effect } from "effect";
-import { escapeDiagnosticText } from "../diagnostic-text";
 import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
 import { buildStartSummary, renderStartAppResult } from "./start-result";
 

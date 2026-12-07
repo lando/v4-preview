@@ -250,7 +250,7 @@ Before you run `lando start`, `lando info` marks services removed from the Lando
 
 `lando start` removes the container of every service the Landofile no longer defines, prints a notice naming those services, and stops publishing their URLs. `lando restart` and `lando rebuild` remove them too and print the same notice. With `--format=json`, all three commands list the removed services under `result.servicesRemoved`: the field is present and empty when nothing was removed, and a selected `-s` operation that removed nothing omits it. Run `lando info` and check that the removed service no longer appears.
 
-The service's named volumes stay, so if you add the service back later with the same storage, it starts with its old data. To delete that data, use the flags in [Keep data across stop, restart, and destroy](#keep-data-across-stop-restart-and-destroy).
+The service's named volumes stay, so if you add the service back later with the same storage, it starts with its old data. The notice names the retained data volumes, distinguishes those still in use by the app, and points you to `lando storage:prune` for app- or service-scoped data volumes your Landofile no longer declares. Global data volumes stay and aren't eligible for prune. See [Remove volumes your Landofile no longer uses](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
 
 If the removed service was the last one that used `lando` from inside a container, SSH agent forwarding, or GPG agent forwarding, the same command also stops the background worker that served it.
 
@@ -265,7 +265,7 @@ Lando removes a container only when its labels prove it belongs to this app. If 
       <Run command="lando app:config:unset services.db" />
     </Step>
     <Step name="converge">
-      <Verify command="lando start" expect={{ stderr: { regex: "db is no longer defined in the Landofile, so Lando removed its container" } }} />
+      <Verify command="lando start" expect={{ stderr: { regex: "db is no longer defined in the Landofile, so Lando removed its container[\\s\\S]*lando storage:prune" } }} />
     </Step>
     <Step name="inspect">
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"db\"" } } }} />

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { type SudoInvocationHost, sudoInvocationMessage } from "../../bin/sudo-invocation.ts";
+import { sudoGuardRoots } from "../../bin/sudo-roots.ts";
 
 const roots = ["/home/dev/.local/share/lando", "/home/dev/.config/lando", "/home/dev/.cache/lando"];
 
@@ -61,5 +62,27 @@ describe("sudoInvocationMessage", () => {
         host({ roots: () => ["/home/dev2/lando"], ownerOf: () => 0, homeOf: () => "/home/dev" }),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("sudoGuardRoots", () => {
+  const base = {
+    LANDO_USER_DATA_ROOT: "/home/dev/data",
+    LANDO_USER_CONF_ROOT: "/home/dev/conf",
+    LANDO_USER_CACHE_ROOT: "/home/dev/cache",
+  };
+
+  test("returns the resolved roots", () => {
+    expect(sudoGuardRoots(base)).toEqual(["/home/dev/data", "/home/dev/conf", "/home/dev/cache"]);
+  });
+
+  test("still guards the config folder when another root is ambiguous", () => {
+    expect(sudoGuardRoots({ ...base, LANDO_CONFIG__USER_DATA_ROOT: "/home/dev/other" })).toEqual([
+      "/home/dev/conf",
+    ]);
+  });
+
+  test("guards nothing it cannot resolve, so the command's own refusal reports the conflict", () => {
+    expect(sudoGuardRoots({ ...base, LANDO_CONFIG__USER_CONF_ROOT: "/home/dev/other-conf" })).toEqual([]);
   });
 });

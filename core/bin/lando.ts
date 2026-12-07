@@ -13,11 +13,7 @@ import { join } from "node:path";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { resolveLandoRoots, updateHandoffDir } from "@lando/paths";
-import {
-  InvalidConfigFile,
-  mergeGlobalConfigSources,
-  readGlobalConfigSources,
-} from "@lando/paths/config-sources";
+import { coldSettings, readGlobalConfigSources } from "@lando/paths/config-sources";
 
 import { isHelpColorMode } from "../src/cli/help-style";
 import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
@@ -27,6 +23,7 @@ import { cliUserArgv } from "../src/cli/user-argv";
 import { derivedCodegenMessage, isModuleResolveError, missingDerivedCodegen } from "./derived-codegen.ts";
 import { preservedSymlinksMessage } from "./preserve-symlinks.ts";
 import { sudoInvocationMessage, systemSudoInvocationHost } from "./sudo-invocation.ts";
+import { isRootRefusal, sudoGuardRoots } from "./sudo-roots.ts";
 
 ensureHostProxyNoProxy("127.0.0.1");
 ensureHostProxyNoProxy("localhost");
@@ -48,19 +45,18 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
 const isCompiledEntry = Bun.isStandaloneExecutable;
 
 // `LANDO_COLOR` outranks the config file, so the file is read only without it.
-const coldConfigColor = (env: Readonly<Record<string, string | undefined>>): unknown =>
-  env.LANDO_COLOR !== undefined && env.LANDO_COLOR !== ""
-    ? undefined
-    : mergeGlobalConfigSources(
-        readGlobalConfigSources({ env: { ...env }, sources: { user: true, env: true } }),
-      ).tree.color;
+const coldConfigColor = (env: Readonly<Record<string, string | undefined>>): unknown => {
+  if (env.LANDO_COLOR !== undefined && env.LANDO_COLOR !== "") return undefined;
+  const color = coldSettings(readGlobalConfigSources({ env, sources: { user: true, env: true } }))(["color"]);
+  return color._tag === "known" ? color.value : undefined;
+};
 
 const deferredReceiptRoots = () => {
   try {
     const roots = resolveLandoRoots({}, ["userDataRoot"]);
     return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
   } catch (error) {
-    if (error instanceof InvalidConfigFile) return undefined; // Leave receipts alone until config is repaired.
+    if (isRootRefusal(error)) return undefined; // Leave receipts alone until config is repaired.
     throw error;
   }
 };
@@ -82,12 +78,7 @@ const main = async (): Promise<void> => {
     });
     return;
   }
-  const sudoInvocation = sudoInvocationMessage(
-    systemSudoInvocationHost(() => {
-      const roots = resolveLandoRoots();
-      return [roots.userDataRoot, roots.userConfRoot, roots.userCacheRoot];
-    }),
-  );
+  const sudoInvocation = sudoInvocationMessage(systemSudoInvocationHost(() => sudoGuardRoots(process.env)));
   if (sudoInvocation !== undefined) {
     await writeLine("stderr", sudoInvocation);
     process.exit(1);
@@ -126,9 +117,18 @@ const main = async (): Promise<void> => {
       argv.length === 1 &&
       (["version", "shellenv", "recipes"].includes(argv[0] ?? "") ||
         landoControlRole(argv[0] ?? "") === "help");
-    const discovery = { cwd: capturedCwd, resolver: makeAppDiscoveryResolver() };
-    const hasAppContext = async (): Promise<boolean> =>
-      (await discovery.resolver.resolve(discovery.cwd)).kind === "found";
+    const discovery = {
+      cwd: capturedCwd,
+      resolver: makeAppDiscoveryResolver(undefined, undefined, { env: capturedEnv }),
+    };
+    const hasAppContext = async (): Promise<boolean> => {
+      try {
+        return (await discovery.resolver.resolve(discovery.cwd)).kind === "found";
+      } catch (error) {
+        if (isRootRefusal(error)) return argv[0] !== "version" && landoControlRole(argv[0] ?? "") !== "help";
+        throw error;
+      }
+    };
     const appAliasContext = appSensitiveAlias && (await hasAppContext());
     const coldPathAllowed = !hasDiagnosticOverride(argv, capturedEnv);
 
@@ -155,7 +155,7 @@ const main = async (): Promise<void> => {
         await writeLine("stdout", renderShellenv(defaultShellenvShell()));
         return;
       } catch (error) {
-        if (!(error instanceof InvalidConfigFile)) throw error;
+        if (!isRootRefusal(error)) throw error;
         // Dispatch failures through the command's tagged error channel.
       }
     }

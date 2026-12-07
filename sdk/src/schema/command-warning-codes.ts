@@ -1,6 +1,7 @@
 import { Record, Schema } from "effect";
 
 import type { ScanFailureCause } from "./networking.ts";
+import type { ValidationIssue } from "./validation-issue-schema.ts";
 
 // ============================================================================
 // Warning codes emitted by Lando and its bundled plugins
@@ -704,6 +705,7 @@ export type LandoCommandWarning = {
     readonly code: C;
     readonly message: string;
     readonly remediation?: string;
+    readonly issues?: readonly ValidationIssue[];
   } & (keyof ContextFor<C> extends never
     ? { readonly context?: never }
     : { readonly context: C extends keyof ContextVariants ? ContextVariants[C] : ContextFor<C> });

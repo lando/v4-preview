@@ -1,12 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ROOT_ENV_VARIABLES, suppliedRootEnvVariables } from "@lando/paths/overlay";
 
 const rootEnvKeys = [
-  "LANDO_USER_DATA_ROOT",
-  "LANDO_USER_CACHE_ROOT",
-  "LANDO_USER_CONF_ROOT",
-  "LANDO_SYSTEM_PLUGIN_ROOT",
+  ...Object.values(ROOT_ENV_VARIABLES),
   // Setup appends its PATH block to this profile as the test user; never the real one.
   "LANDO_SHELL_PROFILE",
 ] as const;
@@ -19,7 +17,10 @@ let created: string | undefined;
  */
 const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): string | undefined => {
   if (env.LANDO_TEST_USE_REAL_ROOTS === "1") return undefined;
-  const unsetKeys = rootEnvKeys.filter((key) => env[key] === undefined);
+  const supplied = suppliedRootEnvVariables(env);
+  const unsetKeys = rootEnvKeys.filter((key) =>
+    key === "LANDO_SHELL_PROFILE" ? env[key] === undefined : !supplied.includes(key),
+  );
   if (unsetKeys.length === 0) return undefined;
   const root = mkdtempSync(join(tmpdir(), "lando-test-roots-"));
   for (const key of unsetKeys) env[key] = join(root, key.toLowerCase());

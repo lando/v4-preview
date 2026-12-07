@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { resolveConfigDiscovery } from "@lando/paths";
 import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -15,6 +15,7 @@ import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import { configFileError } from "../config/config-file-error.ts";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
+import { withConfigRootResolution } from "../config/roots.ts";
 import { getAtPath } from "../config-write/dot-path";
 import type { EditorRunner } from "../config-write/editor.ts";
 import {
@@ -352,8 +353,15 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ...inputOptions,
     configPath:
       inputOptions.configPath ??
-      makeLandoPaths({ ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources: inputs.sources })
-        .configFile,
+      (yield* withConfigRootResolution(
+        () =>
+          resolveConfigDiscovery({
+            ...inputs.rootOverrides,
+            env: inputs.env,
+            host: inputs.host,
+            sources: inputs.sources,
+          }).configFile,
+      )),
   };
   const subcommand = options.subcommand ?? "view";
   if (subcommand === "telemetry") {

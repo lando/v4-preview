@@ -5,6 +5,7 @@ export interface CommandClaim {
   readonly takesNext: boolean;
   /** A control spelling reserved as a whole token, not a declared short option. */
   readonly standaloneOnly?: true;
+  readonly selectsService?: true;
 }
 
 /** How one owner reads the tokens after its command name. */
@@ -14,6 +15,7 @@ export interface OwnerPolicy {
   /** Table spellings the walker gives Lando before asking claims. */
   readonly reservedOutput: ReadonlyArray<LandoFlagSpelling>;
   readonly expandShortOptions?: true;
+  readonly positionalService?: true;
 }
 
 /** Normalized command lead, followed by the verbatim tail, with Lando's tokens removed. */
@@ -42,6 +44,7 @@ export const requestsVersion = (controls: ReadonlyArray<string>): boolean =>
 type Selection = {
   readonly owner: "command" | "control" | "global";
   readonly consumed: 0 | 1;
+  readonly selectsService?: true;
 };
 
 type ClassifiedOption = Selection & { readonly token: string };
@@ -67,15 +70,23 @@ export const splitCommandTokens = (
 
   const reservedOutput = new Set(policy.reservedOutput);
   const classify = (token: string, next: string | undefined, bundled = false): Selection | undefined => {
-    const match = lando === "none" ? undefined : matchLandoFlag(token, next);
-    const scopedMatch = lando === "all" || match?.flag.output === true ? match : undefined;
+    const match = matchLandoFlag(token, next);
+    const scopedMatch =
+      lando === "all" || (lando === "output" && match?.flag.output === true) ? match : undefined;
     if (scopedMatch !== undefined && reservedOutput.has(scopedMatch.flag.spelling)) {
       return { owner: "global", consumed: scopedMatch.consumed };
     }
     const claim = policy.claims(token, next);
     if (claim !== undefined && (!bundled || !claim.standaloneOnly))
-      return { owner: "command", consumed: claim.takesNext ? 1 : 0 };
-    if (scopedMatch === undefined) return undefined;
+      return {
+        owner: "command",
+        consumed: claim.takesNext ? 1 : 0,
+        ...(claim.selectsService === true ? { selectsService: true } : {}),
+      };
+    if (scopedMatch === undefined)
+      return policy.tail === "command" && match !== undefined && !bundled
+        ? { owner: "command", consumed: match.consumed }
+        : undefined;
     const role = scopedMatch.flag.role;
     if (bundled && (role === "help" || role === "version")) return undefined;
     return {
@@ -84,24 +95,35 @@ export const splitCommandTokens = (
     };
   };
 
-  const hasSeparator = policy.tail === "command" && tokens.includes("--");
   const globals: string[] = [];
   const controls: string[] = [];
   const argv: string[] = [];
   const unknownShortOptions = new Map<number, string>();
-  let tailStart: number | undefined;
+  let tailFrom: number | undefined;
+  let positionalService = policy.positionalService === true;
+  // Exec's first word might name the service, but only a prefix of recognized
+  // flags followed by a separator proves it. Otherwise replay from that word.
+  let serviceLead:
+    | { readonly index: number; readonly argv: number; readonly globals: number; readonly controls: number }
+    | undefined;
 
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token === undefined) continue;
-    // A typed `--` wins over the first positional (exec may name a service before it).
-    if (
-      token === "--" ||
-      (policy.tail === "command" && !hasSeparator && (token === "-" || !token.startsWith("-")))
-    ) {
-      tailStart = argv.length;
-      argv.push(...tokens.slice(index));
+    if (token === "--") {
+      serviceLead = undefined;
+      tailFrom = index;
       break;
+    }
+    if (policy.tail === "command" && (token === "-" || !token.startsWith("-"))) {
+      if (serviceLead !== undefined) break;
+      if (!positionalService || token === "-") {
+        tailFrom = index;
+        break;
+      }
+      serviceLead = { index, argv: argv.length, globals: globals.length, controls: controls.length };
+      argv.push(token);
+      continue;
     }
 
     const next = tokens[index + 1];
@@ -115,9 +137,14 @@ export const splitCommandTokens = (
     ) {
       const bundle = classifyShortOptions(token, next, classify);
       if (bundle.kind === "unknown") {
+        if (serviceLead !== undefined) break;
         unknownShortOptions.set(argv.length, bundle.option);
         argv.push(token);
         continue;
+      }
+      if (bundle.options.some((option) => option.selectsService === true)) {
+        if (serviceLead !== undefined) break;
+        positionalService = false;
       }
       for (const option of bundle.options) {
         const target = option.owner === "global" ? globals : option.owner === "control" ? controls : argv;
@@ -130,6 +157,11 @@ export const splitCommandTokens = (
       continue;
     }
 
+    if (selection === undefined && serviceLead !== undefined) break;
+    if (selection?.selectsService === true) {
+      if (serviceLead !== undefined) break;
+      positionalService = false;
+    }
     const target = selection?.owner === "global" ? globals : selection?.owner === "control" ? controls : argv;
     target.push(token);
     if (selection?.consumed === 1 && next !== undefined) {
@@ -138,14 +170,20 @@ export const splitCommandTokens = (
     }
   }
 
+  if (serviceLead !== undefined) {
+    argv.length = serviceLead.argv;
+    globals.length = serviceLead.globals;
+    controls.length = serviceLead.controls;
+    tailFrom = serviceLead.index;
+  }
   return {
     globals,
     controls,
     help: requestsHelp(controls),
     version: requestsVersion(controls),
     command: {
-      argv,
-      tailStart: tailStart ?? argv.length,
+      argv: tailFrom === undefined ? argv : [...argv, ...tokens.slice(tailFrom)],
+      tailStart: argv.length,
       ...(unknownShortOptions.size === 0 ? {} : { unknownShortOptions }),
     },
   };

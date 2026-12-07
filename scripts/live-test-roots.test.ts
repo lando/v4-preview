@@ -51,7 +51,7 @@ test("forwards TERM and waits for the test child before retiring", async () => {
 
 test.each([
   ...TEST_ROOT_ENV_KEYS.map((key) => ({ ...socketEnv, [key]: "/caller-owned" })),
-  { ...socketEnv, LANDO_USER_CACHE_ROOT: "" },
+  { ...socketEnv, LANDO_CONFIG__USER_CACHE_ROOT: "/caller-owned" },
   { ...socketEnv, LANDO_TEST_USE_REAL_ROOTS: "1" },
   {},
 ])("does not take ownership with caller-owned roots or no live endpoint: %j", async (env) => {

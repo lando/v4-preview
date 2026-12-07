@@ -19,7 +19,6 @@ import {
   isFixedHelpTopic,
   moreRows,
 } from "./root-help-topics";
-import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
 import type { ToolingAvailability } from "./tooling-route";
 
 export type ThisAppHelpRow = {
@@ -34,7 +33,6 @@ export type ColdHelpStyle = {
   readonly style?: boolean;
   readonly thisAppRows?: ReadonlyArray<ThisAppHelpRow>;
   readonly aliasPolicy?: HelpAliasPolicy;
-  readonly toolingMetadata?: ToolingMetadataStatus;
   readonly pluginRows?: ReadonlyArray<ThisAppHelpRow>;
   readonly pluginNotice?: string;
   readonly pluginTopics?: readonly { readonly token: string; readonly summary: string }[];
@@ -251,7 +249,6 @@ export const renderColdRootHelp = (
     style.bold("COMMON"),
     ...formatSection(commonRows(options?.aliasPolicy), style),
     ...thisAppBlock,
-    ...toolingMetadataNotice(options?.toolingMetadata),
     "",
     style.bold("MORE"),
     ...moreLines,
@@ -304,7 +301,6 @@ export const renderColdAllHelp = (options?: ColdHelpStyle): string => {
     style.bold("ALL"),
     ...formatSection(rows, style),
     ...(thisAppRows.length === 0 ? [] : ["", style.bold("THIS APP"), ...formatSection(thisAppRows, style)]),
-    ...toolingMetadataNotice(options?.toolingMetadata),
     ...(options?.pluginNotice === undefined ? [] : [options.pluginNotice]),
   ].join("\n");
 };

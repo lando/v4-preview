@@ -213,7 +213,8 @@ const runCompiledCli = async (
         protocolStdout: false,
         commandAbsent: false,
         payloadStdout: inferStdout,
-        diagnosticOutputArgv: rawArgv,
+        diagnosticOutputArgv: async () =>
+          (await import("./failure-payload-stdout")).staticCommandTailGlobals(rawArgv, head),
       }),
   });
   if (owner === "handled") return;
@@ -578,7 +579,10 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       context = { ...supplied, cwd: await hostProxyCallCwd(options.hostProxy) };
     }
     await runDiscoveryOperation(
-      options.discovery ?? { cwd: context.cwd, resolver: makeAppDiscoveryResolver() },
+      options.discovery ?? {
+        cwd: context.cwd,
+        resolver: makeAppDiscoveryResolver(undefined, undefined, { env: context.env }),
+      },
       () => runCompiledCli(options.argv, options.signal, options.hostProxy, context),
     );
   } catch (error) {

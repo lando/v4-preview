@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
-import type { LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
+import type { ConfigError, LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
 import {
   isBareRecipeReference,
   renderRecipeSnapshot,
@@ -75,6 +75,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   ): Effect.fn.Return<
     AppConfigMigrateResult,
     | LandofileNotFoundError
+    | ConfigError
     | ManagedFileTransactionError
     | AppConfigMigrateError
     | AppConfigMigrateCommitError

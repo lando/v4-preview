@@ -18,8 +18,9 @@ lando run -- composer --version
 ```
 
 This prints the tool's version and destroys the scratch when the tool exits.
-Without `--from`, Lando uses the bundled `toolbox` recipe. Arguments after `--`
-belong to the tool, not to Lando.
+Without `--from`, Lando uses the bundled `toolbox` recipe. Lando consumes `--`
+only before the command starts, so `lando run ls -- -la` passes `ls -- -la`
+to list a file named `-la` rather than set listing options.
 
 Put Lando options before the command. An unknown option such as `--image` there
 fails with exit code 2 before Lando creates a scratch app. Use `--from` to pick
@@ -113,6 +114,11 @@ lando run -- sh -c 'exit 7'
       <Run command="lando run --help" />
       <Verify command="lando run --help" expect={{ stdout: { regex: "--service" } }} />
       <Verify command="lando run --help" expect={{ stdout: { regex: "--keep" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="disposable-run-command-separator" render={false} reason="Check that the disposable runner keeps the inner command's separator">
+    <Step name="keep-command-separator">
+      <Verify command="lando run --format=json ls -- -la" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"ls\",\\s*\"--\",\\s*\"-la\"\\s*\\]" } }} />
     </Step>
   </Scenario>
 </Guide>

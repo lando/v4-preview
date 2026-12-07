@@ -2,17 +2,18 @@ import { compileBunShellScriptCommand } from "@lando/engine/cache/command-compil
 import { readFreshAppCommandCacheForCwd } from "@lando/engine/cache/command-index-writer";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 import { findAppRoot } from "@lando/landofile/discovery";
-import { resolveLandoRoots } from "@lando/paths";
 import {
   type BunShellScriptEmptyError,
   type BunShellScriptFrontMatterError,
   type CacheError,
   type CommandAliasConflictError,
   type CommandAliasTargetError,
+  type ConfigError,
   type LandofileFormConflictError,
   type NotImplementedError,
   ToolingCommandUnavailableError,
 } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { Effect } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import {
@@ -22,10 +23,9 @@ import {
 } from "./built-in-command-registry";
 import { activeCommandAliases, commandAliasPolicyError } from "./command-alias-policy";
 import { buildCommandCatalog } from "./command-catalog";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { toolingCacheRecovery } from "./tooling-cache-status";
-import { readCliAppCommandCache } from "./tooling-command-cache";
+import { commandIndexRoots, readCliAppCommandCache } from "./tooling-command-cache";
 import { type ToolingRoute, bunScriptRoute, normalizedToolingRoute } from "./tooling-route";
 
 export {
@@ -51,13 +51,15 @@ export const resolveAppCommandHelpAliases = Effect.fnUntraced(function* (
   options: ResolveToolingRouteOptions = {},
 ): Effect.fn.Return<
   ReadonlyArray<readonly [string, string]> | undefined,
-  CacheError | CommandAliasConflictError | CommandAliasTargetError
+  CacheError | ConfigError | CommandAliasConflictError | CommandAliasTargetError
 > {
   const invocation = yield* CliInvocation;
-  const appRoot = yield* findAppRoot(options.cwd ?? invocation.cwd);
-  if (appRoot === undefined) return undefined;
   const env = invocation.env;
-  const roots = resolveLandoRoots({ env });
+  const cwd = options.cwd ?? invocation.cwd;
+  const roots = yield* commandIndexRoots(cwd, env);
+  if (roots === undefined) return undefined;
+  const appRoot = yield* findAppRoot(cwd);
+  if (appRoot === undefined) return undefined;
   const cache = yield* readFreshAppCommandCacheForCwd({
     cwd: appRoot,
     env,
@@ -85,6 +87,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
 ): Effect.fn.Return<
   ToolingRoute,
   | CacheError
+  | ConfigError
   | LandofileFormConflictError
   | CommandAliasConflictError
   | CommandAliasTargetError
@@ -100,11 +103,16 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   const name = toolingName(token);
 
   // The invocation, not the process, says where the command runs: in-process hosts never chdir.
-  const appRoot = yield* findAppRoot(options.cwd ?? (yield* CliInvocation).cwd);
+  const invocation = yield* CliInvocation;
+  const cwd = options.cwd ?? invocation.cwd;
+  const roots = yield* commandIndexRoots(cwd, invocation.env);
+  if (roots === undefined) return { _tag: "not-tooling" } as const;
+  const appRoot = yield* findAppRoot(cwd);
   if (appRoot === undefined) return { _tag: "not-tooling" } as const;
 
   const receipt = yield* readCliAppCommandCache({
     cwd: appRoot,
+    roots,
     // A non-fresh index already yields to a built-in alias below; rebuilding first would only run
     // app compile side effects (include pinning) ahead of a command that owns its own policy.
     rebuild: options.rebuild !== false && resolveBuiltInCommand(token) === undefined,

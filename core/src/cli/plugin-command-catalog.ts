@@ -7,8 +7,10 @@ import type {
   PluginContributionGraphShape,
 } from "@lando/engine/plugins/contribution-graph";
 import { resolveLandoRoots } from "@lando/paths";
+import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { RedactionService } from "@lando/redaction/service";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { closestKeys } from "@lando/sdk/schema";
 import { Effect, Exit, Schema } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
@@ -19,7 +21,6 @@ import {
 } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-path-output";
 import { type CommandCatalog, type CommandCatalogEntry, buildCommandCatalog } from "./command-catalog";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import { loadPluginSpec } from "./event-command-target";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";
@@ -212,11 +213,26 @@ export const createPluginCommandCatalog = (
   let freshCache: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }>["payload"] | undefined;
   const freshAppCommandCache = async () => {
     if (freshCache !== undefined) return freshCache;
-    const roots = context === undefined ? undefined : resolveLandoRoots({ env: context.env });
+    const env = context?.env ?? process.env;
+    let roots: ReturnType<typeof resolveLandoRoots>;
+    try {
+      roots = resolveLandoRoots({ env }, ["userConfRoot", "userCacheRoot", "userDataRoot"]);
+    } catch (error) {
+      if (
+        error instanceof InvalidConfigFile ||
+        error instanceof InvalidConfigRoot ||
+        error instanceof RejectedEnvRoot
+      )
+        return undefined;
+      throw error;
+    }
     const receipt = await run(
-      readAppCommandCacheForCwdDetailed(
-        context === undefined || roots === undefined ? {} : { cwd: context.cwd, env: context.env, roots },
-      ),
+      readAppCommandCacheForCwdDetailed({
+        cwd: context?.cwd ?? process.cwd(),
+        env,
+        roots,
+        cacheRoot: roots.userCacheRoot,
+      }),
     );
     if (receipt.status === "fresh") freshCache = receipt.payload;
     return freshCache;

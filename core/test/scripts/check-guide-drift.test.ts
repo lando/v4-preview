@@ -405,8 +405,8 @@ test("a deleted path that matches two features' globs requires both guides", asy
     "src/legacy/x.ts": "export const legacy = 1;\n",
   });
   const twoEntries: readonly HomeGuideEntry[] = [
-    { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["src/**/x.ts"] },
     { feature: "flat-sources", guide: "docs/guides/other.mdx", sources: ["src/*.ts"] },
+    { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["src/**/x.ts"] },
   ];
   await rm(join(root, "src/x.ts"));
 

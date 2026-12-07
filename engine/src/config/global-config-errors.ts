@@ -1,22 +1,12 @@
-import type { ConfigLayer, ConfigOrigin } from "@lando/paths/config-sources";
+import { type ConfigLayer, type ConfigOrigin, rejectedEnvSettingIssue } from "@lando/paths/config-sources";
+import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
 import { ConfigError } from "@lando/sdk/errors";
-import {
-  type ValidationIssue,
-  formatValidationIssueLine,
-  formatValidationIssuePath,
-} from "@lando/sdk/schema";
+import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
 
 /** An issue for each variable the environment overlay refused, attributed to that variable. */
 export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
   stack.flatMap((layer): ValidationIssue[] =>
-    layer.layer === "env"
-      ? layer.rejected.map(({ variable, path, message, suggestion }) => ({
-          path,
-          message,
-          suggestion,
-          source: { layer: "env", variable, path },
-        }))
-      : [],
+    layer.layer === "env" ? layer.rejected.map(rejectedEnvSettingIssue) : [],
   );
 
 export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigin): ValidationIssue => {
@@ -84,8 +74,15 @@ export const globalConfigIssuesError = (
       }),
     ),
   ].sort();
-  const first = issues[0];
-  const detail = `${first === undefined ? "Invalid value." : formatValidationIssueLine({ ...first, message: /[.!?]$/.test(first.message) ? first.message : `${first.message}.` })}${issues.length > 1 ? ` (and ${issues.length - 1} more issues)` : ""}`;
+  const remediationIssues = issues.filter(
+    (issue) =>
+      issue.suggestion === undefined ||
+      (issue.reason !== "env-conflict" && !Object.hasOwn(ROOT_ENV_VARIABLES, issue.path[0] ?? "")),
+  );
+  const detail =
+    issues.length === 0
+      ? "Invalid value."
+      : `${issues.length} validation ${issues.length === 1 ? "issue" : "issues"}.`;
   const onlyFile = sources.length === 1 && issues.every((issue) => issue.source?.layer === "config-file");
   return new ConfigError({
     path: file,
@@ -93,19 +90,25 @@ export const globalConfigIssuesError = (
       ? `Invalid config file ${file}: ${detail}`
       : `Invalid global configuration (${sources.join(" and ")}): ${detail}`,
     issues,
-    remediation: [
-      ...new Set(issues.map((issue) => issue.suggestion)),
-      ...issues
-        .filter((issue) => issue.source?.layer === "env")
-        .map(
-          (issue) => `Unset or fix the environment override for ${formatValidationIssuePath(issue.path)}.`,
-        ),
-      ...(issues.some((issue) => issue.source?.layer === "config-file" && issue.path[0] !== "hostEvents")
-        ? [
-            "Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.",
-          ]
-        : []),
-    ].join(" "),
+    remediation:
+      remediationIssues.length === 0
+        ? "Resolve the reported configuration issues and retry."
+        : [
+            ...new Set(remediationIssues.map((issue) => issue.suggestion)),
+            ...remediationIssues
+              .filter((issue) => issue.source?.layer === "env" && issue.reason !== "env-conflict")
+              .map(
+                (issue) =>
+                  `Unset or fix the environment override for ${formatValidationIssuePath(issue.path)}.`,
+              ),
+            ...(remediationIssues.some(
+              (issue) => issue.source?.layer === "config-file" && issue.path[0] !== "hostEvents",
+            )
+              ? [
+                  "Run `lando config validate`, then use `lando config set <key> <value>` / `lando config unset <key>`, or `lando config edit` to repair config.yml.",
+                ]
+              : []),
+          ].join(" "),
     ...(cause === undefined ? {} : { cause }),
   });
 };

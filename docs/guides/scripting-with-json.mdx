@@ -475,17 +475,19 @@ such as `app:logs` and `app:exec` emit only the terminal envelope under
 JSON and YAML results list command warnings in `warnings`, whether they came
 from Lando or a plugin and whether the command succeeded or failed. Each
 entry has a `code` and a `message`, plus `remediation` and
-string-valued `context` when the publisher supplied them. Lando redacts
+string-valued `context` when the publisher supplied them. Warnings about
+validation can also carry an `issues` array, using the same structure as
+`error.issues`. Lando redacts
 secrets, and a warning published without a code gets `LANDO_MESSAGE_WARN`.
 Look up Lando's codes in the [warning code reference](../reference/warning-codes.mdx).
 For plugin codes, see
 [Warn without failing the command](./plugins/authoring-new-plugin.mdx#warn-without-failing-the-command).
 
 Lando reports a repeated warning once per command. Text mode follows the same
-rule: it prints the message and its remediation once on stderr.
+rule: it prints the message, each issue, and its remediation once on stderr.
 
 A warning carried by the event subscription appears as a `message.warn` frame,
-with the text in `payload.body` and any `code`, `remediation`, and `context`.
+with the text in `payload.body` and any `code`, `remediation`, `context`, and `issues`.
 Read the terminal `envelope.warnings` for the bounded list, including warnings
 raised after the subscription closes. If the reader falls behind and Lando
 drops event frames, the result adds `LANDO_EVENT_FRAMES_DROPPED`. YAML
@@ -725,8 +727,9 @@ and `kind` classifies a schema problem as `type`, `value`, `missing`, or
 contract.
 
 Three independent mistakes produce three issues in one run. Branch on
-`error._tag`, then loop `error.issues`; do not parse `error.message`, which
-is the human rendering of the same list. `lando app:config:lint
+`error._tag`, then loop `error.issues`. The `error.message` headline gives
+the issue count; text output lists the individual problems under `issues:`.
+`lando app:config:lint
 --format=json` reports the same issues as `violations` inside an `ok: true`
 result with `valid: false`, which suits editors that want the list without a
 failing exit. Lint and planning run one shared validation stage, so a
@@ -767,8 +770,9 @@ a project file a service reads, such as a `.nvmrc` that conflicts with
 `package.json` for `type: node`, carries
 `{ layer: "project-file", file, path }` with that file's absolute path; fix the
 named file rather than the Landofile. Branch on
-`source.layer` to pick the fix; do not parse `error.message`, which prefixes
-the first issue with `Invalid config file <path>` or `Invalid global
+`source.layer` to pick the fix. When Lando has an authored line for an issue,
+`line` carries that one-based location. Do not parse `error.message`, which summarizes
+the issue count with `Invalid config file <path>` or `Invalid global
 configuration (<sources>)` depending on which layers failed:
 
 ```sh
@@ -802,14 +806,15 @@ value), `unexpected`, or `missing`; branch on it instead of parsing `message`.
 key, and `lando config describe <key> --format=json` returns the same facts,
 including the key's JSON Schema, before you write. Unchanged issues elsewhere don't block the write;
 the successful envelope carries one `LANDO_CONFIG_PREEXISTING_ISSUES` warning
-naming every remaining issue and its fix. `app:config` and `global:config`
+listing every remaining issue and its fix in that warning's `issues` array.
+`app:config` and `global:config`
 set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 `config edit` still validates the whole edited file.
 
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning
-with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message` and
-`remediation` name the source and the fix. Commands that load resolved config
+with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message`,
+`remediation`, and any `issues` name the source and the fix. Commands that load resolved config
 without rejecting unknown keys, such as `lando config`, report each unknown key
 once as `LANDO_CONFIG_UNKNOWN_KEY`. Read the key from `context.path` and its
 source from `context.file` or, for a non-file source, `context.layer`.

@@ -11,6 +11,7 @@ import { ConfigService, type LandoPaths, PathsService } from "@lando/sdk/service
 import { Context, Effect, Layer, Option, Result } from "effect";
 import { type ConfigDecoderInputs, configCommandIds } from "../config/config-command-ids.ts";
 import { decodeGlobalConfigSources } from "../config/global-config.ts";
+import { withConfigRootResolution } from "../config/roots.ts";
 
 export class GlobalConfigSources extends Context.Service<
   GlobalConfigSources,
@@ -88,7 +89,9 @@ export const layerFromSources = Layer.effectContext(
     const snapshot = GlobalConfigSnapshot.of({
       config: loaded,
       inputs: captured,
-      paths: makeLandoPathsFromRoots(resolveLandoRootsFromSources(sources), platform),
+      paths: yield* withConfigRootResolution(() =>
+        makeLandoPathsFromRoots(resolveLandoRootsFromSources(sources), platform),
+      ),
       warnings,
       takeWarnings: Effect.sync(() => {
         if (!warningsPending) return [];
