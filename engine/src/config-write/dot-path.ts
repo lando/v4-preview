@@ -8,7 +8,6 @@ export interface SelectedEntry {
   readonly value: string;
 }
 
-/** Where a `[field=value]` segment looked: the list it met and what it asked for. */
 interface EntryLookup {
   readonly list: ValidationIssuePath;
   readonly field: string;
@@ -45,11 +44,11 @@ export const resolveSelector = (root: unknown, selector: string): SelectorResolu
   for (const segment of parsed) {
     let resolved: string | number;
     if (segment._tag === "Match") {
-      const lookup = { list: [...path], field: segment.field, value: segment.value };
       const indexes = matchingEntries(cursor, segment.field, segment.value);
-      const [index, ...others] = indexes;
+      const [index] = indexes;
+      const lookup = { list: path.slice(), field: segment.field, value: segment.value };
       if (index === undefined) return { _tag: "Unmatched", ...lookup };
-      if (others.length > 0) return { _tag: "Ambiguous", ...lookup, indexes };
+      if (indexes.length > 1) return { _tag: "Ambiguous", ...lookup, indexes };
       selected.push({ position: path.length, field: segment.field, value: segment.value });
       resolved = index;
     } else resolved = resolvedSegment(cursor, segment);
@@ -59,7 +58,6 @@ export const resolveSelector = (root: unknown, selector: string): SelectorResolu
   return { _tag: "Resolved", path, selected };
 };
 
-/** Whether `entry` is a map whose own `field` is exactly the string `value`. */
 export const entryHasField = (entry: unknown, field: string, value: string): boolean =>
   Predicate.isObject(entry) && !Array.isArray(entry) && Object.hasOwn(entry, field) && entry[field] === value;
 

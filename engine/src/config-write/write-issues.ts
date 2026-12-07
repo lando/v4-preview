@@ -1,4 +1,3 @@
-// How a set or unset judges the issues its candidate trees decode with, and how it reports them.
 import type { ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
 
@@ -48,12 +47,11 @@ export const mergeAttemptIssues = (attempts: readonly DecodeAttempt[]): Validati
       const identity = issueIdentity(issue);
       if (seen.has(identity)) continue;
       seen.add(identity);
-      const shared = identities.every((set) => set.has(identity));
-      if (shared) {
-        merged.push(issue);
-      } else {
-        merged.push({ ...issue, message: `as ${attempt.label}: ${issue.message}` });
-      }
+      merged.push(
+        identities.every((set) => set.has(identity))
+          ? issue
+          : { ...issue, message: `as ${attempt.label}: ${issue.message}` },
+      );
     }
   }
   return merged;

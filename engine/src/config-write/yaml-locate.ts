@@ -132,7 +132,6 @@ const itemScope = (item: LocatedEntry): readonly YamlLine[] => {
   ];
 };
 
-/** Where the entry whose children these are ends: see `LocatedEntry.regionEnd`. */
 const ownedEnd = (children: readonly YamlLine[], indent: number): number | undefined => {
   const lastContent = children.findLastIndex((child) => child.code.trim() !== "");
   let end = children[lastContent]?.end;
@@ -272,7 +271,6 @@ export const locateYamlEdit = (
   return unsupported("uncertain-syntax", "Empty edit path.", []);
 };
 
-/** The items of the block list under a located key, each with its owned region. */
 export const listItemsUnder = (
   entry: LocatedEntry,
   at: ValidationIssuePath,
