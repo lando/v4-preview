@@ -487,6 +487,18 @@ export const TEST_SELECTIONS = [
 
 export const TEST_PRESETS = [
   {
+    id: "schema-contracts",
+    kind: "preset",
+    ignore: ["**/*.integration.test.ts"],
+    paths: [
+      "sdk/test/schema/",
+      "core/test/build/x-extension-*.test.ts",
+      "core/test/build/schema-snapshot.test.ts",
+      "core/test/build/schema-compatibility*.test.ts",
+      "scripts/schema-compatibility/",
+    ],
+  },
+  {
     id: "effect-upgrade",
     kind: "preset",
     ignore: ["**/*.integration.test.ts"],
