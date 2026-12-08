@@ -17,6 +17,7 @@ ${setup}
           CI_PROFILE: \${{ needs.selection.outputs.profile }}
           CI_BROAD: \${{ needs.selection.outputs.broad }}
           CI_MERGE_QUEUE: \${{ needs.selection.outputs.merge_queue }}
+          CI_ARM64_PLANNING_CHANGES: \${{ needs.selection.outputs.arm64_planning_changes }}
           CI_NEEDS: \${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
 `;
@@ -70,6 +71,7 @@ export const applyCiSelection = (workflow: string): string => {
       reason: \${{ steps.select.outputs.reason }}
       provider_changes: \${{ steps.select.outputs.provider_changes }}
       merge_queue: \${{ steps.select.outputs.merge_queue }}
+      arm64_planning_changes: \${{ steps.select.outputs.arm64_planning_changes }}
     steps:
 ${setup}
       - name: Select CI profile
