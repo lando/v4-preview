@@ -93,6 +93,8 @@ Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.
 
 First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
 
+Nobody watches a push run on `main`, so its `report-failure` job files failures as an issue. It waits for every job the `ci` check validates, plus `ci` and `deploy-docs`, and reports any of them whose result is not `success` or `skipped`. It uses the same shared reporter as nightly and the maintenance workflows: it comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report. Only the reporter receives `issues: write` (with `actions: read` to quote job logs). A runner lost before its first step is reported too, even though CI reruns that attempt automatically.
+
 General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build on Ubuntu 24.04 for their older glibc baseline. The focused install/use/uninstall lifecycle also keeps Ubuntu 24.04 coverage without duplicating the broad test suite.
 
 ## Static checks

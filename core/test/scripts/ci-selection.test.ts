@@ -542,7 +542,11 @@ describe("CI selection", () => {
     )(Bun.YAML.parse(renderCiWorkflow()));
     const gate = jobs.ci;
     const required = Object.keys(jobs).filter(
-      (id) => id !== "ci" && id !== "deploy-docs" && jobs[id]?.["continue-on-error"] !== true,
+      (id) =>
+        id !== "ci" &&
+        id !== "deploy-docs" &&
+        id !== "report-failure" &&
+        jobs[id]?.["continue-on-error"] !== true,
     );
     expect([...(gate?.needs ?? [])].sort()).toEqual(required.sort());
     expect(gate?.steps.map(({ run }) => run)).toContain("bun run scripts/validate-ci.ts");

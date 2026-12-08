@@ -21,6 +21,12 @@ ${setup}
         run: bun run scripts/validate-ci.ts
 `;
 
+/** Every job the terminal `ci` gate validates; the isolated-install experiment may fail. */
+export const CI_GATE_NEEDS: readonly string[] = [
+  "selection",
+  ...Object.keys(CI_JOB_TIERS).filter((id) => id !== "bun-install-isolated-experiment"),
+];
+
 export const applyCiSelection = (workflow: string): string => {
   const start = workflow.indexOf("jobs:\n") + "jobs:\n".length;
   const jobs = workflow.slice(start).split(/(?=^ {2}[a-z][a-z0-9-]*:\n)/m);
@@ -74,9 +80,7 @@ ${setup}
         run: bun run scripts/select-ci.ts
 ${selected}
   ci:
-    needs: [selection, ${Object.keys(CI_JOB_TIERS)
-      .filter((id) => id !== "bun-install-isolated-experiment")
-      .join(", ")}]
+    needs: [${CI_GATE_NEEDS.join(", ")}]
     if: \${{ !cancelled() && (${allowReadyPullRequest}) }}
     runs-on: ${LINUX_X64_TEST_RUNNER}
     timeout-minutes: 5
