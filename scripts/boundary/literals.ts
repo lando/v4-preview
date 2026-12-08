@@ -1,6 +1,6 @@
 import ts from "@typescript/typescript6";
 
-import { type ConstBindingResolver, resolveStaticString } from "../module-edge-scan.ts";
+import { type ConstBindingResolver, resolveStaticString } from "../static-string-resolution.ts";
 
 interface PositionedValue {
   readonly value: string;

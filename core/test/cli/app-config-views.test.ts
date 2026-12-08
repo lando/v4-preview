@@ -124,6 +124,40 @@ describe("raw and merged inspection", () => {
     });
   });
 
+  test("selects a list entry by a field in each raw layer and in the merged tree", async () => {
+    await write(".lando.base.yml", "name: inspection\nx-jobs:\n  - name: report\n    every: 1h\n");
+    await write(".lando.yml", "x-jobs:\n  - name: cleanup\n    every: 1d\n  - name: report\n    every: 2h\n");
+    const key = "x-jobs[name=report].every";
+    expect(await run({ source: "raw", subcommand: "get", key })).toMatchObject({
+      value: [
+        { layer: "base", document: "1h" },
+        { layer: "canonical", document: "2h" },
+      ],
+    });
+    expect(await run({ source: "merged", subcommand: "get", key })).toMatchObject({ value: "2h" });
+    const missing = await run({ source: "merged", subcommand: "get", key: "x-jobs[name=nightly]" });
+    expect(Object.hasOwn(missing, "value")).toBe(false);
+  });
+
+  test("refuses a raw read when one layer has two entries with the field, though the merged tree has one", async () => {
+    await write(
+      ".lando.base.yml",
+      "name: inspection\nx-jobs:\n  - name: report\n    every: 1h\n  - name: report\n    every: 3h\n",
+    );
+    await write(".lando.yml", "x-jobs:\n  - name: report\n    every: 2h\n");
+    const key = "x-jobs[name=report].every";
+    await expect(run({ source: "raw", subcommand: "get", key })).rejects.toMatchObject({
+      _tag: "LandofileWriteValidationError",
+      file: join(dir, ".lando.base.yml"),
+      issues: [{ path: ["x-jobs"], reason: "ambiguous-selector" }],
+    });
+    expect(await run({ source: "merged", subcommand: "get", key })).toMatchObject({ value: "2h" });
+    await write(".lando.yml", "x-other: true\n");
+    await expect(run({ source: "merged", subcommand: "get", key })).rejects.toMatchObject({
+      issues: [{ reason: "ambiguous-selector" }],
+    });
+  });
+
   test("retains the selector when every raw layer matches", async () => {
     await write(".lando.base.yml", "name: base\n");
     await write(".lando.yml", "name: canonical\n");

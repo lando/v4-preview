@@ -1,4 +1,3 @@
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { EventCommandExecutorInput } from "@lando/engine/services/event-command-executor";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import { type ShellRedactionCarrier, withShellRedactionTokens } from "@lando/engine/services/shell-runner";
@@ -13,7 +12,7 @@ import {
   failureOutcomeFromCause,
 } from "@lando/sdk/command-result";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
-import { InteractionService, Renderer, StreamFrameSink } from "@lando/sdk/services";
+import { InteractionService, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Context, Effect, Layer, Option } from "effect";
 import { nonInteractiveView } from "../interaction/service";
 import { CliInvocation } from "../runtime/invocation-context";

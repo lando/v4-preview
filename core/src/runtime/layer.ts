@@ -8,7 +8,6 @@ import {
   type BootstrapLifecycleTracker,
   makeBootstrapLifecycleTracker,
 } from "@lando/engine/runtime/bootstrap-lifecycle";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
 import type {
@@ -71,7 +70,7 @@ import type {
   ToolingEngine,
   UserAppResolver,
 } from "@lando/sdk/services";
-import { InteractionService as InteractionServiceTag } from "@lando/sdk/services";
+import { InteractionService as InteractionServiceTag, RuntimeCwd } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect, Layer, Option, Result, Schema } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";

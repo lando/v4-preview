@@ -5,9 +5,10 @@ import {
   describeJsonSchemaPath,
   formatValidationIssuePath,
   getJsonSchema,
+  parseConfigSelector,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import { parseConfigPath } from "./write-core.ts";
+import { parseConfigPath } from "./selector.ts";
 
 export type ConfigSchemaName = "GlobalConfig" | "LandofileShape";
 
@@ -35,6 +36,28 @@ const documentFor = (name: ConfigSchemaName) => {
 const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) =>
   describeJsonSchemaPath(documentFor(name), path);
 
+/**
+ * A `[field=value]` segment describes any entry of its list, so the description names keys the way the
+ * selector spelled them rather than by the stand-in index.
+ */
+const selectedEntryKeys = (
+  description: ConfigKeyDescription,
+  key: string | undefined,
+  path: ValidationIssuePath,
+): ConfigKeyDescription => {
+  const selectsEntry = parseConfigSelector(key ?? "")?.some((segment) => segment._tag === "Match") === true;
+  if (key === undefined || !selectsEntry) return description;
+  const prefix = formatValidationIssuePath(path);
+  const respell = (described: string) => `${key}${described.slice(prefix.length)}`;
+  return {
+    ...description,
+    key,
+    ...(description.keys === undefined
+      ? {}
+      : { keys: description.keys.map((entry) => ({ ...entry, key: respell(entry.key) })) }),
+  };
+};
+
 export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
   kind: ConfigDocumentKind,
   key: string | undefined,
@@ -43,7 +66,7 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
   const path =
     key === undefined || key === "" ? [] : yield* Effect.fromResult(parseConfigPath(key, document.label));
   const description = descriptionFor(document.schema, path);
-  if (Result.isSuccess(description)) return description.success;
+  if (Result.isSuccess(description)) return selectedEntryKeys(description.success, key, path);
   const { parent, ...failure } = description.failure;
   const parentKey = formatValidationIssuePath(parent);
   return yield* Effect.fail(

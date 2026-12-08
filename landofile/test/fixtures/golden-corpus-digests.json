@@ -1677,6 +1677,36 @@
       "digest": "5d0db7f814bc733ac21ae9408e8582e07a77acc38933a0a80a49e38442e91e98"
     },
     {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-clear",
+      "digest": "d4d25e128026c4219543385fa921a89ec074c848bea3ad0225e67bd9c375918a"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-duplicate",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-every",
+      "digest": "fe9ec39deefb806d0278babcd86e1cf594cd5f233eadbc9b7a53e4d87187fa5a"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-merge",
+      "digest": "2e8f901439b05c781d2c9a890e725d39ffd6cba01cdab1bd8d406906c372a592"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-override",
+      "digest": "717e99c11eb38fa79b7b3aa920eb568ddc53e3129d7ec623bac66b73b0b1b23b"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-local-template-name",
+      "invalid": {
+        "status": "invalid",
+        "tag": "ConfigExpressionError"
+      }
+    },
+    {
       "fixture": "docs/guides/schedule/fixtures/schedule-multiline-every",
       "invalid": {
         "status": "invalid",
@@ -2082,6 +2112,10 @@
     {
       "fixture": "docs/guides/your-landofile/fixtures/empty-routes-overlay",
       "digest": "097f0e2646abd0984cb33c6aa15193c8018ddeb1883184e708d08ba82e85e98b"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/flow-list-edits",
+      "digest": "3727e4cf08c18b13f93fd4d0fbf536544a3cfa4ba6413caf7e676723a4753890"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/flow-mapping-rejected",

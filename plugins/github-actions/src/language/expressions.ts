@@ -1,7 +1,7 @@
 import { Evaluator, Lexer, Parser, data, wellKnownFunctions } from "@actions/expressions";
 import {
   Binary,
-  type ContextAccess,
+  ContextAccess,
   type Expr,
   FunctionCall,
   Grouping,
@@ -19,6 +19,7 @@ import {
   UnavailableContext,
   languageError,
 } from "./errors.ts";
+import { partialKnownPairs } from "./partial.ts";
 
 export { UnavailableContext } from "./errors.ts";
 
@@ -75,17 +76,22 @@ const children = (node: Expr): readonly Expr[] =>
           : node instanceof IndexAccess
             ? [node.expr, node.index]
             : [];
-export const expressionFunctionNames = (ast: Expr): readonly string[] => {
+const collectNames = (ast: Expr, name: (node: Expr) => string | undefined): readonly string[] => {
   const names = new Set<string>();
   const pending = [ast];
   while (pending.length) {
     const n = pending.pop();
     if (n === undefined) break;
-    if (n instanceof FunctionCall) names.add(n.functionName.lexeme.toLowerCase());
+    const found = name(n);
+    if (found !== undefined) names.add(found.toLowerCase());
     pending.push(...children(n));
   }
   return [...names];
 };
+export const expressionFunctionNames = (ast: Expr): readonly string[] =>
+  collectNames(ast, (n) => (n instanceof FunctionCall ? n.functionName.lexeme : undefined));
+export const expressionContextNames = (ast: Expr): readonly string[] =>
+  collectNames(ast, (n) => (n instanceof ContextAccess ? n.name.lexeme : undefined));
 const extensions = (options: ExpressionOptions) => {
   const result = new Map<string, FunctionDefinition>();
   if ((options.functions?.size ?? 0) > 5) throw new ExpressionLimit();
@@ -131,43 +137,14 @@ const failure = (
 ) =>
   error instanceof LanguageError
     ? error
-    : languageError(
-        error instanceof ExpressionLimit
-          ? "expression-limit"
-          : error instanceof UnavailableContext
-            ? "context-unavailable"
-            : code,
-        source,
-      );
+    : error instanceof UnavailableContext
+      ? languageError("context-unavailable", source, error.root)
+      : languageError(error instanceof ExpressionLimit ? "expression-limit" : code, source);
 export const validateExpression = (text: string, source: LanguageSource, options: ExpressionOptions = {}) =>
   Effect.try({
     try: () => parseExpression(text, options, resolveLimits(options)),
     catch: (error) => failure(error, source, "expression-syntax"),
   });
-
-// Semantic enumeration of a partial object must wait for its missing fields.
-// Only the budget walker may inspect its known pairs without forcing those fields.
-const partialKnownPairs = new WeakMap<data.Dictionary, () => ReturnType<data.Dictionary["pairs"]>>();
-export class PartialDictionary extends data.Dictionary {
-  constructor(
-    value: data.Dictionary,
-    private readonly missing: readonly string[],
-  ) {
-    super(...value.pairs());
-    partialKnownPairs.set(this, () => super.pairs());
-  }
-  override get(name: string): data.ExpressionData | undefined {
-    const value = super.get(name);
-    if (value === undefined && this.missing.includes(name.toLowerCase())) throw new UnavailableContext();
-    return value;
-  }
-  override pairs(): ReturnType<data.Dictionary["pairs"]> {
-    throw new UnavailableContext();
-  }
-  override values(): data.ExpressionData[] {
-    throw new UnavailableContext();
-  }
-}
 
 interface Measure {
   nodes: number;
@@ -197,8 +174,8 @@ export const measureExpressionValue = (value: data.ExpressionData, limits: Expre
       ancestors.add(v);
       let pairs: ReturnType<data.Dictionary["pairs"]>;
       if (v instanceof data.Dictionary) {
-        const knownPairs = partialKnownPairs.get(v);
-        if (knownPairs !== undefined) pairs = knownPairs();
+        const known = partialKnownPairs(v);
+        if (known !== undefined) pairs = known;
         else {
           if (v.values().length + nodes + pending.length > limits.valueNodes) throw new ExpressionLimit();
           pairs = v.pairs();
@@ -290,7 +267,7 @@ export interface ExpressionBudget {
 }
 export const createExpressionBudget = (): ExpressionBudget => ({ spent: 0, contexts: new WeakSet() });
 class BoundedEvaluator extends Evaluator {
-  private unavailable = false;
+  private unavailable: UnavailableContext | undefined;
   private exhausted = false;
   constructor(
     ast: Expr,
@@ -311,10 +288,10 @@ class BoundedEvaluator extends Evaluator {
       return result;
     } catch (error) {
       // Upstream index access wraps nested errors. Keep only our fixed sentinel state.
-      this.unavailable ||= error instanceof UnavailableContext;
+      if (this.unavailable === undefined && error instanceof UnavailableContext) this.unavailable = error;
       this.exhausted ||= error instanceof ExpressionLimit;
       if (this.exhausted) throw new ExpressionLimit();
-      if (this.unavailable) throw new UnavailableContext();
+      if (this.unavailable !== undefined) throw new UnavailableContext(this.unavailable.root);
       throw error;
     }
   }

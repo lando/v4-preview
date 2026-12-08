@@ -1,0 +1,190 @@
+import { safeText } from "./diagnostics.ts";
+import type { PlannedJob, PlannedWorkflow, WorkflowPlanReport } from "./plan-schema.ts";
+import { count, describeDiagnostics, list, reference, shortList, wrap } from "./render.ts";
+
+// Data-derived strings pass through safeText (idempotent); prose wraps at 78 columns.
+type Reason = NonNullable<PlannedWorkflow["trigger"]>["reason"];
+const reasons: Record<Reason, string> = {
+  "event-matched": "matched",
+  "event-not-declared": "does not declare this event",
+  "branch-filter": "no branches pattern matches the branch",
+  "branch-ignore": "a branches-ignore pattern matches the branch",
+  "tag-filter": "no tags pattern matches the tag",
+  "tag-ignore": "a tags-ignore pattern matches the tag",
+  "ref-kind": "filters only the other ref kind (branches or tags)",
+  "path-filter": "paths filter matched no changed file",
+  "path-ignore": "paths-ignore covers every changed file",
+  "activity-filter": "types filter does not include this activity",
+  "schedule-not-declared": "no declared cron equals the --schedule value",
+  "changed-files-required": "paths filter needs the changed files",
+  "schedule-required": "schedule trigger needs the cron that fired",
+  "filter-unsupported": "a filter cannot be evaluated locally",
+};
+const roots = (depends: readonly string[] | undefined) =>
+  depends === undefined || depends.length === 0 ? "runtime facts" : list(depends);
+
+const describeTarget = (event: WorkflowPlanReport["event"]): string => {
+  switch (event.name) {
+    case "push":
+      return ` to ${safeText(event.ref ?? "")}`;
+    case "pull_request":
+      return ` against ${safeText(event.baseRef ?? "")} (${safeText(event.activity ?? "")})`;
+    case "workflow_dispatch":
+      return event.ref === undefined ? "" : ` on ${safeText(event.ref)}`;
+    case "schedule":
+      return event.schedule === undefined ? "" : ` for '${safeText(event.schedule)}'`;
+    case "workflow_call":
+      return "";
+    default: {
+      const exhaustive: never = event.name;
+      return exhaustive;
+    }
+  }
+};
+
+const describeRunner = (job: PlannedJob): string => {
+  switch (job.strategy.status) {
+    case "not-applicable":
+      return "skipped: condition is false";
+    case "not-expanded":
+      return "reusable workflow (not fetched)";
+    case "runtime":
+      return `matrix depends on ${roots(job.strategy.depends)}`;
+    case "known": {
+      const runsOn = job.legs[0]?.runsOn;
+      if (runsOn === undefined) return "no legs";
+      if (runsOn.status === "runtime") return `runner depends on ${roots(runsOn.depends)}`;
+      const group = runsOn.group === undefined ? [] : [`group ${safeText(runsOn.group)}`];
+      return [...group, list(runsOn.labels)].filter((part) => part !== "").join(", ");
+    }
+    default: {
+      const exhaustive: never = job.strategy.status;
+      return exhaustive;
+    }
+  }
+};
+const describeCondition = (job: PlannedJob): string => {
+  switch (job.condition.status) {
+    case "always":
+    case "never":
+      return "";
+    case "when-needs-succeed":
+      return `when ${shortList(job.needs)} ${job.needs.length === 1 ? "succeeds" : "succeed"}`;
+    case "runtime":
+      return `runtime condition (${roots(job.condition.depends)})`;
+    default: {
+      const exhaustive: never = job.condition.status;
+      return exhaustive;
+    }
+  }
+};
+const describeLegs = (job: PlannedJob): string => {
+  if (
+    job.strategy.status !== "known" ||
+    (job.legCount === 1 && Object.keys(job.legs[0]?.matrix ?? {}).length === 0)
+  )
+    return "";
+  const names = job.legs.map((leg) => (leg.name.status === "known" ? leg.name.value : "dynamic name"));
+  return `${count(job.legCount, "leg")}${names.length === 0 ? "" : `: ${shortList(names)}`}`;
+};
+const describeFindings = (findings: PlannedWorkflow["findings"]): string[] =>
+  findings.flatMap((finding) => [
+    `  finding: ${finding.feature} (${reference(finding.source)})`,
+    ...wrap(safeText(finding.remediation), "    "),
+  ]);
+
+const describeTrigger = (workflow: PlannedWorkflow): string[] => {
+  const trigger = workflow.trigger;
+  if (trigger === undefined || trigger.status === "matched") return [];
+  // A schedule row names its declared crons; the caller picks the one that fired.
+  const fix =
+    trigger.crons === undefined
+      ? trigger.remediation
+      : `declares ${trigger.crons.map((cron) => `'${safeText(cron)}'`).join(", ")}; pass --schedule '<cron>'`;
+  return [
+    `  ${reasons[trigger.reason]} (${reference(trigger.source)})`,
+    ...(fix === undefined ? [] : wrap(safeText(fix), "    ")),
+  ];
+};
+// Rows that only say "this workflow does not declare the event" collapse into one line.
+const undeclared = (workflow: PlannedWorkflow) => workflow.trigger?.reason === "event-not-declared";
+const describeUndeclared = (workflows: readonly PlannedWorkflow[], event: string): string[] =>
+  workflows.length === 0
+    ? []
+    : [
+        "",
+        ...wrap(
+          `${count(workflows.length, "workflow")} ${workflows.length === 1 ? "does" : "do"} not declare ${event}: ${shortList(
+            workflows.map((workflow) => workflow.source.workflow.replace(/^\.github\/workflows\//u, "")),
+          )}`,
+          "",
+        ),
+      ];
+const describeAnalysis = (workflow: PlannedWorkflow): string[] =>
+  (workflow.analysis?.diagnostics ?? []).flatMap((item) => [
+    `  ${reference(item.source)}  ${item.code}${item.cycle === undefined ? "" : `: ${item.cycle.map(safeText).join(" -> ")}`}`,
+    ...wrap(safeText(item.remediation), "    "),
+  ]);
+const describeJobs = (workflow: PlannedWorkflow): string[] => {
+  const width = workflow.jobs.reduce((max, job) => Math.max(max, safeText(job.id).length), 0);
+  return workflow.jobs.flatMap((job) => [
+    `  ${[safeText(job.id).padEnd(width), describeRunner(job), describeCondition(job), describeLegs(job)]
+      .filter((part) => part !== "")
+      .join("  ")}`,
+    ...describeFindings(job.findings),
+  ]);
+};
+const workflowStatus = (workflow: PlannedWorkflow): string => {
+  switch (workflow.inspection) {
+    case "uninspected":
+      return "not inspected";
+    case "failed":
+      return `${count(workflow.diagnostics.length, "error")}${workflow.diagnosticsTruncated ? "+" : ""}`;
+    case "inspected":
+      return workflow.trigger === undefined
+        ? "inspected"
+        : workflow.trigger.status === "matched" && workflow.analysis?.status === "failed"
+          ? "matched, not planned"
+          : workflow.trigger.status.replace("-", " ");
+    default: {
+      const exhaustive: never = workflow.inspection;
+      return exhaustive;
+    }
+  }
+};
+const describeWorkflow = (workflow: PlannedWorkflow): string[] => [
+  `${safeText(workflow.source.workflow)}${workflow.name === undefined ? "" : `  ${safeText(workflow.name)}`}  ${workflowStatus(workflow)}`,
+  ...describeDiagnostics(workflow),
+  ...describeTrigger(workflow),
+  ...describeAnalysis(workflow),
+  ...describeJobs(workflow),
+  ...describeFindings(workflow.findings),
+  ...(workflow.requiredSecrets === undefined
+    ? []
+    : [`  requires secrets: ${list(workflow.requiredSecrets)}`]),
+];
+
+export const renderPlan = (report: WorkflowPlanReport): string => {
+  const { summary, event } = report;
+  const parts = [
+    `${summary.matched} matched`,
+    `${summary.notMatched} not matched`,
+    `${summary.undetermined} undetermined`,
+  ];
+  if (summary.failed > 0) parts.push(`${summary.failed} failed`);
+  if (summary.uninspected > 0) parts.push(`${summary.uninspected} not inspected`);
+  return [
+    `GitHub Actions plan (offline): ${event.mode} ${event.name}${describeTarget(event)}`,
+    `${count(summary.workflows, "workflow")}: ${parts.join(", ")}`,
+    ...report.workflows
+      .filter((workflow) => !undeclared(workflow))
+      .flatMap((workflow) => ["", ...describeWorkflow(workflow)]),
+    ...describeUndeclared(report.workflows.filter(undeclared), event.name),
+    "",
+    ...wrap(
+      "Matched against local YAML only; nothing was executed or fetched. GitHub delivery, default-branch rules, approvals, and repository settings were not checked.",
+      "",
+    ),
+    ...(report.truncated ? wrap("Some values or legs were left out to fit the report budget.", "") : []),
+  ].join("\n");
+};

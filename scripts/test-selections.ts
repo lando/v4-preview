@@ -40,6 +40,29 @@ const setupElevationTerminal = [
 ];
 const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
 const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
+// CI runs `core/test/live` in two matrix cells. This half ends with the poweroff suite, so the
+// second half starts from a powered-off runtime as it did in one cell. The files keep the order
+// the Ubuntu runner's directory walk gave them, because some suites still depend on file order
+// (#2231). New files join the second half.
+const coreLiveFirstHalf = [
+  "core/test/live/start-scanner-live.integration.test.ts",
+  "core/test/live/convergence-cli.test.ts",
+  "core/test/live/dump-stdio-live.integration.test.ts",
+  "core/test/live/secret-postgres-live.integration.test.ts",
+  "core/test/live/shared-engine-data-roots-live.integration.test.ts",
+  "core/test/live/scratch-fork-live.integration.test.ts",
+  "core/test/live/database-credentials-live.integration.test.ts",
+  "core/test/live/mssql-transfer-failure-live.integration.test.ts",
+  "core/test/live/mcp-command-completion-live.integration.test.ts",
+  "core/test/live/git-worktree-apps-live.integration.test.ts",
+  "core/test/live/data-root-isolation-live.integration.test.ts",
+  "core/test/live/global-traefik-live.integration.test.ts",
+  "core/test/live/config-drift-live.integration.test.ts",
+  "core/test/live/mariadb-snapshot-journey-live.integration.test.ts",
+  "core/test/live/service-certificates-live.integration.test.ts",
+  "core/test/live/built-image-reclamation-live.integration.test.ts",
+  "core/test/live/poweroff-live.integration.test.ts",
+];
 const helperJobs = [
   "ci.yml",
   "nightly.yml",
@@ -189,12 +212,19 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_PODMAN_SOCKET",
   },
   {
-    id: "providers-core-live",
+    id: "providers-core-live-1",
     usesInheritedLivePodmanRoots: true,
-    paths: ["core/test/live/"],
-    ignore: separatelySelectedLiveTests,
+    paths: coreLiveFirstHalf,
     jobs: live,
     needs: "Live provider socket and compiled CLI; shared-engine-data-roots uses the explicit Podman socket",
+  },
+  {
+    id: "providers-core-live-2",
+    usesInheritedLivePodmanRoots: true,
+    paths: ["core/test/live/"],
+    ignore: [...separatelySelectedLiveTests, ...coreLiveFirstHalf],
+    jobs: live,
+    needs: "Live provider socket and compiled CLI",
   },
   {
     id: "providers-mssql-activation",

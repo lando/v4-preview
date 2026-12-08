@@ -68,6 +68,34 @@
       "api": 4,
       "bootstrap": "app",
       "contributes": {
+        "commands": [
+          {
+            "id": "github-actions:list",
+            "mcpAllowed": true,
+            "summary": "Inspect local GitHub Actions workflows without executing or fetching anything."
+          },
+          {
+            "id": "github-actions:plan",
+            "mcpAllowed": true,
+            "summary": "Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything."
+          }
+        ]
+      },
+      "description": "Offline GitHub Actions workflow inspection and planning for Lando.",
+      "enabled": true,
+      "name": "@lando/github-actions",
+      "requires": {
+        "@lando/core": "^4.0.0"
+      },
+      "version": "0.0.0"
+    },
+    "name": "@lando/github-actions"
+  },
+  {
+    "manifest": {
+      "api": 4,
+      "bootstrap": "app",
+      "contributes": {
         "configTranslators": [
           {
             "detects": ["**/.lando.yml", "**/.lando.*.yml"],

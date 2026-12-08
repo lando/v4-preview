@@ -37,10 +37,10 @@ test.each([
     "name: demo\nx-notes: |\n  notes\n  # note\n# outside\n",
     "name: demo\nx-notes: |\n  notes\n  # note\nincludes:\n  - .lando/new.yml\n# outside\n",
   ],
-  ["includes: [] # list\n", "includes: [.lando/new.yml] # list\n"],
+  ["includes: [] # list\n", "includes: # list\n  - .lando/new.yml\n"],
   [
     "includes: [] # list\nservices: !override {} # authored directive\n",
-    "includes: [.lando/new.yml] # list\nservices: !override {} # authored directive\n",
+    "includes: # list\n  - .lando/new.yml\nservices: !override {} # authored directive\n",
   ],
   [
     'includes: [".lando/one # two.yml", ] # list\n',

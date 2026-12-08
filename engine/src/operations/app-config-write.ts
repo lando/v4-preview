@@ -94,7 +94,7 @@ const appConfigDocument = <ERead, EWrite, RRead>(
   return {
     file,
     readText: verb === "edit" ? Effect.succeed(attempt.text) : mutableAppConfigText(file, attempt.text, verb),
-    editCommand: "lando app:config edit",
+    configCommand: "lando app:config",
     schema: "LandofileShape" as const,
     parse: (content: string) =>
       parseLandofile({ file, content, cwd: appRoot }).pipe(

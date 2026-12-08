@@ -121,6 +121,7 @@ export const buildConfig: BuildConfig = {
     },
     { name: "@lando/sql", path: "plugins/sql" },
     { name: "@lando/schedule", path: "plugins/schedule" },
+    { name: "@lando/github-actions", path: "plugins/github-actions" },
     { name: "@lando/lando4", path: "plugins/lando4" },
     {
       name: "@lando/lando3",

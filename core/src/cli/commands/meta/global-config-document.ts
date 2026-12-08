@@ -140,7 +140,7 @@ export const globalConfigDocument = <ERead, EWrite, RRead>(
         )
       : Effect.succeed(attempt.text),
   parse: (text: string) => parseGlobalTree(file, text),
-  editCommand: "lando global:config edit",
+  configCommand: "lando global:config",
   schema: "LandofileShape" as const,
   decode: decodeGlobalConfigDocument(file),
   validateText: (content: string) =>

@@ -8,8 +8,6 @@ import { CommandSpec, ContainerUser } from "./primitives.ts";
 // Cron cadence: named schedules, clock-aligned @every steps, 5-field cron.
 // ============================================================================
 
-const REPLACE = { kind: "replace" } as const;
-
 const CRON_MACROS = {
   "@yearly": "0 0 1 1 *",
   "@annually": "0 0 1 1 *",
@@ -166,7 +164,7 @@ export const ScheduleJob = Schema.Struct({
 export type ScheduleJob = typeof ScheduleJob.Type;
 
 // ============================================================================
-// Service schedule list: replacing array with unique job names.
+// Service schedule list: jobs merge across layers by name, which stays unique.
 // ============================================================================
 
 const uniqueScheduleJobNames = Schema.makeFilter((jobs: ReadonlyArray<ScheduleJob>) => {
@@ -180,7 +178,12 @@ const uniqueScheduleJobNames = Schema.makeFilter((jobs: ReadonlyArray<ScheduleJo
   return undefined;
 });
 
-export const ScheduleConfig = layerMerge(Schema.Array(ScheduleJob), REPLACE)
+export const ScheduleConfig = layerMerge(Schema.Array(ScheduleJob), {
+  kind: "keyed",
+  identity: "schedule-name",
+  whenUnkeyed: "replace",
+  onMatch: "merge",
+})
   .annotate({
     identifier: "ScheduleConfig",
     title: "Schedule",

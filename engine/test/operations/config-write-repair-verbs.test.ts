@@ -23,7 +23,7 @@ const fixture = () => {
       dryRun: false,
       readText: Effect.succeed("# my comment\nname: 42\nport: invalid\nenabled: invalid\n"),
       parse: parseMinimalYaml,
-      editCommand: "lando config edit",
+      configCommand: "lando config",
       decode: (tree: unknown) =>
         Schema.decodeUnknownResult(schema)(tree, { errors: "all" }).pipe(
           Result.mapError(validationIssuesFromCause),

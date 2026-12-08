@@ -1,23 +1,19 @@
 import type { LanguageSource } from "../language/errors.ts";
 import { eventError } from "./errors.ts";
 
-// Deliberate bounded subset shared by separate event/hash policies: literals, *, **,
-// and ordered leading !. Character classes, escapes, ?, + and extglobs are refused.
-export const validatePatterns = (
-  patterns: readonly string[],
-  source: LanguageSource,
-  policy: "event" | "hash",
-  allowNegative = true,
-): void => {
+// The hashFiles() policy: a deliberate bounded subset of literals, *, ** and ordered
+// leading !. Character classes, escapes, ?, + and extglobs are refused. Event filters
+// use the full GitHub filter grammar in filter-pattern.ts instead.
+export const validatePatterns = (patterns: readonly string[], source: LanguageSource): void => {
   if (patterns.length > 128) throw eventError("event-limit", source);
   for (const raw of patterns) {
-    const pattern = raw.startsWith("!") && allowNegative ? raw.slice(1) : raw;
+    const pattern = raw.startsWith("!") ? raw.slice(1) : raw;
     if (
       !pattern ||
       pattern.length > 512 ||
       /[\p{Cc}\p{Cf}\\?[\]{}()+!]/u.test(pattern) ||
       pattern.split("/").some((p) => p === ".." || p === ".") ||
-      (policy === "hash" && /^(?:\/|[a-z]:)/iu.test(pattern)) ||
+      /^(?:\/|[a-z]:)/iu.test(pattern) ||
       pattern.includes("***")
     )
       throw eventError("pattern-unsupported", source);

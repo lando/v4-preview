@@ -17,7 +17,7 @@ export const languageSource = (source: LanguageSource): LanguageSource => ({
   ...(Number.isSafeInteger(source.line) && (source.line ?? 0) > 0 ? { line: source.line } : {}),
   ...(Number.isSafeInteger(source.column) && (source.column ?? 0) > 0 ? { column: source.column } : {}),
 });
-const codes = [
+export const languageCodes = [
   "source-limit",
   "file-limit",
   "yaml-syntax",
@@ -37,17 +37,41 @@ const codes = [
   "context-unavailable",
   "template-key",
 ] as const;
+// Context roots an expression can wait on; `job-status` stands for the status functions.
+export const contextRoots = [
+  "github",
+  "inputs",
+  "vars",
+  "needs",
+  "strategy",
+  "matrix",
+  "job",
+  "runner",
+  "env",
+  "steps",
+  "secrets",
+  "job-status",
+] as const;
+export const ContextRoot = Schema.Literals(contextRoots);
+export type ContextRoot = typeof ContextRoot.Type;
+export const isContextRoot = Schema.is(ContextRoot);
 export class LanguageError extends Schema.TaggedError<LanguageError>()("LanguageError", {
   message: Schema.Literal("GitHub Actions language input could not be processed."),
-  code: Schema.Literals(codes),
+  code: Schema.Literals(languageCodes),
   source: LanguageSourceSchema,
+  context: Schema.optionalKey(ContextRoot),
   remediation: Schema.String,
 }) {}
-export const languageError = (code: (typeof codes)[number], source: LanguageSource): LanguageError =>
+export const languageError = (
+  code: (typeof languageCodes)[number],
+  source: LanguageSource,
+  context?: ContextRoot,
+): LanguageError =>
   new LanguageError({
     message: "GitHub Actions language input could not be processed.",
     code,
     source: languageSource(source),
+    ...(context === undefined ? {} : { context }),
     remediation:
       code === "yaml-alias-key"
         ? "Use a literal YAML mapping key; aliases are supported only in values."
@@ -59,8 +83,10 @@ export const languageError = (code: (typeof codes)[number], source: LanguageSour
   });
 // A fixed sentinel permits lazy contexts without embedding unavailable values in diagnostics.
 export class UnavailableContext extends Error {
-  constructor() {
+  readonly root: ContextRoot | undefined;
+  constructor(root?: string) {
     super("Context is unavailable at this phase.");
+    this.root = isContextRoot(root) ? root : undefined;
   }
 }
 export class ExpressionLimit extends Error {}

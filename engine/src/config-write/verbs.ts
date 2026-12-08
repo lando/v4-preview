@@ -4,16 +4,18 @@ import { Effect, Result } from "effect";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { type ConfigDocument, persistMutation, resolveDocumentEffect as resolve } from "./document.ts";
 import { setAtPath, unsetAtPath } from "./dot-path";
-import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
 import { prepareConfigEdit } from "./prepare-edit";
+import { selectedEntryRefusal } from "./selected-entry.ts";
+import { parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
 import { parseTypedValue } from "./value-parse";
+import { type ValueType, parseConfigValue, writeValidationErrorFromIssues } from "./write-core";
 import {
-  type ValueType,
-  parseConfigPath,
-  parseConfigValue,
-  resolveConfigPath,
-  writeValidationErrorFromIssues,
-} from "./write-core";
+  type DecodeAttempt,
+  blockingIssues,
+  failureRemediation,
+  interpretationLabel,
+  mergeAttemptIssues,
+} from "./write-issues.ts";
 import { authoredTreesEqual } from "./yaml-verify.ts";
 
 export {
@@ -23,83 +25,7 @@ export {
 } from "./document.ts";
 export { runEditVerb } from "./edit.ts";
 
-interface DecodeAttempt {
-  readonly label: string;
-  readonly issues: readonly ValidationIssue[];
-}
-
 type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
-
-const interpretationLabel = (value: unknown): string => {
-  if (typeof value === "string") return "text";
-  if (value === null) return "null";
-  if (typeof value === "object") return "yaml";
-  return typeof value;
-};
-
-const issueIdentity = ({ path, message, source }: ValidationIssue): string =>
-  JSON.stringify([
-    path,
-    message,
-    source?.layer,
-    source?.path,
-    source !== undefined && "file" in source ? source.file : undefined,
-    source !== undefined && "variable" in source ? source.variable : undefined,
-  ]);
-
-const blockingIssues = (
-  issues: readonly ValidationIssue[],
-  baseline: readonly ValidationIssue[],
-  path: ValidationIssuePath,
-): readonly ValidationIssue[] => {
-  const existing = new Set(baseline.map(issueIdentity));
-  return issues.filter(
-    (issue) =>
-      !existing.has(issueIdentity(issue)) || path.every((segment, index) => issue.path[index] === segment),
-  );
-};
-
-// Issues every interpretation shares stay as-is; the rest name the interpretation that produced them.
-const mergeAttemptIssues = (attempts: readonly DecodeAttempt[]): ValidationIssue[] => {
-  const identities = attempts.map((attempt) => new Set(attempt.issues.map(issueIdentity)));
-  const seen = new Set<string>();
-  const merged: ValidationIssue[] = [];
-  for (const attempt of attempts) {
-    for (const issue of attempt.issues) {
-      const identity = issueIdentity(issue);
-      if (seen.has(identity)) continue;
-      seen.add(identity);
-      const shared = identities.every((set) => set.has(identity));
-      if (shared) {
-        merged.push(issue);
-      } else {
-        merged.push({ ...issue, message: `as ${attempt.label}: ${issue.message}` });
-      }
-    }
-  }
-  return merged;
-};
-
-const failureRemediation = (
-  attempts: readonly DecodeAttempt[],
-  selector: { readonly key: string; readonly path: ValidationIssuePath },
-  schema: ConfigSchemaName | undefined,
-): string => {
-  const identities = attempts.map((attempt) =>
-    JSON.stringify([...new Set(attempt.issues.map(issueIdentity))].sort()),
-  );
-  const issues = attempts.flatMap((attempt) => attempt.issues);
-  // The key's summary explains a value the decoder rejects (any issue with a `kind`). A check past the
-  // decoder, such as an unknown command id, says what fits itself; "takes text" would blame the type.
-  const schemaRejected = issues.some((issue) => issue.kind !== undefined);
-  const summary = schema === undefined ? undefined : configKeySummary(schema, selector.path);
-  const suggestion = issues.find((issue) => issue.suggestion !== undefined)?.suggestion;
-  const takes = summary === undefined ? "" : `\`${selector.key}\` takes ${summary}. `;
-  const fix = suggestion === undefined ? "" : `${suggestion} `;
-  const lead = schemaRejected ? takes : fix;
-  const typeHint = new Set(identities).size > 1 ? ", or pass `--type` to force how the value is parsed" : "";
-  return `${lead}Fix the reported issue(s)${typeHint}, then retry the write. The file was left unchanged.`;
-};
 
 export const runSetVerb = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,
@@ -117,21 +43,27 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly dryRun: boolean;
   },
 ) {
-  const parsedPath = parseConfigPath(input.key, input.file);
+  const parsedPath = parseConfigPath(input.key, input.file, "set");
   const refusal = Result.isSuccess(parsedPath) ? input.checkPath?.(parsedPath.success) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.parse(source));
   yield* Effect.fromResult(parsedPath);
-  const path = yield* Effect.fromResult(resolveConfigPath(tree, input.key, input.file));
+  const target = yield* Effect.fromResult(resolveSetPath(tree, input.key, input.file));
+  const { path } = target;
   const value = yield* Effect.fromResult(parseConfigValue(input.raw, input.type ?? "string", input.file));
-  const candidates = [{ next: setAtPath(tree, path, value), value }];
+  const interpretations = [{ next: setAtPath(tree, path, value), value }];
   if (input.type === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
     if (Result.isSuccess(parsed) && typeof parsed.success !== "string") {
-      candidates.push({ next: setAtPath(tree, path, parsed.success), value: parsed.success });
+      interpretations.push({ next: setAtPath(tree, path, parsed.success), value: parsed.success });
     }
   }
+  const renames = interpretations.map(({ next }) =>
+    selectedEntryRefusal(target, { next, operation: "set" }, input),
+  );
+  const candidates = interpretations.filter((_, index) => renames[index] === undefined);
+  if (candidates.length === 0 && renames[0] !== undefined) return yield* Effect.fail(renames[0]);
   const attempts: DecodeAttempt[] = [];
   let baseline: readonly ValidationIssue[] | undefined;
   for (const candidate of candidates) {
@@ -217,8 +149,14 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   const source = yield* input.readText;
   const tree = yield* resolve(input.parse(source));
   yield* Effect.fromResult(parsedPath);
-  const path = yield* Effect.fromResult(resolveConfigPath(tree, input.key, input.file));
-  const mutation = unsetAtPath(tree, path);
+  const target = yield* Effect.fromResult(resolveWriteTarget(tree, input.key, input.file));
+  const path = target._tag === "Resolved" ? target.path : undefined;
+  const mutation = path === undefined ? { next: tree, changed: false } : unsetAtPath(tree, path);
+  const rename =
+    target._tag === "Resolved"
+      ? selectedEntryRefusal(target, { next: mutation.next, operation: "unset" }, input)
+      : undefined;
+  if (rename !== undefined) return yield* Effect.fail(rename);
   const evaluated = yield* captureCommandWarnings(Effect.suspend(() => resolve(input.decode(mutation.next))));
   const decoded = evaluated.value;
   const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
@@ -238,9 +176,10 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
       }),
     );
   }
-  const text = mutation.changed
-    ? yield* prepareConfigEdit({ ...input, path, source, tree, next: mutation.next, operation: "unset" })
-    : source;
+  const text =
+    mutation.changed && path !== undefined
+      ? yield* prepareConfigEdit({ ...input, path, source, tree, next: mutation.next, operation: "unset" })
+      : source;
   yield* persistMutation(input, {
     text,
     shouldWrite: !input.dryRun && mutation.changed,
