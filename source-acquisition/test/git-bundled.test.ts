@@ -357,6 +357,7 @@ test.each([
   "http://example.test/r.git",
   "https://wrong.test/r.git",
   "ssh://wrong.test/r.git",
+  "git@wrong.test:team/r.git",
   "file:///srv/r.git",
 ])("host Git refuses rewritten source %s before its network command", async (rewritten) => {
   let networkCalls = 0;
