@@ -7,22 +7,12 @@ export const PHP_WP_CLI = {
   url: "https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar",
 } as const;
 
-const WORDPRESS_INI = {
-  path: "/usr/local/etc/php/conf.d/50-lando-wordpress.ini",
-  content: "memory_limit = 512M\n",
-} as const;
-
 export const PHP_WP_CLI_STEP: ServiceBuildStepIntent = {
   id: "service-lando.php:wp-cli",
   phase: "build",
-  command: ["set -eux", `printf '%s\\n' '${WORDPRESS_INI.content.trimEnd()}' > ${WORDPRESS_INI.path}`].join(
-    " && ",
-  ),
+  command: "WP_CLI_ALLOW_ROOT=1 wp --version",
   user: "root",
-  buildKeyInputs: {
-    wpCli: { version: PHP_WP_CLI.version, sha256: PHP_WP_CLI.sha256 },
-    wordpressIni: WORDPRESS_INI,
-  },
+  buildKeyInputs: { wpCli: { version: PHP_WP_CLI.version, sha256: PHP_WP_CLI.sha256 } },
   acquisitions: [
     phpPinnedFileAcquisition({ tool: "wp-cli", ...PHP_WP_CLI, path: "/usr/local/bin/wp", executable: true }),
   ],

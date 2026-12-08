@@ -9,7 +9,6 @@ import {
   phpAppserver,
 } from "../source-php.ts";
 import { DRUPAL_CMS_GIT_ARTIFACT, drupalCmsInstallCommand } from "./commands.ts";
-import { DRUPAL_CMS_PHP_INI_PATH, DRUPAL_CMS_PHP_INI_TARGET } from "./php-config.ts";
 
 const scaffold = (testing: boolean) => ({
   services: {
@@ -40,9 +39,6 @@ export const source = {
       appserver: {
         ...phpAppserver("drupal"),
         environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl },
-        mounts: [
-          { source: `./${DRUPAL_CMS_PHP_INI_PATH}`, target: DRUPAL_CMS_PHP_INI_TARGET, readOnly: true },
-        ],
         build: {
           artifact: [DRUPAL_CMS_GIT_ARTIFACT],
           ...scaffold(false).services.appserver.build,
@@ -70,7 +66,6 @@ export const source = {
     ...drupalSiteTestingVariants,
     { when: "{{ options.testing }}", config: scaffold(true) },
   ],
-  files: [{ src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH }],
   messages: [
     {
       text: "Run 'lando start' to scaffold Drupal CMS, then install with 'lando drupal-cms-install'.",

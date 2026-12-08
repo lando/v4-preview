@@ -70,7 +70,7 @@ writes to the Windows bind mount faster.
 
 `--yes` uses PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome when scaffolding a new site. To use PHP 8.6, pass `--answer=php=8.6`.
 
-The generated `.lando/php/drupal-cms.ini` sets a 512M PHP memory limit for Drush and web requests. Edit that file to change the limit.
+Lando's stock PHP baseline (`10-lando-baseline.ini`) sets a 512M memory limit for Drush and web requests and accepts 100 MB uploads. Mount a later drop-in such as `zz-custom.ini` to change them.
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:

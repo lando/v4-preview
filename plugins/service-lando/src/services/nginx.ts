@@ -107,6 +107,10 @@ const phpFastcgiCommand = (
       `  listen ${String(ports.listen)};`,
       `  root ${webroot};`,
       "  index index.php index.html;",
+      // PHP's post_max_size/upload_max_filesize decide. Server scope covers
+      // front-controller requests that enter via `location /`; http scope would
+      // duplicate a user's `conf.d/*.conf` drop-in and fail nginx startup.
+      "  client_max_body_size 0;",
       ...nginxErrorPageConfigLines(),
       ...nginxHiddenPathConfigLines(),
       "  location / {",
