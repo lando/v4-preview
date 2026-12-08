@@ -13,14 +13,19 @@ const credentialScope = (source: string, message: string) =>
       "Use the repository's canonical HTTPS URL without credentials, a query, or a fragment, or use its SSH URL.",
   });
 
-/** The host of an SSH or scp-style Git URL, lowercased. */
+const bare = (host: string) => host.replace(/^\[(.*)\]$/u, "$1").toLowerCase();
+
+/** The host of an SSH or scp-style (`[user@]host:path`) Git URL. */
 const sshHost = (url: string): string | undefined => {
-  if (/^(?:ssh|git\+ssh|ssh\+git):\/\//iu.test(url))
-    return URL.parse(url.replace(/^[^:]+:/u, "ssh:"))?.hostname.toLowerCase();
-  return /^(?:[^@/:]+@)?(\[[^\]]+\]|[^:/]+):(?!\/\/)/u
-    .exec(url)?.[1]
-    ?.replace(/^\[|\]$/gu, "")
-    .toLowerCase();
+  if (/^(?:ssh|git\+ssh|ssh\+git):\/\//iu.test(url)) {
+    const parsed = URL.parse(url.replace(/^[^:]+:/u, "ssh:"));
+    return parsed === null ? undefined : bare(parsed.hostname);
+  }
+  if (url.includes("://")) return undefined;
+  const address = url.slice(url.lastIndexOf("@", url.indexOf(":")) + 1);
+  const end = address.startsWith("[") ? address.indexOf("]") + 1 : address.indexOf(":");
+  if (end <= 0 || address[end] !== ":" || address.slice(0, end).includes("/")) return undefined;
+  return bare(address.slice(0, end));
 };
 
 /**
@@ -42,7 +47,7 @@ export const credentialNetwork = async (
   };
   // --get-url evaluates insteadOf without opening a connection or invoking a helper.
   const expanded = await run([...local, "ls-remote", "--get-url", "--", input.url], guarded);
-  if (sshHost(expanded) === new URL(input.url).hostname.toLowerCase())
+  if (sshHost(expanded) === bare(new URL(input.url).hostname))
     return run([...local, ...args], { args: [], env: { GIT_ALLOW_PROTOCOL: "ssh" } });
   if (httpsOrigin(expanded) !== httpsOrigin(input.url))
     throw credentialScope(input.url, "Host Git rewrites this source to a different origin or protocol.");
