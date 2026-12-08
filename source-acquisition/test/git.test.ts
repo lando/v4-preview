@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { access, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -57,6 +57,120 @@ describe("makeGitTransport (Bun ProcessRunner)", () => {
       transport.fetch({ url: "/tmp/nope", ref: "feat/../x", dest: "/tmp/out" }),
     ).rejects.toMatchObject({ kind: "invalid-locator" });
   });
+
+  test("user Git config cannot widen the one protocol a source URL names", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-git-protocol-"));
+    const marker = join(root, "ext-ran");
+    const config = join(root, "gitconfig");
+    await writeFile(
+      config,
+      `[protocol "ext"]\n\tallow = always\n[url "ext::sh -c touch% ${marker}% #"]\n\tinsteadOf = ssh://rewritten.test/\n`,
+    );
+    const previous = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = config;
+    try {
+      const transport = makeGitTransport(makeTestProcessRunner());
+      await expect(transport.resolve?.({ url: "ssh://rewritten.test/repo.git" })).rejects.toMatchObject({
+        kind: "fetch-failed",
+      });
+      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = previous;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.each(["ext::sh -c touch% /tmp/lando-ext", "fd::3", "ftp://example.test/repo.git"])(
+    "rejects %s before host Git runs",
+    async (url) => {
+      let spawned = 0;
+      const transport = makeGitTransport({
+        ...makeTestProcessRunner(),
+        run: () => {
+          spawned += 1;
+          return Effect.die("host Git must not run");
+        },
+      });
+      await expect(transport.resolve?.({ url })).rejects.toMatchObject({ kind: "invalid-locator" });
+      await expect(transport.fetch({ url, dest: "/tmp/unused" })).rejects.toMatchObject({
+        kind: "invalid-locator",
+      });
+      expect(spawned).toBe(0);
+    },
+  );
+
+  test.skipIf(Bun.which("openssl") === null)(
+    "an HTTPS source redirected to plain HTTP fails before Git follows it",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-git-downgrade-"));
+      const key = join(root, "key.pem");
+      const cert = join(root, "cert.pem");
+      const config = join(root, "gitconfig");
+      await writeFile(config, "");
+      const generated = Bun.spawnSync([
+        "openssl",
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=127.0.0.1",
+        "-addext",
+        "subjectAltName=IP:127.0.0.1",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ]);
+      if (generated.exitCode !== 0) throw new Error(generated.stderr.toString());
+      let cleartext = 0;
+      const plain = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => {
+          cleartext += 1;
+          return new Response("not a git server", { status: 404 });
+        },
+      });
+      const secure = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        tls: { key: Bun.file(key), cert: Bun.file(cert) },
+        fetch: (request) => {
+          const target = new URL(request.url);
+          target.protocol = "http:";
+          target.port = String(plain.port);
+          return Response.redirect(target.href, 302);
+        },
+      });
+      const inherited = {
+        GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+        GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+      };
+      Object.assign(process.env, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" });
+      try {
+        const transport = makeGitTransport(makeTestProcessRunner(), {
+          systemCaPems: () => [],
+          trust: { proxy: { noProxy: [] }, caPems: [await readFile(cert, "utf8")], trustHost: false },
+        });
+        await expect(
+          transport.resolve?.({ url: new URL("/repo.git", secure.url).href }),
+        ).rejects.toBeInstanceOf(SourceAcquisitionError);
+        expect(cleartext).toBe(0);
+      } finally {
+        for (const [name, value] of Object.entries(inherited)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+        await Promise.all([secure.stop(true), plain.stop(true)]);
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("unreachable remote is fetch-failed or auth", async () => {
     const destRoot = await mkdtemp(join(tmpdir(), "lando-git-auth-"));

@@ -11,6 +11,35 @@ import type { GitTransport } from "./types.ts";
 
 export type { GitTransport } from "./types.ts";
 
+/**
+ * The one transport protocol a Git URL names. Host Git may use no other, so user or system
+ * Git config cannot widen it. Remote-helper syntax such as `ext::` names none and never
+ * reaches Git.
+ */
+const gitProtocol = (url: string): "http" | "https" | "ssh" | "git" | "file" | undefined => {
+  const scheme = /^([a-z][a-z\d+.-]*):\/\//iu.exec(url)?.[1]?.toLowerCase();
+  switch (scheme) {
+    case undefined:
+      break;
+    case "http":
+    case "https":
+    case "ssh":
+    case "git":
+    case "file":
+      return scheme;
+    case "git+ssh":
+    case "ssh+git":
+      return "ssh";
+    default:
+      return undefined;
+  }
+  if (url.includes("::")) return undefined;
+  // Git reads `[user@]host:path` as SSH when the colon comes before any slash and is no drive letter.
+  const colon = url.indexOf(":");
+  const slash = url.indexOf("/");
+  return colon > 0 && (slash < 0 || colon < slash) && !/^[a-z]:[\\/]/iu.test(url) ? "ssh" : "file";
+};
+
 /** HTTP(S) uses resolved Lando trust; SSH/scp URLs use SSH configuration unchanged. */
 export const makeGitTransport = (
   runner: typeof ProcessRunner.Service,
@@ -40,6 +69,14 @@ export const makeGitTransport = (
         kind: "invalid-locator",
         remediation: "Choose a literal tag, branch, or full commit SHA.",
       });
+    const protocol = gitProtocol(input.url);
+    if (protocol === undefined)
+      throw new SourceAcquisitionError({
+        message: "Lando does not fetch Git sources over this URL scheme.",
+        source: displaySource(input.url),
+        kind: "invalid-locator",
+        remediation: "Use an HTTPS, SSH, or scp-style Git URL, or a local repository path.",
+      });
     return async (args: readonly string[], projection?: GitNetworkProjection): Promise<string> => {
       const result = await Effect.runPromise(
         runner
@@ -49,6 +86,8 @@ export const makeGitTransport = (
             capture: true,
             ...(input.signal === undefined ? {} : { signal: input.signal }),
             env: {
+              // Overrides every protocol.*.allow setting in user and system Git config.
+              GIT_ALLOW_PROTOCOL: protocol,
               GIT_TERMINAL_PROMPT: "0",
               GIT_ASKPASS: "",
               SSH_ASKPASS: "",
