@@ -907,6 +907,17 @@
     "justification": "The setup result keeps the same variants and only adds an optional timeoutMs to forward host-change plan steps. Existing plans still decode, and undo receipts are unchanged."
   },
   {
+    "fingerprint": "sha256:483b7c24b9704e6b6751c3957468956c9487d3342b82ad6250f1576a90957edc",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "schema:LayerMergeRule",
+        "path": "$.anyOf[0].identity"
+      }
+    ],
+    "justification": "Unreleased. Service schedule lists now merge across Landofile layers by job name, so the published keyed-merge identity set gains schedule-name. Every rule a reader saw before is still emitted unchanged; only the schedule collection's x-lando-merge moves from replace to this new keyed identity."
+  },
+  {
     "fingerprint": "sha256:48fca07d31a181ba4afec3240cdb77a8158b89035a5f27529936b4bf6aa0fd52",
     "changeKind": "unsupported-construct",
     "locations": [

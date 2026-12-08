@@ -291,7 +291,120 @@ Whole-app `start`, `stop`, `restart`, `rebuild`, and `destroy` include the sidec
 
 Delete the `schedule:` list and the next whole-app `start`, `restart`, or `rebuild` removes the sidecar. The result reports it under removed services.
 
-When Landofile layers both set `schedule:` on a service, the higher layer's list replaces the lower one. Jobs don't merge by name. `schedule: []` in a higher layer clears the list.
+## Change a job in a local layer
+
+Landofile layers merge a service's jobs by `name`. A job in a higher layer, such as `.lando.local.yml`, changes only the fields it sets on the lower job with the same name, so you don't copy the whole list to tweak one job. To run `report` every hour on your machine, save this as `.lando.local.yml` next to the `.lando.yml` from [Add jobs to a service](#add-jobs-to-a-service):
+
+```yaml fixture="schedule-local-every/.lando.local.yml"
+services:
+  appserver:
+    schedule:
+      - name: report
+        every: "@hourly"
+```
+
+List the jobs:
+
+  <Scenario id="local-layer-every" render>
+    <Step name="scaffold">
+      <UseFixture name="schedule-local-every" />
+    </Step>
+    <Step name="list">
+      <Run command="lando schedule:list --format=json" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\",\\s*\"every\":\\s*\"@hourly\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\",\\s*\"every\":\\s*\"@every 5m\"" } }} />
+    </Step>
+    <Hidden reason="The merged job keeps its inherited run and its place after heartbeat.">
+      <Step name="merged-config">
+        <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\"[\\s\\S]*\"name\":\\s*\"report\",\\s*\"every\":\\s*\"@hourly\",\\s*\"run\":\\s*\\[\\s*\"node\",\\s*\"--version\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+`report` now runs `@hourly`. It keeps its `run` and its place in the list, and `heartbeat` doesn't change. Like any schedule edit, the change applies on the next `lando start` or `lando restart`.
+
+The same merge covers every job field:
+
+- A job whose name no lower layer uses is added after the inherited jobs, in the order the higher layer lists them.
+- `user:` on a matched job moves it to that user's sidecar, as in [Choose the user](#choose-the-user).
+- A `run` you set replaces the inherited `run` whole, string or list.
+- To drop one inherited job, override the list as shown in [Drop inherited jobs](#drop-inherited-jobs).
+- Lando matches only literal names. If a job in either layer has a `name` that is a template, such as `"{{ env.JOB }}"`, the higher layer's list replaces the lower list.
+- A name used twice in one layer still fails with `LandofileValidationError`. Merging never combines two jobs from the same layer.
+
+<Scenario id="local-layer-merge" render={false} reason="Prove appended names, a replaced run, and a moved user on a merged job.">
+  <Step name="scaffold">
+    <UseFixture name="schedule-local-merge" />
+  </Step>
+  <Step name="list">
+    <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\"[\\s\\S]*\"name\":\\s*\"report\"[\\s\\S]*\"name\":\\s*\"nightly\"" } }} />
+    <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"report\",\\s*\"every\":\\s*\"0 6 \\* \\* 1-5\"[^}]*\"sidecar\":\\s*\"appserver-schedule-node\"" } }} />
+    <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"heartbeat\"[^}]*\"sidecar\":\\s*\"appserver-schedule\"" } }} />
+    <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"run\":\\s*\\[\\s*\"node\",\\s*\"-e\",\\s*\"console.log[(]1[)]\"\\s*\\]" } }} />
+  </Step>
+</Scenario>
+
+  <Scenario id="local-layer-duplicate-name" render={false} reason="A name repeated in one layer must not collapse into one job during the merge.">
+    <Step name="scaffold">
+      <UseFixture name="schedule-local-duplicate" />
+    </Step>
+    <Step name="list-rejected">
+      <Run command="lando schedule:list --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "report[^,]* is already used on this service" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-layer-template-name" render={false} reason="A template job name has no merge identity, so the local list replaces the inherited one.">
+    <Step name="scaffold">
+      <UseFixture name="schedule-local-template-name" />
+    </Step>
+    <Step name="list">
+      <Verify command="lando schedule:list --format=json" env={{ SCHEDULE_JOB: "report" }} expect={{ stdout: { regex: "\"name\":\\s*\"report\",\\s*\"every\":\\s*\"@daily\"" } }} />
+      <Verify command="lando schedule:list --format=json" env={{ SCHEDULE_JOB: "report" }} expect={{ stdout: { regex: "^(?![\\s\\S]*heartbeat)" } }} />
+    </Step>
+  </Scenario>
+
+### Drop inherited jobs
+
+To replace the inherited jobs instead of merging into them, put `!override` on the list in the higher layer:
+
+```yaml fixture="schedule-local-override/.lando.local.yml"
+services:
+  appserver:
+    schedule: !override
+      - name: nightly
+        every: "@daily"
+        run: "echo nightly"
+```
+
+Only `nightly` runs. `heartbeat` and `report` are gone.
+
+To turn off every inherited job, clear the list:
+
+```yaml fixture="schedule-local-clear/.lando.local.yml"
+services:
+  appserver:
+    schedule: []
+```
+
+The next whole-app `start`, `restart`, or `rebuild` removes the sidecar.
+
+Listing only some jobs in a higher layer no longer drops the others: they merge in. If a local layer relied on that to turn jobs off, add `!override` to its list.
+
+  <Scenario id="local-layer-override" render={false} reason="Prove an overriding local list drops the inherited jobs.">
+    <Step name="override">
+      <UseFixture name="schedule-local-override" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"nightly\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"(heartbeat|report)\")" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-layer-clear" render={false} reason="Prove an empty local list leaves the service with no jobs.">
+    <Step name="clear">
+      <UseFixture name="schedule-local-clear" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"jobs\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
 
 ## Know when a run is skipped
 
