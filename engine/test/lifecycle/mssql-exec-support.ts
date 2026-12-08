@@ -71,7 +71,9 @@ export const mssqlExec =
             return Stream.make(
               {
                 kind: "stderr" as const,
-                chunk: new TextEncoder().encode('Cannot open database "appdb" requested by the login.'),
+                chunk: new TextEncoder().encode(
+                  "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database \"appdb\" requested by the login. The login failed..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..\n",
+                ),
               },
               { exitCode: 1 },
             );

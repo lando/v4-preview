@@ -66,6 +66,86 @@ describe("database client result classification", () => {
     ).toBe("unverified");
   });
 
+  test.each([
+    // The two inputs from issue #3070: a quoted login carrying database-missing wording.
+    [
+      "mysql",
+      "ERROR 1045 (28000): Access denied for user 'app to database x'@'localhost' (using password: YES)",
+      "rejected",
+    ],
+    [
+      "postgres",
+      'FATAL: password authentication failed for user "a" database "b" does not exist"',
+      "rejected",
+    ],
+    // A rejected login named after the database-missing condition, per family.
+    [
+      "mariadb",
+      "WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.\nERROR 1045 (28000): Access denied for user 'Unknown database x'@'127.0.0.1' (using password: YES)",
+      "rejected",
+    ],
+    [
+      "postgres",
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  password authentication failed for user "database "x" does not exist"',
+      "rejected",
+    ],
+    [
+      "mssql",
+      `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'Cannot open database "x" requested by the login. The login failed.'..`,
+      "rejected",
+    ],
+    // A missing database named after the rejection condition, per family.
+    [
+      "mysql",
+      "ERROR 1049 (42000): Unknown database 'ERROR 1045 (28000): Access denied (using password: YES)'",
+      "database-missing",
+    ],
+    [
+      "postgres",
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  database "password authentication failed for user "x"" does not exist',
+      "database-missing",
+    ],
+    [
+      "mssql",
+      `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "Login failed for user 'sa'" requested by the login. The login failed..`,
+      "database-missing",
+    ],
+    // psql 12-13 and psql 11 and older, as custom images may still ship them.
+    ["postgres", 'psql: error: FATAL:  password authentication failed for user "app"', "rejected"],
+    ["postgres", 'psql: FATAL:  database "app" does not exist', "database-missing"],
+    // A condition named only inside another diagnostic proves nothing.
+    [
+      "postgres",
+      'psql: error: connection to server at "127.0.0.1", port 5499 failed: Connection refused for user "FATAL:  password authentication failed for user "',
+      "unverified",
+    ],
+    [
+      "mongodb",
+      "MongoNetworkError: connect ECONNREFUSED MongoServerError: Authentication failed.",
+      "unverified",
+    ],
+    [
+      "mssql",
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired for 'Login failed for user 'sa''.",
+      "unverified",
+    ],
+  ] as const)("classifies %s output from its diagnostic head: %s", (family, stderr, expected) => {
+    expect(classifyDatabaseClientResult(family, { exitCode: 1, stderr })).toBe(expected);
+  });
+
+  test.each([
+    [
+      "Msg 18456, Level 14, State 1, Server db, Line 1\nLogin failed for user 'Cannot open database'.",
+      "rejected",
+    ],
+    [
+      'Msg 4060, Level 11, State 1, Server db, Line 1\nCannot open database "Login failed for user" requested by the login. The login failed.',
+      "database-missing",
+    ],
+  ] as const)("classifies a sqlcmd server message by its number: %s", (stderr, expected) => {
+    expect(classifyDatabaseClientResult("mssql", { exitCode: 1, stderr })).toBe(expected);
+  });
+
   test("classifies the SQL Server startup log tail, not only sqlcmd stderr", () => {
     expect(
       classifyDatabaseClientResult("mssql", {
@@ -203,7 +283,9 @@ describe("public credential check contracts", () => {
     // Given the public schemas, When each shape is decoded, Then the contract values exist at runtime.
     expect(Schema.is(DatabaseClientCheckState)("rejected")).toBe(true);
     expect(Schema.is(DatabaseClientCheckState)("probably")).toBe(false);
-    expect(classifyDatabaseClientResult("mariadb", { exitCode: 1, stderr: "ERROR 1045" })).toBe("rejected");
+    expect(
+      classifyDatabaseClientResult("mariadb", { exitCode: 1, stderr: fixture("mariadb", "wrong-password") }),
+    ).toBe("rejected");
     expect(Schema.decodeUnknownSync(DatabaseClientCheckResult)({ exitCode: 2, stderr: "denied" })).toEqual({
       exitCode: 2,
       stderr: "denied",
