@@ -19,9 +19,6 @@ import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { bringUp } from "../src/podman/bring-up.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
 
-// Create a container, read it back, and apply the same intent again: every create value the
-// engine reports in its own spelling must still match, so the second apply keeps the container.
-
 const image = "docker.io/library/alpine:3.22";
 const metadata = {
   source: "create-inspect-replan-live",
@@ -235,7 +232,6 @@ for (const target of [
               id: field(inspect, "Id"),
               createConfig: field(inspect, "Config", "Labels", CREATE_CONFIG_LABEL),
             });
-            // The same plan again, then the engine's own compressed spelling of the IPv6 bind.
             const compressed = {
               ...created,
               services: { ...created.services, ipv6: service("ipv6", ipv6("::1")) },

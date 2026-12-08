@@ -28,10 +28,7 @@ export const normalizeEntrypoint = (
 
 type HealthcheckDurationField = "interval" | "timeout" | "start_period" | "start_interval";
 
-/**
- * Integer nanoseconds for a native healthcheck duration. Planning reports authored durations an
- * engine cannot take; this refuses any that reach lowering anyway, such as plugin-contributed probes.
- */
+// Backstop for plugin-contributed probes that bypass authored-duration validation.
 const healthcheckDurationNs = (field: HealthcheckDurationField, seconds: number): number => {
   const nanoseconds = nativeHealthcheckDurationNs(seconds);
   if (Result.isSuccess(nanoseconds)) return nanoseconds.success;
