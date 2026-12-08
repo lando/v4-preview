@@ -1511,6 +1511,85 @@
     "justification": "Unreleased. The config-lint rule registry gains `service.system-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a database service whose `creds.database` names a system database of its family reports the new error."
   },
   {
+    "fingerprint": "sha256:6df833c3559dee77200732e20f3d0899cd088cc31599e4b0c2d7fdd5e4073d32",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:info",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:rebuild",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:restart",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:start",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:storage:reset",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:info",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:rebuild",
+        "path": "$.servicesRebuilt.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:restart",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:start",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:status",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:InfoAppResult",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:RebuildAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:RestartAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceConnection",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:ServiceInfo",
+        "path": "$.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:StartAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:StartedService",
+        "path": "$.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:StorageResetAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      }
+    ],
+    "justification": "ServiceConnection adds assigned arms that carry exact database and user components instead of a url when no client URI names the database faithfully (PostgreSQL '.' and '..'); every previously valid connection still decodes, and existing url arms gain only optional never-valued database/user anti-fields."
+  },
+  {
     "fingerprint": "sha256:6f8fc6647690bf210852bd37bb88c3ea6cc20974833804862ea35c9d29fac168",
     "changeKind": "unsupported-construct",
     "locations": [
