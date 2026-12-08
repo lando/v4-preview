@@ -31,6 +31,22 @@ export const printGuides = (plan: AffectedGuideRunPlan): void => {
   }
 };
 
+const SCHEMA_CONTRACT_DIRECTORIES = ["sdk/src/schema/", "scripts/schema-compatibility/"] as const;
+const SCHEMA_CONTRACT_FILES = ["sdk/compatibility-exceptions.json"] as const;
+
+/**
+ * CI runs its schema jobs outside the unit shards, so the affected unit
+ * selection alone can miss the reviewed x-* proofs. Name the preset instead.
+ */
+export const schemaContractsHint = (changed: readonly string[]): string | undefined =>
+  changed.some(
+    (path) =>
+      SCHEMA_CONTRACT_DIRECTORIES.some((directory) => path.startsWith(directory)) ||
+      SCHEMA_CONTRACT_FILES.some((file) => path === file),
+  )
+    ? "schema changed; run bun run codegen, then bun run test:selection schema-contracts, and bun run check:schema-compatibility."
+    : undefined;
+
 /** Prints the unit selection, guide-selected paths excluded from the unmatched list. */
 export const printUnitSelection = (input: {
   readonly result: Selection;
@@ -46,6 +62,8 @@ export const printUnitSelection = (input: {
     `[test-affected] changed=${result.changed.length} eligible=${result.eligibleCount} selected=${result.selected.length}`,
   );
   console.log("[test-affected] coverage is static/heuristic and partial; CI runs full selected shards.");
+  const schemaHint = schemaContractsHint(result.changed);
+  if (schemaHint !== undefined) console.log(`[test-affected] ${schemaHint}`);
   if (result.broadReason) console.log(`[test-affected] broad selection: ${result.broadReason}`);
   else
     for (const [manifest, fields] of result.manifestFields)
