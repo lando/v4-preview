@@ -253,7 +253,7 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
 
-Whenever the changed set touches `sdk/src/schema/`, `sdk/compatibility-exceptions.json`, or `scripts/schema-compatibility/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
+Whenever the changed set touches `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
 A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
 
@@ -350,7 +350,7 @@ bun run codegen
 
 After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain` and runs `bun run check:schema-compatibility`. The checkout needs full Git history (`fetch-depth: 0`) because the compatibility checker resolves the base ref.
 
-A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions.json`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
+A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions/`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
 
 ```bash
 bun run codegen
@@ -362,16 +362,34 @@ The preset is a local aid. It claims no CI ownership; `check:test-ownership` adm
 
 The checker creates a detached temporary worktree at that commit, installs its dependencies from `bun.lock` with `bun install --frozen-lockfile`, runs its codegen catalog to materialize the base schemas, then removes the worktree and underlying OS temp directory.
 
-Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings. For findings that need review, it prints ready-to-paste exceptions for `sdk/compatibility-exceptions.json`, grouping the locations that embed the same changed subschema. Fill in each entry's `justification` and add it, or replace the existing entry if the fingerprint already exists. The `fingerprint` identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions. The `locations` list the surfaces and paths that the exception accepts. A later change at the same path has a different fingerprint and needs its own review. Entries stop matching once their change is in the base ref and may be pruned then.
+Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. The checker resolves that ref to one commit, prints it in the summary line (`base=<ref>@<commit>`), and reads the base schemas, store versions, and exceptions there. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings.
 
-Insert exceptions in `fingerprint` order, or run `bun run fix:compat-exceptions` from the repo root. In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order. The fix command sorts only the JSON file.
+Each exception file in `sdk/compatibility-exceptions/` contains a `justification` and `changes`. Names must start with a lowercase letter or digit, contain only lowercase letters, digits, `.`, `_`, and `-`, and end in `.json`; any other `*.json` name fails the check. An approval matches the exact `fingerprint`, `changeKind`, `surface`, and `path`. The fingerprint identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions.
 
-An open PR that added entries before the registries were sorted can hit a one-time merge conflict. Start with the sorted files from `main`, then reapply only the exception entries and home-guide rows your branch added or edited. Place each guide row in feature order, then run:
+An approval accepts only changes made since the base. A location already approved at the base accepts nothing, even if you move it to another file or change its justification, so a merged exception never approves a later change. A file can contain both live and inherited locations. When a finding is the exact change at the exact location that a base file already approves, the gate reports `BLOCKED` and names that file; land its removal on the base branch before approving the finding again.
+
+When the gate reports findings that need review, run:
 
 ```bash
+git fetch origin main
+bun run codegen
+bun run fix:compat-exceptions
+```
+
+The fix command uses the same base as the check, so fetch it and regenerate the schemas first, as above. It writes one draft for changes that need review, excluding blocked findings and rejected reviews, with an empty `justification` and applicable `persistedState` references. Fill in only the justification: until then, the draft accepts nothing. Rerun the command after further schema edits to update the draft.
+
+The command deletes stale drafts and justified files whose path and parsed content match the base. It never edits a justified file. If a write target is no longer a draft or a delete target's content changes during the run, the command stops before applying any edits; rerun it.
+
+`REJECTED REVIEW` names an existing exception that a persisted-store check refused. Correct its `persistedState` or bump the store version, as the finding directs. Unused live exceptions, partly inherited files, and stale drafts warn rather than fail the gate. A pull request ahead of yours in the merge queue can make an exception unnecessary; you can delete it if it is no longer needed.
+
+In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order.
+
+An open PR that added entries to the old `sdk/compatibility-exceptions.json` hits a one-time merge conflict because that file is deleted. Resolve it by deleting the file, then run `bun run fix:compat-exceptions` and copy your justifications into the draft it writes:
+
+```bash
+git rm sdk/compatibility-exceptions.json
 bun run fix:compat-exceptions
 bun run check:schema-compatibility
-bun run check:guide-coverage
 ```
 
 A family is skipped only when the base commit predates its generator (`scripts/build-schema-snapshot.ts` for SDK and command schemas, `scripts/build-persisted-schema-snapshot.ts` for internal stores). The summary reports per-family skip counts.

@@ -618,7 +618,7 @@ const printedUnitSelection = (changed: readonly string[]): readonly string[] => 
 test("names the schema-contracts preset when a schema path changed", () => {
   for (const path of [
     "sdk/src/schema/landofile.ts",
-    "sdk/compatibility-exceptions.json",
+    "sdk/compatibility-exceptions/port-removal.json",
     "scripts/schema-compatibility/internal-stores.ts",
   ]) {
     const hint = printedUnitSelection([path]).find((line) => line.includes("schema-contracts"));

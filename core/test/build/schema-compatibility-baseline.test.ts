@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { at, change } from "./fixtures/exception-drafts.ts";
 import {
   CHECK_MODULE_PATH,
   FixtureCommandError,
@@ -24,6 +25,21 @@ import {
 afterEach(async () => {
   await cleanupRepositories();
 });
+
+const exceptionText = (justification: string, digit: string): string =>
+  JSON.stringify({ justification, changes: [change(digit, at("schema:Fixture"))] });
+
+type RepositoryFixture = Awaited<ReturnType<typeof makeRepository>>;
+
+const commitOn = async (
+  fixture: RepositoryFixture,
+  from: string,
+  files: Readonly<Record<string, string>>,
+): Promise<string> => {
+  await git(fixture, "checkout", "-q", "--detach", from);
+  for (const [path, content] of Object.entries(files)) await writeFixtureFile(fixture.root, path, content);
+  return commit(fixture, `files on ${from}`);
+};
 
 const artifactsFrom = (result: unknown): Map<unknown, unknown> => {
   const artifacts = field(result, "artifacts");
@@ -159,33 +175,168 @@ describe("isolated schema compatibility baseline regeneration", () => {
     expect(await worktreeCount(fixture)).toBe(countBefore);
   }, 30_000);
 
-  test("uses the resolved commit SHA after a mutable base ref moves", async () => {
-    // Given: a branch at alpha that moves to beta immediately after resolution.
+  test("reads artifacts, store versions, and exceptions at the commit the mutable base ref named", async () => {
+    // Given: a branch at alpha with store version 3 and one exception, which moves after resolution to a
+    // commit with store version 9 and another exception.
     const fixture = await makeRepository();
+    const head = await git(fixture, "rev-parse", "HEAD");
+    const versionPath = "container-runtime/src/applied-state-migrate.ts";
+    const baseSha = await commitOn(fixture, fixture.baseRef, {
+      [versionPath]: "export const APPLIED_STATE_VERSION = 3;\n",
+      "sdk/compatibility-exceptions/base.json": exceptionText("At the base.", "a"),
+    });
+    const mutationTarget = await commitOn(fixture, head, {
+      [versionPath]: "export const APPLIED_STATE_VERSION = 9;\n",
+      "sdk/compatibility-exceptions/moved.json": exceptionText("After the move.", "b"),
+    });
     const mutableRef = "refs/heads/moving-base";
-    const mutationTarget = await git(fixture, "rev-parse", "HEAD");
-    await git(fixture, "branch", "moving-base", fixture.baseRef);
+    await git(fixture, "branch", "moving-base", baseSha);
     const shim = await installGitShim(fixture, {
       mode: "move-ref-after-resolution",
       mutableRef,
       mutationTarget,
     });
 
-    // When: regeneration resolves and uses the moving ref.
+    // When: the baseline is loaded from the moving ref.
     const result = await regenerate({ baseRef: mutableRef, env: shim.env, repoRoot: fixture.root });
 
-    // Then: the alpha commit supplies both the probe and detached worktree inputs.
+    // Then: every base input came from the commit resolved first.
     const artifacts = artifactsFrom(result);
     expect(field(field(artifacts.get("schema:Fixture"), "schema"), "const")).toBe("alpha");
+    expect(field(result, "commitSha")).toBe(baseSha);
+    expect(field(result, "storeVersions")).toEqual({ "applied-state": 3 });
+    expect(field(result, "exceptionFiles")).toEqual([
+      expect.objectContaining({ path: "sdk/compatibility-exceptions/base.json" }),
+    ]);
     const commands = (await Bun.file(shim.logPath).text()).trim().split("\n");
     expect(commands).toContain(
-      `ls-tree -z --full-tree --name-only ${fixture.baseRef} -- scripts/build-schema-snapshot.ts scripts/build-persisted-schema-snapshot.ts`,
+      `ls-tree -z --full-tree --name-only ${baseSha} -- scripts/build-schema-snapshot.ts scripts/build-persisted-schema-snapshot.ts`,
     );
     expect(
       commands.some(
-        (command) => command.startsWith("worktree add --detach ") && command.endsWith(` ${fixture.baseRef}`),
+        (command) => command.startsWith("worktree add --detach ") && command.endsWith(` ${baseSha}`),
       ),
     ).toBe(true);
+  }, 30_000);
+
+  test("reads only the exception files committed at the base", async () => {
+    // Given: a base holding one exception file and the directory README.
+    const fixture = await makeRepository();
+    const baseRef = await commitOn(fixture, fixture.historicalRef, {
+      "sdk/compatibility-exceptions/v2.reviewed_1-a.json": exceptionText("Reviewed at the base.", "c"),
+      "sdk/compatibility-exceptions/README.md": "# Exceptions\n",
+    });
+
+    // When: the baseline is loaded.
+    const result = await regenerate({ baseRef, env: fixture.env, repoRoot: fixture.root });
+
+    // Then: the one JSON file is parsed with its justification.
+    expect(field(result, "exceptionFiles")).toEqual([
+      expect.objectContaining({
+        path: "sdk/compatibility-exceptions/v2.reviewed_1-a.json",
+        justification: "Reviewed at the base.",
+      }),
+    ]);
+  }, 30_000);
+
+  test("inherits no exceptions from a base without the directory", async () => {
+    // Given: a base that predates the exception directory.
+    const fixture = await makeRepository();
+
+    // When: the baseline is loaded.
+    const result = await regenerate({
+      baseRef: fixture.historicalRef,
+      env: fixture.env,
+      repoRoot: fixture.root,
+    });
+
+    // Then: nothing is inherited.
+    expect(field(result, "exceptionFiles")).toEqual([]);
+  }, 30_000);
+
+  test.each([
+    [
+      "a *.json entry that is a symlink",
+      "sdk/compatibility-exceptions/link.json",
+      "target.json",
+      "regular file",
+    ],
+    [
+      "an exceptions directory that is a symlink",
+      "sdk/compatibility-exceptions",
+      "../elsewhere",
+      "directory",
+    ],
+  ])(
+    "fails closed on %s at the base",
+    async (_label, linkPath, target, refused) => {
+      // Given: a base whose exception directory or one of its entries is a symlink.
+      const fixture = await makeRepository();
+      await git(fixture, "checkout", "-q", "--detach", fixture.historicalRef);
+      await writeFixtureFile(fixture.root, "elsewhere/a.json", exceptionText("Elsewhere.", "d"));
+      await writeFixtureFile(
+        fixture.root,
+        "sdk/compatibility-exceptions/target.json",
+        exceptionText("Real.", "e"),
+      );
+      if (linkPath === "sdk/compatibility-exceptions") {
+        await rm(join(fixture.root, linkPath), { recursive: true });
+      }
+      await runFixtureCommand(fixture.root, fixture.env, ["ln", "-s", target, join(fixture.root, linkPath)]);
+      const baseRef = await commit(fixture, "symlinked exceptions");
+
+      // When: the baseline is loaded.
+      const failure = await captureFailure(() =>
+        regenerate({ baseRef, env: fixture.env, repoRoot: fixture.root }),
+      );
+
+      // Then: a typed failure names the base and the shape it refused.
+      await expectInputFailure(failure, baseRef);
+      expect(field(failure, "message")).toContain(`is not a ${refused}`);
+    },
+    30_000,
+  );
+
+  test.each([
+    ["an uppercase .JSON name", "sdk/compatibility-exceptions/ABC.JSON"],
+    ["a name with a tab", "sdk/compatibility-exceptions/a\tb.json"],
+  ])(
+    "fails closed on %s at the base",
+    async (_label, path) => {
+      // Given: a base holding a valid exception under a name outside the file-name rule.
+      const fixture = await makeRepository();
+      const baseRef = await commitOn(fixture, fixture.historicalRef, {
+        [path]: exceptionText("Reviewed.", "f"),
+      });
+
+      // When: the baseline is loaded.
+      const failure = await captureFailure(() =>
+        regenerate({ baseRef, env: fixture.env, repoRoot: fixture.root }),
+      );
+
+      // Then: a typed failure names the base and the entry's whole name.
+      await expectInputFailure(failure, baseRef);
+      expect(field(failure, "message")).toContain(
+        JSON.stringify(`${path} at schema compatibility base ${baseRef}`),
+      );
+    },
+    30_000,
+  );
+
+  test("fails closed on a malformed exception file at the base", async () => {
+    // Given: a base whose exception file has no changes.
+    const fixture = await makeRepository();
+    const baseRef = await commitOn(fixture, fixture.historicalRef, {
+      "sdk/compatibility-exceptions/broken.json": '{"justification":"x","changes":[]}',
+    });
+
+    // When: the baseline is loaded.
+    const failure = await captureFailure(() =>
+      regenerate({ baseRef, env: fixture.env, repoRoot: fixture.root }),
+    );
+
+    // Then: a typed failure names the base.
+    await expectInputFailure(failure, baseRef);
   }, 30_000);
 
   test("rejects an unresolvable base ref without creating a worktree", async () => {

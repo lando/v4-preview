@@ -31,16 +31,15 @@ export const printGuides = (plan: AffectedGuideRunPlan): void => {
   }
 };
 
-const SCHEMA_CONTRACT_DIRECTORIES = ["sdk/src/schema/", "scripts/schema-compatibility/"] as const;
-const SCHEMA_CONTRACT_FILES = ["sdk/compatibility-exceptions.json"] as const;
+const SCHEMA_CONTRACT_DIRECTORIES = [
+  "sdk/src/schema/",
+  "sdk/compatibility-exceptions/",
+  "scripts/schema-compatibility/",
+] as const;
 
 /** A schema change selects most of the suite; name the preset that batches the schema proofs. */
 export const schemaContractsHint = (changed: readonly string[]): string | undefined =>
-  changed.some(
-    (path) =>
-      SCHEMA_CONTRACT_DIRECTORIES.some((directory) => path.startsWith(directory)) ||
-      SCHEMA_CONTRACT_FILES.some((file) => path === file),
-  )
+  changed.some((path) => SCHEMA_CONTRACT_DIRECTORIES.some((directory) => path.startsWith(directory)))
     ? "schema changed; run bun run codegen, then bun run test:selection schema-contracts, and bun run check:schema-compatibility."
     : undefined;
 

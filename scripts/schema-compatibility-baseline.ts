@@ -2,6 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { loadBaseExceptionFiles } from "./schema-compatibility/base-exceptions.ts";
+import { requireSuccess, runCommand } from "./schema-compatibility/command.ts";
+import type { ExceptionFile } from "./schema-compatibility/exceptions.ts";
+import type { PersistedStoreId } from "./schema-compatibility/model.ts";
+import { loadBasePersistedStoreVersions } from "./schema-compatibility/store-versions.ts";
 import {
   type BaseSchemaArtifacts,
   SCHEMA_ARTIFACT_FAMILIES,
@@ -18,40 +23,6 @@ interface RegenerationRequest {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly repoRoot: string;
 }
-
-interface CommandRequest {
-  readonly command: ReadonlyArray<string>;
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-}
-
-interface CommandOutput {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runCommand = async (request: CommandRequest): Promise<CommandOutput> => {
-  const child = Bun.spawn({
-    cmd: [...request.command],
-    cwd: request.cwd,
-    env: request.env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
-
-const requireSuccess = async (request: CommandRequest, message: string): Promise<CommandOutput> => {
-  const output = await runCommand(request);
-  if (output.exitCode === 0) return output;
-  throw new SchemaCompatibilityInputError(message, output.stderr.trim() || output.stdout.trim());
-};
 
 const resolveBaseRef = async (request: RegenerationRequest): Promise<string> =>
   (
@@ -112,10 +83,10 @@ const removeWorktree = async (
   }
 };
 
-export const regenerateBaseSchemaArtifacts = async (
+const regenerateBaseSchemaArtifacts = async (
   request: RegenerationRequest,
+  commitSha: string,
 ): Promise<BaseSchemaArtifacts> => {
-  const commitSha = await resolveBaseRef(request);
   const unavailableFamilies = await unavailableSchemaFamilies(request, commitSha);
   if (unavailableFamilies.length === Object.keys(SCHEMA_ARTIFACT_FAMILIES).length) {
     return { artifacts: new Map(), unavailableFamilies };
@@ -163,4 +134,19 @@ export const regenerateBaseSchemaArtifacts = async (
   }
   await removeWorktree(request, tempRoot, worktreeRoot);
   return { artifacts, unavailableFamilies };
+};
+
+export interface SchemaCompatibilityBaseline extends BaseSchemaArtifacts {
+  /** The commit `baseRef` named when the check started; every base input is read there. */
+  readonly commitSha: string;
+  readonly storeVersions: Readonly<Partial<Record<PersistedStoreId, number>>>;
+  readonly exceptionFiles: ReadonlyArray<ExceptionFile>;
+}
+
+export const loadBaseline = async (request: RegenerationRequest): Promise<SchemaCompatibilityBaseline> => {
+  const commitSha = await resolveBaseRef(request);
+  const base = await regenerateBaseSchemaArtifacts(request, commitSha);
+  const exceptionFiles = await loadBaseExceptionFiles(request, commitSha);
+  const storeVersions = await loadBasePersistedStoreVersions(request.repoRoot, commitSha, base.artifacts);
+  return { ...base, commitSha, storeVersions, exceptionFiles };
 };
