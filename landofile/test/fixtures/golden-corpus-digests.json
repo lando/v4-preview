@@ -37,6 +37,10 @@
       "digest": "65528e5ec2aca0481de3c1d31e90d39859eec6a7bc766b35615b81ade783fe8c"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-stop-settings",
+      "digest": "ad739f781388a4ff44597147334d145ffdd688f782a2dae653bb0d5617265f22"
+    },
+    {
       "fixture": "docs/guides/app-name-edge-cases/fixtures/non-kebab-landofile",
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },

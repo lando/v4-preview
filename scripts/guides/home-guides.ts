@@ -705,6 +705,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "user-app-info",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
-    sources: ["engine/src/operations/info.ts", "core/src/cli/commands/info-render.ts"],
+    sources: [
+      "container-runtime/src/podman/inspect-stop.ts",
+      "core/src/cli/commands/info-render.ts",
+      "engine/src/operations/info.ts",
+    ],
   },
 ];

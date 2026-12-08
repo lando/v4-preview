@@ -2025,6 +2025,7 @@
       "ServiceScopedLandofile",
       "ServiceShutdownObservation",
       "ServiceState",
+      "ServiceStopObservation",
       "ShareStopAppResult",
       "SharedNetworkMembershipPlan",
       "SkipProps",

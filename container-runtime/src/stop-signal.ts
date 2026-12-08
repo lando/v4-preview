@@ -81,6 +81,26 @@ const canonical = (number: number): CanonicalStopSignal => {
   return { number, name: name === undefined ? String(number) : `SIG${name}` };
 };
 
+/** The kernel number a signal spelling names, if it names one in 1..64. */
+const signalNumber = (text: string): number | undefined => {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return undefined;
+  const inRange = (number: number) =>
+    number >= STOP_SIGNAL_MIN && number <= STOP_SIGNAL_MAX ? number : undefined;
+  if (/^[0-9]+$/u.test(trimmed)) return inRange(Number(trimmed));
+  const upper = trimmed.toUpperCase();
+  const named = upper.startsWith("SIG") ? upper.slice(3) : upper;
+  const numeric = STOP_SIGNAL_BY_NAME[STOP_SIGNAL_ALIASES[named] ?? named];
+  if (numeric !== undefined) return numeric;
+  // A bare RTMIN/RTMAX is the same signal as offset zero, and both engines
+  // accept it; the helper receives the kernel number either way.
+  if (named === "RTMIN" || named === "RTMAX") return named === "RTMIN" ? STOP_SIGNAL_RTMIN : STOP_SIGNAL_MAX;
+  const realtime = /^RT(MIN\+|MAX-)([0-9]{1,2})$/u.exec(named);
+  if (realtime === null) return undefined;
+  const offset = Number(realtime[2]);
+  return inRange(realtime[1] === "MIN+" ? STOP_SIGNAL_RTMIN + offset : STOP_SIGNAL_MAX - offset);
+};
+
 /**
  * Canonicalize an authored `stop_signal`: an optional `SIG` prefix, a signal
  * name, a decimal, `RTMIN` / `RTMAX` (also `SIGRTMIN` / `SIGRTMAX`), or
@@ -89,24 +109,17 @@ const canonical = (number: number): CanonicalStopSignal => {
  * caller can fail before mutation.
  */
 export const parseStopSignal = (text: string): CanonicalStopSignal | undefined => {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) return undefined;
-  if (/^[0-9]+$/u.test(trimmed)) {
-    const number = Number(trimmed);
-    return deliverable(number) ? canonical(number) : undefined;
-  }
-  const upper = trimmed.toUpperCase();
-  const named = upper.startsWith("SIG") ? upper.slice(3) : upper;
-  const numeric = STOP_SIGNAL_BY_NAME[STOP_SIGNAL_ALIASES[named] ?? named];
-  if (numeric !== undefined) return deliverable(numeric) ? canonical(numeric) : undefined;
-  // A bare RTMIN/RTMAX is the same signal as offset zero, and both engines
-  // accept it; the helper receives the kernel number either way.
-  if (named === "RTMIN" || named === "RTMAX") {
-    return canonical(named === "RTMIN" ? STOP_SIGNAL_RTMIN : STOP_SIGNAL_MAX);
-  }
-  const realtime = /^RT(MIN\+|MAX-)([0-9]{1,2})$/u.exec(named);
-  if (realtime === null) return undefined;
-  const offset = Number(realtime[2]);
-  const number = realtime[1] === "MIN+" ? STOP_SIGNAL_RTMIN + offset : STOP_SIGNAL_MAX - offset;
-  return deliverable(number) ? canonical(number) : undefined;
+  const number = signalNumber(text);
+  return number !== undefined && deliverable(number) ? canonical(number) : undefined;
+};
+
+/**
+ * The canonical name of a stop signal an engine reports for a container,
+ * which Podman spells as a number and Docker as written at create. Unlike
+ * {@link parseStopSignal}, any signal is accepted: this reports what the
+ * container has, not what Lando may request.
+ */
+export const observedStopSignalName = (text: string): string | undefined => {
+  const number = signalNumber(text);
+  return number === undefined ? undefined : canonical(number).name;
 };
