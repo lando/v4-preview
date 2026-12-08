@@ -225,7 +225,7 @@ describe("solr ServiceType", () => {
 
     expect(Result.isFailure(outcome)).toBe(true);
     if (Result.isFailure(outcome)) {
-      expect(outcome.failure._tag).toBe("ServiceTypeError");
+      if (outcome.failure._tag !== "ServiceTypeError") throw new Error("expected ServiceTypeError");
       expect(outcome.failure.serviceType).toBe(id);
       expect(outcome.failure.issues).toEqual([
         {
