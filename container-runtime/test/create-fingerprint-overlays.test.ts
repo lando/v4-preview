@@ -9,7 +9,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { DateTime, Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import { HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { commonContainerLabels } from "../src/plan.ts";
@@ -99,7 +99,7 @@ test("preserves literal v4 create identities across overlay integration evidence
   const fingerprints = Object.fromEntries(
     Object.entries(overlays).map(([name, selected]) => [
       name,
-      commonContainerLabels(plan, selected)[CREATE_CONFIG_LABEL],
+      Result.getOrThrow(commonContainerLabels(plan, selected))[CREATE_CONFIG_LABEL],
     ]),
   );
   // Then existing persisted identities remain byte-identical.
@@ -120,10 +120,12 @@ test("fingerprints source identity only when a bind defines it", () => {
     createHostPath: false,
   };
   const fingerprint = (sourceIdentity?: string) =>
-    commonContainerLabels(plan, {
-      ...service,
-      mounts: [{ ...mount, ...(sourceIdentity === undefined ? {} : { sourceIdentity }) }],
-    })[CREATE_CONFIG_LABEL];
+    Result.getOrThrow(
+      commonContainerLabels(plan, {
+        ...service,
+        mounts: [{ ...mount, ...(sourceIdentity === undefined ? {} : { sourceIdentity }) }],
+      }),
+    )[CREATE_CONFIG_LABEL];
   // When inode identity is introduced or replaced.
   const absent = fingerprint();
   const original = fingerprint("2049:9007199254740993");

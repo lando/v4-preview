@@ -197,6 +197,7 @@ export { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 export * from "./schedule.ts";
 export * from "./scratch-fork-excludes.ts";
 export * from "./service-connection.ts";
+export * from "./service-create-config.ts";
 export * from "./service-data-version.ts";
 export * from "./service-data-version-evidence.ts";
 export * from "./service-dependency.ts";

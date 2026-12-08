@@ -439,6 +439,8 @@ export type DestroyAppError =
 
 export interface InfoAppOptions {
   readonly deep?: boolean;
+  /** Describe the container create request the next `lando start` would send for each service. */
+  readonly createConfig?: boolean;
   readonly services?: ReadonlyArray<ServiceName>;
   readonly path?: string;
   readonly filters?: ReadonlyArray<string>;

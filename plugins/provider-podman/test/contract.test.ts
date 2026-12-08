@@ -1102,11 +1102,12 @@ describe("provider-podman RuntimeProvider contract", () => {
       : [];
     expect(failures).toContainEqual(
       expect.objectContaining({
-        _tag: "ServiceStartError",
-        operation: "bringUp.knobs",
+        _tag: "ProviderConfigError",
+        operation: "compose.preflight",
         providerId,
       }),
     );
+    expect(fake.calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 
   test("returns what apply did to each service container", async () => {

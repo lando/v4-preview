@@ -9,7 +9,7 @@ import {
   type RuntimeProviderShape,
   ShellRunner,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { scratchProjectRoot } from "../../scratch-app/identity.ts";
 import { bunShellDialectIssues, describeBunShellIssue } from "../../services/bun-shell-dialect.ts";
 
@@ -134,16 +134,17 @@ export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
       ),
     };
   }
-  const compiled = yield* Effect.try({
-    try: () => compileServiceProbe(probe, input.plan, input.plan?.services[service]),
-    catch: (cause) =>
-      new HealthcheckError({
-        service: String(service),
-        message: "The service probe could not be compiled.",
-        remediation:
-          cause instanceof Error ? cause.message : "Review the service probe and application plan.",
-      }),
-  });
+  const compiled = yield* Effect.fromResult(
+    Result.mapError(
+      compileServiceProbe(probe, input.plan, input.plan?.services[service]),
+      (issue) =>
+        new HealthcheckError({
+          service: String(service),
+          message: "The service probe could not be compiled.",
+          remediation: issue.message,
+        }),
+    ),
+  );
   if (compiled === undefined) return yield* Effect.fail(unsupportedHealthcheckTarget(service, probe));
   return {
     rendered: probe.kind === "http" ? "HTTP probe" : compiled.join(" "),

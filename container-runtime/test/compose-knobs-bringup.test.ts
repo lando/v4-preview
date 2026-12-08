@@ -151,7 +151,7 @@ const BASELINE_CREATE_BODY_JSON =
 
 describe("Podman Compose knob bring-up realization", () => {
   test.each(["/workspace:v1", "/workspace", "/etc/config"])(
-    "rejects tmpfs colliding with a planned bind at %s before create",
+    "rejects tmpfs colliding with a planned bind at %s before any engine request",
     async (path) => {
       const fake = makeFakeApi();
       const plan = planWithCompose();
@@ -177,9 +177,9 @@ describe("Podman Compose knob bring-up realization", () => {
         ? exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error)
         : [];
       expect(failures).toContainEqual(
-        expect.objectContaining({ _tag: "ServiceStartError", operation: "bringUp.create", service: "web" }),
+        expect.objectContaining({ _tag: "ProviderConfigError", operation: "mounts.preflight" }),
       );
-      expect(findCreateRequest(fake.calls)).toBeUndefined();
+      expect(fake.calls).toEqual([]);
     },
   );
 

@@ -3,6 +3,7 @@ import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PortablePath, type ServicePlan } from "@lando/sdk/schema";
+import { Result } from "effect";
 import { containerHostConfigFragment } from "../src/plan.ts";
 import { service, withService } from "./fixtures/environment-values.ts";
 
@@ -34,7 +35,7 @@ describe("bind path encoding (#2959)", () => {
   test.each(bindCases)("container create preserves $label", (entry) => {
     const mounted = bindService(entry.source, entry.target);
 
-    const { Binds, Mounts } = containerHostConfigFragment(withService(mounted), mounted);
+    const { Binds, Mounts } = Result.getOrThrow(containerHostConfigFragment(withService(mounted), mounted));
 
     expect({ Binds, Mounts }).toEqual(
       entry.short === undefined
@@ -62,7 +63,7 @@ describe("bind path encoding (#2959)", () => {
       const mounted = bindService(source, target);
       await expect(lstat(source)).rejects.toMatchObject({ code: "ENOENT" });
 
-      const host = containerHostConfigFragment(withService(mounted), mounted);
+      const host = Result.getOrThrow(containerHostConfigFragment(withService(mounted), mounted));
 
       expect(host).not.toHaveProperty("Binds");
       expect(host.Mounts).toEqual([

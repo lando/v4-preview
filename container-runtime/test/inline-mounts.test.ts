@@ -80,13 +80,14 @@ const fixture = async () => {
     return value;
   };
   const copy = (prepared: AppPlan, name = "web"): string => {
-    const mount = containerMountIntent(prepared, service(prepared, name)).mounts.find(
+    const mount = Result.getOrThrow(containerMountIntent(prepared, service(prepared, name))).mounts.find(
       (entry) => entry.Target === TARGET,
     );
     if (mount === undefined) throw new TypeError("Missing rendered inline mount");
     return mount.Source;
   };
-  const fingerprint = (input: AppPlan) => createConfigFingerprint(input, service(input), {});
+  const fingerprint = (input: AppPlan) =>
+    Result.getOrThrow(createConfigFingerprint(input, service(input), {}));
   return {
     root,
     data,
@@ -120,7 +121,7 @@ describe("inline mount realization", () => {
     await using f = await fixture();
     const prepared = await f.prepare(f.plan());
     // When
-    const host = containerHostConfigFragment(prepared, f.service(prepared));
+    const host = Result.getOrThrow(containerHostConfigFragment(prepared, f.service(prepared)));
     // Then
     expect(host.Mounts).toEqual([
       {
@@ -207,14 +208,16 @@ describe("inline mount realization", () => {
     const before = await f.prepare(f.plan());
     const inspected = {
       bindSources: { [TARGET]: f.copy(before) },
-      labels: commonContainerLabels(before, f.service(before)),
+      labels: Result.getOrThrow(commonContainerLabels(before, f.service(before))),
     };
     // When
     const unchanged = await f.prepare(f.plan());
     const changed = await f.prepare(f.plan(inline("memory_limit = 2G\n")));
     // Then
-    expect(bringUpRecreateReasons(unchanged, f.service(unchanged), inspected)).toEqual([]);
-    expect(bringUpRecreateReasons(changed, f.service(changed), inspected)).toEqual(["config"]);
+    expect(Result.getOrThrow(bringUpRecreateReasons(unchanged, f.service(unchanged), inspected))).toEqual([]);
+    expect(Result.getOrThrow(bringUpRecreateReasons(changed, f.service(changed), inspected))).toEqual([
+      "config",
+    ]);
   });
 
   test("fails with a start error that names the target and never the content", async () => {

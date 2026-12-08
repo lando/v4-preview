@@ -1,0 +1,65 @@
+import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import { CREATE_CONFIG_LABEL } from "./create-fingerprint.ts";
+import { dataRootLabels } from "./data-root-labels.ts";
+import {
+  APP_LABEL,
+  APP_ROOT_LABEL,
+  SERVICE_LABEL,
+  containerIntegrationLabels,
+  scratchLabelsForPlan,
+} from "./labels.ts";
+
+export interface ServiceCreateLabels {
+  /** Every label the request carries except the fingerprint, in request order. */
+  readonly planned: Readonly<Record<string, string>>;
+  /**
+   * Authored label names whose authored value reaches the request. An authored name Lando also
+   * sets, or strips as its own, is Lando's.
+   */
+  readonly user: ReadonlyArray<string>;
+}
+
+const authoredLabels = (service: ServicePlan): Record<string, string> => {
+  const compose = service.extensions.compose;
+  const labels =
+    typeof compose === "object" && compose !== null && !Array.isArray(compose) && "labels" in compose
+      ? compose.labels
+      : undefined;
+  return typeof labels === "object" && labels !== null && !Array.isArray(labels)
+    ? Object.fromEntries(
+        Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      )
+    : {};
+};
+
+export const serviceCreateLabels = (
+  plan: AppPlan,
+  service: ServicePlan,
+  extra: Readonly<Record<string, string>> = {},
+): ServiceCreateLabels => {
+  const authored = authoredLabels(service);
+  const lando = {
+    [APP_LABEL]: plan.id,
+    [APP_ROOT_LABEL]: plan.root,
+    [SERVICE_LABEL]: service.name,
+    ...scratchLabelsForPlan(plan),
+    ...extra,
+    ...dataRootLabels(plan.identity?.dataRoot),
+  };
+  const planned = containerIntegrationLabels(
+    service.environment,
+    { ...authored, ...lando },
+    service.extensions,
+  );
+  const integration = containerIntegrationLabels(service.environment, {}, service.extensions);
+  return {
+    planned,
+    user: Object.keys(authored).filter(
+      (name) =>
+        Object.hasOwn(planned, name) &&
+        !Object.hasOwn(lando, name) &&
+        !Object.hasOwn(integration, name) &&
+        name !== CREATE_CONFIG_LABEL,
+    ),
+  };
+};

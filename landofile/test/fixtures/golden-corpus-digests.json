@@ -25,6 +25,22 @@
       "digest": "71432eed01bb2be44868429ead1be7a0e3b99990eb2c2a06c35ceda936360e4b"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-invalid",
+      "digest": "175d97e492e7a54943ac3a016b9fdd6d19bfafc761ff77842dca9a6250508155"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-labels",
+      "digest": "f921921e3d8146521bada87f7b45f24c1619828867514e87a93f786755d176b0"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config-secret",
+      "digest": "2dd06c4bf6a2f5f72424adff06c0bf6ab9a308d53e110732426703f29162dd0a"
+    },
+    {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-create-config",
+      "digest": "7b0e07d1afbb35e209ce4339487707f6b93219abe7c730122f993d3d0f95699e"
+    },
+    {
       "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-demo",
       "digest": "08e9dfe0763459370ecdde3bf606a7f5f935e4801c222658b88b8237ec55100a"
     },

@@ -9,6 +9,7 @@ import type {
   HostPlatform,
   ProviderCapabilities,
   ProviderId,
+  ServicePlan,
 } from "@lando/sdk/schema";
 import type {
   ApplyOptions,
@@ -26,7 +27,12 @@ import type {
 import { Effect, type Scope, Stream } from "effect";
 import type { AppliedPlanCacheOptions } from "./applied-plan-cache.ts";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
-import type { LifecycleDialect, PullDialect, WaitDialect } from "./dialect.ts";
+import {
+  type LifecycleDialect,
+  type PullDialect,
+  type WaitDialect,
+  libpodLifecycleDialect,
+} from "./dialect.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { validateHealthcheckExecution } from "./healthcheck-attempt.ts";
 import { buildContainerArtifact } from "./image-build.ts";
@@ -50,6 +56,8 @@ import {
 import { redactorFor } from "./redact.ts";
 import { inspectEngineResourceNames } from "./resource-names.ts";
 import { type ResolvedProviderOpsInput, readAppEnvironment } from "./runtime-provider.ts";
+import { describeServiceCreate } from "./service-create-description.ts";
+import { validateServiceCreates } from "./service-create-lowering.ts";
 import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
 import { waitForExit } from "./wait-for-exit.ts";
 
@@ -371,11 +379,19 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       yield* planState.ownership.adopt(yield* transformPlan(plan), yield* transformPlan(previous), witness);
     }),
     healthyDependencyContinuation: true as const,
+    describeCreateConfig: (plan: AppPlan, service: ServicePlan) =>
+      describeServiceCreate(
+        plan,
+        service,
+        dialect.lifecycle ?? libpodLifecycleDialect,
+        lifecycle?.transformPlan === undefined ? "plan" : "start",
+      ),
     apply: Effect.fn("RuntimeProvider.apply")(function* (
       plan: AppPlan,
       applyOptions: ApplyOptions,
     ): Effect.fn.Return<ApplyResult, ProviderError> {
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
+      yield* validateServiceCreates(plan, dialect.lifecycle ?? libpodLifecycleDialect);
       const preflightPrevious = yield* appliedPlans.resolveMutationPlan(plan.id);
       if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(plan);
       const afterApply = lifecycle?.afterApply;
@@ -513,6 +529,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "listArtifacts"
     | "adoptDataRoot"
     | "healthyDependencyContinuation"
+    | "describeCreateConfig"
     | "apply"
     | "cleanupOwnedResources"
     | "bringDown"
