@@ -51,6 +51,35 @@ if (global.context.contributingPlugins !== undefined) {
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="wsl-router-watch-budget" platforms={["linux"]} render={false} reason="Regression for #3365: persisted router failures direct WSL users to watchers across distributions">
+    <Step name="read-existing-wsl-failure">
+      <Run runtime="library" displayCode="lando doctor --section provider --format=json" code={`const recordPath = context.testDir + "/host/data/global/proxy-traefik/watcher-diagnostic.json";
+yield* Effect.promise(() => Bun.write(recordPath, JSON.stringify({
+  version: 1,
+  observedAt: "2026-12-08T00:00:00.000Z",
+  providerId: "lando",
+  watcherHost: "this WSL distribution",
+  failureClass: "inotify-limit",
+  detail: "error adding file watcher for /etc/traefik/dynamic: no space left on device",
+})));
+const run = yield* context.runCli(["doctor", "--section", "provider", "--format=json"], { env: { WSL_DISTRO_NAME: "watch-budget-test" } });
+expect(run.exitCode).toBe(1);
+const report = JSON.parse(run.stdout).result;
+const watcher = report.checks.find((check: { readonly name: string }) => check.name === "router-file-watcher");
+expect(watcher.status).toBe("fail");
+expect(watcher.context.failureClass).toBe("inotify-limit");
+const solutions = watcher.solutions.map((solution: { readonly description: string }) => solution.description).join(" ");
+expect(solutions).toContain("WSL 2 distributions share one kernel");
+expect(solutions).toContain("same user");
+expect(solutions).toContain("across all distributions");
+expect(solutions).toContain("shared WSL kernel");
+expect(solutions).toContain("Lando never changes sysctl for you.");
+expect(watcher.solutions[0].command).toBe("lando global:restart");
+expect(watcher.solutions.every((solution: { readonly kind: string }) => solution.kind === "manual")).toBe(true);
+expect(yield* Effect.promise(() => Bun.file(recordPath).json())).toMatchObject({ watcherHost: "this WSL distribution" });`} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
 </Guide>
 
 If the dist file exists but cannot be read, the check fails and tells you to fix permissions or rerun `lando global:reconcile`. Reconcile preserves saved policy and starts no containers. Use `lando global:status --format=json` to inspect desired policy, observed services, and pending cleanup separately; generated configuration alone isn't proof that a disabled service has stopped.
@@ -73,7 +102,7 @@ The watcher runs on the provider runtime host, which is not always the operating
 | Where you run Lando | Where the watcher runs |
 | --- | --- |
 | Linux | the local host |
-| WSL | the WSL distribution |
+| WSL | the WSL distribution, sharing its kernel with other WSL 2 distributions |
 | macOS or Windows with the default `lando` provider | the Lando-managed Podman machine |
 | Docker or system Podman as the host provider | that runtime's host or VM |
 
@@ -84,6 +113,10 @@ cat /proc/sys/fs/inotify/max_user_watches
 ```
 
 The first remediation is always something you can do without privileges, such as closing other watch-heavy tools and restarting the app. Lando never runs `sysctl` and never restarts system services for you. Raising a kernel limit is listed last and stays the administrator's call.
+
+On WSL 2, distributions share one Linux kernel. File watchers held by the same user ID in another distribution can exhaust the router's inotify budget, even when the distribution running Lando has few watches. Check editors, sync tools such as Syncthing, and other watch-heavy processes across all distributions, then stop unnecessary watchers. Each distribution has its own process view, so a process listing inside one distribution does not show all consumers. Run `lando global:restart` from the distribution running Lando, then `lando doctor --format=json` to check the router record again.
+
+If an administrator raises an inotify limit from a WSL 2 distribution, the change applies to the shared WSL kernel and affects all distributions using it. Treat this as a WSL-wide change, rather than tuning only the distribution running Lando. Lando never changes sysctl for you.
 
 A watcher that starts but never delivers events, which some virtual filesystems cause, is not detected by this check.
 

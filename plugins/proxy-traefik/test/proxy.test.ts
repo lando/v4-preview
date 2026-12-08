@@ -63,7 +63,7 @@ type WatcherDependencies = {
 const makeHarness = (
   failingPathSuffix?: string,
   watcherDependencies: WatcherDependencies = {},
-  platform: "linux" | "win32" = "linux",
+  platform: "linux" | "win32" | "wsl" = "linux",
 ) => {
   let failRestart = false;
   const ensured: Array<ReadonlyArray<string>> = [];
@@ -604,6 +604,27 @@ describe("watcher diagnostics", () => {
     expect(failure.proxyId).toBe("traefik");
     expect(harness.files.has(fallbackPath)).toBe(false);
     expect(harness.files.has(markerPath)).toBe(false);
+  });
+
+  test("WSL router failure points to watchers across distributions sharing the kernel", async () => {
+    const harness = makeHarness(undefined, { readTraefikLogs: readFailure }, "wsl");
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })),
+    );
+    const failure = watcherFailure(exit);
+    expect(failure.message).toBe(
+      "The Traefik router could not watch its route files on WSL: the inotify limit was reached.",
+    );
+    expect(failure.remediation).toContain("WSL 2 distributions share one kernel");
+    expect(failure.remediation).toContain("same user");
+    expect(failure.remediation).toContain("across all distributions");
+    expect(failure.remediation).toContain("editors, sync tools");
+    expect(failure.remediation.indexOf("lando global:restart")).toBeLessThan(
+      failure.remediation.indexOf("sysctl"),
+    );
+    expect(failure.remediation).toContain("shared WSL kernel");
+    expect(failure.remediation).toContain("Lando never changes sysctl for you.");
+    expect(readRecord(harness.files)).toMatchObject({ watcherHost: "WSL", failureClass: "inotify-limit" });
   });
 
   test.each([

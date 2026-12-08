@@ -123,7 +123,7 @@ const observeWatcherStartup = Effect.fn("TraefikRouter.observeWatcherStartup")(f
     detail,
     // Descriptions already end in a period, so a space keeps the ordered
     // remediation readable as prose with the non-privileged action first.
-    remediation: watcherRemediations(hit.failureClass, watcherHost)
+    remediation: watcherRemediations(hit.failureClass, watcherHost, dependencies.paths.platform)
       .map(({ description }) => description)
       .join(" "),
   });

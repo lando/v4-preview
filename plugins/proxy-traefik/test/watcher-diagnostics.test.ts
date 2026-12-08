@@ -313,7 +313,7 @@ describe("watcherHostLabel", () => {
     expect(label).toBe("this Linux host");
   });
 
-  test("labels lando on wsl as this WSL distribution", () => {
+  test("labels lando on wsl without restricting the kernel budget to one distribution", () => {
     // Given: provider lando on wsl.
     const input = { providerId: "lando", platform: "wsl" as const };
 
@@ -321,7 +321,7 @@ describe("watcherHostLabel", () => {
     const label = watcherHostLabel(input);
 
     // Then: exact phrasing for WSL.
-    expect(label).toBe("this WSL distribution");
+    expect(label).toBe("WSL");
   });
 
   test("labels lando on darwin and win32 as the Lando-managed Podman machine", () => {
@@ -354,7 +354,7 @@ describe("watcherRemediations", () => {
 
     for (const failureClass of FAILURE_CLASSES) {
       // When: build remediations for the class.
-      const entries = watcherRemediations(failureClass, watcherHost);
+      const entries = watcherRemediations(failureClass, watcherHost, "linux");
 
       // Then: non-empty and every entry is manual (never automatic).
       expect(entries.length).toBeGreaterThan(0);
@@ -371,7 +371,7 @@ describe("watcherRemediations", () => {
 
     for (const failureClass of FAILURE_CLASSES) {
       // When: build remediations for the class.
-      const entries = watcherRemediations(failureClass, watcherHost);
+      const entries = watcherRemediations(failureClass, watcherHost, "linux");
       const first = entries[0];
 
       // Then: first entry description and command contain no sysctl (case-insensitive).
@@ -387,7 +387,7 @@ describe("watcherRemediations", () => {
 
     for (const failureClass of FAILURE_CLASSES) {
       // When: build remediations for the class.
-      const entries = watcherRemediations(failureClass, watcherHost);
+      const entries = watcherRemediations(failureClass, watcherHost, "linux");
 
       // Then: every description names the watcher host.
       for (const entry of entries) {
@@ -401,7 +401,7 @@ describe("watcherRemediations", () => {
     const watcherHost = "this Linux host";
 
     // When: build remediations for inotify-limit.
-    const entries = watcherRemediations("inotify-limit", watcherHost);
+    const entries = watcherRemediations("inotify-limit", watcherHost, "linux");
 
     // Then: some entry mentions sysctl and the word never in that same description
     // (Lando never runs sysctl for you).
