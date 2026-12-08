@@ -64,8 +64,8 @@ const classifyLine = (line: string): WatcherFailureClass | undefined => {
     return "inotify-limit";
   }
 
-  // 2. ENOSPC from inotify_add_watch means fs.inotify.max_user_watches is exhausted,
-  // NOT that the disk is full. Must run before the directory-read ENOSPC -> disk rule.
+  // 2. Watch-allocation ENOSPC covers exhausted watches or kernel allocation failure.
+  // Must run before the directory-read ENOSPC -> disk rule.
   if (lower.includes("error adding file watcher") && lower.includes("no space left on device")) {
     return "inotify-limit";
   }

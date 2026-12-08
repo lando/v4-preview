@@ -33,14 +33,14 @@ describe("classifyWatcherFailure", () => {
 
   test("classifies ENOSPC from inotify_add_watch as inotify-limit, not disk", () => {
     // Given: Traefik wraps watcher.Add ENOSPC as "error adding file watcher for %s: no space left on device".
-    // On Linux, inotify_add_watch returning ENOSPC means max_user_watches is exhausted, not a full disk.
+    // Watch-allocation ENOSPC covers watch exhaustion or kernel allocation failure.
     const logText =
       'level=error msg="Cannot start the provider *file.Provider" error="error adding file watcher for /etc/traefik/dynamic: no space left on device"';
 
     // When: classify the log text.
     const result = classifyWatcherFailure(logText);
 
-    // Then: inotify-limit, explicitly not disk (ENOSPC from inotify_add_watch is max_user_watches).
+    // Then: watch-allocation evidence is classified separately from a directory-read disk failure.
     expect(result).toBeDefined();
     expect(result?.failureClass).toBe("inotify-limit");
     expect(result?.failureClass).not.toBe("disk");
@@ -356,7 +356,10 @@ describe("watcherRemediations", () => {
         for (const failureClass of FAILURE_CLASSES) {
           const entries = watcherRemediations(failureClass, host, platform);
           const text = entries.map(({ description }) => description).join(" ");
-          expect(entries.every(({ kind }) => kind === "manual")).toBe(true);
+          for (const entry of entries) {
+            expect(entry.kind).toBe("manual");
+            expect(entry.description).toContain(host);
+          }
           expect(entries[0]?.command).toBe("lando global:restart");
           expect(entries[0]?.description).not.toMatch(/sysctl|sudo/iu);
           expect(text).not.toMatch(/sysctl\s+fs\.|524288/u);
@@ -373,77 +376,12 @@ describe("watcherRemediations", () => {
               expect(text).toContain("same user ID");
               expect(text).toContain("across all distributions");
               expect(text).toContain("shared WSL kernel");
-            } else {
-              expect(text).toContain(host);
             }
           } else {
             expect(text).not.toContain("share one kernel");
-            expect(text).toContain(host);
           }
         }
       }
     },
   );
-
-  test("returns non-empty manual-only remediations for every failure class", () => {
-    // Given: a watcher host label and all four failure classes.
-    const watcherHost = "this Linux host";
-
-    for (const failureClass of FAILURE_CLASSES) {
-      // When: build remediations for the class.
-      const entries = watcherRemediations(failureClass, watcherHost, "linux");
-
-      // Then: non-empty and every entry is manual (never automatic).
-      expect(entries.length).toBeGreaterThan(0);
-      for (const entry of entries) {
-        expect(entry.kind).toBe("manual");
-        expect(entry.kind).not.toBe("automatic");
-      }
-    }
-  });
-
-  test("puts a non-privileged action first without sysctl", () => {
-    // Given: a watcher host label and all four failure classes.
-    const watcherHost = "this Linux host";
-
-    for (const failureClass of FAILURE_CLASSES) {
-      // When: build remediations for the class.
-      const entries = watcherRemediations(failureClass, watcherHost, "linux");
-      const first = entries[0];
-
-      // Then: first entry description and command contain no sysctl (case-insensitive).
-      expect(first).toBeDefined();
-      expect(first?.description.toLowerCase()).not.toContain("sysctl");
-      expect(first?.command).toBe("lando global:restart");
-    }
-  });
-
-  test("includes the watcherHost string in every remediation description", () => {
-    // Given: a distinctive watcher host label and all four failure classes.
-    const watcherHost = "this Linux host";
-
-    for (const failureClass of FAILURE_CLASSES) {
-      // When: build remediations for the class.
-      const entries = watcherRemediations(failureClass, watcherHost, "linux");
-
-      // Then: every description names the watcher host.
-      for (const entry of entries) {
-        expect(entry.description).toContain(watcherHost);
-      }
-    }
-  });
-
-  test("mentions sysctl and never for inotify-limit remediations", () => {
-    // Given: inotify-limit on a Linux host.
-    const watcherHost = "this Linux host";
-
-    // When: build remediations for inotify-limit.
-    const entries = watcherRemediations("inotify-limit", watcherHost, "linux");
-
-    // Then: some entry mentions sysctl and the word never in that same description
-    // (Lando never runs sysctl for you).
-    const sysctlEntry = entries.find((entry) => /sysctl/i.test(entry.description));
-    expect(sysctlEntry).toBeDefined();
-    expect(sysctlEntry?.description.toLowerCase()).toContain("never");
-  });
 });
