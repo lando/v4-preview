@@ -389,6 +389,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/recipes/compiled-decomposer.ts",
       "core/src/recipes/compile-diagnostics.ts",
       "core/src/recipes/compiled-source.ts",
+      "core/src/recipes/support-files.ts",
       "core/src/recipes/acquire.ts",
       "sdk/src/schema/recipe-source-compiler.ts",
       "sdk/src/schema/recipe-source-layers.ts",
