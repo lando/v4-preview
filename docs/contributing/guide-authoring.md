@@ -350,9 +350,9 @@ longer shows a container command, or lint reports it as stale.
 
 `scripts/guides/container-command-baseline.json` lists the uncovered commands
 lint still allows, and it only shrinks. `check:guide-drift` compares it with
-the baseline at the merge base with the base branch and rejects new entries. If you move a guide, carry its
-entries to the new path once the old path is gone. When you cover, waive, or
-remove a listed command, delete its entry or run
+the baseline at the comparison's merge base and rejects new entries. If you
+move a guide, carry its entries to the new path once the old path is gone.
+When you cover, waive, or remove a listed command, delete its entry or run
 `bun run scripts/lint-guides.ts --prune-container-command-baseline`.
 
 ## How variables bind
