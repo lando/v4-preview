@@ -132,7 +132,7 @@ After reducing watcher use, run `lando global:restart` from the distribution run
 
 A watcher that starts but never delivers events, which some virtual filesystems cause, is not detected by this check.
 
-Read the `filesystem-watch` check in the same report for a live CLI-host result. Linux and WSL test one watch allocation. Windows also confirms one file event on the host's temporary filesystem. Neither result looks inside the provider VM or refreshes this router record. See [Check filesystem watches on this host](../subsystems/doctor-walkthrough.mdx#check-filesystem-watches-on-this-host).
+For a live CLI-host result on Linux, WSL, or Windows, run `lando doctor --section filesystem-watch --format=json`. Linux and WSL test one watch allocation. Windows also confirms one file event on the host's temporary filesystem. Neither result looks inside the provider VM or refreshes this router record. See [Check filesystem watches on this host](../subsystems/doctor-walkthrough.mdx#check-filesystem-watches-on-this-host).
 
 ## Read the legacy route files check
 
