@@ -471,3 +471,44 @@ describe.skipIf(process.platform === "win32")("postgres matched batch negative c
     expect((await runMatchedBatch(denied)).exitCode).not.toBe(0);
   });
 });
+
+describe("postgres administrator adoption", () => {
+  const admin: AdminCredential = { user: "postgres", password: "" };
+  const managed: AdminCredential = { user: "lando_admin", password: "" };
+
+  test.each([
+    ["absent", "f", "observed"],
+    ["blocked", "t", "refused"],
+  ] as const)(
+    "reads whether adoption is %s with the role and database inventory",
+    async (_case, blocked, outcome) => {
+      const requests: ClientRequest[] = [];
+      const ctx = contextOf({
+        handle: (request) => {
+          requests.push(request);
+          if (isInventory(request)) return result({ state: "accepted", stdout: `t\tt\t${blocked}\n` });
+          if (isTcpLogin(request))
+            return request.argv.includes("lando-trust-control-31-6-x") || request.env?.PGPASSWORD !== SECRET
+              ? result({ state: "rejected" })
+              : result({ state: "accepted", stdout: "1\n" });
+          return result({ state: "unverified", exitCode: 2, stderr: "unexpected request" });
+        },
+      });
+
+      const exit = await Effect.runPromiseExit(postgres(ctx).observe(admin, { adopt: managed }));
+
+      expect(requests.filter((request) => sqlText(request).includes("pg_hba_file_rules"))).toEqual(
+        requests.filter(isInventory),
+      );
+      if (outcome === "observed")
+        expect(exit).toMatchObject({
+          _tag: "Success",
+          value: { kind: "observed", delta: [], adoption: { argv: expect.arrayContaining(["-c"]) } },
+        });
+      else
+        expect(exit).toMatchObject(
+          Exit.fail(expect.objectContaining({ message: expect.stringContaining("administrator adoption") })),
+        );
+    },
+  );
+});

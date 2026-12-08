@@ -217,9 +217,14 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
     );
   });
 
+  /** The delta and, when adoption is considered, whether adopting `lando_admin` is blocked. */
   const delta = Effect.fnUntraced(function* (
     adminCredential: AdminCredential,
-  ): Effect.fn.Return<readonly CredentialStep[], ReturnType<AdapterContext["failure"]>> {
+    adopting: boolean,
+  ): Effect.fn.Return<
+    { readonly steps: readonly CredentialStep[]; readonly adoptionBlocked: boolean },
+    ReturnType<AdapterContext["failure"]>
+  > {
     const { desired } = context;
     if (
       !isSafeName(desired.user) ||
@@ -255,6 +260,7 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
           "SELECT",
           "  EXISTS(SELECT 1 FROM pg_roles WHERE rolname = :'u')::text,",
           "  EXISTS(SELECT 1 FROM pg_database WHERE datname = :'db')::text",
+          ...(adopting ? [`, (${postgresAdminAdoptionBlockedSql})::text`] : []),
         ].join(" "),
       }),
     );
@@ -280,10 +286,9 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
         context.failure("Could not inspect the PostgreSQL catalog.", inventory.exitCode),
       );
     }
-    const pair = firstTrimmedLine(inventory.stdout);
-    const parts = pair.split("\t");
+    const parts = firstTrimmedLine(inventory.stdout).split("\t");
     if (
-      parts.length !== 2 ||
+      parts.length !== (adopting ? 3 : 2) ||
       parts.some((value) => value !== "true" && value !== "false" && value !== "t" && value !== "f")
     ) {
       return yield* Effect.fail(context.failure("Unexpected PostgreSQL catalog inventory shape."));
@@ -291,6 +296,7 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
     const asBool = (value: string | undefined): boolean => value === "t" || value === "true";
     const roleExists = asBool(parts[0]);
     const databaseExists = asBool(parts[1]);
+    const adoptionBlocked = adopting && asBool(parts[2]);
 
     if (desired.database === MAINTENANCE_DB && !databaseExists) {
       return yield* Effect.fail(
@@ -344,7 +350,7 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
-    return steps;
+    return { steps, adoptionBlocked };
   });
 
   const prove = Effect.fnUntraced(function* (candidate: AdminCredential) {
@@ -354,21 +360,6 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
       }),
     );
     return result.exitCode === 0 && firstTrimmedLine(result.stdout) === "t";
-  });
-  const adoption = Effect.fnUntraced(function* (candidate: AdminCredential) {
-    const result = yield* context.run(
-      sqlRequest(context, candidate, {
-        sql: `SELECT ${postgresAdminAdoptionBlockedSql}`,
-      }),
-    );
-    if (result.exitCode !== 0 || firstTrimmedLine(result.stdout) !== "f") {
-      return yield* context.failure(
-        "Cannot prove safe PostgreSQL administrator adoption. Inspect the lando_admin role and host authentication rules.",
-      );
-    }
-    return sqlRequest(context, candidate, {
-      sql: "BEGIN; CREATE ROLE lando_admin LOGIN SUPERUSER PASSWORD NULL; COMMENT ON ROLE lando_admin IS 'lando:db-admin:v1'; COMMIT;",
-    });
   });
   const listSiblings = Effect.fnUntraced(function* (candidate: AdminCredential) {
     const result = yield* context.run(
@@ -381,13 +372,23 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
     return result.stdout.trim().split("\n").filter(Boolean);
   });
   const facts = Effect.fnUntraced(function* (adminCredential: AdminCredential, request: ObservationRequest) {
-    const steps = yield* delta(adminCredential);
-    const adoptionRequest = request.adopt === undefined ? undefined : yield* adoption(adminCredential);
+    const { steps, adoptionBlocked } = yield* delta(adminCredential, request.adopt !== undefined);
+    if (adoptionBlocked) {
+      return yield* context.failure(
+        "Cannot prove safe PostgreSQL administrator adoption. Inspect the lando_admin role and host authentication rules.",
+      );
+    }
     const siblings =
       request.siblings === true && createsDatabase(steps) ? yield* listSiblings(adminCredential) : undefined;
     return {
       delta: steps,
-      ...(adoptionRequest === undefined ? {} : { adoption: adoptionRequest }),
+      ...(request.adopt === undefined
+        ? {}
+        : {
+            adoption: sqlRequest(context, adminCredential, {
+              sql: "BEGIN; CREATE ROLE lando_admin LOGIN SUPERUSER PASSWORD NULL; COMMENT ON ROLE lando_admin IS 'lando:db-admin:v1'; COMMIT;",
+            }),
+          }),
       ...(siblings === undefined ? {} : { siblings }),
     };
   });

@@ -8,6 +8,7 @@ import { activation } from "./activation-credentials-support.ts";
 import { replyStream } from "./database-fake-support.ts";
 import { mssqlExec } from "./mssql-exec-support.ts";
 import { coldMysqlServer, mysqlExec } from "./mysql-fake-support.ts";
+import { coldPostgresServer, postgresExec } from "./postgres-fake-support.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -166,3 +167,25 @@ test.each(["mysql", "mariadb"] as const)(
     expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
   },
 );
+
+test("a cold PostgreSQL start adopts the administrator within its exec budget", async () => {
+  const fixture = await seededActivation("postgres");
+  const server = coldPostgresServer();
+  const { counted, phases, verifySessions } = countPhases(fixture, postgresExec(server));
+
+  expect(await fixture.run("created", counted, true)).toEqual([]);
+
+  expect(server.writes).toEqual([
+    "BEGIN; CREATE ROLE lando_admin LOGIN SUPERUSER PASSWORD NULL; COMMENT ON ROLE lando_admin IS 'lando:db-admin:v1'; COMMIT;",
+  ]);
+  expect(phases()).toEqual({ prepare: 7, lock: 4, writes: 2, verify: 4 });
+  // The Lando-owned administrator proves itself over the socket and reads the inventory; the app
+  // login's password, then a wrong-password control, are proved over the container address.
+  expect(verifySessions(server.sessions)).toEqual([
+    "lando_admin@/var/run/postgresql",
+    "lando_admin@/var/run/postgresql",
+    "app_user@10.89.0.2",
+    "app_user@10.89.0.2",
+  ]);
+  expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
+});
