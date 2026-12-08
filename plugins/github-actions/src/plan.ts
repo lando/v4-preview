@@ -198,6 +198,22 @@ const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(fu
           : event.changedFiles.length === 0
             ? "empty"
             : event.changedFiles.length,
+      ...(request.comparison === undefined
+        ? {}
+        : {
+            gitComparison: {
+              source: "caller-supplied-local-git",
+              base: {
+                ref: safeText(request.comparison.base.ref),
+                commit: request.comparison.base.commit,
+                ...(request.comparison.base.branch === undefined
+                  ? {}
+                  : { branch: safeText(request.comparison.base.branch) }),
+              },
+              mergeBase: request.comparison.mergeBase,
+              head: request.comparison.head,
+            },
+          }),
       vars: Object.keys(request.vars).map(safeText),
       assumptions: request.assumptions.map((assumption) => safeText(assumption.path)),
     },
@@ -219,6 +235,9 @@ const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(fu
     truncated: projector.budget.truncated || workflows.some((workflow) => workflow.diagnosticsTruncated),
   };
 });
+
+export { admitEventFlags } from "./plan-admission.ts";
+export { decodePlanWorkflowsOptions } from "./plan-schema.ts";
 
 export const planWorkflowsFromInput = (
   input: unknown,

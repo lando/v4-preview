@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { EventName, EventRequest } from "./events/index.ts";
 import type { InputValue } from "./events/inputs.ts";
+import type { GitComparison } from "./git-comparison.ts";
 import { type Assumption, admitAssumptions } from "./plan-assume.ts";
 import { type GithubActionsPlanError, type PlanErrorReason, planError } from "./plan-errors.ts";
 import { type JsonValue, parseJson, payloadInputs, payloadText, readPayload } from "./plan-payload.ts";
@@ -18,6 +19,7 @@ export interface AdmittedRequest {
   readonly mode: "simulated" | "supplied";
   readonly event: EventRequest;
   readonly payload?: Readonly<Record<string, JsonValue>>;
+  readonly comparison?: GitComparison;
   readonly inputs: ReadonlyMap<string, InputValue>;
   readonly vars: Readonly<Record<string, string>>;
   readonly job?: string;
@@ -108,17 +110,28 @@ const admitMatrix = Effect.fnUntraced(function* (values: readonly string[], job:
   return filters;
 });
 
+/**
+ * The event's own flags, checked before anything else runs. `diff` says a git comparison supplies
+ * the changed files, so the CLI can refuse a misplaced `--diff` before it reads git.
+ */
+export const admitEventFlags = Effect.fnUntraced(function* (options: PlanWorkflowsOptions, diff: boolean) {
+  const event = options.event;
+  for (const option of eventOptions)
+    if (options[option] !== undefined && !applicable[event].includes(option))
+      return yield* fail("flag-not-applicable", { flag: flagNames[option] });
+  if (diff && event !== "pull_request") return yield* fail("flag-not-applicable", { flag: "--diff" });
+  const sources = [diff, options.changedFiles !== undefined, options.noChangedFiles === true];
+  if (sources.filter(Boolean).length > 1) return yield* fail("conflicting-changed-files");
+  if (options.changedFiles?.length === 0) return yield* fail("empty-changed-files");
+});
+
 /** Normalize CLI or library options into one request; every invalid invocation fails here. */
 export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(function* (
   options: PlanWorkflowsOptions,
 ) {
   const event = options.event;
-  for (const option of eventOptions)
-    if (options[option] !== undefined && !applicable[event].includes(option))
-      return yield* fail("flag-not-applicable", { flag: flagNames[option] });
-  if (options.changedFiles !== undefined && options.noChangedFiles === true)
-    return yield* fail("conflicting-changed-files");
-  if (options.changedFiles?.length === 0) return yield* fail("empty-changed-files");
+  const comparison = options.gitComparison;
+  yield* admitEventFlags(options, comparison !== undefined);
   if ((event === "workflow_dispatch" || event === "workflow_call") && options.workflow === undefined)
     return yield* fail("workflow-required");
   const payload = options.eventPath === undefined ? undefined : yield* readPayload(options.eventPath);
@@ -132,10 +145,13 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
   const ref = yield* agree(flagRef, normalizedPayloadRef);
   if (event === "push" && ref === undefined) return yield* fail("ref-required");
   const pullRequest = event === "pull_request";
-  const baseRef = yield* agree(
-    options.baseRef,
-    pullRequest ? yield* payloadText(payload, "pull_request", "base", "ref") : undefined,
-  );
+  const payloadBase = pullRequest ? yield* payloadText(payload, "pull_request", "base", "ref") : undefined;
+  // Git facts may stand in for a missing fact or a --base-ref what-if, never contradict the payload.
+  const payloadHead =
+    comparison === undefined ? undefined : yield* payloadText(payload, "pull_request", "head", "sha");
+  yield* agree(comparison?.base.branch, payloadBase);
+  yield* agree(comparison?.head, payloadHead);
+  const baseRef = (yield* agree(options.baseRef, payloadBase)) ?? comparison?.base.branch;
   if (pullRequest && (baseRef === undefined || baseRef.length === 0)) return yield* fail("base-ref-required");
   const activity = pullRequest
     ? ((yield* agree(options.activity, yield* payloadText(payload, "action"))) ?? "opened")
@@ -144,7 +160,8 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
     options.schedule,
     event === "schedule" ? yield* payloadText(payload, "schedule") : undefined,
   );
-  const changedFiles = options.noChangedFiles === true ? [] : options.changedFiles;
+  const changedFiles =
+    options.noChangedFiles === true ? [] : (options.changedFiles ?? comparison?.changedFiles);
   const request: EventRequest = {
     name: event,
     ...(ref === undefined ? {} : { ref }),
@@ -159,6 +176,7 @@ export const admitPlanRequest = Effect.fn("GithubActions.admitPlanRequest")(func
     mode: payload === undefined ? "simulated" : "supplied",
     event: request,
     ...(payload === undefined ? {} : { payload }),
+    ...(comparison === undefined ? {} : { comparison }),
     inputs: yield* admitInputs(options.inputs ?? [], event === "workflow_dispatch" ? payload : undefined),
     vars: yield* admitVars(options.vars ?? []),
     ...(options.job === undefined ? {} : { job: options.job }),

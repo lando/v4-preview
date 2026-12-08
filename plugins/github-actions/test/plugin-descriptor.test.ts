@@ -26,9 +26,9 @@ it("ships matching installed-loader, YAML, and exported manifests", async () => 
   expect(descriptorManifest).toEqual(entry.manifest);
 });
 
-it("publishes only inspection and planning operations and exact language pins", async () => {
+it("publishes only inspection, planning, and git comparison operations and exact language pins", async () => {
   const operations = await import("@lando/github-actions/operations");
-  expect(Object.keys(operations).sort()).toEqual(["listWorkflows", "planWorkflows"]);
+  expect(Object.keys(operations).sort()).toEqual(["listWorkflows", "planWorkflows", "readGitChanges"]);
   expect(Object.keys(packageJson.exports).sort()).toEqual([".", "./errors", "./operations", "./schema"]);
   expect(packageJson.dependencies["@actions/workflow-parser"]).toBe("0.3.61");
   expect(packageJson.dependencies.yaml).toBe("2.9.1");
