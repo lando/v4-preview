@@ -83,6 +83,11 @@ export const CONFIG_LINT_RULES = {
         id: "environment.reserved-name",
         summary: "An environment map key or assignment name is `__proto__`.",
       },
+      {
+        id: "environment.equals-in-name",
+        summary:
+          "An environment map key contains `=`, which the container would read as the end of the name.",
+      },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
       {
@@ -236,8 +241,20 @@ export const CONFIG_LINT_RULES = {
   "landofile.healthcheck": {
     stages: ["resolve", "planning"],
     severities: ["error"],
-    summary: "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command.",
-    examplePaths: ["services.web.healthcheck.url", "services.web.healthcheck.port"],
+    summary:
+      "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command, or a duration a container engine cannot take.",
+    examplePaths: [
+      "services.web.healthcheck.url",
+      "services.web.healthcheck.port",
+      "services.web.healthcheck.interval",
+    ],
+    reasons: [
+      {
+        id: "duration-out-of-range",
+        summary:
+          "A native `interval`, `timeout`, `start_period`, or `start_interval` (or its `...Seconds` spelling) is positive but under 1 ms, or past the nanosecond range a container engine accepts. 0 is allowed.",
+      },
+    ],
   },
   "landofile.readiness": {
     stages: ["resolve", "planning"],

@@ -255,4 +255,11 @@ describe("normalizeRouterBindAddress", () => {
     expect(normalizeRouterBindAddress("[localhost]")).toBe(DEFAULT_ROUTER_BIND_ADDRESS);
     expect(normalizeRouterBindAddress("0.0.0.0")).toBe("0.0.0.0");
   });
+
+  test.each(["::1", "0:0:0:0:0:0:0:1", "[0:0::1]", "0000::0001"])(
+    "spells IPv6 loopback %s as ::1",
+    (value) => {
+      expect(normalizeRouterBindAddress(value)).toBe("::1");
+    },
+  );
 });

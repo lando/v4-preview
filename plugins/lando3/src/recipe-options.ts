@@ -29,9 +29,11 @@ const lampOptions = {
 } as const;
 const drupalVersions = ["11", "10"] as const;
 
-// Deliberately local: the legacy translator may depend only on SDK contracts,
-// not on core's recipe snapshots. Keep this closed table in sync with those options.
-export const BUNDLED_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = new Map<
+// One entry per Lando 3 recipe that converts to a bundled v4 recipe. A v4-only
+// recipe never belongs here: no Lando 3 Landofile names it. Deliberately local:
+// the legacy translator may depend only on SDK contracts, not on core's recipe
+// snapshots, so keep each entry's options in sync with its v4 recipe by hand.
+export const LANDO3_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = new Map<
   string,
   RecipeOptionMap
 >([
@@ -181,7 +183,7 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   }
   const alias = LEGACY_RECIPE_ALIASES.get(legacyId);
   const recipeId = alias?.recipeId ?? legacyId;
-  const map = BUNDLED_RECIPE_OPTION_MAPS.get(recipeId);
+  const map = LANDO3_RECIPE_OPTION_MAPS.get(recipeId);
   return map === undefined
     ? { _tag: "unsupported", legacyId, reason: "unknown" }
     : { _tag: "supported", recipeId, legacyId, pinned: alias?.pinned ?? {}, map };

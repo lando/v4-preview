@@ -212,6 +212,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
     const mounts = desiredOnly ? undefined : projectServiceMounts(plan, service, observed.runtime);
     const appMount = serviceAppMount(service);
     const url = desiredOnly ? undefined : primaryRouteUrl(urlRoutes, row.name, row.routes);
+    const stop = desiredOnly ? undefined : observed.runtime.stop;
     return ServiceInfoConsistent.make({
       ...serviceInfoMetadata(plan, service, provider.capabilities),
       ...projectServiceObservation(service, observed, provider.capabilities.serviceHealth),
@@ -224,6 +225,7 @@ export const infoForPlan = Effect.fn("AppOperation.infoForPlan")(function* (
       ...(url === undefined ? {} : { url }),
       ...(mounts === undefined ? {} : { mounts }),
       ...(appMount === undefined ? {} : { appMount }),
+      ...(stop === undefined ? {} : { stop }),
     });
   });
 

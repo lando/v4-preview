@@ -4,6 +4,7 @@ import {
   AppId,
   AppPlan,
   AppRef,
+  AppliedAppPlan,
   CurrentExecutableAppPlan,
   DataStorePlan,
   PortablePath,
@@ -12,6 +13,7 @@ import {
   ServicePlan,
   appIdentityKey,
   planDataId,
+  validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { DateTime, Result, Schema, SchemaIssue } from "effect";
 
@@ -288,6 +290,36 @@ describe("AppPlan", () => {
       Schema.decodeUnknownSync(CurrentExecutableAppPlan)({ ...historical, valueModel: 1 }).valueModel,
     ).toBe(1);
   });
+
+  test("refuses an environment name containing = for execution but keeps the applied record readable", () => {
+    // Given a plugin-contributed name beside a dotted name whose value contains =
+    const recorded = {
+      ...appPlanFixture,
+      valueModel: 1,
+      services: {
+        web: { ...servicePlanFixture, environment: { "EXAMPLE=": "value-canary", "app.mode-name": "a=b" } },
+      },
+    } as const;
+    // When
+    const applied = Schema.decodeUnknownResult(AppliedAppPlan)(recorded);
+    const executable = Schema.decodeUnknownResult(CurrentExecutableAppPlan)(recorded, { errors: "all" });
+    const assignable = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
+      ...recorded,
+      services: { web: { ...servicePlanFixture, environment: { "app.mode-name": "a=b" } } },
+    });
+    // Then
+    expect(Result.isSuccess(applied)).toBe(true);
+    if (Result.isSuccess(executable)) throw new Error("expected the executable decode to fail");
+    expect(validationIssuesFromCause(executable.failure)).toEqual([
+      expect.objectContaining({
+        path: ["services", "web", "environment", "EXAMPLE="],
+        reason: "environment.equals-in-name",
+      }),
+    ]);
+    expect(JSON.stringify(validationIssuesFromCause(executable.failure))).not.toContain("value-canary");
+    expect(assignable.services[ServiceName.make("web")]?.environment).toEqual({ "app.mode-name": "a=b" });
+  });
+
   test("decodes data stores with default data kind and explicit cache keys", () => {
     const dataStore = Schema.decodeUnknownSync(DataStorePlan)({
       name: "myapp-db-data",

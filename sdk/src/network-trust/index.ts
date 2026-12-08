@@ -90,7 +90,7 @@ export const shouldBypassProxy = (url: string, noProxy: ReadonlyArray<string>): 
 
 /**
  * Build the Bun `fetch` init (proxy + `tls.ca`) for a URL under resolved trust,
- * always with an explicit proxy decision. Bun 1.4.3's `proxy: false` suppresses
+ * always with an explicit proxy decision. Bun's `proxy: false` suppresses
  * ambient HTTP_PROXY/HTTPS_PROXY/ALL_PROXY; selected proxies disable Bun's own NO_PROXY parsing.
  *
  * Bun's `tls.ca` replaces the default trust store, so `systemCaPems` (the host's

@@ -117,6 +117,7 @@ export {
 export * from "./endpoint-selection.ts";
 export * from "./engine-identity.ts";
 export { ToolingEnvironment } from "./environment-input.ts";
+export { isAssignableEnvironmentName } from "./environment-name.ts";
 export * from "./environment-value.ts";
 export * from "./event-plan.ts";
 export * from "./execution-site.ts";
@@ -175,6 +176,7 @@ export * from "./plugin-doctor.ts";
 export * from "./plugin-trust.ts";
 export * from "./primitives.ts";
 export * from "./privilege.ts";
+export { MINIMUM_NATIVE_HEALTHCHECK_DURATION_NS, nativeHealthcheckDurationNs } from "./probe-timing.ts";
 export * from "./prompt.ts";
 export * from "./proxy.ts";
 export * from "./purge.ts";

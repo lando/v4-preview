@@ -1,0 +1,57 @@
+{
+  "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key, and config edit results gain the output-only merged boolean. Only a document with an = in an environment name or an empty scheduled run stops decoding.",
+  "changes": [
+    {
+      "fingerprint": "sha256:9369158660ff37ec2a3ad5560a7f3d24d877777c721908d1a90372bd57e43866",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:b94cf161c1c409599b05006ecd4188d39165d52d242dc2fc4affc1a5690dff44",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

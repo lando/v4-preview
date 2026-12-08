@@ -204,6 +204,7 @@ import {
   BuildScript,
   ProviderArtifactRef,
 } from "./artifacts.ts";
+import { BindAddress } from "./bind-address.ts";
 import { BuildPlan, BuildStep } from "./build-plan.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { CommandContribution } from "./command-contribution.ts";
@@ -294,7 +295,6 @@ import {
 } from "./downloader.ts";
 import { EmbeddingPluginPolicy } from "./embedding-plugin-policy.ts";
 import {
-  BindAddress,
   EndpointDeclaration,
   EndpointRef,
   EndpointScan,

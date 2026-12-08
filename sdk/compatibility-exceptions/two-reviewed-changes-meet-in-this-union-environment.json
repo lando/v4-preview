@@ -1,0 +1,131 @@
+{
+  "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding.",
+  "changes": [
+    {
+      "fingerprint": "sha256:06c45f497a7ca4f1853b25e9d23f49ad2a438a0f62bc935b4dec3776213eee0b",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:0ae06b9b1a71b8944366ba4b596532e31882e2f240b0246a4de47e9419e0cdc5",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:194ec7d9606f9616666b7c23bdc1628cbae542df13df593b4ef36fcf14b38b53",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:2fccb830bc8772638b79c1d87106d769883d20f0c0cca621786d2d6af30f9cb7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:3b8cb5e322f5a27977c23dcc857c0a19d3d6154a0b7e3dcefc2f744a956051d6",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:5e4f07a4d74242e5dcdc5cbdcf817d2b20a90a5bb1596bab8f52602bb84657ae",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:63eb29df1ea19e54f507876bdd46f253e91b83001a926dda548ccba9b8ecc50f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9e030d323d2e4e41c74809352495d0e3d612db30f6b872e29dab361090782837",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:fc361d98995cfd736b209c8b0fbc1623297f0d16987610216c02dd368aed3cb1",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

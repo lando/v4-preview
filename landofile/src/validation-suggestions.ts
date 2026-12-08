@@ -154,6 +154,8 @@ const reasonSuggestion = (
       return typeof key === "number"
         ? "Choose a name and write KEY=value."
         : "Choose a name and write KEY: value.";
+    case "environment.equals-in-name":
+      return "Rename the key without =. A value may contain =, as in KEY: a=b.";
     case "environment.null-value": {
       if (typeof key !== "string") return undefined;
       const host = hostEnvMember(key);

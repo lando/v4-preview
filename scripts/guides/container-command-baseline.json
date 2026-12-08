@@ -80,13 +80,6 @@
     "lando xdebug on",
     "lando xdebug status"
   ],
-  "docs/guides/recipes/craft-workflow.mdx": [
-    "lando db:export craft.sql.gz",
-    "lando db:import craft.sql.gz --yes",
-    "lando db:restore before-update --yes",
-    "lando db:snapshot --label before-update",
-    "lando mariadb -e 'SELECT username, email FROM users;'"
-  ],
   "docs/guides/recipes/django-workflow.mdx": [
     "lando db:export backup.sql.gz",
     "lando db:import backup.sql.gz --yes",

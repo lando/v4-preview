@@ -5,8 +5,8 @@ import { Effect } from "effect";
 import type { Lando3Source, Lando3SourceLayer } from "../src/contract.ts";
 import { occurrencesAt, toMergedValue } from "../src/legacy-merge.ts";
 import {
-  BUNDLED_RECIPE_OPTION_MAPS,
   HOSTER_RECIPE_IDS,
+  LANDO3_RECIPE_OPTION_MAPS,
   LEGACY_RECIPE_ALIASES,
   PHP_VERSIONS,
   classifyRecipe,
@@ -38,8 +38,18 @@ const mapped = (content: string) => {
 };
 
 describe("published recipe option tables", () => {
-  test("contains exactly the closed catalog, aliases and hosters", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.size).toBe(9);
+  test("contains exactly the Lando 3 recipe catalog, aliases and hosters", () => {
+    expect([...LANDO3_RECIPE_OPTION_MAPS.keys()]).toEqual([
+      "drupal",
+      "wordpress",
+      "lamp",
+      "lemp",
+      "laravel",
+      "symfony",
+      "backdrop",
+      "joomla",
+      "mean",
+    ]);
     expect(PHP_VERSIONS).toEqual(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]);
     expect([...HOSTER_RECIPE_IDS]).toEqual(["pantheon", "platformsh", "upsun", "lagoon", "acquia"]);
     expect([...LEGACY_RECIPE_ALIASES]).toEqual([
@@ -48,7 +58,7 @@ describe("published recipe option tables", () => {
     ]);
   });
   test("matches drupal", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get("drupal")).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get("drupal")).toEqual({
       recipeId: "drupal",
       options: {
         drupal: { kind: "enum", values: ["11", "10"] },
@@ -70,7 +80,7 @@ describe("published recipe option tables", () => {
     });
   });
   test("matches wordpress", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get("wordpress")).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get("wordpress")).toEqual({
       recipeId: "wordpress",
       options: { php: { kind: "enum", values: [...PHP_VERSIONS] }, redis: { kind: "boolean" } },
       defaults: { php: "8.4", redis: false },
@@ -78,7 +88,7 @@ describe("published recipe option tables", () => {
     });
   });
   test.each(["lamp", "backdrop", "joomla"])("matches %s", (recipeId) => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get(recipeId)).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get(recipeId)).toEqual({
       recipeId,
       options: {
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
@@ -91,7 +101,7 @@ describe("published recipe option tables", () => {
     });
   });
   test("matches lemp", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get("lemp")).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get("lemp")).toEqual({
       recipeId: "lemp",
       options: { php: { kind: "enum", values: [...PHP_VERSIONS] } },
       defaults: { php: "8.4" },
@@ -99,7 +109,7 @@ describe("published recipe option tables", () => {
     });
   });
   test("matches laravel", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get("laravel")).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get("laravel")).toEqual({
       recipeId: "laravel",
       options: {
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
@@ -119,7 +129,7 @@ describe("published recipe option tables", () => {
     });
   });
   test("matches symfony", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get("symfony")).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get("symfony")).toEqual({
       recipeId: "symfony",
       options: {
         php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
@@ -132,7 +142,7 @@ describe("published recipe option tables", () => {
     });
   });
   test("matches mean", () => {
-    expect(BUNDLED_RECIPE_OPTION_MAPS.get("mean")).toEqual({
+    expect(LANDO3_RECIPE_OPTION_MAPS.get("mean")).toEqual({
       recipeId: "mean",
       options: { node: { kind: "enum", values: ["lts", "22"] }, redis: { kind: "boolean" } },
       defaults: { node: "lts", redis: false },
@@ -163,7 +173,7 @@ describe("recipe classification", () => {
     },
   );
   test.each(["10", "11"])("pins drupal%s", (major) => {
-    const map = BUNDLED_RECIPE_OPTION_MAPS.get("drupal");
+    const map = LANDO3_RECIPE_OPTION_MAPS.get("drupal");
     if (map === undefined) throw new Error("Expected drupal option table");
     expect(classifyRecipe(entries(`recipe: drupal${major}\n`).get("recipe"))).toEqual({
       _tag: "supported",
@@ -174,7 +184,7 @@ describe("recipe classification", () => {
     });
   });
   test("supports lamp without pins", () => {
-    const map = BUNDLED_RECIPE_OPTION_MAPS.get("lamp");
+    const map = LANDO3_RECIPE_OPTION_MAPS.get("lamp");
     if (map === undefined) throw new Error("Expected lamp option table");
     expect(classifyRecipe(entries("recipe: lamp\n").get("recipe"))).toEqual({
       _tag: "supported",
@@ -184,10 +194,10 @@ describe("recipe classification", () => {
       map,
     });
   });
-  test("rejects unknown ids", () => {
-    expect(classifyRecipe(entries("recipe: nonsense\n").get("recipe"))).toEqual({
+  test.each(["nonsense", "craft"])("rejects %s, which Lando 3 never shipped", (id) => {
+    expect(classifyRecipe(entries(`recipe: ${id}\n`).get("recipe"))).toEqual({
       _tag: "unsupported",
-      legacyId: "nonsense",
+      legacyId: id,
       reason: "unknown",
     });
   });

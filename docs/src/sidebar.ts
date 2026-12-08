@@ -86,7 +86,7 @@ export const sidebar = [
           { label: "Run the Drupal contrib recipe", slug: "guides/recipes/drupal-contrib-workflow" },
           { label: "Copy a production Drupal database", slug: "guides/recipes/drupal-production-copy" },
           { label: "Run the Joomla recipe", slug: "guides/recipes/joomla-workflow" },
-          { label: "Run a Craft CMS site on LAMP", slug: "guides/recipes/craft-workflow" },
+          { label: "Run a Craft CMS site", slug: "guides/recipes/craft-workflow" },
           { label: "Run a TYPO3 site on LAMP", slug: "guides/recipes/typo3-workflow" },
           { label: "Drupal stack overrides", slug: "guides/recipes/drupal-stack-overrides" },
           { label: "Drupal multisite", slug: "guides/recipes/drupal-multisite" },
@@ -186,6 +186,7 @@ export const sidebar = [
     items: [
       { label: "Astro", slug: "recipes/astro" },
       { label: "Backdrop", slug: "recipes/backdrop" },
+      { label: "Craft CMS", slug: "recipes/craft" },
       { label: "Django", slug: "recipes/django" },
       { label: "Drupal", slug: "recipes/drupal" },
       { label: "Drupal CMS", slug: "recipes/drupal-cms" },

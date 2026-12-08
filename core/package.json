@@ -10,7 +10,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "bin": {
     "lando": "./bin/lando.ts"
