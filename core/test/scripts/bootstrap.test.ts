@@ -55,7 +55,11 @@ const freshCheckout = async (
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content);
   }
-  for (const script of ["scripts/bootstrap.ts", "scripts/bootstrap-container-helper.ts"])
+  for (const script of [
+    "scripts/bootstrap.ts",
+    "scripts/bootstrap-bun-check.ts",
+    "scripts/bootstrap-container-helper.ts",
+  ])
     await copyFile(join(repoRoot, script), join(root, script));
   return { root, [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }) };
 };

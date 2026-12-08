@@ -16,6 +16,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import rootPackage from "../package.json";
+import { checkBunVersion } from "./bootstrap-bun-check.ts";
 import type { ContainerHelperRestoreReport } from "./bootstrap-container-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -81,32 +82,18 @@ const steps: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["sdk build", ["run", "--filter=@lando/sdk", "build"]],
 ];
 
-const bunInstallCommand = (pin: string): string =>
-  `curl -fsSL https://bun.sh/install | bash -s "bun-v${pin}"`;
-
 /** Compares the running Bun with the pin and the floor without spawning anything. */
 const checkBun = async (): Promise<{ readonly step: StepReport; readonly next?: string }> => {
-  const id = "bun";
-  const running = Bun.version;
   const pin = (await Bun.file(join(REPO_ROOT, ".bun-version")).text()).trim();
-  const floor = rootPackage.engines.bun;
-  if (!Bun.semver.satisfies(running, floor))
-    return {
-      step: {
-        id,
-        status: "failed",
-        detail: `Bun ${running} is below the floor ${floor}; install Bun ${pin}, then run bun run bootstrap again`,
-      },
-      next: bunInstallCommand(pin),
-    };
-  if (Bun.semver.order(running, pin) === 0) return { step: { id, status: "ok", detail: running } };
-  return {
-    step: {
-      id,
-      status: "warning",
-      detail: `Bun ${running} is not the pinned ${pin}; CI and release builds use Bun ${pin}`,
-    },
-  };
+  const check = checkBunVersion(Bun.version, pin, rootPackage.engines.bun);
+  switch (check.status) {
+    case "ok":
+      return { step: { id: "bun", status: "ok", detail: Bun.version } };
+    case "warning":
+      return { step: { id: "bun", status: "warning", detail: check.detail } };
+    case "failed":
+      return { step: { id: "bun", status: "failed", detail: check.detail }, next: check.next };
+  }
 };
 
 const RESTORE_STATUSES = ["current", "restored", "missing", "failed"] as const;
