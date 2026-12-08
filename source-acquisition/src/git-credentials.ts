@@ -54,7 +54,9 @@ export const credentialNetwork = async (
   const scoped = {
     ...guarded,
     args: [...guarded.args, ...urlKeys.flatMap((key) => ["-c", key])],
-    env: { ...guarded.env, GIT_SSL_NO_VERIFY: "0", ...(pem === undefined ? {} : { GIT_SSL_CAINFO: pem }) },
+    env: { ...guarded.env, ...(pem === undefined ? {} : { GIT_SSL_CAINFO: pem }) },
+    // Git skips certificate checks whenever this is set, whatever its value or http.sslVerify.
+    unsetEnv: ["GIT_SSL_NO_VERIFY"],
   };
   for (const url of new Set([input.url, expanded])) {
     const redirects = await run([...local, "config", "--get-urlmatch", "http.followRedirects", url], scoped);

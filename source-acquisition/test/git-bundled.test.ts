@@ -585,7 +585,6 @@ test.skipIf(Bun.which("git") === null)(
           }
           expect(caFile).toContain("lando-git-trust-");
           expect(caDir).toContain("empty-ca");
-          expect(input.env?.GIT_SSL_NO_VERIFY).toBe("0");
           return { exitCode: 0, stdout: `${commit}\tHEAD`, stderr: "" };
         });
       },
@@ -598,5 +597,73 @@ test.skipIf(Bun.which("git") === null)(
     expect(await transport.resolve?.({ url: source, hostCredentialOrigin: "https://example.test" })).toBe(
       commit,
     );
+  },
+);
+
+test.skipIf(Bun.which("git") === null || Bun.which("openssl") === null)(
+  "authorized host Git verifies TLS even when GIT_SSL_NO_VERIFY is inherited",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-git-tls-"));
+    const key = join(dir, "key.pem");
+    const cert = join(dir, "cert.pem");
+    const config = join(dir, "gitconfig");
+    await writeFile(config, "");
+    const generated = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    if (generated.exitCode !== 0) throw new Error(generated.stderr.toString());
+    let requests = 0;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { key: Bun.file(key), cert: Bun.file(cert) },
+      fetch: () => {
+        requests += 1;
+        return new Response("Credentials required", { status: 401 });
+      },
+    });
+    const inherited = {
+      GIT_SSL_NO_VERIFY: process.env.GIT_SSL_NO_VERIFY,
+      GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+      GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    };
+    Object.assign(process.env, {
+      GIT_SSL_NO_VERIFY: "1",
+      GIT_CONFIG_GLOBAL: config,
+      GIT_CONFIG_NOSYSTEM: "1",
+    });
+    try {
+      const url = new URL("/private.git", server.url).href;
+      const transport = makeGitTransport(makeTestProcessRunner(), {
+        systemCaPems: () => [],
+        http: fakeStatus(401),
+      });
+      await expect(
+        transport.resolve?.({ url, hostCredentialOrigin: new URL(url).origin }),
+      ).rejects.toMatchObject({ kind: "auth" });
+      expect(requests).toBe(0);
+    } finally {
+      for (const [name, value] of Object.entries(inherited)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      await server.stop(true);
+      await rm(dir, { recursive: true, force: true });
+    }
   },
 );

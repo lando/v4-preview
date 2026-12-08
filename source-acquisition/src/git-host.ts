@@ -94,6 +94,7 @@ export const makeHostGitTransport = (
             cmd: "git",
             args: [...(projection?.args ?? []), ...args],
             capture: true,
+            ...(projection?.unsetEnv === undefined ? {} : { unsetEnv: projection.unsetEnv }),
             ...(input.signal === undefined ? {} : { signal: input.signal }),
             env: {
               // Overrides every protocol.*.allow setting in user and system Git config.

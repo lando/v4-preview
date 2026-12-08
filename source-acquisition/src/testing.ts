@@ -41,7 +41,14 @@ export const makeTestProcessRunner = (): ProcessRunner["Service"] => {
         const proc = Bun.spawn({
           cmd: [options.cmd, ...options.args],
           ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-          env: options.replaceEnv ? { ...options.env } : { ...process.env, ...options.env },
+          env: options.replaceEnv
+            ? { ...options.env }
+            : {
+                ...Object.fromEntries(
+                  Object.entries(process.env).filter(([key]) => !options.unsetEnv?.includes(key)),
+                ),
+                ...options.env,
+              },
           stdout: "pipe",
           stderr: "pipe",
           stdin: "pipe",

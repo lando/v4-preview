@@ -13,6 +13,7 @@ export interface GitTransportOptions {
 export interface GitNetworkProjection {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  readonly unsetEnv?: readonly string[];
   readonly redact?: (message: string) => string;
 }
 
