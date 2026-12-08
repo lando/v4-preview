@@ -100,77 +100,95 @@ describe("makeGitTransport (Bun ProcessRunner)", () => {
     },
   );
 
-  test.skipIf(Bun.which("openssl") === null)(
-    "an HTTPS source redirected to plain HTTP fails before Git follows it",
-    async () => {
-      const root = await mkdtemp(join(tmpdir(), "lando-git-downgrade-"));
-      const key = join(root, "key.pem");
-      const cert = join(root, "cert.pem");
-      const config = join(root, "gitconfig");
-      await writeFile(config, "");
-      const generated = Bun.spawnSync([
-        "openssl",
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-days",
-        "2",
-        "-subj",
-        "/CN=127.0.0.1",
-        "-addext",
-        "subjectAltName=IP:127.0.0.1",
-        "-keyout",
-        key,
-        "-out",
-        cert,
-      ]);
-      if (generated.exitCode !== 0) throw new Error(generated.stderr.toString());
-      let cleartext = 0;
-      const plain = Bun.serve({
+  test.each([
+    ["git@[::1]:team/repo.git", "ssh"],
+    ["/srv/a::b/repo.git", "file"],
+    ["C:\\repos\\recipe", "file"],
+    ["C:/repos/recipe", "file"],
+    ["git+ssh://git@example.test/repo.git", "ssh"],
+    ["http://example.test/repo.git", "http:https"],
+  ])("host Git for %s may use only %s", async (url, allowed) => {
+    const seen: (string | undefined)[] = [];
+    const transport = makeGitTransport({
+      ...makeTestProcessRunner(),
+      run: (input) => {
+        seen.push(input.env?.GIT_ALLOW_PROTOCOL);
+        return Effect.succeed({ exitCode: 0, stdout: `${"a".repeat(40)}\tHEAD`, stderr: "" });
+      },
+    });
+    await transport.resolve?.({ url });
+    expect(seen).toEqual([allowed]);
+  });
+
+  test.skipIf(Bun.which("openssl") === null).each([
+    { from: "https", to: "http", followed: false },
+    { from: "http", to: "https", followed: true },
+  ])("a $from source redirected to $to is followed: $followed", async ({ from, to, followed }) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-git-redirect-"));
+    const key = join(root, "key.pem");
+    const cert = join(root, "cert.pem");
+    const config = join(root, "gitconfig");
+    await writeFile(config, "");
+    const generated = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    if (generated.exitCode !== 0) throw new Error(generated.stderr.toString());
+    const serve = (protocol: string, fetch: (request: Request) => Response) =>
+      Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
-        fetch: () => {
-          cleartext += 1;
-          return new Response("not a git server", { status: 404 });
-        },
+        fetch,
+        ...(protocol === "https" ? { tls: { key: Bun.file(key), cert: Bun.file(cert) } } : {}),
       });
-      const secure = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        tls: { key: Bun.file(key), cert: Bun.file(cert) },
-        fetch: (request) => {
-          const target = new URL(request.url);
-          target.protocol = "http:";
-          target.port = String(plain.port);
-          return Response.redirect(target.href, 302);
-        },
+    let reached = 0;
+    const target = serve(to, () => {
+      reached += 1;
+      return new Response("not a git server", { status: 404 });
+    });
+    const source = serve(from, (request) => {
+      const next = new URL(request.url);
+      next.protocol = `${to}:`;
+      next.port = String(target.port);
+      return Response.redirect(next.href, 302);
+    });
+    const inherited = {
+      GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+      GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    };
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" });
+    try {
+      const transport = makeGitTransport(makeTestProcessRunner(), {
+        systemCaPems: () => [],
+        trust: { proxy: { noProxy: [] }, caPems: [await readFile(cert, "utf8")], trustHost: false },
       });
-      const inherited = {
-        GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
-        GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
-      };
-      Object.assign(process.env, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" });
-      try {
-        const transport = makeGitTransport(makeTestProcessRunner(), {
-          systemCaPems: () => [],
-          trust: { proxy: { noProxy: [] }, caPems: [await readFile(cert, "utf8")], trustHost: false },
-        });
-        await expect(
-          transport.resolve?.({ url: new URL("/repo.git", secure.url).href }),
-        ).rejects.toBeInstanceOf(SourceAcquisitionError);
-        expect(cleartext).toBe(0);
-      } finally {
-        for (const [name, value] of Object.entries(inherited)) {
-          if (value === undefined) delete process.env[name];
-          else process.env[name] = value;
-        }
-        await Promise.all([secure.stop(true), plain.stop(true)]);
-        await rm(root, { recursive: true, force: true });
+      await expect(
+        transport.resolve?.({ url: new URL("/repo.git", source.url).href }),
+      ).rejects.toBeInstanceOf(SourceAcquisitionError);
+      expect(reached > 0).toBe(followed);
+    } finally {
+      for (const [name, value] of Object.entries(inherited)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
       }
-    },
-  );
+      await Promise.all([source.stop(true), target.stop(true)]);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   test("unreachable remote is fetch-failed or auth", async () => {
     const destRoot = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
