@@ -1,10 +1,10 @@
 # Each toolchain version is set once here; change it together with its image digest.
 ARG GO_VERSION=1.25.6
 ARG RUST_VERSION=1.88.0
-ARG BUN_VERSION=1.4.3
+ARG BUN_VERSION=1.4.5
 FROM golang:${GO_VERSION}@sha256:06d1251c59a75761ce4ebc8b299030576233d7437c886a68b43464bad62d4bb1 AS go
 FROM rust:${RUST_VERSION}-slim-bookworm@sha256:38bc5a86d998772d4aec2348656ed21438d20fcdce2795b56ca434cf21430d89 AS rust
-FROM oven/bun:${BUN_VERSION}@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598 AS bun
+FROM oven/bun:${BUN_VERSION}@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
 
 # This Noble base predates the signed APT snapshot used below.
 FROM ubuntu:noble-20250127@sha256:72297848456d5d37d1262630108ab308d3e9ec7ed1c3286a32fe09856619a782 AS builder

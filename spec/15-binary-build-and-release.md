@@ -34,6 +34,8 @@ Stages MAY be skipped only where the artifact-family columns permit and MUST NOT
 
 The orchestrator MAY use `Bun.$` for shell-shaped work and `Bun.spawn` for argv-precise tools (§3.4). Every release-shaped main-binary compile MUST use `scripts/build-compiled-binary.ts`; helper binaries without OpenTUI MAY use plain programmatic `Bun.build({ compile })`.
 
+The main binary MUST embed Bun's `--disallow-code-generation-from-strings` so `eval()` and the `Function` constructors throw in every run. It MUST NOT embed the `=strict` level: in a compiled executable that level refuses every JavaScript or TypeScript module imported from disk, and the binary imports programmatic Landofiles (§7.1.1), `recipe.ts` (§8.8.14), and installed plugins (§9.7) that way. `BUN_BE_BUN=1` re-entry runs plain Bun without the flag.
+
 Local rehearsal MUST support any pipeline prefix without publishing credentials. Credentialed stages are skipped with a clear warning; local compilation supports the host target. Platform compile, sign, and notarize jobs run in parallel after shared stages, then manifest and publish stages reconverge.
 
 The full single-target pipeline through supply-chain artifacts MUST complete in under 10 minutes on the §17.8 reference Linux runner. A full release MUST complete within the §17.9 limits.

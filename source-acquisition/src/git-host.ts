@@ -34,16 +34,18 @@ export const requireLiteralRef = (input: GitInput): void => {
 };
 
 /**
- * The one transport protocol a Git URL names. Host Git may use no other, so user or system
- * Git config cannot widen it. Remote-helper syntax such as `ext::` names none and never
+ * The protocols host Git may use for a URL: the one it names, plus `https` for an `http`
+ * source a server upgrades. User or system Git config cannot widen them, and Git applies
+ * the same list to redirects. Remote-helper syntax such as `ext::` names none and never
  * reaches Git.
  */
-const gitProtocol = (url: string): "http" | "https" | "ssh" | "git" | "file" | undefined => {
+const gitProtocols = (url: string): string | undefined => {
   const scheme = /^([a-z][a-z\d+.-]*):\/\//iu.exec(url)?.[1]?.toLowerCase();
   switch (scheme) {
     case undefined:
       break;
     case "http":
+      return "http:https";
     case "https":
     case "ssh":
     case "git":
@@ -55,7 +57,7 @@ const gitProtocol = (url: string): "http" | "https" | "ssh" | "git" | "file" | u
     default:
       return undefined;
   }
-  if (url.includes("::")) return undefined;
+  if (/^[a-z][a-z\d+.-]*::/iu.test(url)) return undefined;
   // Git reads `[user@]host:path` as SSH when the colon comes before any slash and is no drive letter.
   const colon = url.indexOf(":");
   const slash = url.indexOf("/");
@@ -88,8 +90,8 @@ export const makeHostGitTransport = (
       : transportOptions;
   const command = (input: GitInput): GitRun => {
     requireLiteralRef(input);
-    const protocol = gitProtocol(input.url);
-    if (protocol === undefined)
+    const protocols = gitProtocols(input.url);
+    if (protocols === undefined)
       throw new SourceAcquisitionError({
         message: "Lando does not fetch Git sources over this URL scheme.",
         source: displaySource(input.url),
@@ -107,7 +109,7 @@ export const makeHostGitTransport = (
             ...(input.signal === undefined ? {} : { signal: input.signal }),
             env: {
               // Overrides every protocol.*.allow setting in user and system Git config.
-              GIT_ALLOW_PROTOCOL: protocol,
+              GIT_ALLOW_PROTOCOL: protocols,
               GIT_TERMINAL_PROMPT: "0",
               GIT_ASKPASS: "",
               SSH_ASKPASS: "",

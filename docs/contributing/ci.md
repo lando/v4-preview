@@ -101,7 +101,7 @@ General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build
 
 ## Static checks
 
-CI pins Bun via `.bun-version` at 1.4.3; the Bun floor is `>=1.4.3`, matching workspace `package.json#engines.bun`. Update `.bun-version` first when validating a new Bun release. Workflows read that file rather than embedding a compiler version.
+CI pins Bun via `.bun-version`. The Bun floor is `engines.bun` in the root and every workspace `package.json`, and it equals `>=` plus that pinned version. Update `.bun-version` first when validating a new Bun release. Workflows read that file rather than embedding a compiler version.
 
 Non-broad pull requests run portable static checks once on Linux x64. Broad runs, including PRs changing the root `.bun-version`, retain the six-platform static matrix. The final `ci` check validates the static and test matrices directly.
 
@@ -547,7 +547,7 @@ Release-shaped binary jobs install the locked cross-target optional packages wit
 bun run scripts/build-compiled-binary.ts --target=bun-${TARGET} --outfile=dist/lando-${TARGET} --minify --sourcemap=external
 ```
 
-The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version includes the cross-platform bytecode fix from 1.4.1; do not disable bytecode to work around an older compiler. The wrapper also enables `--disallow-code-generation-from-strings=strict`. Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
+The wrapper keeps the programmatic equivalent of `--bytecode` enabled for every target, including Windows cross-compilation, and attaches the OpenTUI native-root pruning plugin. The pinned Bun version includes the cross-platform bytecode fix from 1.4.1; do not disable bytecode to work around an older compiler. The wrapper also embeds `--disallow-code-generation-from-strings`, not `=strict`, which would refuse the `.lando.ts`, `recipe.ts`, and plugin files the binary imports from disk ([decision](./decisions.md#bun-floor-decision)). Nightly repeats this build for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, and `windows-arm64`. Each platform job then runs the relocated acceptance with `LANDO_RELEASE_TARGET=<target> LANDO_OPENTUI_ACCEPTANCE_BINARY=<binary> bun test core/test/build/opentui-compiled-acceptance.integration.test.ts`.
 
 The wrapper enables `package.json` loading for author-module resolution and disables autoloading for `.env`, `bunfig.toml`, and `tsconfig.json`. Keep `.env` autoload off: it would make Bun read the working directory's package manifest at startup, even for commands that never load author code.
 

@@ -66,6 +66,20 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
     expect(spawned).toBe(0);
   });
 
+  test("a missing host Git executable is reported as missing-executable", async () => {
+    const previous = process.env.PATH;
+    process.env.PATH = join(tmpdir(), "lando-no-git-on-path");
+    try {
+      const transport = makeHostGitTransport(makeTestProcessRunner());
+      await expect(transport.resolve({ url: "git@example.test:repo.git" })).rejects.toMatchObject({
+        kind: "missing-executable",
+        remediation: "Install Git on the host and ensure it is on PATH, then retry.",
+      });
+    } finally {
+      process.env.PATH = previous;
+    }
+  });
+
   test("user Git config cannot widen the one protocol a source URL names", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-git-protocol-"));
     const marker = join(root, "ext-ran");
@@ -78,7 +92,7 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
     process.env.GIT_CONFIG_GLOBAL = config;
     try {
       const transport = makeHostGitTransport(makeTestProcessRunner());
-      await expect(transport.resolve({ url: "ssh://rewritten.test/repo.git" })).rejects.toMatchObject({
+      await expect(transport.resolve?.({ url: "ssh://rewritten.test/repo.git" })).rejects.toMatchObject({
         kind: "fetch-failed",
       });
       await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -100,7 +114,7 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
           return Effect.die("host Git must not run");
         },
       });
-      await expect(transport.resolve({ url })).rejects.toMatchObject({ kind: "invalid-locator" });
+      await expect(transport.resolve?.({ url })).rejects.toMatchObject({ kind: "invalid-locator" });
       await expect(transport.fetch({ url, dest: "/tmp/unused" })).rejects.toMatchObject({
         kind: "invalid-locator",
       });
@@ -108,17 +122,93 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
     },
   );
 
-  test("a missing host Git executable is reported as missing-executable", async () => {
-    const previous = process.env.PATH;
-    process.env.PATH = join(tmpdir(), "lando-no-git-on-path");
-    try {
-      const transport = makeHostGitTransport(makeTestProcessRunner());
-      await expect(transport.resolve({ url: "git@example.test:repo.git" })).rejects.toMatchObject({
-        kind: "missing-executable",
-        remediation: "Install Git on the host and ensure it is on PATH, then retry.",
+  test.each([
+    ["git@[::1]:team/repo.git", "ssh"],
+    ["/srv/a::b/repo.git", "file"],
+    ["C:\\repos\\recipe", "file"],
+    ["C:/repos/recipe", "file"],
+    ["git+ssh://git@example.test/repo.git", "ssh"],
+    ["http://example.test/repo.git", "http:https"],
+  ])("host Git for %s may use only %s", async (url, allowed) => {
+    const seen: (string | undefined)[] = [];
+    const transport = makeHostGitTransport({
+      ...makeTestProcessRunner(),
+      run: (input) => {
+        seen.push(input.env?.GIT_ALLOW_PROTOCOL);
+        return Effect.succeed({ exitCode: 0, stdout: `${"a".repeat(40)}\tHEAD`, stderr: "" });
+      },
+    });
+    await transport.resolve?.({ url });
+    expect(seen).toEqual([allowed]);
+  });
+
+  test.skipIf(Bun.which("openssl") === null).each([
+    { from: "https", to: "http", followed: false },
+    { from: "http", to: "https", followed: true },
+  ])("a $from source redirected to $to is followed: $followed", async ({ from, to, followed }) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-git-redirect-"));
+    const key = join(root, "key.pem");
+    const cert = join(root, "cert.pem");
+    const config = join(root, "gitconfig");
+    await writeFile(config, "");
+    const generated = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    if (generated.exitCode !== 0) throw new Error(generated.stderr.toString());
+    const serve = (protocol: string, fetch: (request: Request) => Response) =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch,
+        ...(protocol === "https" ? { tls: { key: Bun.file(key), cert: Bun.file(cert) } } : {}),
       });
+    let reached = 0;
+    const target = serve(to, () => {
+      reached += 1;
+      return new Response("not a git server", { status: 404 });
+    });
+    const source = serve(from, (request) => {
+      const next = new URL(request.url);
+      next.protocol = `${to}:`;
+      next.port = String(target.port);
+      return Response.redirect(next.href, 302);
+    });
+    const inherited = {
+      GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+      GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    };
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" });
+    try {
+      const transport = makeHostGitTransport(makeTestProcessRunner(), {
+        systemCaPems: () => [],
+        trust: { proxy: { noProxy: [] }, caPems: [await readFile(cert, "utf8")], trustHost: false },
+      });
+      await expect(
+        transport.resolve?.({ url: new URL("/repo.git", source.url).href }),
+      ).rejects.toBeInstanceOf(SourceAcquisitionError);
+      expect(reached > 0).toBe(followed);
     } finally {
-      process.env.PATH = previous;
+      for (const [name, value] of Object.entries(inherited)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      await Promise.all([source.stop(true), target.stop(true)]);
+      await rm(root, { recursive: true, force: true });
     }
   });
 
