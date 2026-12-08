@@ -49,6 +49,12 @@ lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw
 
 The two `config set` lines add `define( 'WP_HOME', getenv('WP_HOME') );` and its `WP_SITEURL` twin to `wp-config.php`. WordPress uses those constants instead of the addresses stored in the database, so the site follows the router: when it moves to another port, the next `lando start` recreates `appserver` with the new URL and WordPress picks it up.
 
+If you initialized with `--answer=cron=true`, also run this command to stop page loads from spawning WP-Cron:
+
+```sh
+lando wp config set DISABLE_WP_CRON true --raw
+```
+
 `core install` still needs `--url`, and the `wp-install` task supplies it. Leave `--admin_password` off: WP-CLI generates one and prints it once on an `Admin password:` line, so save it in your password manager.
 
 ```sh
@@ -107,19 +113,30 @@ lando wp cache flush
 
 ## Run WP-Cron on a schedule
 
-WordPress only runs due cron events when someone loads a page. To run them on a timer, add a `schedule:` job to `appserver` in `.lando.yml`, then run `lando restart`:
+To run due WordPress cron events every five minutes instead of relying on page loads, add `--answer=cron=true` when initializing a new app:
+
+```sh
+lando init --recipe wordpress --name=wp-demo --yes --answer=cron=true
+```
+
+The recipe adds this job to `appserver` in `.lando.yml`:
 
 ```yaml
 services:
   appserver:
     schedule:
       - name: wp-cron
-        every: "@every 5m"
-        run: "cd /app && wp cron event run --due-now"
+        every: "*/5 * * * *"
+        run:
+          - wp
+          - cron
+          - event
+          - run
+          - --due-now
         user: www-data
 ```
 
-The job runs as `www-data`, the user the site's PHP runs as, so files cron writes stay writable by the site. `lando schedule:run wp-cron` runs the due events right away, in the sidecar that runs the timed job. See [Run scheduled jobs](../services/schedule.mdx).
+Scheduled cron is off by default. The job runs as `www-data`, the user the site's PHP runs as. Follow the [download and install steps](#download-and-install-wordpress), including setting `DISABLE_WP_CRON`, to keep page loads from spawning WP-Cron as well. After installation, `lando schedule:run wp-cron` runs the due events right away. See [Run scheduled jobs](../services/schedule.mdx).
 
 ## Start from an existing site
 
@@ -235,9 +252,9 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\"" } }} />
     </Step>
   </Scenario>
-  <Scenario id="install-path" layer="e2e" timeout={300000} render={false} reason="Install WordPress and replace an imported URL using the published site URL">
+  <Scenario id="install-path" layer="e2e" timeout={600000} render={false} reason="Install WordPress and replace an imported URL using the published site URL">
     <Step name="start">
-      <Run command="lando init --recipe wordpress --name=wp-demo --yes" />
+      <Run command="lando init --recipe wordpress --name=wp-demo --yes --answer=cron=true" />
       <Run command={`lando app:config:set services.appserver.environment.WP_HOME '{{ services.appserver.url }}'`} />
       <Run command="lando start --format=json" />
       <Verify command="lando exec appserver -- printenv WP_HOME" expect={{ stdout: { regex: "^https://wp-demo\\.lndo\\.site(?::[0-9]+)?/?\\s*$" } }} />
@@ -247,8 +264,14 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Run command="lando wp config create --dbname=wp-demo --dbuser=lando --dbpass=lando --dbhost=database" />
       <Run command={`lando wp config set WP_HOME "getenv('WP_HOME')" --raw`} />
       <Run command={`lando wp config set WP_SITEURL "getenv('WP_HOME')" --raw`} />
+      <Run command="lando wp config set DISABLE_WP_CRON true --raw" />
       <Verify command={`lando wp-install --title="WP Demo" --admin_user=admin --admin_email=admin@example.com --skip-email`} expect={{ stdout: { regex: "Success: WordPress installed successfully" } }} />
     </Step>
+    <Hidden reason="The cron option's job runs due WP-Cron events as www-data">
+      <Step name="run-cron">
+        <Verify command="lando schedule:run wp-cron" expect={{ stdout: { regex: "Success: Executed a total of" } }} />
+      </Step>
+    </Hidden>
     <Step name="replace-imported-url">
       <Run command="lando wp option add imported_url https://www.example.com" />
       <Run command="lando wp-replace-url https://www.example.com" />

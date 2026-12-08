@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const answerCases: Readonly<Record<string, string>>[] = [{}, { label: "ok" }];
@@ -35,6 +36,7 @@ config:
       );
       // When
       const result = await prepareInitApp({
+        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
         cwd: root,
         recipe,
         destination: join(root, "output"),

@@ -10,20 +10,20 @@ import type {
 // Every data-derived string passes through safeText (idempotent) so rendered
 // text never carries terminal or bidi controls, even from a foreign producer.
 
-const count = (total: number, singular: string, plural = `${singular}s`) =>
+export const count = (total: number, singular: string, plural = `${singular}s`) =>
   `${total} ${total === 1 ? singular : plural}`;
-const list = (values: readonly string[]) => values.map(safeText).join(", ");
+export const list = (values: readonly string[]) => values.map(safeText).join(", ");
 // Keeps one dependency list from wrapping into a dozen terminal rows.
-const shortList = (values: readonly string[]) =>
+export const shortList = (values: readonly string[]) =>
   values.length <= 6 ? list(values) : `${list(values.slice(0, 5))}, and ${values.length - 5} more`;
-const reference = (source: SourceLocation) =>
+export const reference = (source: SourceLocation) =>
   source.line === undefined
     ? safeText(source.workflow)
     : `${safeText(source.workflow)}:${source.line}${source.column === undefined ? "" : `:${source.column}`}`;
 
 // Prose only (remediations, notes): word-wrapped at a conservative 78 columns
 // with a hanging indent, so sentences never break mid-word on a narrow terminal.
-const wrap = (text: string, indent: string): string[] => {
+export const wrap = (text: string, indent: string): string[] => {
   const rows: string[] = [];
   for (const word of text.split(" ")) {
     const last = rows.at(-1);
@@ -106,7 +106,9 @@ const describeFinding = (item: WorkflowDiagnostic): string => {
 // Compiler style: one `reference  finding` row per located occurrence, then
 // the remediation once per finding. A file-level finding has no reference
 // because the workflow heading already names the file.
-const describeDiagnostics = (workflow: InspectedWorkflow): string[] => {
+export const describeDiagnostics = (
+  workflow: Pick<InspectedWorkflow, "diagnostics" | "diagnosticsTruncated">,
+): string[] => {
   const groups = new Map<
     string,
     { readonly finding: string; readonly fix: string; readonly sources: SourceLocation[] }

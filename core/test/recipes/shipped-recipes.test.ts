@@ -8,6 +8,7 @@ import { decomposeBuiltinRecipe } from "../_support/recipe-output.ts";
 const SHIPPED_RECIPE_IDS = [
   "astro",
   "backdrop",
+  "craft",
   "django",
   "drupal",
   "drupal-cms",

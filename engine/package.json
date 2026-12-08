@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -44,7 +44,10 @@
     "./config-write/dot-path": "./src/config-write/dot-path.ts",
     "./config-write/editor": "./src/config-write/editor.ts",
     "./config-write/key-schema": "./src/config-write/key-schema.ts",
+    "./config-write/mutation": "./src/config-write/mutation.ts",
+    "./config-write/publish": "./src/config-write/publish.ts",
     "./config-write/readiness": "./src/config-write/readiness.ts",
+    "./config-write/selector": "./src/config-write/selector.ts",
     "./config-write/value-parse": "./src/config-write/value-parse.ts",
     "./config-write/verbs": "./src/config-write/verbs.ts",
     "./config-write/write-core": "./src/config-write/write-core.ts",
@@ -215,7 +218,6 @@
     "./runtime/bootstrap-layer-support": "./src/runtime/bootstrap-layer-support.ts",
     "./runtime/bootstrap-lifecycle": "./src/runtime/bootstrap-lifecycle.ts",
     "./runtime/cli-options": "./src/runtime/cli-options.ts",
-    "./runtime/cwd": "./src/runtime/cwd.ts",
     "./runtime/generation-slot": "./src/runtime/generation-slot.ts",
     "./runtime/host-maintenance": "./src/runtime/host-maintenance.ts",
     "./runtime/interrupt": "./src/runtime/interrupt.ts",
@@ -341,6 +343,7 @@
     "@lando/state-store": "workspace:*",
     "@lando/telemetry": "workspace:*",
     "effect": "catalog:",
+    "diff": "9.0.0",
     "jsonc-parser": "3.3.1",
     "semver": "^7.8.6"
   },

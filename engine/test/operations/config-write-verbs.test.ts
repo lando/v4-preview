@@ -26,7 +26,7 @@ const fixture = () => {
         return "name: app\nport: 80\n";
       }),
       parse: parseMinimalYaml,
-      editCommand: "lando config edit",
+      configCommand: "lando config",
       decode,
       writeText: (file: string, text: string) =>
         Effect.sync(() => {

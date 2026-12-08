@@ -44,6 +44,7 @@ Any of these fails the page. Rewrite that item. Do not ship.
 - User told to start Traefik by hand
 - Feature stubbed as unavailable when the product does the thing
 - A workaround for Lando behavior that no open issue reproduces on current `main`. Reproduce the failure in an isolated temp app first. If it reproduces, link the issue and add a hidden tripwire step. If it does not, drop the workaround
+- A step where the reader moves, copies, or edits files inside a container, or skips a project's own setup (`--no-scripts`), to finish what a Lando command started. Fix the product, or check that the upstream tool needs it and say why on the page
 - Default provider implied as Docker. Default is `lando` (managed Podman)
 - User page leaks CI/NDJSON/`LANDO_TEST_*`/job names
 - More than one dominant Diátaxis type on a content page (tutorial / how-to / reference / explanation). A landing page or README may route to several forms

@@ -1,0 +1,11 @@
+name: schedule-rejected-zone
+primary: appserver
+services:
+  appserver:
+    type: "node:22"
+    environment:
+      TZ: "EST5EDT,M3.2.0,M11.1.0"
+    schedule:
+      - name: heartbeat
+        every: "@every 5m"
+        run: "echo heartbeat"

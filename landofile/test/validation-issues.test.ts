@@ -139,6 +139,32 @@ describe("Landofile validation issues", () => {
   });
 });
 
+describe("bind addresses are whole IP addresses located at the Landofile field (#3041)", () => {
+  test.each([
+    {
+      field: "services.web.ports[0].host_ip",
+      web: { image: "nginx", ports: [{ target: 80, host_ip: "::1]/a/[" }] },
+    },
+    {
+      field: "services.web.endpoints[0].publication.bindAddress",
+      web: {
+        image: "nginx",
+        endpoints: [
+          { kind: "published", protocol: "http", port: 80, publication: { bindAddress: "::1]#[" } },
+        ],
+      },
+    },
+  ])("refuses non-address text at $field", async ({ field, web }) => {
+    // Given / When
+    const error = await Effect.runPromise(
+      validateLandofile("/app/.lando.yml", { services: { web } }).pipe(Effect.flip),
+    );
+    // Then
+    if (error._tag !== "LandofileValidationError") throw new Error("expected LandofileValidationError");
+    expect(error.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(field);
+  });
+});
+
 describe("service-level database and password point at the key their service type reads", () => {
   const issuesFor = async (value: unknown) => {
     const error = await Effect.runPromise(validateLandofile("/app/.lando.yml", value).pipe(Effect.flip));

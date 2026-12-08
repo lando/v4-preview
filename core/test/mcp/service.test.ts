@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
@@ -7,7 +6,13 @@ import { makeStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { NotImplementedError } from "@lando/sdk/errors";
 import type { McpServeOptions } from "@lando/sdk/schema";
-import { EventService, type EventServiceShape, type LandoEvent, StreamFrameSink } from "@lando/sdk/services";
+import {
+  EventService,
+  type EventServiceShape,
+  type LandoEvent,
+  RuntimeCwd,
+  StreamFrameSink,
+} from "@lando/sdk/services";
 import { Effect, Fiber, Layer, Queue, Schema, Stdio, Stream } from "effect";
 import { runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { versionSpec as typedVersionSpec } from "../../src/cli/command-specs/meta/version.ts";
@@ -709,7 +714,7 @@ describe("McpService.serve", () => {
     expect(outcome.replies).toBe(5);
   });
 
-  test("interrupts and finalizes in-flight calls when the transport closes", async () => {
+  test("interrupts and finalizes in-flight calls when the session is terminated", async () => {
     let finalized = false;
     const hanging = spec("app:exec", () =>
       Effect.never.pipe(
@@ -737,8 +742,8 @@ describe("McpService.serve", () => {
         .pipe(Effect.provideService(Stdio.Stdio, inmem.stdio), Effect.forkScoped);
       yield* inmem.push({ toolId: "app:exec" });
       yield* Effect.sleep("50 millis");
-      yield* inmem.close;
-      yield* Fiber.join(fiber);
+      // Stdin EOF would drain the call; terminating the session abandons it.
+      yield* Fiber.interrupt(fiber);
     }).pipe(Effect.scoped, Effect.provide(serviceLayer(config)));
 
     await Effect.runPromise(program);

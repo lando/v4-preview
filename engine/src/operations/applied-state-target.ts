@@ -96,11 +96,13 @@ const appliedStateTargetForCwd = Effect.fnUntraced(function* (preferDiscoveredRo
           : Effect.fail(error),
       ),
     );
-  if (plan === undefined) return undefined;
-  return yield* appliedStateTarget(plan);
+  const target = plan === undefined ? undefined : yield* appliedStateTarget(plan);
+  return { target, root: cwdIdentity.appRoot, exact };
 });
 
-export const resolveAppliedStateTarget = appliedStateTargetForCwd(false);
+export const resolveAppliedStateTarget = appliedStateTargetForCwd(false).pipe(
+  Effect.map(({ target }) => target),
+);
 export const resolveAppliedLogsTarget = appliedStateTargetForCwd(true);
 
 /** What teardown may act on for the discovered app root, decided before any desired config loads. */

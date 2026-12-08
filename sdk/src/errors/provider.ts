@@ -301,6 +301,13 @@ export class ServiceCopyError extends Schema.TaggedError<ServiceCopyError>()("Se
   service: Schema.optional(Schema.String),
 }) {}
 
+/**
+ * `details.reason` of a `ServiceCopyError` from a copy-out bound to an expected
+ * container that was removed or replaced. Its inspection may have answered 404,
+ * which a caller must not read as "the path does not exist".
+ */
+export const SERVICE_COPY_CONTAINER_IDENTITY_CHANGED = "container-identity-changed";
+
 export class ArtifactTransferError extends Schema.TaggedError<ArtifactTransferError>()(
   "ArtifactTransferError",
   {

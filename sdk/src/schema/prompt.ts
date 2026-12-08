@@ -18,14 +18,6 @@ export const PromptType = Schema.Literals([
 ]);
 export type PromptType = typeof PromptType.Type;
 
-/** Dynamic-choices source — run a canonical Lando command and parse its stdout into choices. */
-export const ChoicesFrom = Schema.Struct({
-  command: Schema.String,
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  parse: Schema.Literals(["json", "lines"]),
-});
-export type ChoicesFrom = typeof ChoicesFrom.Type;
-
 /** Prompt choice — bare value or labeled object. */
 export const PromptChoice = Schema.Union([
   Schema.String,
@@ -95,7 +87,6 @@ export const PromptSpec = Schema.Struct({
   default: Schema.optionalKey(PromptAnswer),
   validate: Schema.optionalKey(PromptValidate),
   choices: Schema.optionalKey(Schema.Array(PromptChoice)),
-  choicesFrom: Schema.optionalKey(ChoicesFrom),
 });
 export type PromptSpec = typeof PromptSpec.Type;
 
@@ -122,6 +113,4 @@ export interface PromptBatchOptions {
   readonly mode?: PromptMode;
   /** Working directory used for `path`-type resolution. */
   readonly cwd?: string;
-  /** Command ids allowed for dynamic `choicesFrom` prompts. */
-  readonly runs?: ReadonlyArray<string>;
 }

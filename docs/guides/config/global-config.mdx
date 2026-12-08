@@ -363,10 +363,47 @@ Leave out the key to list every top-level key, or name a mapping such as `router
 
 Use dots to descend into a mapping. If a key itself contains a dot, put it in JSON-quoted brackets and wrap the whole selector in shell single quotes, for example `lando config set 'serviceDefaults.labels["team.owner"]' platform`. The same selector works with `get`, `unset`, and `describe`. See [Select inside a document](../landofile/config-views.mdx#select-inside-a-document) for the syntax shared with `lando app:config` and `lando global:config`.
 
+Inside a list of mappings, `[field=value]` selects the one entry whose `field` is that text, the same way as in a Landofile; see [Select an entry by a field](../landofile/your-landofile.mdx#select-an-entry-by-a-field). With `--source raw`, it reads the entries written in `config.yml`.
+
   <Scenario id="quoted-label-selector" render={false} reason="Round-trip a quoted config.yml key">
     <Step name="write-and-read-label">
       <Run command={`lando config set 'serviceDefaults.labels["team.owner"]' platform --format=json`} />
       <Verify command={`lando config get 'serviceDefaults.labels["team.owner"]' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"platform\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="config-edit-refusal" render={false} reason="config.yml edits append to an empty list as block YAML, and edits the text editor cannot make or an entry selector that matches nothing are refused with a reason code and the file left alone">
+    <Step name="append-to-empty-list">
+      <Run runtime="library" displayCode="lando config set 'notify.commands[+]' app:start --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
+yield* Effect.promise(() => Bun.write(file, "notify:\n  commands: [] # keep\njobs:\n  - name: report\n"));
+const appended = yield* context.runCli("lando config set 'notify.commands[+]' app:start --format=json");
+expect(appended.exitCode, appended.stdout + appended.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("notify:\n  commands: # keep\n    - app:start\njobs:\n  - name: report\n");
+const unmatched = yield* context.runCli("lando config set 'jobs[name=nightly].every' 1h --format=json");
+expect(unmatched.exitCode, unmatched.stdout + unmatched.stderr).toBe(1);
+expect(JSON.parse(unmatched.stdout).error.issues).toMatchObject([{ reason: "no-match", path: ["jobs"] }]);`} />
+    </Step>
+    <Step name="refuse-tab-in-file">
+      <Run runtime="library" displayCode="lando config set router.httpPort 8081 --format=json" code={`const file = join(context.testDir, "host", "config", "config.yml");
+const source = "router:\n  httpPort: 8080 # chosen\tby hand\n";
+yield* Effect.promise(() => Bun.write(file, source));
+const refused = yield* context.runCli("lando config set router.httpPort 8081 --format=json");
+expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+const error = JSON.parse(refused.stdout).error;
+expect(error._tag).toBe("LandofileWriteValidationError");
+expect(error.issues).toMatchObject([{ reason: "tabs-or-document-marker", path: [] }]);
+expect(error.remediation).toContain("lando config edit");
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(source);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="raw-entry-selector" render={false} reason="A config.yml list entry is read by a field, and a field two entries share is refused">
+    <Step name="read-entry-by-field">
+      <Run runtime="library" displayCode="lando config get 'jobs[name=a].every' --source raw --format=json" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "host", "config", "config.yml"), "jobs:\n  - name: a\n    every: 1h\n  - name: b\n  - name: b\n"));
+const found = yield* context.runCli("lando config get 'jobs[name=a].every' --source raw --format=json");
+expect(found.exitCode, found.stdout + found.stderr).toBe(0);
+expect(JSON.parse(found.stdout).result.value).toBe("1h");
+const ambiguous = yield* context.runCli("lando config get 'jobs[name=b]' --source raw --format=json");
+expect(ambiguous.exitCode, ambiguous.stdout + ambiguous.stderr).toBe(1);
+expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"], reason: "ambiguous-selector" }]);`} />
     </Step>
   </Scenario>
 
@@ -534,6 +571,8 @@ lando config edit
 `edit` uses `$VISUAL` or `$EDITOR`; pass `--editor` to choose another editor. Add `--dry-run` to `set`, `unset`, or `edit` to run the same validation and report the result, including `"dryRun": true` in `--format=json`, without writing `config.yml`. A dry-run `edit` still opens your editor; Lando validates the buffer you save and then discards it.
 
 A change that would leave `config.yml` as it is still validates and writes nothing: `set` to the value the file already holds reports `logLevel is already set to "debug" (text) (no change)`, `unset` of a key the file doesn't hold reports `(no change)`, and `edit` where you save the buffer untouched reports `no edits made to config (no change)`. JSON carries `"changed": false` in each case, dry run or not. Both compare against `config.yml` alone: a value that only a drop-in, env override, or default supplies is not a key in the file, so `set` to that value writes it and `unset` of it changes nothing and keeps the effective value.
+
+`set` and `unset` hold a lock on `config.yml` while they read, validate, and write, so two commands at once never lose a change, and they apply their change on top of a save another program makes meanwhile. `edit` takes that lock only when you save. If `config.yml` changed while the editor was open, Lando merges your edits into the current file line by line and saves the merged file, reporting `"merged": true`. When your edits overlap the other change, Lando writes nothing and fails with `ConfigWriteConflictError`: `config.yml` keeps the other change, and your buffer is saved under `config-recovery` in your user data root, at the path the error's `recoveryFile` field and remediation give. Run `lando config edit` again and copy your edits from that file into the current one. Lando never writes through a symbolic link: if `config.yml` is a link, for example one a dotfiles manager created, `set`, `unset`, and `edit` fail with `NotImplementedError` and leave the link alone, so edit the file it points to. [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file) covers the checks and their one limit.
 
 `--source raw` shows the parsed `config.yml` by itself, before drop-ins, env, and defaults. It works even when that file fails validation, which makes it the quickest way to see what you actually wrote:
 
@@ -861,6 +900,70 @@ expect(saved.exitCode, saved.stdout + saved.stderr).toBe(0);`} />
 
 If config passes but the provider runtime cannot load, doctor reports a `doctor-self` check in the `provider` section with probe `provider-bootstrap` and exits `1`. Because doctor could not finish one of its own checks, the JSON envelope is `ok: false`. Only runtime-dependent sections and checks show as `SKIPPED`, with reasons pointing to that failure; doctor does not suggest `--fix` for subsystems it could not inspect. Host-only checks still run, including host DNS (`host-dns`), network trust, and requested app version constraints. The DNS probe uses the configured `proxy.defaultDomain` independently of the host-proxy worker. It still needs valid global config. See [Read the report](../subsystems/doctor-walkthrough.mdx#read-the-report) for the section list.
 
+  <Scenario id="edit-merges-changed-config" render={false} reason="An edit merges with a separate config.yml change made while the editor was open">
+    <Step name="save-beside-an-external-change">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const conf = join(context.testDir, "merge-conf");
+const data = join(context.testDir, "merge-data");
+const file = join(conf, "config.yml");
+const editor = join(conf, "editor.ts");
+const original = "logLevel: warn\nuserDataRoot: " + JSON.stringify(data) + "\n";
+const external = original + "color: never\n";
+const buffer = original.replace("logLevel: warn", "logLevel: debug");
+const fallback = join(context.testDir, "merge-fallback-data");
+const env = { LANDO_USER_CONF_ROOT: conf, LANDO_USER_DATA_ROOT: "", XDG_DATA_HOME: fallback, APPDATA: fallback, HOME: context.testDir };
+yield* Effect.promise(() => mkdir(conf, { recursive: true }));
+yield* Effect.promise(() => Bun.write(file, original));
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringify(file) + ", " + JSON.stringify(external) + ");\nawait Bun.write(process.argv[2], " + JSON.stringify(buffer) + ");\n"));
+const command = ["lando", "config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'"];
+const preview = yield* context.runCli([...command, "--dry-run", "--format=json"], { env });
+expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+expect(JSON.parse(preview.stdout)).toMatchObject({ ok: true, result: { merged: true, changed: true, dryRun: true } });
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
+yield* Effect.promise(() => Bun.write(file, original));
+const edit = yield* context.runCli([...command, "--format=json"], { env });
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(0);
+expect(JSON.parse(edit.stdout)).toMatchObject({ ok: true, result: { merged: true, changed: true, dryRun: false } });
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(buffer + "color: never\n");`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="edit-refuses-changed-config" render={false} reason="An edit never overwrites a config.yml change that overlaps the buffer">
+    <Step name="save-over-an-overlapping-change">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const { dirname } = yield* Effect.promise(() => import("node:path"));
+const conf = join(context.testDir, "stale-conf");
+const data = join(context.testDir, "stale-data");
+const file = join(conf, "config.yml");
+const editor = join(conf, "editor.ts");
+const original = "userDataRoot: " + JSON.stringify(data) + "\nlogLevel: warn\n";
+const external = original + "color: never\n";
+const buffer = original + "renderer: plain\n";
+const fallback = join(context.testDir, "stale-fallback-data");
+const env = { LANDO_USER_CONF_ROOT: conf, LANDO_USER_DATA_ROOT: "", XDG_DATA_HOME: fallback, APPDATA: fallback, HOME: context.testDir };
+yield* Effect.promise(() => mkdir(conf, { recursive: true }));
+yield* Effect.promise(() => Bun.write(file, original));
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringify(file) + ", " + JSON.stringify(external) + ");\nawait Bun.write(process.argv[2], " + JSON.stringify(buffer) + ");\n"));
+const edit = yield* context.runCli(["lando", "config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"], { env });
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
+const { error } = JSON.parse(edit.stdout);
+expect(error).toMatchObject({
+  _tag: "ConfigWriteConflictError",
+  message: "Your edits overlap changes made to the global config while the editor was open, so nothing was saved.",
+});
+expect(dirname(error.recoveryFile)).toBe(join(data, "config-recovery"));
+expect(error.remediation).toBe("Your edits are saved at " + error.recoveryFile + ". Run \`lando config edit\` again and apply them to the current file.");
+expect(yield* Effect.promise(() => Bun.file(error.recoveryFile).text())).toBe(buffer);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
+const set = yield* context.runCli("lando config set logLevel debug --format=json", { env });
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+const saved = yield* Effect.promise(() => Bun.file(file).text());
+expect(saved).toContain("color: never");
+expect(saved).toContain("logLevel: debug");
+expect(saved).not.toContain("renderer");`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="env-override-config-error" render={false} reason="Regression for ConfigError with env provenance from an invalid env override">
     <Step name="build-with-bad-override">
       <Run
@@ -1057,6 +1160,8 @@ lando global:config edit --dry-run
 ```
 
 `set`, `unset`, and `edit` validate the candidate the same way `lando app:config` does, so [Set, unset, and edit from the CLI](../landofile/your-landofile.mdx#set-unset-and-edit-from-the-cli) applies to the global root. A dry run, a rejected candidate, and a no-op such as setting a key to the value `.lando.yml` already holds write neither `.lando.yml` nor a pin in `<userDataRoot>/global/.lando.lock.yml`; the no-op reports `(no change)` or `"changed": false`. An accepted write changes only `.lando.yml`, and the next ordinary load, for example `lando global:config`, publishes any new include pin once the effective config loads successfully. An unfinished multi-file write in that directory stops all three with `ManagedFileTransactionError`; run `lando global:config` to finish it, then retry.
+
+They protect a change made by another writer the same way, as described in [When another writer changes the file](../landofile/your-landofile.mdx#when-another-writer-changes-the-file): `set` and `unset` wait for other global changes and apply their change on top of an outside save, and `edit` merges your buffer with a change made to the global `.lando.yml` while the editor was open. When the two overlap, it writes nothing, saves your buffer to a recovery file, and fails with `ConfigWriteConflictError` whose `recoveryFile` names that file; run `lando global:config edit` again and apply your edits from it to the current file. A `--dry-run` takes no lock, so it never waits for other global changes.
 
 When `.lando.yml` is missing or empty, `edit` opens a buffer seeded with `name: global` and `runtime: 4`. Saving that buffer, edited or not, creates the file, because the seed is new content for a file that had none. Add `--dry-run` to validate the seed and your edits without creating anything.
 

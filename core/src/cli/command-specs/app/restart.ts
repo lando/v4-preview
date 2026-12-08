@@ -40,10 +40,13 @@ export const restartSpec = {
   },
   run: (input) => {
     const options = restartOptionsFromInput(input);
-    return withIncompleteStartNotice(Effect.andThen(refreshAppCache(), restartApp(options)), {
-      verb: "restart",
-      ...(options.services === undefined ? {} : { services: options.services }),
-    });
+    return withIncompleteStartNotice(
+      Effect.andThen(refreshAppCache({ capabilities: "live" }), restartApp(options)),
+      {
+        verb: "restart",
+        ...(options.services === undefined ? {} : { services: options.services }),
+      },
+    );
   },
   render: (result, _input, ctx) => renderRestartAppResult(result, ctx),
 } satisfies LandoCommandSpec<RestartAppResult>;

@@ -13,7 +13,6 @@ import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { bringUp, commonContainerLabels, withServiceStartLogTail } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -288,7 +287,6 @@ const makePodmanApi = (
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   const execCommands: ReadonlyArray<string>[] = [];
   const supervisedRequest = api.request;
@@ -416,6 +414,7 @@ test("does not continue a green edge for a kept consumer, even if the dependency
   );
   expect(applied.services?.[dependentNames.web]?.action).toBe("kept");
   expect(applied.services?.[dbName]?.action).toBe("started");
+  expect(fake.execCommands).toEqual([]);
 });
 
 test("aborting a running optional continuation interrupts apply before starting the consumer", async () => {
@@ -1182,7 +1181,6 @@ test("409 create adopts only after an ownership read of the planned name", async
     },
     stream: () => Stream.empty,
   };
-  installNonCompensatingExecUmask(conflictApi);
   installSupervisedExecFixture(conflictApi);
   await Effect.runPromise(
     bringUp(plan, { api: conflictApi, ctx, ...supervisedExecFixtureOptions(conflictApi) }),
@@ -1419,4 +1417,205 @@ test("a filtered apply leaves an unselected container's real ID untouched", asyn
   expect(
     requests.some((request) => request.includes("/containers/create") && request.includes(dbContainer)),
   ).toBe(false);
+});
+
+const unselectedDependencyCase = (
+  condition: "service_healthy" | "service_started",
+  required: boolean,
+): { readonly full: AppPlan; readonly selected: AppPlan } => {
+  const full = planWithDependency(dependentNames.web, required);
+  const web = full.services[dependentNames.web];
+  if (web === undefined) throw new TypeError("Expected web");
+  const consumer = { ...web, dependsOn: [{ service: dbName, condition, required }] };
+  return {
+    full: { ...full, services: { ...full.services, [web.name]: consumer } },
+    selected: { ...full, services: { [web.name]: consumer } },
+  };
+};
+
+/** Requests that would start, stop, restart, create, or remove `container`. */
+const lifecycleRequests = (requests: ReadonlyArray<string>, container: string, id: string | undefined) =>
+  requests.filter((request) => {
+    const ref = (request.match(/^(?:POST|DELETE) \/containers\/([^/?]+)/u) ?? [])[1];
+    return (
+      ((ref === container || (id !== undefined && ref === id)) &&
+        !request.endsWith("/exec") &&
+        !request.endsWith("/wait")) ||
+      request.includes(`/containers/create?name=${container}`)
+    );
+  });
+
+const selectedWeb = "lando-bring-up-order-app--web";
+const unselectedDb = "lando-bring-up-order-app--db";
+
+test("a selected consumer waits for a running unselected dependency's health without touching it", async () => {
+  // Given: only web is applied; db is running outside the selection and healthy.
+  const { full, selected } = unselectedDependencyCase("service_healthy", true);
+  const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
+  const dbId = fake.ids.get(unselectedDb);
+
+  // When
+  await Effect.runPromise(
+    bringUp(selected, {
+      api: fake.api,
+      ctx,
+      ...supervisedExecFixtureOptions(fake.api),
+      completionPlan: full,
+    }),
+  );
+
+  // Then: db was probed before web started, and db itself was never started, stopped, or replaced.
+  const dbExec = fake.requests.indexOf(`POST /containers/${unselectedDb}/exec`);
+  const webStart = fake.requests.findIndex(
+    (request) =>
+      request.startsWith("POST /containers/") && request.endsWith("/start") && request.includes("web"),
+  );
+  expect(fake.execCommands).toEqual([["pg_isready"]]);
+  expect(dbExec).toBeGreaterThanOrEqual(0);
+  expect(webStart).toBeGreaterThan(dbExec);
+  expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+  expect(fake.ids.get(unselectedDb)).toBe(dbId);
+});
+
+test("a selected consumer is blocked by an unhealthy running unselected dependency", async () => {
+  // Given
+  const { full, selected } = unselectedDependencyCase("service_healthy", true);
+  const fake = makePodmanApi(1, [unselectedDb], [], [unselectedDb]);
+  const dbId = fake.ids.get(unselectedDb);
+
+  // When
+  const error = await Effect.runPromise(
+    Effect.flip(
+      bringUp(selected, {
+        api: fake.api,
+        ctx,
+        ...supervisedExecFixtureOptions(fake.api),
+        completionPlan: full,
+      }),
+    ),
+  );
+
+  // Then: the same gate diagnostics as a scheduled dependency, and db stays as it was.
+  expect(error).toMatchObject({ _tag: "ServiceStartError", service: "web" });
+  expect(error.message).toContain("dependency gate db:healthy was not satisfied");
+  expect(error.remediation).toContain("lando logs -s db");
+  expect(fake.execCommands).toEqual([["pg_isready"]]);
+  expect(requestStarted(fake.requests, selectedWeb, fake.ids)).toBe(false);
+  expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+  expect(fake.running.has(unselectedDb)).toBe(true);
+});
+
+test.each([
+  { condition: "service_healthy", db: "stopped" },
+  { condition: "service_healthy", db: "absent" },
+  { condition: "service_started", db: "stopped" },
+] as const)(
+  "a required $condition edge to a $db unselected dependency blocks the consumer and names lando start -s",
+  async ({ condition, db }) => {
+    // Given
+    const { full, selected } = unselectedDependencyCase(condition, true);
+    const fake = makePodmanApi(0, db === "stopped" ? [unselectedDb] : []);
+    const dbId = fake.ids.get(unselectedDb);
+
+    // When
+    const error = await Effect.runPromise(
+      Effect.flip(
+        bringUp(selected, {
+          api: fake.api,
+          ctx,
+          ...supervisedExecFixtureOptions(fake.api),
+          completionPlan: full,
+        }),
+      ),
+    );
+
+    // Then
+    expect(error).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: {
+        dependencyStopped: {
+          service: "db",
+          gate: condition === "service_healthy" ? "db:healthy" : "db:running",
+        },
+      },
+    });
+    expect(error.remediation).toContain("`lando start -s db`");
+    expect(error.remediation).toContain("`lando start`");
+    expect(fake.execCommands).toEqual([]);
+    expect(requestStarted(fake.requests, selectedWeb, fake.ids)).toBe(false);
+    expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+  },
+);
+
+test("a stopped unselected dependency on a scratch app prescribes the scratch retry, not lando start", async () => {
+  // Given
+  const { full, selected } = unselectedDependencyCase("service_healthy", true);
+  const scratch = { "@lando/core/scratch": { id: "bring-up-order-app" } };
+  const scratchFull: AppPlan = { ...full, extensions: scratch };
+  const fake = makePodmanApi(0, [unselectedDb], [], [], scratchFull);
+
+  // When
+  const error = await Effect.runPromise(
+    Effect.flip(
+      bringUp(
+        { ...selected, extensions: scratch },
+        { api: fake.api, ctx, ...supervisedExecFixtureOptions(fake.api), completionPlan: scratchFull },
+      ),
+    ),
+  );
+
+  // Then
+  expect(error).toMatchObject({
+    _tag: "ServiceStartError",
+    details: { dependencyStopped: { service: "db" } },
+  });
+  expect(error.remediation).toContain("lando scratch logs bring-up-order-app");
+  expect(error.remediation).toContain("retry the scratch command");
+  expect(error.remediation).not.toContain("`lando start");
+});
+
+test.each(["service_healthy", "service_started"] as const)(
+  "an optional %s edge to a stopped unselected dependency lets the consumer start",
+  async (condition) => {
+    // Given
+    const { full, selected } = unselectedDependencyCase(condition, false);
+    const fake = makePodmanApi(0, [unselectedDb]);
+    const dbId = fake.ids.get(unselectedDb);
+
+    // When
+    await Effect.runPromise(
+      bringUp(selected, {
+        api: fake.api,
+        ctx,
+        ...supervisedExecFixtureOptions(fake.api),
+        completionPlan: full,
+      }),
+    );
+
+    // Then
+    expect(requestStarted(fake.requests, selectedWeb, fake.ids)).toBe(true);
+    expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+  },
+);
+
+test("a kept selected consumer probes no unselected dependency", async () => {
+  // Given: web is already running unchanged; db is running but unhealthy.
+  const { full, selected } = unselectedDependencyCase("service_healthy", true);
+  const fake = makePodmanApi(1, [unselectedDb, selectedWeb], [], [unselectedDb, selectedWeb]);
+
+  // When
+  const applied = await Effect.runPromise(
+    bringUp(selected, {
+      api: fake.api,
+      ctx,
+      ...supervisedExecFixtureOptions(fake.api),
+      completionPlan: full,
+    }),
+  );
+
+  // Then
+  expect(applied.services?.[dependentNames.web]?.action).toBe("kept");
+  expect(fake.execCommands).toEqual([]);
+  expect(fake.requests.some((request) => request.includes(unselectedDb))).toBe(false);
 });

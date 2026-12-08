@@ -1,27 +1,90 @@
-import { type ValidationIssuePath, parseValidationIssuePath } from "@lando/sdk/schema";
+import { type ConfigSelectorSegment, type ValidationIssuePath, parseConfigSelector } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 
-export const parsePathSegments = (selector: string): ValidationIssuePath | undefined =>
-  selector === "" ? undefined : parseValidationIssuePath(selector);
+/** A list entry a `[field=value]` segment selected; `position` is where its index sits in the path. */
+export interface SelectedEntry {
+  readonly position: number;
+  readonly field: string;
+  readonly value: string;
+}
+
+interface EntryLookup {
+  readonly list: ValidationIssuePath;
+  readonly field: string;
+  readonly value: string;
+}
 
 /**
- * Parse a selector against the document it addresses. A bare canonical integer segment (`list.0`)
- * indexes an array it reaches, as it always has; on a map it stays a key. `[0]` always indexes and
- * `["0"]` never does.
+ * A selector read against one document. `Unmatched` means no entry of the list has that field value,
+ * including when there is no list there; `Ambiguous` means several do, and `indexes` names them.
  */
-export const resolveSelector = (root: unknown, selector: string): ValidationIssuePath | undefined => {
-  if (selector === "") return undefined;
-  const bareIndexes = new Set<number>();
-  const parsed = parseValidationIssuePath(selector, (position, key) => {
-    if (/^(0|[1-9]\d*)$/u.test(key) && Number.isSafeInteger(Number(key))) bareIndexes.add(position);
-  });
-  if (parsed === undefined) return undefined;
+export type SelectorResolution =
+  | {
+      readonly _tag: "Resolved";
+      readonly path: ValidationIssuePath;
+      readonly selected: readonly SelectedEntry[];
+    }
+  | { readonly _tag: "Malformed" }
+  | ({ readonly _tag: "Unmatched" } & EntryLookup)
+  | ({ readonly _tag: "Ambiguous"; readonly indexes: readonly number[] } & EntryLookup);
+
+/**
+ * Resolve a selector against the document it addresses. A bare canonical integer segment (`list.0`)
+ * indexes an array it reaches, as it always has; on a map it stays a key. `[0]` always indexes and
+ * `["0"]` never does. `[+]` is the index one past the end of the list it meets, so a read finds
+ * nothing there and a write appends. `[field=value]` is the index of the one list entry that is a map
+ * whose own `field` is that exact string; numbers, booleans, and null never match.
+ */
+export const resolveSelector = (root: unknown, selector: string): SelectorResolution => {
+  const parsed = selector === "" ? undefined : parseConfigSelector(selector);
+  if (parsed === undefined) return { _tag: "Malformed" };
+  const path: Array<string | number> = [];
+  const selected: SelectedEntry[] = [];
   let cursor = root;
-  return parsed.map((segment, position) => {
-    const resolved = Array.isArray(cursor) && bareIndexes.has(position) ? Number(segment) : segment;
+  for (const segment of parsed) {
+    let resolved: string | number;
+    if (segment._tag === "Match") {
+      const indexes = matchingEntries(cursor, segment.field, segment.value);
+      const [index] = indexes;
+      const lookup = { list: path.slice(), field: segment.field, value: segment.value };
+      if (index === undefined) return { _tag: "Unmatched", ...lookup };
+      if (indexes.length > 1) return { _tag: "Ambiguous", ...lookup, indexes };
+      selected.push({ position: path.length, field: segment.field, value: segment.value });
+      resolved = index;
+    } else resolved = resolvedSegment(cursor, segment);
+    path.push(resolved);
     cursor = childAt(cursor, resolved);
-    return resolved;
-  });
+  }
+  return { _tag: "Resolved", path, selected };
+};
+
+export const entryHasField = (entry: unknown, field: string, value: string): boolean =>
+  Predicate.isObject(entry) && !Array.isArray(entry) && Object.hasOwn(entry, field) && entry[field] === value;
+
+const matchingEntries = (container: unknown, field: string, value: string): readonly number[] =>
+  Array.isArray(container)
+    ? container.flatMap((entry, index) => (entryHasField(entry, field, value) ? [index] : []))
+    : [];
+
+const resolvedSegment = (
+  container: unknown,
+  segment: Exclude<ConfigSelectorSegment, { readonly _tag: "Match" }>,
+): string | number => {
+  switch (segment._tag) {
+    case "Key":
+      return Array.isArray(container) &&
+        segment.bare &&
+        /^(0|[1-9]\d*)$/u.test(segment.key) &&
+        Number.isSafeInteger(Number(segment.key))
+        ? Number(segment.key)
+        : segment.key;
+    case "Index":
+      return segment.index;
+    case "Append":
+      return Array.isArray(container) ? container.length : 0;
+    default:
+      return segment satisfies never;
+  }
 };
 
 const childAt = (container: unknown, segment: string | number): unknown => {
@@ -65,13 +128,21 @@ export const segmentMismatch = (root: unknown, path: ValidationIssuePath): Segme
   return undefined;
 };
 
-export const getAtPath = (root: unknown, selector: string | ValidationIssuePath): unknown => {
-  const path = typeof selector === "string" ? resolveSelector(root, selector) : selector;
-  return path?.reduce<unknown>(childAt, root);
+const selectorPath = (
+  root: unknown,
+  selector: string | ValidationIssuePath,
+): ValidationIssuePath | undefined => {
+  if (typeof selector !== "string") return selector;
+  const resolution = resolveSelector(root, selector);
+  return resolution._tag === "Resolved" ? resolution.path : undefined;
 };
 
+/** The value at a selector, or `undefined` when nothing is there, including an unmatched or ambiguous entry. */
+export const getAtPath = (root: unknown, selector: string | ValidationIssuePath): unknown =>
+  selectorPath(root, selector)?.reduce<unknown>(childAt, root);
+
 export const setAtPath = (root: unknown, selector: string | ValidationIssuePath, value: unknown): unknown => {
-  const path = typeof selector === "string" ? resolveSelector(root, selector) : selector;
+  const path = selectorPath(root, selector);
   if (path === undefined) return root;
   const set = (container: unknown, cursor: number): unknown => {
     const segment = path[cursor];
@@ -92,7 +163,7 @@ export const unsetAtPath = (
   root: unknown,
   selector: string | ValidationIssuePath,
 ): { readonly next: unknown; readonly changed: boolean } => {
-  const path = typeof selector === "string" ? resolveSelector(root, selector) : selector;
+  const path = selectorPath(root, selector);
   if (path === undefined) return { next: root, changed: false };
   const unset = (container: unknown, cursor: number): ReturnType<typeof unsetAtPath> => {
     const segment = path[cursor];
@@ -125,4 +196,38 @@ export const unsetAtPath = (
     return { next: container, changed: false };
   };
   return unset(root, 0);
+};
+
+const listLength = (value: unknown): number | undefined =>
+  Array.isArray(value) ? value.length : value === null || value === undefined ? 0 : undefined;
+
+/**
+ * The list a set at `path` appends to: the first index equal to the length of the existing list it
+ * meets. A set that only addresses existing entries, or creates the list, has none.
+ */
+export const appendedListPath = (
+  root: unknown,
+  path: ValidationIssuePath,
+): ValidationIssuePath | undefined => {
+  let cursor = root;
+  for (const [position, segment] of path.entries()) {
+    if (typeof segment === "number" && Array.isArray(cursor) && segment === cursor.length)
+      return path.slice(0, position);
+    cursor = childAt(cursor, segment);
+  }
+  return undefined;
+};
+
+/** The first index past the end of the list it meets; a missing list has no entries. A set there would leave a gap. */
+export const indexPastEnd = (
+  root: unknown,
+  path: ValidationIssuePath,
+): { readonly position: number; readonly length: number } | undefined => {
+  let cursor = root;
+  for (const [position, segment] of path.entries()) {
+    const length = listLength(cursor);
+    if (typeof segment === "number" && length !== undefined && segment > length) return { position, length };
+    cursor = childAt(cursor, segment);
+  }
+  return undefined;
 };

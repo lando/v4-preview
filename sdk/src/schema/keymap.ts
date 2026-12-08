@@ -112,33 +112,38 @@ export type RendererKeyName = typeof RendererKeyName.Type;
  */
 export const RendererKeyChordPattern = /^(ctrl\+)?(alt\+)?(shift\+)?[a-z0-9][a-z0-9-]*$/;
 
+// JSON Schema reads the source annotation; metadata reads the final check's.
+const KEY_CHORD_DESCRIPTION =
+  "One lowercase key name optionally preceded by ctrl, alt and shift modifiers in that order. Alternate spellings are not normalized, and ctrl+c is reserved.";
+
 /**
  * A single key chord. Rejects unknown key names and reserved `ctrl+c` as ordinary
  * schema-decode failures (surfaced as `ConfigError` at the config boundary).
  */
-export const RendererKeyChord = Schema.String.pipe(
-  Schema.check(
-    Schema.isPattern(RendererKeyChordPattern, {
-      toJsonSchema: () => ({ pattern: RendererKeyChordPattern.source }),
-    }),
-  ),
-  Schema.check(
-    Schema.makeFilter(
-      (chord) => Schema.is(RendererKeyName)(chord.replace(/^(ctrl\+)?(alt\+)?(shift\+)?/, "")),
-      {
-        message: "unknown key name",
-      },
+export const RendererKeyChord = Schema.String.annotate({
+  description: KEY_CHORD_DESCRIPTION,
+})
+  .pipe(
+    Schema.check(
+      Schema.isPattern(RendererKeyChordPattern, {
+        toJsonSchema: () => ({ pattern: RendererKeyChordPattern.source }),
+      }),
     ),
-  ),
-  Schema.check(
-    Schema.makeFilter((chord) => chord !== "ctrl+c", {
-      message: "ctrl+c is reserved and can never be bound",
-    }),
-  ),
-).annotate({
-  description:
-    "One lowercase key name optionally preceded by ctrl, alt and shift modifiers in that order. Alternate spellings are not normalized, and ctrl+c is reserved.",
-});
+    Schema.check(
+      Schema.makeFilter(
+        (chord) => Schema.is(RendererKeyName)(chord.replace(/^(ctrl\+)?(alt\+)?(shift\+)?/, "")),
+        {
+          message: "unknown key name",
+        },
+      ),
+    ),
+    Schema.check(
+      Schema.makeFilter((chord) => chord !== "ctrl+c", {
+        message: "ctrl+c is reserved and can never be bound",
+      }),
+    ),
+  )
+  .annotate({ description: KEY_CHORD_DESCRIPTION });
 export type RendererKeyChord = typeof RendererKeyChord.Type;
 
 /**

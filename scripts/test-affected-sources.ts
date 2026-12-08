@@ -116,6 +116,16 @@ export const literalDynamic = (source: ts.SourceFile): readonly number[] => {
   return uncertain;
 };
 
+/** Start offsets of static `import`/`export ... from` specifiers, which are module edges rather than entry references. */
+export const staticSpecifierStarts = (source: ts.SourceFile): ReadonlySet<number> =>
+  new Set(
+    source.statements.flatMap((statement) =>
+      (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && statement.moduleSpecifier
+        ? [statement.moduleSpecifier.getStart(source)]
+        : [],
+    ),
+  );
+
 /** Trailing literal segments of `join(...)`/`resolve(...)` calls, such as `join(repo, "core", "bin", "lando.ts")`. */
 export const joinedLiterals = (source: ts.SourceFile): readonly string[] => {
   const joined: string[] = [];

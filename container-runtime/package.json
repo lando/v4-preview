@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -87,7 +87,6 @@
     "./podman/bring-up": "./src/podman/bring-up.ts",
     "./podman/bring-up-recreate": "./src/podman/bring-up-recreate.ts",
     "./podman/bring-down": "./src/podman/bring-down.ts",
-    "./podman/compose": "./src/podman/compose.ts",
     "./podman/compose-knobs": "./src/podman/compose-knobs.ts",
     "./podman/volume-prune": "./src/podman/volume-prune.ts",
     "./podman/inspect": "./src/podman/inspect.ts",
@@ -95,7 +94,6 @@
     "./podman/exec": "./src/podman/exec.ts",
     "./podman/exec-umask": "./src/podman/exec-umask.ts",
     "./podman/crun-exec-oom-score-adj": "./src/podman/crun-exec-oom-score-adj.ts",
-    "./testing/exec-umask": "./test/support/exec-umask.ts",
     "./testing/exec-supervision": "./test/support/exec-supervision.ts",
     "./podman/logs": "./src/podman/logs.ts",
     "./podman/machine-ssh-bridge": "./src/podman/machine-ssh-bridge.ts",

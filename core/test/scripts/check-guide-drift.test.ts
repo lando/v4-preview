@@ -147,6 +147,43 @@ test("a fixture change beside the guide satisfies the covered path", async () =>
   expect(result.exitCode).toBe(0);
 });
 
+const sharedFixtureGuide = demoGuide.replace(
+  '<Run command="version" />',
+  '<UseFixture name="shared" /><Run command="version" />',
+);
+
+test("a consumed shared fixture deletion satisfies drift and appears in remediation", async () => {
+  const shared = "docs/guides/fixtures/shared/note.txt";
+  const root = await fixture({ "docs/guides/demo.mdx": sharedFixtureGuide, [shared]: "original\n" });
+  await put(root, "src/covered.ts", "export const a = 2;\n");
+  const before = await gate(root);
+  expect(before.exitCode).toBe(1);
+  expect(before.stderr).toContain('"docs/guides/fixtures/shared/"');
+  await rm(join(root, shared));
+  const after = await gate(root);
+  expect(after.exitCode).toBe(0);
+  expect(after.stdout).toContain("docs/guides/demo.mdx touched");
+});
+
+test.each([
+  ["shadowed shared fixture", "docs/guides/fixtures/shared/note.txt", true],
+  ["neighboring fixture", "docs/guides/fixtures/shared-sibling/note.txt", false],
+  ["unconsumed fixture", "docs/guides/fixtures/other/note.txt", false],
+  ["shared case file", "docs/guides/fixtures/shared/example.cases.ts", false],
+] as const)("%s does not satisfy drift", async (_label, changed, shadowed) => {
+  const root = await fixture({
+    "docs/guides/demo.mdx": sharedFixtureGuide,
+    [changed]: "original\n",
+    ...(shadowed ? { "docs/guides/demo/fixtures/shared/local.txt": "local\n" } : {}),
+  });
+  await put(root, "src/covered.ts", "export const a = 2;\n");
+  await put(root, changed, "changed\n");
+  const result = await gate(root);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("drift.guide-not-touched");
+  expect(result.stderr).not.toContain("registry.");
+});
+
 test("a .cases.ts change beside the guide is not a guide change", async () => {
   const root = await fixture({ "docs/guides/demo/example.cases.ts": "export const cases = [];\n" });
   await put(root, "src/covered.ts", "export const a = 2;\n");

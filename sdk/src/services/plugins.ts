@@ -1,6 +1,7 @@
 import { Context, type Effect, type Schema } from "effect";
 
 import type {
+  CapabilityError,
   PluginLoadError,
   PluginManifestError,
   ServiceTypeCollisionError,
@@ -215,7 +216,14 @@ export interface ServiceType {
     service: Pick<ServiceConfig, "port" | "framework" | "via" | "type">,
   ) => PortNumber | undefined;
   readonly schema: Schema.Codec<unknown, unknown>;
-  readonly resolve: (input: ServiceTypeInput) => Effect.Effect<ServiceTypeResolution, ServiceTypeError>;
+  /**
+   * Fails with {@link CapabilityError} when the configuration needs a provider capability that
+   * `input.capabilities` lacks, so callers can ask a provider that may have it. Every other refusal
+   * is a {@link ServiceTypeError}.
+   */
+  readonly resolve: (
+    input: ServiceTypeInput,
+  ) => Effect.Effect<ServiceTypeResolution, ServiceTypeError | CapabilityError>;
 }
 
 export class CommandRegistry extends Context.Service<

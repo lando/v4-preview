@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
 import { secretLiteralFiles, secretLiteralWarnings } from "../src/lint-secret-literals.ts";
 import type { GitFileState, LandofileRuntimePorts } from "../src/ports.ts";
 import type { SourceDocument } from "../src/provenance.ts";
+import { landofileSourceDigest } from "../src/source-file.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 const CANARY = "canary-secret-value";
@@ -56,7 +56,7 @@ const warningsFor = (input: {
     layer: input.layer ?? "canonical",
     document: input.document,
     content,
-    digest: sha256Hex(content),
+    digest: landofileSourceDigest(new TextEncoder().encode(content)),
     ...(input.include === undefined ? {} : { include: input.include }),
   };
   const states = new Map<string, GitFileState>(input.git === undefined ? [] : [[file, input.git]]);
@@ -357,7 +357,7 @@ describe("git file state", () => {
       layer: "local",
       document: committed,
       content: "",
-      digest: sha256Hex(""),
+      digest: landofileSourceDigest(new Uint8Array()),
       include: { kind: "landofile", location: "app" },
     };
     const [finding] = secretLiteralWarnings(

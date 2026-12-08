@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -35,17 +35,19 @@
       "commands": [
         {
           "id": "schedule:list",
-          "summary": "List scheduled jobs and their next run times.",
+          "summary": "List scheduled jobs with their next run, last run, and scheduler state.",
           "mcpAllowed": true
         },
         {
           "id": "schedule:run",
-          "summary": "Run a scheduled job once, now, in the sidecar that schedules it."
+          "summary": "Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap."
         }
       ]
     }
   },
   "dependencies": {
+    "@lando/container-runtime": "workspace:*",
+    "@lando/redaction": "workspace:*",
     "@lando/sdk": "workspace:*",
     "effect": "catalog:"
   },

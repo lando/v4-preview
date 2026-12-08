@@ -22,7 +22,7 @@ import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
 import { replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { BUNDLED_RECIPE_OPTION_MAPS, classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
+import { LANDO3_RECIPE_OPTION_MAPS, classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
 
 interface LoweredPrefix {
@@ -88,7 +88,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   for (const view of views) {
     let classification = classifyRecipe(view.recipe);
     if (classification === undefined && established !== undefined && view.config !== undefined) {
-      const map = BUNDLED_RECIPE_OPTION_MAPS.get(established.recipeId);
+      const map = LANDO3_RECIPE_OPTION_MAPS.get(established.recipeId);
       if (map === undefined)
         return yield* Effect.fail(
           new ConfigTranslateError({

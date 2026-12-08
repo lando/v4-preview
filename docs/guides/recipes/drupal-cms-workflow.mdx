@@ -111,6 +111,28 @@ Drush gets `status --format=json` and prints its own JSON. Lando's flags go befo
 
 The first start installs Drupal Coder and PHPStan with its Drupal extension and writes `phpcs.xml.dist` and `phpstan.neon.dist` to the app root, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. They check your code under `web/modules`, `web/themes`, and `web/profiles` and skip Drupal CMS's `contrib` directories. The tasks, config files, and defaults are the same as on the Drupal recipe; see [Lint PHP on the Drupal recipe](./drupal-workflow.mdx#lint-php).
 
+## Run Drupal cron on a schedule
+
+Add `--answer=cron=true` when initializing a new Drupal CMS app:
+
+```sh
+lando init --recipe drupal-cms --name=drupal-cms-demo --yes --answer=cron=true
+```
+
+The recipe adds this job to `appserver` in `.lando.yml`:
+
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: drupal-cron
+        every: "@hourly"
+        run: "cd /app && exec vendor/bin/drush cron"
+        user: www-data
+```
+
+Scheduled cron is off by default. The recipe sets `DRUSH_OPTIONS_URI` to the published site URL so Drush generates the correct absolute URLs. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval, so page requests normally don't trigger another run. After installation, `lando schedule:run drupal-cron` runs the job once as the site's PHP user. See [Run scheduled jobs](../services/schedule.mdx).
+
 ## Import, export, and snapshot the database
 
 `db:import` executes the dump's SQL in `database`; the dump determines which existing data is changed or replaced. Lando snapshots the volume first, and import asks before it runs. `--yes` answers for you:

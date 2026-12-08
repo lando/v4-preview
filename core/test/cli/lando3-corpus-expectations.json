@@ -611,7 +611,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe test is not a bundled Lando 4 recipe."
+      "reason": "recipe test is not a Lando 3 recipe that Lando 4 can convert."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -685,7 +685,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe test is not a bundled Lando 4 recipe."
+      "reason": "recipe test is not a Lando 3 recipe that Lando 4 can convert."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."

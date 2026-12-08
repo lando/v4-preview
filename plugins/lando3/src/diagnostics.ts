@@ -59,7 +59,7 @@ export const unsupportedRecipe = (args: {
 }): ConfigTranslateDiagnostic => {
   const messages = {
     hoster: `recipe ${args.legacyId} is a hosting-platform recipe with no Lando 4 counterpart.`,
-    unknown: `recipe ${args.legacyId} is not a bundled Lando 4 recipe.`,
+    unknown: `recipe ${args.legacyId} is not a Lando 3 recipe that Lando 4 can convert.`,
     "non-string": "recipe must be a plain string id.",
     "no-v4-version": `recipe ${args.legacyId} targets a major version Lando 4 does not ship.`,
   } satisfies Record<typeof args.reason, string>;

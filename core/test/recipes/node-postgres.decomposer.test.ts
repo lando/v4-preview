@@ -21,7 +21,7 @@ const {
 
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
-import { renderAuxiliaryScaffold } from "../../src/recipes/init-pipeline/files.ts";
+import { renderRecipeTemplate } from "../_support/render-recipe-template.ts";
 
 const defaults = { ...nodePostgresDefaults };
 const validInput: RecipeDecomposeInput = { producer: nodePostgresProducer, options: defaults, secrets: {} };
@@ -99,19 +99,18 @@ describe("node-postgres decomposition", () => {
     }
   });
 
-  test("publishes the auxiliary inventory with declared files and postInit", () => {
+  test("publishes the auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([
-      { src: "templates/package.json.tmpl", dest: "package.json", template: true },
-      { src: "assets/server.js", dest: "server.js", template: false },
+      { src: "templates/package.json.tmpl", dest: "package.json" },
+      { src: "assets/server.js", dest: "server.js" },
     ]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
       {
         dest: "package.json",
         digest: recipeAssetDigest(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE),
-        template: true,
       },
-      { dest: "server.js", digest: recipeAssetDigest(NODE_POSTGRES_SERVER_JS), template: false },
+      { dest: "server.js", digest: recipeAssetDigest(NODE_POSTGRES_SERVER_JS) },
     ]);
     expect(recipeAssetDigest(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE)).toBe(
       "sha256:cd208e8ba15a4a27975d8769942fabf2251fe14adfe5495fc559f94b6605d916",
@@ -138,7 +137,7 @@ describe("node-postgres decomposition", () => {
     const packageJson = await source({ src: "templates/package.json", dest: "package.json" });
     expect(packageJson).toBe(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE);
     if (packageJson === undefined) throw new Error("Missing package scaffold");
-    const rendered = renderAuxiliaryScaffold(packageJson, "probe");
+    const rendered = await renderRecipeTemplate(packageJson, "probe");
     expect(rendered).toBe(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE.replaceAll("{{ app.name }}", "probe"));
     expect(rendered).toBe(
       `${JSON.stringify({ name: "probe", scripts: { start: "node server.js" } }, null, 2)}\n`,

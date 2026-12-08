@@ -1,7 +1,8 @@
 import { posix } from "node:path";
-import type { Schema } from "effect";
+import { Schema } from "effect";
 import { endpointShorthandAlias } from "../schema/endpoint-shorthand.ts";
 import type { LayerMergeRule } from "../schema/layer-merge.ts";
+import { ScheduleJobName } from "../schema/schedule.ts";
 import { layerMergeRuleAt } from "./layer-merge-trie.ts";
 import { isPlainRecord } from "./record.ts";
 import { expandRouteSchemes, routeInputKey, routeInputObject } from "./route-input.ts";
@@ -33,6 +34,7 @@ const fieldKey =
   (field: string) =>
   (item: unknown): string | undefined =>
     isPlainRecord(item) ? identityText(item[field]) : undefined;
+const isScheduleJobName = Schema.is(ScheduleJobName);
 const dependencyEntries = (value: unknown): ReadonlyArray<unknown> | undefined => {
   if (Array.isArray(value)) {
     if (!value.every((item): item is string => typeof item === "string")) return undefined;
@@ -102,6 +104,15 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
           const text = identityText(identity.value);
           return text === undefined ? undefined : JSON.stringify([identity.kind, text]);
         },
+        matched: (value: unknown) => value,
+      };
+    case "schedule-name":
+      return {
+        entries,
+        // Only a literal job name keys; a template or invalid name leaves the list unkeyed.
+        key: (item: unknown) => (isPlainRecord(item) && isScheduleJobName(item.name) ? item.name : undefined),
+        // Same-name jobs within one layer stay separate so ScheduleConfig still rejects them.
+        preserveDuplicates: true,
         matched: (value: unknown) => value,
       };
   }

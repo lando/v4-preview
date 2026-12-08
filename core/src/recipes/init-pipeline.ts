@@ -8,20 +8,13 @@ import type { ConfigTranslateDiagnostic, RecipeManifest } from "@lando/sdk/schem
 import type { ConfigTranslatorShape, RecipeDecomposerFactory } from "@lando/sdk/services";
 import { Cause, Effect } from "effect";
 import { encodeRecipeLandofile } from "./init-pipeline/encoding.ts";
-import {
-  type RecipeInitBlockedError,
-  RecipeInitCommitError,
-  RecipeInitPostInitError,
-} from "./init-pipeline/errors.ts";
-import { runBoundPostInit } from "./init-pipeline/post-init.ts";
-import type { PostInitOutcome, RunPostInitOptions } from "./post-init/runtime.ts";
+import { type RecipeInitBlockedError, RecipeInitCommitError } from "./init-pipeline/errors.ts";
 import type { PreparedRecipeInit } from "./prepared-init.ts";
 import { type RecipeInitReview, recipeInitReview } from "./prepared-init-types.ts";
 
 export {
   RecipeInitBlockedError,
   RecipeInitCommitError,
-  RecipeInitPostInitError,
 } from "./init-pipeline/errors.ts";
 export { prepareRecipeInit } from "./prepared-init.ts";
 export interface RecipeLandofilePreviewRequest {
@@ -35,8 +28,6 @@ export interface RecipeLandofilePreviewRequest {
 }
 export interface RecipeInitPipelineRequest extends TransactionOptions {
   readonly prepared: PreparedRecipeInit;
-  readonly postInitEnabled?: boolean;
-  readonly runPostInit?: (options: RunPostInitOptions) => Promise<PostInitOutcome>;
 }
 export interface RecipeLandofilePreview {
   readonly text: string;
@@ -50,7 +41,7 @@ export interface RecipeInitPipelineResult {
   readonly auxiliaryFiles: readonly string[];
   readonly backups: readonly string[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
-  readonly postInit: PostInitOutcome;
+  readonly messages: readonly string[];
   readonly receipt: RecipeInitReceipt;
 }
 export const previewRecipeLandofile = (
@@ -130,7 +121,7 @@ export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(functio
                 phase: error.phase,
                 reason: error.reason,
                 message: plan.redact(
-                  `Recipe static publication failed (${error.phase}/${error.reason})${error.path === "" ? "" : ` at ${error.path}`}. ${detail} No post-init actions ran; published files were not rolled back.`,
+                  `Recipe static publication failed (${error.phase}/${error.reason})${error.path === "" ? "" : ` at ${error.path}`}. ${detail} Published files were not rolled back.`,
                 ),
                 remediation,
                 cause: { _tag: error._tag, reason: error.reason, message: plan.redact(detail), remediation },
@@ -142,26 +133,12 @@ export const runRecipeInitPipeline = Effect.fn("RecipeInitPipeline.run")(functio
       ),
     );
   const auxiliaryFiles = plan.outputs.slice(1).map(({ destination }) => join(plan.appRoot, destination));
-  const postFailure = (failedAction: string) =>
-    new RecipeInitPostInitError({
-      message: `Recipe action ${failedAction} failed; committed files were kept. External side effects were NOT rolled back.`,
-      remediation:
-        "Inspect the named action and committed files before retrying. External effects are not recoverable by the static transaction.",
-      committedLandofile: landofilePath,
-      committedAuxiliaryFiles: auxiliaryFiles,
-      failedAction,
-      rolledBack: false,
-    });
-  const postInit =
-    request.postInitEnabled === false
-      ? { executed: [] }
-      : yield* runBoundPostInit({ request, redact: plan.redact, postFailure });
   return {
     landofilePath,
     auxiliaryFiles,
     backups: receipt.backups.map((path) => join(plan.appRoot, path)),
     diagnostics: plan.diagnostics,
-    postInit,
+    messages: plan.messages,
     receipt,
   } satisfies RecipeInitPipelineResult;
 });

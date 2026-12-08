@@ -11,3 +11,7 @@ export const capabilitiesForIO = (io: RendererNarrationIO) => {
   if (io.isTTY === true) return Object.freeze({ ...RENDERER_CAPABILITIES_TTY, color });
   return color ? RENDERER_CAPABILITIES_COLOR : RENDERER_CAPABILITIES_NONE;
 };
+
+/** Boxed notices follow the stderr terminal, or a pipe under color mode `always`. */
+export const decorated = (io: RendererNarrationIO): boolean =>
+  streamStyle(io.isTTY === true, io.colorMode).styled;

@@ -4,7 +4,7 @@ import {
 } from "@lando/container-runtime/applied-global-service";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, DebuggerHostUnavailableError, GlobalAppError } from "@lando/sdk/errors";
-import { type PortNumber, ProviderId, type ServiceName } from "@lando/sdk/schema";
+import { type PortNumber, ProviderId, type ServiceName, canonicalBindAddress } from "@lando/sdk/schema";
 import {
   type ConfigService,
   GlobalAppService,
@@ -100,7 +100,8 @@ export const layer = Layer.effect(
                 (binding) =>
                   binding.transport === "tcp" &&
                   binding.hostPort === port &&
-                  (bindAddress === undefined || binding.bindAddress === bindAddress),
+                  (bindAddress === undefined ||
+                    canonicalBindAddress(binding.bindAddress) === canonicalBindAddress(bindAddress)),
               ),
           );
           if (published.length === 0) continue;

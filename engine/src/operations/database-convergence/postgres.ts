@@ -181,6 +181,7 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
     return {
       admin: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
       delta: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
+      verify: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
     };
   }
 
@@ -373,5 +374,5 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
       return yield* context.failure("Could not read the PostgreSQL database inventory.");
     return result.stdout.trim().split("\n").filter(Boolean);
   });
-  return { admin, delta, listSiblings, managed: { prove, adoption } };
+  return { admin, delta, verify: delta, listSiblings, managed: { prove, adoption } };
 };

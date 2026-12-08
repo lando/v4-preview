@@ -66,7 +66,11 @@ import type {
   ProviderErrorContext,
 } from "../engine-api.ts";
 import { missingApi, parseEngineJson } from "../engine-errors.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "../environment-values.ts";
+import {
+  literalServiceEnvironment,
+  requireAssignableEnvironmentNames,
+  requireCurrentCreationPlan,
+} from "../environment-values.ts";
 import { prepareFileModeMounts } from "../file-mode-mounts.ts";
 import {
   interruptOnAbort,
@@ -115,6 +119,7 @@ import {
   type DependencyUnavailableReason,
   type DependencyWatchResult,
   type HostProbeObservation,
+  type UnscheduledDependency,
   runServiceStartSchedule,
 } from "../service-start-schedule.ts";
 import { type ShutdownIdentity, observeShutdown } from "../shutdown-observation.ts";
@@ -171,6 +176,13 @@ const applyRemediationFor = (plan: AppPlan): string =>
       ? SCRATCH_APPLY_REMEDIATION
       : APPLY_REMEDIATION;
 
+const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
+  plan.id === "global"
+    ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
+    : isScratchPlan(plan)
+      ? `Run \`lando scratch logs ${plan.id}\` to see why dependency ${dependency} stopped, then retry the scratch command.`
+      : `Run \`lando start -s ${dependency}\` to start dependency ${dependency}, or \`lando start\` to start the whole app, then retry.`;
+
 export const dependencyGateRemediation = (plan: AppPlan, dependency: string): string => {
   const job = plan.services[ServiceName.make(dependency)]?.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
   if (Schema.is(DependencyEnvironmentJob)(job) && job.inputs !== undefined)
@@ -205,6 +217,7 @@ type StartFailure = {
  */
 interface StartResult {
   readonly changed: boolean;
+  readonly gateBlocked?: true;
   readonly startedIdentity?: string;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
   readonly continuationFailure?: {
@@ -293,9 +306,12 @@ interface BringUpDeps {
   readonly redactor: ReturnType<typeof redactorFor>;
 }
 
-const creationEligibility = (plan: AppPlan) =>
+const creationEligibility = (plan: AppPlan, service?: ServicePlan) =>
   Effect.try({
-    try: () => requireCurrentCreationPlan(plan),
+    try: () => {
+      requireCurrentCreationPlan(plan);
+      if (service !== undefined) requireAssignableEnvironmentNames(plan, service);
+    },
     catch: (error) => {
       if (error instanceof PlanReplanRequiredError) return error;
       throw error;
@@ -309,7 +325,7 @@ const prepareCreationEnvironment = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Readonly<Record<string, string>>, ProviderError> {
   const prepared = deps.creationEnvironments.get(service.name);
   if (prepared !== undefined) return prepared;
-  yield* creationEligibility(plan);
+  yield* creationEligibility(plan, service);
   const environment = yield* deps.options.resolveServiceEnvironment === undefined
     ? Effect.try({
         try: () => literalServiceEnvironment(service),
@@ -1156,7 +1172,8 @@ const startService = Effect.fnUntraced(function* (
   service: ServicePlan,
   beforeStart: {
     readonly inspected: InspectResult | undefined;
-    readonly continueDependencies: Effect.Effect<StartResult["continuationFailure"], ProviderError>;
+    /** Gates and continues dependencies before an actual start; a result means do not start. */
+    readonly continueDependencies: Effect.Effect<StartResult | undefined, ProviderError>;
   },
 ): Effect.fn.Return<StartResult, BringUpError> {
   const name = containerName(plan, service);
@@ -1203,7 +1220,7 @@ const startService = Effect.fnUntraced(function* (
   if (!inspected.running || replacing) {
     const continuation = yield* Effect.exit(beforeStart.continueDependencies);
     if (Exit.isFailure(continuation)) return { changed: false, continuationCause: continuation.cause };
-    if (continuation.value !== undefined) return { changed: false, continuationFailure: continuation.value };
+    if (continuation.value !== undefined) return continuation.value;
   }
   yield* publish(
     deps,
@@ -1840,6 +1857,11 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
               ]),
           ),
         };
+  // Services this apply does not name, so their gates can be probed without changing them.
+  const gatePlan =
+    options.completionPlan === undefined
+      ? plan
+      : { ...plan, services: { ...options.completionPlan.services, ...plan.services } };
   const result = yield* runServiceStartSchedule(scheduledPlan, {
     redactor: deps.redactor,
     redactProbeError: (error) =>
@@ -1853,17 +1875,19 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             ? error.message
             : "Readiness attempt infrastructure failure.",
       ),
-    startService: Effect.fnUntraced(function* (service, greenDependencies) {
+    startService: Effect.fnUntraced(function* (service, admit) {
       if (options.signal?.aborted === true) {
         return yield* Effect.interrupt;
       }
       const started = yield* startService(deps, plan, plan.services[service.name] ?? service, {
         inspected: inspectedConsumers.get(service.name),
         continueDependencies: interruptOnAbort(
-          Effect.gen(function* () {
+          Effect.gen(function* (): Effect.fn.Return<StartResult | undefined, ProviderError> {
+            const admission = yield* admit;
+            if (admission._tag === "Blocked") return { changed: false, gateBlocked: true };
             const continuation = options.continueHealthyDependency;
             if (continuation === undefined) return undefined;
-            for (const edge of greenDependencies) {
+            for (const edge of admission.greenDependencies) {
               const containerId = startedIds.get(edge.service);
               if (containerId === undefined) {
                 if (!edge.required) continue;
@@ -1881,7 +1905,8 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                 containerId,
                 createdVolumes,
               });
-              if (error !== undefined && edge.required) return { dependency: edge.service, error };
+              if (error !== undefined && edge.required)
+                return { changed: false, continuationFailure: { dependency: edge.service, error } };
             }
           }),
           options.signal,
@@ -1890,6 +1915,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         Effect.catch((error) => (options.signal?.aborted === true ? Effect.interrupt : Effect.fail(error))),
       );
       if (started.startedIdentity !== undefined) startedIds.set(service.name, started.startedIdentity);
+      if (started.gateBlocked === true) return { changed: started.changed, gateBlocked: true };
       if (started.continuationCause !== undefined)
         return { changed: started.changed, continuationCause: started.continuationCause };
       if (started.continuationFailure !== undefined)
@@ -1903,6 +1929,25 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       if (terminalExit === undefined)
         return { changed: started.changed, dependencyUnavailable: { reason: "unverified" as const } };
       return { changed: started.changed, terminalExit };
+    }),
+    observeUnscheduledDependency: Effect.fnUntraced(function* (name): Effect.fn.Return<
+      UnscheduledDependency,
+      ProviderError
+    > {
+      const service = gatePlan.services[name];
+      if (service === undefined) return { _tag: "Unplanned" };
+      const container = containerName(plan, service);
+      const inspected = yield* inspectContainer(deps, container);
+      if (!inspected.running) return { _tag: "Stopped" };
+      const nativeId = yield* verifiedNativeId(
+        JSON.stringify(inspected.body),
+        containerOwnershipLabels(plan, service.name),
+        options.ctx,
+        { kind: "container", name: container, receipts: options.adoptionReceipts ?? [] },
+      );
+      // The exit watch and host probe follow this incarnation, as they do a started one.
+      startedIds.set(service.name, nativeId);
+      return { _tag: "Running", service };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<
       HostProbeObservation,
@@ -1942,7 +1987,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         options.executeReadinessAttempt !== undefined
           ? options.executeReadinessAttempt(service.name, probe)
           : Effect.try({
-              try: () => compileServiceProbe(probe, plan, service),
+              try: () => compileServiceProbe(probe, gatePlan, service),
               catch: () =>
                 new ServiceExecError({
                   providerId: options.ctx.providerId,
@@ -1956,11 +2001,11 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                 command === undefined
                   ? Effect.fail(unsupportedHealthcheckTarget(service.name, probe))
                   : exec(
-                      plan,
+                      gatePlan,
                       {
                         app: plan.id,
                         service: service.name,
-                        plan,
+                        plan: gatePlan,
                         ...(probe.user === undefined ? {} : { user: probe.user }),
                       },
                       {
@@ -2063,15 +2108,17 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   if (blocked !== undefined) {
     const aborted = options.signal?.aborted === true;
     const service = plan.services[ServiceName.make(blocked.service)];
-    const dependency = plan.services[ServiceName.make(blocked.dependency)];
+    const dependency = gatePlan.services[ServiceName.make(blocked.dependency)];
+    const stopped = blocked.dependencyStopped === true;
     const exit = blocked.dependencyExit;
     const exitCode = exit === undefined ? blocked.lastExitCode : exit.exitCode;
     const diagnoseListener =
       exit === undefined &&
       blocked.dependencyUnavailable === undefined &&
+      !stopped &&
       blocked.unmetGate.endsWith(":healthy");
     const capture =
-      aborted || dependency === undefined || blocked.dependencyUnavailable !== undefined
+      aborted || dependency === undefined || blocked.dependencyUnavailable !== undefined || stopped
         ? Effect.succeed(undefined)
         : captureServiceLogTail(deps, plan, dependency, {
             ...(exit === undefined ? {} : { exit }),
@@ -2082,7 +2129,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       aborted || dependency === undefined || !diagnoseListener
         ? Effect.succeed(undefined)
         : observeTcpListener(dependency, (command) =>
-            execStream(plan, { app: plan.id, service: dependency.name, plan }, command, {
+            execStream(gatePlan, { app: plan.id, service: dependency.name, plan: gatePlan }, command, {
               api,
               ctx: options.ctx,
               ...(options.crunExecDenied === undefined ? {} : { crunExecDenied: options.crunExecDenied }),
@@ -2112,7 +2159,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         const exitMessage =
           exit === undefined
             ? unavailable === undefined
-              ? ""
+              ? stopped
+                ? `Dependency ${blocked.dependency} is not running, and this operation does not start it. `
+                : ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
             : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;
         const evidence = Exit.isSuccess(captured) ? captured.value : undefined;
@@ -2128,15 +2177,18 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                     reason: unavailable.reason,
                   },
                 }
-              : blocked.lastError === undefined
-                ? undefined
-                : { readinessFailure: blocked.lastError };
+              : stopped
+                ? { dependencyStopped: { service: blocked.dependency, gate: blocked.unmetGate } }
+                : blocked.lastError === undefined
+                  ? undefined
+                  : { readinessFailure: blocked.lastError };
         const error = podmanFailure(deps, {
           service,
           operation: "bringUp.schedule",
           message: `${exitMessage}${diagnostic === undefined ? "" : `Dependency ${blocked.dependency}: ${diagnostic.finding}. `}Service ${blocked.service} could not start because dependency gate ${blocked.unmetGate} was not satisfied.`,
-          remediation:
-            dataVersion !== undefined && dependency !== undefined
+          remediation: stopped
+            ? unscheduledDependencyRemediation(plan, blocked.dependency)
+            : dataVersion !== undefined && dependency !== undefined
               ? deps.redactor.redactString(
                   `Run \`${startupLogsCommand(plan, dependency.name)}\` to inspect the failure. ${dataVersionRemediation(plan, dependency, dataVersion)}`,
                 )

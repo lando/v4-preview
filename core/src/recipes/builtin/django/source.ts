@@ -100,9 +100,8 @@ export const source = {
       config: { services: { worker: { environment: { DATABASE_URL: "sqlite:////app/db.sqlite3" } } } },
     },
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' inside the new app directory to start the containers. With Celery, install Django with 'lando pip' before that start so the worker stays down until the project exists. Once Django is installed, run 'lando django runserver 0.0.0.0:8000' to serve the app.",
     },
   ],

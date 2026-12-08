@@ -133,7 +133,7 @@ describe("varnish ServiceType", () => {
 
         expect(result._tag).toBe("Failure");
         if (result._tag !== "Failure") throw new Error("expected missing backend to fail");
-        expect(result.failure).toBeInstanceOf(ServiceTypeError);
+        if (!(result.failure instanceof ServiceTypeError)) throw new Error("expected ServiceTypeError");
         expect(result.failure.issues).toEqual([
           {
             path: ["backend"],

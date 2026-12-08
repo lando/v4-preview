@@ -35,6 +35,24 @@ lando scratch:start --fork --detach
 
 `--yes` accepts recipe prompt defaults. `--answer key=value` (repeatable) fills prompts. `--option` is an alias for `--answer`.
 
+## Start from a local recipe
+
+`--from` also takes a recipe directory on your machine. Write it as a path, starting with `./`, `../`, `~/`, or `/`, and Lando resolves it against your current directory. A bare name such as `lamp` always means a bundled recipe.
+
+From the directory that holds `tool-runner/`, run:
+
+```sh
+lando scratch:start --from ./tool-runner --yes --detach
+```
+
+A local `recipe.ts` runs TypeScript on your host, so Lando asks before it evaluates one when you start from a terminal. The question lists the modules the recipe imports. `--yes` accepts recipe defaults but doesn't answer that question. For an unattended start, review the recipe and its imports, then pass `--trust`:
+
+```sh
+lando scratch:start --from ./tool-runner-ts --yes --detach --trust
+```
+
+Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-interactive`) fails with `ScratchAppError` before it creates a scratch. Its `cause` is a `RecipeTrustRequiredError` with `reason: "non-interactive"`, or `reason: "declined"` if you answered no, and the remediation tells you to pass `--trust`. A scratch started by an MCP tool or a Landofile event step fails with `reason: "caller-not-authorized"` instead: it can't grant trust with `--trust`, and Lando doesn't ask anyone on its behalf. See [Consent to run recipe.ts](../recipes/programmatic-recipe.mdx#consent-to-run-recipets). `lando run --from` accepts the same `--trust` flag (see [Run a command in a disposable scratch](./disposable-tool-runner.mdx#pick-a-recipe-and-service)). See [Write a programmatic recipe](../recipes/programmatic-recipe.mdx) for what Lando checks before it evaluates `recipe.ts`.
+
 ## Inspect and destroy
 
 Replace `<id>` with the scratch id from the list. The final command destroys that
@@ -73,6 +91,28 @@ lando start
 - [Everyday commands](../cli/everyday-commands.mdx)
 
 <Guide>
+  <Scenario id="scratch-from-local-recipe" layer="scenario" tags={["scenario"]}>
+    <Step name="start-from-local-yaml-recipe">
+      <UseFixture name="tool-runner-recipes" />
+      <Run command="lando scratch:start --from ./tool-runner --yes --detach --format=json" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner\"" } }} />
+    </Step>
+    <Step name="refuse-untrusted-recipe-ts">
+      <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "pass --trust" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"RecipeTrustRequiredError\"" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Hidden reason="A refused recipe.ts leaves no scratch behind">
+      <Step name="refusal-creates-nothing">
+        <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\{(?![\\s\\S]*tool-runner-ts)" } }} />
+      </Step>
+    </Hidden>
+    <Step name="start-trusted-recipe-ts">
+      <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --trust --format=json" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner-ts\"" } }} />
+    </Step>
+  </Scenario>
   <Scenario id="scratch-failure-policy" layer="scenario" tags={["scenario"]} faults={["router.apply-routes"]} render={false} reason="Verify the retention policy when scratch route publication fails">
     <Step name="reap-failed-scratch">
       <Run command="lando scratch:start --from lamp --yes --detach --format=json" expectExit={1} />

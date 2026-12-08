@@ -64,7 +64,7 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
   if (receipt.status !== "fresh" && receipt.sourcePath !== undefined) {
     const sourcePath = receipt.sourcePath;
     const { refreshAppCache } = yield* Effect.promise(() => import("../app-cache-refresh"));
-    yield* refreshAppCache({ cwd: invocation.cwd, env: invocation.env }).pipe(
+    yield* refreshAppCache({ capabilities: "declared", cwd: invocation.cwd, env: invocation.env }).pipe(
       Effect.provide(generation.context),
     );
     receipt = yield* readAppCommandCacheForCwdDetailed(options);

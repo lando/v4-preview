@@ -1,18 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { resolveConfigDiscovery } from "@lando/paths";
+import { configEditRecoveryDir, resolveConfigDiscovery, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   ConfigError,
+  type ConfigWriteConflictError,
   type LandoCommandError,
   LandofileWriteValidationError,
   NotImplementedError,
+  StateStoreError,
 } from "@lando/sdk/errors";
 import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
-import { writeFileAtomicViaRename } from "../cache/atomic";
 import { configFileError } from "../config/config-file-error.ts";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
 import { withConfigRootResolution } from "../config/roots.ts";
@@ -23,6 +26,8 @@ import {
   describeConfigKey,
   isAppOnlyConfigKey,
 } from "../config-write/key-schema.ts";
+import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
+import { selectConfigValue } from "../config-write/selector.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -79,12 +84,14 @@ const ConfigValueResultSchema = Schema.Struct({
   ),
   changed: Schema.optionalKey(Schema.Boolean),
   dryRun: Schema.optionalKey(Schema.Boolean),
+  merged: Schema.optionalKey(Schema.Boolean),
   valid: Schema.optionalKey(Schema.Boolean),
   issues: Schema.optionalKey(Schema.Array(Schema.String)),
   configPath: Schema.optionalKey(Schema.String),
 });
 const ConfigReadFields = {
   changed: Schema.optionalKey(Schema.Never),
+  merged: Schema.optionalKey(Schema.Never),
   dryRun: Schema.optionalKey(Schema.Never),
   valid: Schema.optionalKey(Schema.Never),
   issues: Schema.optionalKey(Schema.Never),
@@ -151,25 +158,71 @@ const readConfigText = (path: string): Effect.Effect<string, ConfigError> =>
 const parseConfigText = (path: string) => (text: string) =>
   Effect.try({ try: () => parseMinimalYaml(text), catch: (cause) => configReadError(path, cause) });
 
-const writeConfigAtomic = (path: string, content: string): Effect.Effect<void, ConfigError> =>
-  Effect.tryPromise({
-    try: () => writeFileAtomicViaRename(path, content),
-    catch: (cause) => configWriteError(path, cause),
-  });
+const installationStore = (path: string) =>
+  configStore({
+    file: path,
+    command: "lando config",
+    commandId: "meta:config",
+    label: "global config",
+    ready: Effect.void,
+    readFailure: (cause) => configReadError(path, cause),
+    writeFailure: (cause) => configWriteError(path, cause),
+    // The conflicting save may have left config.yml unreadable, so fall back to the roots it can't set.
+    recoveryDir: GlobalConfigSources.pipe(
+      Effect.flatMap((inputs) => {
+        const recoveryDir = (sources: typeof inputs.sources) =>
+          withConfigRootResolution(() =>
+            configEditRecoveryDir(
+              resolveLandoRoots({ ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources }, [
+                "userDataRoot",
+              ]).userDataRoot,
+            ),
+          );
+        return recoveryDir(inputs.sources).pipe(
+          Effect.catch(() => recoveryDir({ ...inputs.sources, user: false })),
+        );
+      }),
+    ),
+  }).lockedBy<ConfigError>((body) =>
+    PrivateFileAccessService.pipe(
+      Effect.flatMap((access) =>
+        withAdvisoryLockUsing(access, { resource: "the global config", wait: "operation" })(
+          path,
+          "config-write",
+          body,
+        ),
+      ),
+      mapFailures((cause) =>
+        cause instanceof StateStoreError
+          ? new ConfigError({
+              message: `Could not lock ${path} for writing.`,
+              path,
+              cause,
+              remediation:
+                cause.remediation ?? "Wait for the other `lando config` command to finish, then retry.",
+            })
+          : cause,
+      ),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
+  );
 
 const decodeConfigCandidate = (input: unknown, path: string, reportOtherSources = true) =>
   validateConfigCandidate(input, path, { reportOtherSources }).pipe(
     Effect.map(Result.mapError((error) => error.issues ?? [validationIssue([], error.message)])),
   );
-const installationDocument = (path: string) => ({
+const installationDocument = (
+  path: string,
+  attempt: ConfigWriteAttempt<ConfigError, ConfigError, GlobalConfigSources>,
+) => ({
   file: path,
-  readText: readConfigText(path),
+  readText: Effect.succeed(attempt.text),
   parse: parseConfigText(path),
-  editCommand: "lando config edit",
+  configCommand: "lando config",
   schema: "GlobalConfig" as const,
   decode: (input: unknown) => decodeConfigCandidate(input, path),
   decodeBaseline: (input: unknown) => decodeConfigCandidate(input, path, false),
-  writeText: writeConfigAtomic,
+  writeText: attempt.writeText,
 });
 const HOST_EVENTS_HAND_EDIT =
   "hostEvents can only be changed by editing config.yml. Use `lando config edit` or edit the file itself.";
@@ -187,7 +240,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
   typeof ConfigValueResultSchema.Type,
-  ConfigError | LandofileWriteValidationError,
+  ConfigError | ConfigWriteConflictError | LandofileWriteValidationError | NotImplementedError,
   GlobalConfigSources
 > {
   const key = options.key ?? options.path;
@@ -203,24 +256,27 @@ const metaConfigSet = Effect.fnUntraced(function* (
       }),
     );
   }
-  const outcome = yield* runSetVerb({
-    ...installationDocument(path),
-    key,
-    checkPath: ([root]) => {
-      if (root === "hostEvents") return hostEventsWriteError(key, path);
-      if (typeof root !== "string" || !isAppOnlyConfigKey(root)) return undefined;
-      return new LandofileWriteValidationError({
-        message: `Cannot set ${key} in config.yml.`,
-        file: path,
-        path: key,
-        issues: [validationIssue([root], `\`${root}\` is a Landofile key, not a config.yml key.`)],
-        remediation: `Run \`lando app:config set ${shellArg(key)} <value>\` to change this app's Landofile.`,
-      });
-    },
-    raw,
-    type: options.type,
-    dryRun: options.dryRun === true,
-  });
+  const dryRun = options.dryRun === true;
+  const outcome = yield* mutateConfig(installationStore(path), { verb: "set", dryRun }, (attempt) =>
+    runSetVerb({
+      ...installationDocument(path, attempt),
+      key,
+      checkPath: ([root]) => {
+        if (root === "hostEvents") return hostEventsWriteError(key, path);
+        if (typeof root !== "string" || !isAppOnlyConfigKey(root)) return undefined;
+        return new LandofileWriteValidationError({
+          message: `Cannot set ${key} in config.yml.`,
+          file: path,
+          path: key,
+          issues: [validationIssue([root], `\`${root}\` is a Landofile key, not a config.yml key.`)],
+          remediation: `Run \`lando app:config set ${shellArg(key)} <value>\` to change this app's Landofile.`,
+        });
+      },
+      raw,
+      type: options.type,
+      dryRun,
+    }),
+  );
   return {
     subcommand: "set",
     key,
@@ -236,7 +292,7 @@ const metaConfigUnset = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
   typeof ConfigValueResultSchema.Type,
-  ConfigError | LandofileWriteValidationError,
+  ConfigError | ConfigWriteConflictError | LandofileWriteValidationError | NotImplementedError,
   GlobalConfigSources
 > {
   const key = options.key ?? options.path;
@@ -251,12 +307,15 @@ const metaConfigUnset = Effect.fnUntraced(function* (
     );
   }
   const path = resolveConfigWritePath(options);
-  const outcome = yield* runUnsetVerb({
-    ...installationDocument(path),
-    key,
-    checkPath: ([root]) => (root === "hostEvents" ? hostEventsWriteError(key, path) : undefined),
-    dryRun: options.dryRun === true,
-  });
+  const dryRun = options.dryRun === true;
+  const outcome = yield* mutateConfig(installationStore(path), { verb: "unset", dryRun }, (attempt) =>
+    runUnsetVerb({
+      ...installationDocument(path, attempt),
+      key,
+      checkPath: ([root]) => (root === "hostEvents" ? hostEventsWriteError(key, path) : undefined),
+      dryRun,
+    }),
+  );
   return {
     subcommand: "unset",
     key,
@@ -291,32 +350,43 @@ const metaConfigEdit = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
   typeof ConfigValueResultSchema.Type,
-  ConfigError | LandofileWriteValidationError,
+  ConfigError | ConfigWriteConflictError | LandofileWriteValidationError | NotImplementedError,
   GlobalConfigSources
 > {
   const path = resolveConfigWritePath(options);
   const runner = options.editorRunner;
-  const outcome = yield* runEditVerb({
-    ...installationDocument(path),
-    dryRun: options.dryRun === true,
-    openEditor:
-      runner === undefined
-        ? undefined
-        : (content) => Effect.promise(() => runner({ name: "lando-config", content, cwd: dirname(path) })),
-    parse: (content) =>
-      Effect.try({
-        try: () => parseMinimalYaml(content),
-        catch: (cause) =>
-          cause instanceof DuplicateYamlKeyError
-            ? configFileError(new InvalidConfigFile(path, cause))
-            : new LandofileWriteValidationError({
-                message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
-                file: path,
-                issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
-                remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
-              }),
-      }),
-  });
+  const dryRun = options.dryRun === true;
+  const outcome = yield* editConfig(
+    installationStore(path),
+    {
+      dryRun,
+      openEditor:
+        runner === undefined
+          ? undefined
+          : (content) => runner({ name: "lando-config", content, cwd: dirname(path) }),
+    },
+    (attempt) => {
+      const { edited } = attempt;
+      return runEditVerb({
+        ...installationDocument(path, attempt),
+        dryRun,
+        openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
+        parse: (content) =>
+          Effect.try({
+            try: () => parseMinimalYaml(content),
+            catch: (cause) =>
+              cause instanceof DuplicateYamlKeyError
+                ? configFileError(new InvalidConfigFile(path, cause))
+                : new LandofileWriteValidationError({
+                    message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
+                    file: path,
+                    issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
+                    remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
+                  }),
+          }),
+      });
+    },
+  );
   return {
     subcommand: "edit",
     ...outcome,
@@ -345,7 +415,11 @@ export const config = Effect.fn("AppOperation.config")(function* (
   inputOptions: ConfigOptions = {},
 ): Effect.fn.Return<
   typeof ConfigValueResultSchema.Type | typeof ConfigReadResultSchema.Type,
-  ConfigError | LandoCommandError | LandofileWriteValidationError | NotImplementedError,
+  | ConfigError
+  | ConfigWriteConflictError
+  | LandoCommandError
+  | LandofileWriteValidationError
+  | NotImplementedError,
   GlobalConfigSources
 > {
   const inputs = yield* GlobalConfigSources;
@@ -425,7 +499,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const raw = yield* inputs.sources.user
       ? readConfigText(options.configPath).pipe(Effect.flatMap(parseConfigText(options.configPath)))
       : Effect.succeed({});
-    const value = key === undefined ? undefined : getAtPath(raw, key);
+    const value =
+      key === undefined
+        ? undefined
+        : yield* Effect.fromResult(selectConfigValue(raw, key, options.configPath ?? ""));
     if (key !== undefined)
       return {
         subcommand,
@@ -453,7 +530,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ),
   );
 
-  const value = key === undefined ? undefined : getAtPath(merged, key);
+  const value =
+    key === undefined
+      ? undefined
+      : yield* Effect.fromResult(selectConfigValue(merged, key, options.configPath ?? ""));
   if (key !== undefined)
     return { subcommand, key, ...(value === undefined ? {} : { value }), format: options.format ?? "table" };
   return {

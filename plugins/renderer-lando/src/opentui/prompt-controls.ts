@@ -42,7 +42,7 @@ const addPromptChrome = <R extends RendererLike>(
         id: "lando-prompt-issue",
         content: request.issue,
         fg: mod.theme.issue,
-        width: width - 4,
+        width: "100%",
       }),
     );
   }

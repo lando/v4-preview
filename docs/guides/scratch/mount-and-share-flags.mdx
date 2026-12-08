@@ -99,7 +99,7 @@ Mounts with absolute sources pass through in every mode. Under `full` and recipe
 lando scratch:start --fork --detach --isolate=full --exclude=coverage/ --no-local-overrides
 ```
 
-Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, `.DS_Store`, and symlinks into them. Repeat `--exclude` to add patterns for one fork, or [save them in `.lando/fork-ignore`](./fork-existing-app.mdx#leave-the-same-paths-out-of-every-fork) for every fork. A pattern like `*.log` matches at any depth. A leading or inner slash, as in `/build` or `build/cache/`, anchors it to the app root. A trailing `/` matches only directories.
+Full isolation skips `.git/`, `node_modules/`, `vendor/`, `.lando/cache/`, `.DS_Store`, and symlinks into them. Repeat `--exclude` to add patterns for one fork, or [save them in `.lando/fork-ignore`](./fork-existing-app.mdx#leave-the-same-paths-out-of-every-fork) for every fork. A pattern like `*.log` matches at any depth, and `/build` matches only at the app root. [Pattern syntax](./fork-existing-app.mdx#pattern-syntax) lists the wildcards and anchoring rules.
 
 Use `--exclude` only with a full fork. Other modes, recipe starts, and invalid values fail before creation (`ScratchAppError`, exit 1). Pass up to 128 nonblank patterns of at most 512 UTF-8 bytes each, with no control characters. `--exclude=` is invalid; a bare `--exclude` with no value is a usage error (`MalformedCliFlagValueError`, exit 2).
 
@@ -118,7 +118,7 @@ lando scratch:start --fork --detach --no-hostname-suffix
 lando scratch:start --fork --detach --hostname=api.example.test
 ```
 
-Recipe scratches skip post-init hooks by default. Add `--run-post-init` when the recipe needs them. Add `--keep-on-failure` to skip automatic cleanup after a failed start so you can inspect what was created and destroy it yourself.
+Add `--keep-on-failure` to skip automatic cleanup after a failed start so you can inspect what was created and destroy it yourself.
 
 ## Next
 

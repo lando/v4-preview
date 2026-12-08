@@ -71,6 +71,7 @@ import type {
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
 import type { OwnedResourcesCleanupResult, ResourceOwnership } from "../schema/resource-ownership.ts";
+import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { MountObservation } from "../schema/service-mount.ts";
 import type {
   BringDownOptions,
@@ -157,6 +158,14 @@ export interface ArtifactBuildContextFile {
   readonly sha256: string;
 }
 
+/**
+ * One service's image build. The engine reuses a built image for every service, in any app, whose
+ * image inputs match `buildKey`, so the image MUST depend only on those inputs: the base reference and
+ * resolved digest or the build context, spec, args, and target; the service's ordered `build`-phase
+ * steps with their users, acquisitions, and CA files; and the final `user`. The service's environment,
+ * command, entrypoint, working directory, and mounts apply when the container is created and MUST NOT
+ * reach image construction, although `plan` carries them.
+ */
 export interface ArtifactBuildRequest {
   readonly app: AppId;
   readonly service: ServiceName;
@@ -204,7 +213,11 @@ export interface ApplyOptions {
   readonly complete?: boolean;
   readonly reconcile: boolean;
   readonly recordedPlan?: AppPlan;
-  /** Full dependency graph for completion-intent classification during partial apply; not recorded state. */
+  /**
+   * Full dependency graph for a partial apply; not recorded state. It classifies completion intent
+   * and supplies the services outside the apply whose `service_healthy` or `service_started` gate a
+   * starting consumer observes without starting, stopping, or recreating them.
+   */
   readonly completionPlan?: AppPlan;
   readonly signal?: AbortSignal;
   readonly executeReadinessAttempt?: (
@@ -381,6 +394,8 @@ export interface ServiceRuntimeFields {
   readonly publications: PublicationObservation;
   /** Mount table from the same container inspection, absent when unsupported. */
   readonly mounts?: MountObservation;
+  /** Stop signal and grace period from the same container inspection, absent when unreported. */
+  readonly stop?: ServiceStopObservation;
   readonly lastStartedAt?: Date;
 }
 
@@ -484,11 +499,13 @@ export class RuntimeProviderRegistry extends Context.Service<
     /**
      * Applied plans, across every installed provider contribution, whose `identity.appRoot` exactly
      * equals `root`. Callers pass a canonical root. Filesystem-only: never constructs, initializes,
-     * or contacts a runtime. With `providerId`, only that provider's applied state is read.
+     * or contacts a runtime. With `providerId`, only that provider's applied state is read. With `appId`,
+     * only that app's plans are returned and providers read only that app's records; pass it only when
+     * no other app can be realized at `root`.
      */
     readonly appliedPlansFor: (
       root: AbsolutePath,
-      options?: { readonly providerId?: ProviderId; readonly observe?: true },
+      options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
     ) => Effect.Effect<
       ReadonlyArray<AppPlan>,
       ProviderUnavailableError | AppliedStateVersionError | NoProviderInstalledError
