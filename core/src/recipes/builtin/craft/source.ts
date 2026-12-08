@@ -63,10 +63,9 @@ export const source = {
       },
     },
   },
-  files: [{ src: "assets/craft.ini", dest: CRAFT_PHP_INI_PATH, template: false }],
-  postInit: [
+  files: [{ src: "assets/craft.ini", dest: CRAFT_PHP_INI_PATH }],
+  messages: [
     {
-      type: "message",
       text: "After start, run 'lando create-project craftcms/craft \"^5\"' and answer Craft's setup prompts. Without a terminal, add --no-scripts, then run 'lando craft-install'.",
     },
   ],

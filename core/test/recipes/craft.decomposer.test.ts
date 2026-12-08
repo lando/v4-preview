@@ -201,7 +201,6 @@ describe("craft decomposition", () => {
     expect(manifest.files).toContainEqual({
       src: "assets/craft.ini",
       dest: CRAFT_PHP_INI_PATH,
-      template: false,
     });
     const authoring = authoringOf(defaults) as {
       services: {
@@ -236,9 +235,9 @@ describe("craft decomposition", () => {
     }
   });
 
-  test("publishes the PHP ini asset with declared files and postInit", () => {
-    expect(manifest.files).toEqual([{ src: "assets/craft.ini", dest: CRAFT_PHP_INI_PATH, template: false }]);
-    expect(manifest.postInit).toHaveLength(2);
+  test("publishes the PHP ini asset with declared files and messages", () => {
+    expect(manifest.files).toEqual([{ src: "assets/craft.ini", dest: CRAFT_PHP_INI_PATH }]);
+    expect(manifest.messages).toHaveLength(2);
     expect(manifest.snapshot?.assets).toEqual(craftSnapshot.assets);
   });
 
