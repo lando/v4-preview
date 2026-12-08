@@ -196,7 +196,12 @@ test.skipIf(suppliedBinary === undefined || process.platform === "win32" || Bun.
       await writeFile(
         join(bin, "git"),
         `#!/bin/sh
-env > "${join(root, "git.env")}"
+case " $* " in
+  *" init "*) exit 0 ;;
+  *" --get-url "*) echo "${server.url.origin}/private.git"; exit 0 ;;
+  *" --get-urlmatch "*) echo false; exit 0 ;;
+esac
+printf 'GIT_TERMINAL_PROMPT=%s\nGCM_INTERACTIVE=%s\nGIT_ASKPASS=%s\nGIT_SSL_NO_VERIFY=%s\n' "$GIT_TERMINAL_PROMPT" "$GCM_INTERACTIVE" "$GIT_ASKPASS" "\${GIT_SSL_NO_VERIFY-unset}" > "${join(root, "git.env")}"
 printf '%s\n' "$@" > "${join(root, "git.args")}"
 exit 5
 `,
@@ -218,7 +223,8 @@ includes:
           ...inheritedWithoutPath,
           HOME: root,
           PATH: bin,
-          LANDO_NETWORK_CA_CERTS: cert,
+          LANDO_NETWORK_CA_CERTS: JSON.stringify([cert]),
+          GIT_SSL_NO_VERIFY: "1",
           LANDO_USER_CACHE_ROOT: join(root, "cache"),
           LANDO_USER_CONF_ROOT: join(root, "conf"),
           LANDO_USER_DATA_ROOT: join(root, "data"),
@@ -239,6 +245,7 @@ includes:
       expect(env).toContain("GIT_TERMINAL_PROMPT=0\n");
       expect(env).toContain("GCM_INTERACTIVE=never\n");
       expect(env).toMatch(/^GIT_ASKPASS=$/mu);
+      expect(env).toContain("GIT_SSL_NO_VERIFY=unset\n");
       expect(await Bun.file(join(root, "git.args")).text()).toContain("http.followRedirects=false\n");
     } finally {
       await server.stop(true);

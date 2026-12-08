@@ -353,23 +353,51 @@ test("an HTTPS challenge from the source's origin retries once through host Git 
   expect(calls).toEqual([]);
 });
 
-test.each(["http://example.test/r.git", "https://wrong.test/r.git", "ssh://example.test/r.git"])(
-  "host Git refuses rewritten source %s before its network command",
+test.each([
+  "http://example.test/r.git",
+  "https://wrong.test/r.git",
+  "ssh://wrong.test/r.git",
+  "file:///srv/r.git",
+])("host Git refuses rewritten source %s before its network command", async (rewritten) => {
+  let networkCalls = 0;
+  const runner = {
+    ...makeTestProcessRunner(),
+    run: (input: Parameters<ReturnType<typeof makeTestProcessRunner>["run"]>[0]) => {
+      if (input.args.includes("ls-remote") && !input.args.includes("--get-url")) networkCalls++;
+      return Effect.succeed({ exitCode: 0, stdout: rewritten, stderr: "" });
+    },
+  };
+  const transport = makeGitTransport(runner, { systemCaPems: () => [], http: fakeStatus(401) });
+  await expect(transport.resolve?.({ url: "https://example.test/r.git" })).rejects.toMatchObject({
+    kind: "auth",
+    message: "Host Git rewrites this source to a different origin or protocol.",
+  });
+  expect(networkCalls).toBe(0);
+});
+
+test.each(["git@example.test:team/r.git", "ssh://git@Example.test/team/r.git"])(
+  "a private HTTPS source the user's Git config rewrites to %s signs in over SSH",
   async (rewritten) => {
-    let networkCalls = 0;
+    const commit = "b".repeat(40);
+    const network: { readonly args: readonly string[]; readonly allowed?: string }[] = [];
     const runner = {
       ...makeTestProcessRunner(),
       run: (input: Parameters<ReturnType<typeof makeTestProcessRunner>["run"]>[0]) => {
-        if (input.args.includes("ls-remote") && !input.args.includes("--get-url")) networkCalls++;
-        return Effect.succeed({ exitCode: 0, stdout: rewritten, stderr: "" });
+        if (input.args.includes("--get-url"))
+          return Effect.succeed({ exitCode: 0, stdout: rewritten, stderr: "" });
+        if (input.args.includes("ls-remote"))
+          network.push({
+            args: input.args,
+            ...(input.env?.GIT_ALLOW_PROTOCOL === undefined ? {} : { allowed: input.env.GIT_ALLOW_PROTOCOL }),
+          });
+        return Effect.succeed({ exitCode: 0, stdout: `${commit}\tHEAD`, stderr: "" });
       },
     };
     const transport = makeGitTransport(runner, { systemCaPems: () => [], http: fakeStatus(401) });
-    await expect(transport.resolve?.({ url: "https://example.test/r.git" })).rejects.toMatchObject({
-      kind: "auth",
-      message: "Host Git rewrites this source to a different origin or protocol.",
-    });
-    expect(networkCalls).toBe(0);
+    expect(await transport.resolve?.({ url: "https://example.test/team/r.git" })).toBe(commit);
+    expect(network).toHaveLength(1);
+    expect(network[0]?.allowed).toBe("ssh");
+    expect(network[0]?.args).not.toContain("http.followRedirects=false");
   },
 );
 
@@ -498,7 +526,21 @@ test("missing bundled HTTP adapter never invokes host Git", async () => {
   await expect(transport.fetch({ url, dest: "unused" })).rejects.toMatchObject({ kind: "fetch-failed" });
 });
 
-test("a host Git failure after a challenge says which credentials to store", async () => {
+test.each([
+  {
+    stderr: "fatal: could not read Username for 'https://example.test': terminal prompts disabled",
+    expected: {
+      kind: "auth",
+      message: expect.stringContaining("Git found no working stored credentials"),
+      remediation: expect.stringContaining("Store credentials for https://example.test"),
+    },
+  },
+  {
+    stderr: "fatal: unable to access 'https://example.test/repo.git/': Connection reset by peer",
+    expected: { kind: "fetch-failed", transient: true },
+  },
+  { stderr: "remote: Repository not found.", expected: { kind: "fetch-failed" } },
+])("a credentialed host Git failure keeps its own kind: $stderr", async ({ stderr, expected }) => {
   const url = "https://example.test/repo.git";
   const transport = makeGitTransport(
     {
@@ -508,16 +550,14 @@ test("a host Git failure after a challenge says which credentials to store", asy
         if (input.args.includes("--get-urlmatch"))
           return Effect.succeed({ exitCode: 0, stdout: "false", stderr: "" });
         if (input.args.includes("init")) return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
-        return Effect.succeed({ exitCode: 128, stdout: "", stderr: "repository not found" });
+        return Effect.succeed({ exitCode: 128, stdout: "", stderr });
       },
     },
     { systemCaPems: () => [], http: fakeStatus(401) },
   );
-  await expect(transport.resolve?.({ url })).rejects.toMatchObject({
-    kind: "auth",
-    message: expect.stringContaining("Git reported: repository not found"),
-    remediation: expect.stringContaining("Store credentials for https://example.test"),
-  });
+  const error = await transport.resolve?.({ url }).catch((cause: unknown) => cause);
+  expect(error).toMatchObject(expected);
+  if (expected.kind !== "auth") expect(String((error as Error).message)).not.toContain("stored credentials");
 });
 
 test.skipIf(Bun.which("git") === null)(
@@ -638,7 +678,7 @@ test.skipIf(Bun.which("git") === null || Bun.which("openssl") === null)(
         systemCaPems: () => [],
         http: fakeStatus(401),
       });
-      await expect(transport.resolve?.({ url })).rejects.toMatchObject({ kind: "auth" });
+      await expect(transport.resolve?.({ url })).rejects.toMatchObject({ kind: "fetch-failed" });
       expect(requests).toBe(0);
     } finally {
       for (const [name, value] of Object.entries(inherited)) {

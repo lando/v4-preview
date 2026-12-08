@@ -249,8 +249,8 @@ one string. Git sources can also be `https://`, `git+https://`, `ssh://`,
 put `@ref` after the URL. Lando fetches public `https://` includes itself,
 without host Git. A private repository signs in the way Git does on your host:
 an SSH URL uses your SSH keys, and an HTTPS URL uses the credentials your Git
-credential helper stores for that server, through host Git and without any
-prompt. For an npm include,
+credential helper stores for that server, or your SSH keys if your Git config
+rewrites that server to SSH, through host Git and without any prompt. For an npm include,
 `version:` is an exact
 published version or a dist-tag, such as `version: 1.2.0` or `version: next`
 on `source: npm:@acme/lando-fragments`; a semver range such as `^1.2.0` is
