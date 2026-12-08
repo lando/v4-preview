@@ -71,8 +71,8 @@ import type {
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
 import type { OwnedResourcesCleanupResult, ResourceOwnership } from "../schema/resource-ownership.ts";
-import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { ProviderServiceCreateConfig } from "../schema/service-create-config.ts";
+import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { MountObservation } from "../schema/service-mount.ts";
 import type {
   BringDownOptions,
