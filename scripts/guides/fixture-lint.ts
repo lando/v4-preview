@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { firstGuideFixture, guideFixtureRoots } from "../../core/src/docs/guide-compiler/fixtures.ts";
 import {
   SERIALIZED_FIXTURE_FILES,
   isSerializedElement,
@@ -42,11 +43,7 @@ export const buildFixtureInventory = async (
   guideRoot = "docs/guides",
 ): Promise<ReadonlyArray<GuideFixtureInventoryEntry>> => {
   const inventory: GuideFixtureInventoryEntry[] = [];
-  const roots = [
-    { dir: `${guideRoot}/${guideId}/fixtures`, scope: "local" },
-    { dir: `${guideRoot}/fixtures`, scope: "shared" },
-  ] as const;
-  for (const { dir, scope } of roots) {
+  for (const { dir, scope } of guideFixtureRoots(guideId, guideRoot)) {
     for (const entry of await entriesAt(resolve(root, dir))) {
       const sourcePath = `${dir}/${entry.name}`;
       const kind = entry.isSymbolicLink() ? "symlink" : entry.isDirectory() ? "directory" : "other";
@@ -94,9 +91,8 @@ const serializerDiagnostics = (
     // The serializer prints the first fixture root holding the name, local before shared, whatever
     // the entry is. A stray file with no fixture directory behind it is `guide.fixture.missing`; one
     // that shadows a fixture directory of the same name still breaks the serializer.
-    const named = fixtures.filter((entry) => entry.name === name);
-    const served = named[0];
-    const shadowsDirectory = named.some((entry) => entry.kind !== "other");
+    const served = firstGuideFixture(name, fixtures);
+    const shadowsDirectory = fixtures.some((entry) => entry.name === name && entry.kind !== "other");
     return served !== undefined &&
       served.kind !== "symlink" &&
       (served.kind === "directory" ? served.serializedFiles.length === 0 : shadowsDirectory)

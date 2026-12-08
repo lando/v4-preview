@@ -7,7 +7,7 @@ import {
 } from "../../core/src/docs/guide-compiler/mdx.ts";
 import type { GuidePlatform } from "../../sdk/src/docs/guide-frontmatter.ts";
 import { resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
-import { discoverGuideMdxFiles, pathTouchesGuide } from "./discovery.ts";
+import { discoverGuideMdxFiles, pathTouchesGuide, sharedGuideFixturesRoot } from "./discovery.ts";
 import { scenarioDisposition } from "./disposition.ts";
 import {
   type HomeGuideEntry,
@@ -100,7 +100,7 @@ export const selectAffectedGuides = async (
   const registry = await loadHomeGuideRegistry(input.root, {
     ...(input.entries === undefined ? {} : { entries: input.entries }),
     includeUnmappedGuides: changed.some(
-      (path) => path.startsWith("docs/guides/fixtures/") && !path.endsWith(".cases.ts"),
+      (path) => path.startsWith(sharedGuideFixturesRoot) && !path.endsWith(".cases.ts"),
     ),
   });
   // A map that cannot be trusted must fail selection before any guide is

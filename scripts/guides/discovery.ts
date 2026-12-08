@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { guideFixtureRoots } from "../../core/src/docs/guide-compiler/fixtures.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const isNotFound = (cause: unknown): boolean =>
@@ -47,7 +48,8 @@ export const discoverGuideMdxFiles = async (root = REPO_ROOT): Promise<ReadonlyA
 };
 
 /** Fixtures for a guide id resolve here for every guide with that id. */
-export const guideFixturesRoot = (guideId: string): string => `docs/guides/${guideId}/fixtures/`;
+export const guideFixturesRoot = (guideId: string): string => `${guideFixtureRoots(guideId)[0].dir}/`;
+export const sharedGuideFixturesRoot = `${guideFixtureRoots(undefined)[0].dir}/`;
 
 /** Match declared shared dependencies without treating the guide page as a fixture. */
 export const pathTouchesSharedFixture = (path: string, roots: readonly string[]): boolean =>

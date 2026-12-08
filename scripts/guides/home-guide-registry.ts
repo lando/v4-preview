@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { listGitVisibleFiles } from "../git-changes.ts";
-import { discoverGuideMdxFiles, pathTouchesSharedFixture } from "./discovery.ts";
+import { discoverGuideMdxFiles, pathTouchesSharedFixture, sharedGuideFixturesRoot } from "./discovery.ts";
 import { sharedFixtureRootsFor } from "./fixture-dependencies.ts";
 import { HOME_GUIDES } from "./home-guides.ts";
 import { parseGuideScenarioAst } from "./parser.ts";
@@ -233,7 +233,7 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
   const guide = (path: string): MappedGuide | undefined => input.guides.get(normalize(path));
 
   const sharedFixtureOwnersOf = (path: string) => {
-    if (!path.startsWith("docs/guides/fixtures/")) return [];
+    if (!path.startsWith(sharedGuideFixturesRoot)) return [];
     return [...input.guides].flatMap(([guidePath, parsed]) =>
       parsed?.kind === "parsed" && pathTouchesSharedFixture(path, parsed.sharedFixtureRoots ?? [])
         ? [{ guidePath, guideId: parsed.guideId }]
