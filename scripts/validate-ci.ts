@@ -6,6 +6,7 @@ if (import.meta.main) {
     Schema.Struct({
       CI_PROFILE: Schema.Literals(PROFILES),
       CI_BROAD: Schema.Literals(["true", "false"]),
+      CI_MERGE_QUEUE: Schema.Literals(["true", "false"]),
       CI_NEEDS: Schema.String,
     }),
   )(process.env);
@@ -19,7 +20,12 @@ if (import.meta.main) {
     ),
   )(JSON.parse(env.CI_NEEDS));
   const failures = resultFailures(
-    { profile: env.CI_PROFILE, broad: env.CI_BROAD === "true", reason: "gate" },
+    {
+      profile: env.CI_PROFILE,
+      broad: env.CI_BROAD === "true",
+      mergeQueue: env.CI_MERGE_QUEUE === "true",
+      reason: "gate",
+    },
     needs,
   );
   for (const failure of failures) console.error(failure);

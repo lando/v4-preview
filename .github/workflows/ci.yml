@@ -35,6 +35,7 @@ jobs:
       broad: ${{ steps.select.outputs.broad }}
       reason: ${{ steps.select.outputs.reason }}
       provider_changes: ${{ steps.select.outputs.provider_changes }}
+      merge_queue: ${{ steps.select.outputs.merge_queue }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -398,7 +399,7 @@ jobs:
           retention-days: 14
   container-helper-arm64:
     needs: [selection, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -692,7 +693,7 @@ jobs:
 
   guide-scenarios-linux-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -755,7 +756,7 @@ jobs:
 
   guide-scenarios-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -822,7 +823,7 @@ jobs:
 
   guide-e2e-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1066,7 +1067,7 @@ jobs:
 
   guide-scenarios-windows-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -1468,7 +1469,7 @@ jobs:
 
   build-linux-x64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true'))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -2709,5 +2710,81 @@ jobs:
         env:
           CI_PROFILE: ${{ needs.selection.outputs.profile }}
           CI_BROAD: ${{ needs.selection.outputs.broad }}
+          CI_MERGE_QUEUE: ${{ needs.selection.outputs.merge_queue }}
           CI_NEEDS: ${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
+
+  report-failure:
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, deploy-docs, ci]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      NEEDS_JSON: ${{ toJSON(needs) }}
+    steps:
+      - name: Report automation failure
+        run: |
+          set -euo pipefail
+          FAILED_JOBS="$(jq -r '
+            [to_entries[] | .value.result as $result
+              | select($result != "success" and $result != "skipped")
+              | .key + (if $result == "failure" then ""
+                        elif $result == "cancelled" then " (timed out or cancelled)"
+                        else " (\($result))" end)] | join(", ")
+          ' <<< "$NEEDS_JSON")"
+          if [ -z "$FAILED_JOBS" ]; then
+            echo "No unsuccessful jobs."
+            exit 0
+          fi
+          SUMMARY_FILE="$RUNNER_TEMP/failure-summary.md"
+          BODY_FILE="$RUNNER_TEMP/failure-issue.md"
+          printf 'Workflow run failed: %s\n\nFailed jobs: %s\n' "$RUN_URL" "$FAILED_JOBS" > "$SUMMARY_FILE"
+          cp "$SUMMARY_FILE" "$BODY_FILE"
+          # Log evidence is best effort: the issue is filed even when job details or logs are unreadable.
+          # Log text is untrusted, so it only moves through files and is fenced in the body.
+          JOBS_FILE="$RUNNER_TEMP/failed-jobs.tsv"
+          if timeout 20 gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" --paginate --jq '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | [.id, .name, ([.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name][0] // "")] | @tsv' > "$JOBS_FILE"; then
+            SHOWN=0
+            ATTEMPTS=0
+            while IFS=$'\t' read -r -u 3 JOB_ID JOB_NAME STEP_NAME; do
+              if [ "$SHOWN" -eq 5 ] || [ "$ATTEMPTS" -eq 8 ]; then
+                printf '\nLogs for the remaining failed jobs are in the run.\n' >> "$BODY_FILE"
+                break
+              fi
+              ATTEMPTS=$((ATTEMPTS + 1))
+              LOG_FILE="$RUNNER_TEMP/job-$JOB_ID.log"
+              TAIL_FILE="$RUNNER_TEMP/job-$JOB_ID.tail"
+              # gh rejects colored logs even with redirected stdout. Keep raw bytes off the terminal.
+              timeout 20 gh api "repos/$GH_REPO/actions/jobs/$JOB_ID/logs" --allow-escape-sequences > "$LOG_FILE" || continue
+              awk '{ sub(/\r$/, ""); sub(/^(\357\273\277)?[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z ?/, ""); gsub(/\033\[[0-9;]*[A-Za-z]/, ""); gsub(/[[:cntrl:]]/, ""); if ($0 ~ /^##\[endgroup\]$/ || $0 ~ /^[[:space:]]*$/) next; sub(/^##\[group\]/, ""); line[++count] = substr($0, 1, 240); if (!exited && $0 ~ /^##\[error\]Process completed with exit code/) exited = count; if ($0 ~ /^##\[error\]/) last = count }; END { end = exited ? exited : (last ? last : count); for (i = (end > 30 ? end - 29 : 1); i <= end; i++) print line[i] }' "$LOG_FILE" > "$TAIL_FILE" || continue
+              FENCE='```'
+              while grep -qF -- "$FENCE" "$TAIL_FILE"; do FENCE="$FENCE\`"; done
+              {
+                printf '\n### %s' "$JOB_NAME"
+                if [ -n "$STEP_NAME" ]; then printf ': %s' "$STEP_NAME"; fi
+                printf '\n\n%s\n' "$FENCE"
+                cat "$TAIL_FILE"
+                printf '%s\n' "$FENCE"
+              } >> "$BODY_FILE"
+              SHOWN=$((SHOWN + 1))
+            done 3< "$JOBS_FILE"
+          fi
+          TITLE='main CI failure'
+          ISSUE_NUMBER="$(gh issue list --state open --search 'in:title "main CI failure" sort:created-asc' --limit 100 --json number,title --jq '[.[] | select(.title == "main CI failure")] | .[0].number // ""')"
+          post() {
+            if [ -n "$ISSUE_NUMBER" ]; then
+              gh issue comment "$ISSUE_NUMBER" --body-file "$1"
+            else
+              gh issue create --title "$TITLE" --body-file "$1" --assignee 'AaronFeledy'
+            fi
+          }
+          # Quoted log bytes can make GitHub reject the body; the summary alone must still land.
+          post "$BODY_FILE" || post "$SUMMARY_FILE"
