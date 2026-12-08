@@ -422,6 +422,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/manifest/flatten.ts", "core/src/recipes/manifest/merge.ts"],
   },
   {
+    feature: "router-file-watcher-diagnostics",
+    guide: "docs/guides/global/doctor-walkthrough.mdx",
+    sources: [
+      "plugins/proxy-traefik/src/doctor-watcher.ts",
+      "plugins/proxy-traefik/src/watcher-diagnostics.ts",
+    ],
+  },
+  {
     feature: "schedule",
     guide: "docs/guides/services/schedule.mdx",
     sources: [
