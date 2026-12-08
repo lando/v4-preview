@@ -1,248 +1,136 @@
 import { RecipeManifestParseError } from "@lando/sdk/errors";
-import { stripYamlLineComment } from "@lando/sdk/yaml";
+import { flowMappingRemediation } from "@lando/sdk/landofile/flow-mapping-remediation";
+import {
+  RECIPE_YAML_POLICY,
+  type YamlNode,
+  type YamlPosition,
+  type YamlProblem,
+  YamlReadError,
+  plainYamlScalarProblem,
+  readYamlDocument,
+  yamlDocumentValue,
+  yamlLine,
+} from "@lando/sdk/yaml";
 import { Effect } from "effect";
-import { type ScalarLocation, checkPlainKey, parseError, parseScalar } from "./scalar.ts";
 
 export interface RecipeYamlParseOptions {
   readonly source: string;
   readonly content: string;
 }
 
-interface ParsedLine {
-  readonly indent: number;
-  readonly line: number;
-  readonly text: string;
-}
-
-const stripComment = (line: string): string => {
-  const prefix = line.match(/^ *(?:- +)?(?:[A-Za-z0-9_-]+:\s*)?/)?.[0] ?? "";
-  return prefix + stripYamlLineComment(line.slice(prefix.length));
-};
-
-const guardKey = (source: string, key: string, line: number): void => {
-  if (key === "__proto__") {
-    throw parseError(source, `Reserved key \`__proto__\` is not allowed at line ${line}`, line);
-  }
-};
-
-const recordKey = (seen: Map<string, ScalarLocation>, key: string, at: ScalarLocation): void => {
-  checkPlainKey(key, at);
-  guardKey(at.source, key, at.line);
-  const first = seen.get(key);
-  if (first !== undefined)
-    throw parseError(
-      at.source,
-      `Duplicate key ${JSON.stringify(key)} at line ${at.line}, column ${at.column} (first declared at line ${first.line}, column ${first.column}).`,
-      at.line,
-      at.column,
-      "Keep one entry for the key, combining its settings if needed.",
+const failure = (options: RecipeYamlParseOptions, problem: YamlProblem): RecipeManifestParseError => {
+  const error = (message: string, at?: Partial<YamlPosition>, remediation?: string) =>
+    new RecipeManifestParseError({
+      source: options.source,
+      message,
+      line: at?.line,
+      column: at?.column,
+      remediation:
+        remediation ??
+        `Correct the YAML syntax in ${options.source}${at?.line === undefined ? "" : ` at line ${at.line}`}.`,
+    });
+  if (problem.code === "size")
+    return error(
+      `recipe.yml exceeds the maximum input size: ${problem.bytes} bytes > ${problem.limit} bytes`,
+      undefined,
+      "Split the document or raise the configured maximum input size.",
     );
-  seen.set(key, at);
-};
-
-const checkMappingValue = (key: string, rawValue: string, at: ScalarLocation): void => {
-  if (rawValue !== "" && !/^\s/.test(rawValue))
-    throw parseError(
-      at.source,
-      "Add a space after ':' in a YAML mapping.",
-      at.line,
-      at.column + key.length + 1,
-      "Separate the mapping key from its value with a space.",
-    );
-};
-
-const toLines = (content: string, source: string): ReadonlyArray<ParsedLine> => {
-  const lines: ParsedLine[] = [];
-  for (const [index, rawLine] of content.split(/\r?\n/).entries()) {
-    if (rawLine.includes("\t")) {
-      throw parseError(source, `Tabs are not supported in recipe.yml at line ${index + 1}`, index + 1);
-    }
-
-    const withoutComment = stripComment(rawLine);
-    const text = withoutComment.trim();
-    if (text === "" || text.startsWith("#")) continue;
-
-    lines.push({ indent: withoutComment.match(/^ */)?.[0].length ?? 0, line: index + 1, text });
-  }
-  return lines;
-};
-
-const parseMap = (
-  lines: ReadonlyArray<ParsedLine>,
-  source: string,
-  start: number,
-  indent: number,
-): readonly [Record<string, unknown>, number] => {
-  const result: Record<string, unknown> = {};
-  const seen = new Map<string, ScalarLocation>();
-  let index = start;
-
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.indent < indent) break;
-    if (line.indent > indent) {
-      throw parseError(source, `Malformed YAML indentation at line ${line.line}`, line.line, line.indent + 1);
-    }
-    if (line.text.startsWith("- ")) break;
-
-    const match = line.text.match(/^([A-Za-z0-9_-]+):(.*)$/);
-    if (match === null) {
-      throw parseError(source, `Malformed YAML at line ${line.line}`, line.line, 1);
-    }
-
-    const [, key, rawValue] = match as [string, string, string];
-    const at = { source, line: line.line, column: line.indent + 1 };
-    checkMappingValue(key, rawValue, at);
-    recordKey(seen, key, at);
-
-    if (rawValue.trim() === "") {
-      const next = lines[index + 1];
-      if (next === undefined || next.indent <= line.indent) {
-        result[key] = {};
-        index += 1;
-        continue;
-      }
-      if (next.text.startsWith("- ")) {
-        const [items, nextIndex] = parseList(lines, source, index + 1, next.indent);
-        result[key] = items;
-        index = nextIndex;
-        continue;
-      }
-      const [nested, nextIndex] = parseMap(lines, source, index + 1, next.indent);
-      result[key] = nested;
-      index = nextIndex;
-      continue;
-    }
-
-    result[key] = parseScalar(rawValue, { ...at, column: at.column + key.length + 1 }, { parentKey: key });
-    index += 1;
-  }
-
-  return [result, index];
-};
-
-const parseList = (
-  lines: ReadonlyArray<ParsedLine>,
-  source: string,
-  start: number,
-  indent: number,
-): readonly [ReadonlyArray<unknown>, number] => {
-  const result: unknown[] = [];
-  let index = start;
-
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.indent < indent) break;
-    if (line.indent > indent) {
-      throw parseError(source, `Malformed YAML indentation at line ${line.line}`, line.line, line.indent + 1);
-    }
-    if (!line.text.startsWith("- ")) break;
-
-    const rawItem = line.text.slice(2);
-    const value = rawItem.trimStart();
-    const at = { source, line: line.line, column: indent + 3 + rawItem.length - value.length };
-    if (value === "") {
-      throw parseError(
-        source,
-        `Only scalar arrays or maps are supported in recipe.yml at line ${line.line}`,
-        line.line,
+  const { at } = problem;
+  switch (problem.code) {
+    case "depth":
+      return error(
+        `recipe.yml nesting depth exceeds the maximum depth of ${problem.limit} at line ${at.line}`,
+        { line: at.line },
+        "Reduce block and flow nesting or raise the configured maximum depth.",
       );
-    }
-
-    const mapMatch = value.match(/^([A-Za-z0-9_-]+):(?=\s|$)(.*)$/);
-    if (mapMatch !== null) {
-      const [, firstKey, firstRawValue] = mapMatch as [string, string, string];
-      const [item, nextIndex] = parseListItemMap(lines, index, {
+    case "tab":
+      return error(`Tabs are not supported in recipe.yml at line ${at.line}`, { line: at.line });
+    case "line":
+      return error(`Malformed YAML at line ${at.line}`, at);
+    case "indentation":
+      return error(`Malformed YAML indentation at line ${at.line}`, at);
+    case "colon-space":
+      return error(
+        "Add a space after ':' in a YAML mapping.",
         at,
-        childIndent: indent + 2,
-        key: firstKey,
-        rawValue: firstRawValue,
-      });
-      result.push(item);
-      index = nextIndex;
-      continue;
+        "Separate the mapping key from its value with a space.",
+      );
+    case "empty-item":
+      return error(
+        `A list item needs its value on the - line at line ${at.line}`,
+        at,
+        "Write the item's first key or its value after the -.",
+      );
+    case "nested-sequence":
+    case "block-scalar": {
+      const indicator = plainYamlScalarProblem(problem.code === "nested-sequence" ? "-" : "|", "block");
+      if (!indicator) throw new TypeError("Expected a YAML indicator diagnostic");
+      return error(indicator.message, at, indicator.remediation);
     }
-
-    result.push(parseScalar(value, at));
-    index += 1;
+    case "flow":
+      return error("Malformed YAML flow array", at);
+    case "flow-mapping": {
+      const fix = flowMappingRemediation(
+        options.content.slice(problem.span.start, problem.span.end),
+        problem.parentKey === undefined ? {} : { parentKey: problem.parentKey },
+      );
+      return error(`Inline objects are not supported in recipe.yml at line ${at.line}. ${fix}`, at, fix);
+    }
+    case "duplicate-key":
+      return error(
+        `Duplicate key ${JSON.stringify(problem.key)} at line ${at.line}, column ${at.column} (first declared at line ${problem.first.line}, column ${problem.first.column}).`,
+        at,
+        "Keep one entry for the key, combining its settings if needed.",
+      );
+    case "scalar":
+      return error(problem.message, at, problem.remediation);
+    case "quoted":
+      return error(
+        "Malformed quoted YAML value.",
+        at,
+        "Write one complete quoted scalar with matching delimiters.",
+      );
+    case "anchor":
+    case "alias":
+    case "alias-limit":
+    case "tag":
+    case "merge":
+      throw new TypeError(`Unexpected ${problem.code} problem under the recipe.yml policy`);
   }
-
-  return [result, index];
-};
-
-const parseListItemMap = (
-  lines: ReadonlyArray<ParsedLine>,
-  startIndex: number,
-  first: {
-    readonly at: ScalarLocation;
-    readonly childIndent: number;
-    readonly key: string;
-    readonly rawValue: string;
-  },
-): readonly [Record<string, unknown>, number] => {
-  const {
-    childIndent,
-    at: { source },
-  } = first;
-  const item: Record<string, unknown> = {};
-  const seen = new Map<string, ScalarLocation>();
-  let index = startIndex + 1;
-
-  const consumeKey = (key: string, rawValue: string, at: ScalarLocation): void => {
-    checkMappingValue(key, rawValue, at);
-    recordKey(seen, key, at);
-    if (rawValue.trim() === "") {
-      const next = lines[index];
-      if (next === undefined || next.indent <= childIndent) {
-        item[key] = {};
-        return;
-      }
-      if (next.text.startsWith("- ")) {
-        const [items, nextIndex] = parseList(lines, source, index, next.indent);
-        item[key] = items;
-        index = nextIndex;
-        return;
-      }
-      const [nested, nextIndex] = parseMap(lines, source, index, next.indent);
-      item[key] = nested;
-      index = nextIndex;
-      return;
-    }
-    item[key] = parseScalar(rawValue, { ...at, column: at.column + key.length + 1 }, { parentKey: key });
-  };
-
-  consumeKey(first.key, first.rawValue, first.at);
-
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line === undefined || line.indent < childIndent) break;
-    if (line.text.startsWith("- ")) break;
-    if (line.indent > childIndent) {
-      throw parseError(source, `Malformed YAML indentation at line ${line.line}`, line.line, line.indent + 1);
-    }
-
-    const match = line.text.match(/^([A-Za-z0-9_-]+):(.*)$/);
-    if (match === null) {
-      throw parseError(source, `Malformed YAML at line ${line.line}`, line.line, 1);
-    }
-    const [, key, rawValue] = match as [string, string, string];
-    index += 1;
-    consumeKey(key, rawValue, { source, line: line.line, column: line.indent + 1 });
-  }
-
-  return [item, index];
 };
 
 const parseYaml = ({ source, content }: RecipeYamlParseOptions): unknown => {
-  const lines = toLines(content, source);
-  const [parsed, index] = parseMap(lines, source, 0, 0);
-  if (index < lines.length) {
-    const line = lines[index];
-    if (line !== undefined) {
-      throw parseError(source, `Malformed YAML at line ${line.line}`, line.line, 1);
+  const document = readYamlDocument(content, RECIPE_YAML_POLICY);
+  const guardKeys = (node: YamlNode): void => {
+    switch (node.kind) {
+      case "mapping":
+        for (const entry of node.entries) {
+          if (entry.key === "__proto__") {
+            const line = yamlLine(document, entry.keySpan.start).number;
+            throw new RecipeManifestParseError({
+              source,
+              line,
+              column: undefined,
+              message: `Reserved key \`__proto__\` is not allowed at line ${line}`,
+              remediation: `Correct the YAML syntax in ${source} at line ${line}.`,
+            });
+          }
+          guardKeys(entry.value);
+        }
+        return;
+      case "sequence":
+        for (const item of node.items) guardKeys(item.value);
+        return;
+      case "scalar":
+        return;
+      case "tagged":
+      case "alias":
+      case "json":
+        throw new TypeError(`Unexpected ${node.kind} node under the recipe.yml policy`);
     }
-  }
-  return parsed;
+  };
+  guardKeys(document.root);
+  return yamlDocumentValue(document);
 };
 
 export const parseRecipeYaml = (
@@ -251,14 +139,16 @@ export const parseRecipeYaml = (
   Effect.try({
     try: () => parseYaml(options),
     catch: (cause) =>
-      cause instanceof RecipeManifestParseError
-        ? cause
-        : new RecipeManifestParseError({
-            message: cause instanceof Error ? cause.message : "Failed to parse recipe.yml.",
-            source: options.source,
-            line: undefined,
-            column: undefined,
-            remediation: `Inspect ${options.source} and correct the recipe manifest so it parses as valid YAML.`,
-            cause,
-          }),
+      cause instanceof YamlReadError
+        ? failure(options, cause.problem)
+        : cause instanceof RecipeManifestParseError
+          ? cause
+          : new RecipeManifestParseError({
+              message: cause instanceof Error ? cause.message : "Failed to parse recipe.yml.",
+              source: options.source,
+              line: undefined,
+              column: undefined,
+              remediation: `Inspect ${options.source} and correct the recipe manifest so it parses as valid YAML.`,
+              cause,
+            }),
   });
