@@ -172,6 +172,14 @@ export const FRAMING_CASES: readonly FramingCase[] = [
     pipe: "source",
   },
   { id: "eof-clean", writes: [], replies: [], exit: "clean", closeInput: "before-replies" },
+  {
+    id: "eof-drains-read-requests",
+    writes: [write(pingLine(30) + pingLine(31))],
+    replies: [pong(30), pong(31)],
+    exit: "clean",
+    closeInput: "before-replies",
+    pipe: "both",
+  },
 ];
 
 export const expectedReplies = (row: FramingCase) =>

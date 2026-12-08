@@ -1,4 +1,5 @@
 import type { LogsAppOptions, LogsAppError as SdkLogsAppError } from "@lando/sdk/app";
+import { raceJoined } from "@lando/sdk/command-result";
 import {
   CapabilityError,
   type ComposeKeyRejectedError,
@@ -16,6 +17,7 @@ import {
 } from "@lando/sdk/schema";
 import {
   type AppPlanner,
+  CommandStop,
   type LandofileService,
   type LogChunk,
   type LogOptions,
@@ -34,10 +36,11 @@ export type { LogsAppOptions } from "@lando/sdk/app";
 
 export interface FollowLogsAppOptions extends LogsAppOptions {
   /**
-   * Optional abort hook for the follow drain. When omitted, follow streams
-   * until the running fiber is interrupted (promise callers pass a signal to
-   * `Effect.runPromise(effect, { signal })`); Scope cleanup releases the
-   * provider log streams on either cancellation path.
+   * Optional stop hook for the follow drain: on abort, the follow returns its
+   * normal result, as it does when the invocation's `CommandStop` is requested.
+   * Without either, follow streams until the running fiber is interrupted
+   * (promise callers pass a signal to `Effect.runPromise(effect, { signal })`);
+   * Scope cleanup releases the provider log streams on every path.
    */
   readonly signal?: AbortSignal;
 }
@@ -321,12 +324,6 @@ const waitForAbort = (signal: AbortSignal): Effect.Effect<void> =>
     return Effect.sync(() => signal.removeEventListener("abort", onAbort));
   });
 
-const raceAbort = <E, R>(
-  signal: AbortSignal | undefined,
-  effect: Effect.Effect<void, E, R>,
-): Effect.Effect<void, E, R> =>
-  signal === undefined ? effect : Effect.raceFirst(effect, waitForAbort(signal));
-
 const collectLogLines = Effect.fnUntraced(function* (
   plan: AppPlan,
   services: ReadonlyArray<ServicePlan>,
@@ -397,7 +394,13 @@ const drainLogFollow = Effect.fnUntraced(function* (
           }),
   );
 
-  yield* raceAbort(signal, Effect.scoped(drain));
+  const stop = (yield* CommandStop).requested;
+  // A stop returns the normal result only after the provider streams are released; a release
+  // that fails still fails the follow.
+  yield* raceJoined(
+    Effect.scoped(drain),
+    signal === undefined ? stop : Effect.raceFirst(stop, waitForAbort(signal)),
+  );
   return { app: plan.name, ...(Option.isSome(sink) ? {} : { lines }) };
 });
 

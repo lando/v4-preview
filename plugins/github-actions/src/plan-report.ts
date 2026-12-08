@@ -9,6 +9,7 @@ import type { LanguageError, LanguageSource } from "./language/errors.ts";
 import type { AnalysisDiagnostic, FeatureFinding, PlannedJob, PlannedLeg } from "./plan-schema.ts";
 import type { PlanningError } from "./planning/errors.ts";
 import type { JobIntent, LegIntent } from "./planning/intent.ts";
+import type { Unresolved } from "./planning/job-evaluation.ts";
 import type { MatrixValue } from "./planning/matrix.ts";
 import type { Finding } from "./planning/registry.ts";
 import { projectJob, tokenLocation } from "./projection.ts";
@@ -49,8 +50,8 @@ export const sourceLocation = (source: LanguageSource): SourceLocation =>
       ? undefined
       : { line: source.line, column: source.column },
   );
-const text = (projector: Projector, value: string): string | undefined => {
-  const redacted = projector.redactor.redactStringBounded(value, reportLimits.valueBytes);
+const text = (projector: Projector, value: string, maxBytes: number = reportLimits.valueBytes) => {
+  const redacted = projector.redactor.redactStringBounded(value, maxBytes);
   if (redacted === undefined) {
     projector.budget.truncated = true;
     return undefined;
@@ -82,6 +83,21 @@ const json = (projector: Projector, value: MatrixValue, depth = 1): MatrixValue 
   return Array.isArray(value) ? projected.map(([, item]) => item) : Object.fromEntries(projected);
 };
 
+// Unresolved context paths: at most 16 per field, each within 256 bytes once redacted.
+const referenceLimits = { count: 16, valueBytes: 256 } as const;
+const projectUnresolved = (projector: Projector, unresolved: Unresolved) => {
+  const references: string[] = [];
+  for (const path of unresolved.references) {
+    if (references.length === referenceLimits.count) {
+      projector.budget.truncated = true;
+      break;
+    }
+    const safe = text(projector, path, referenceLimits.valueBytes);
+    if (safe !== undefined) references.push(safe);
+  }
+  return { depends: unresolved.depends, ...(references.length === 0 ? {} : { references }) };
+};
+
 const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
   const matrix: Record<string, MatrixValue> = {};
   const omitted: string[] = [];
@@ -94,7 +110,7 @@ const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
     name:
       leg.name.kind === "known"
         ? { status: "known", value: textOrMarker(projector, leg.name.value) }
-        : { status: "runtime", depends: leg.name.depends },
+        : { status: "runtime", ...projectUnresolved(projector, leg.name) },
     matrix,
     ...(omitted.length === 0 ? {} : { omitted }),
     runsOn:
@@ -106,9 +122,10 @@ const projectLeg = (projector: Projector, leg: LegIntent): PlannedLeg => {
               ? {}
               : { group: textOrMarker(projector, leg.runner.value.group) }),
           }
-        : { status: "runtime", depends: leg.runner.depends },
+        : { status: "runtime", ...projectUnresolved(projector, leg.runner) },
     ...(leg.timeoutMinutes.kind === "known" ? { timeoutMinutes: leg.timeoutMinutes.value } : {}),
     ...(leg.continueOnError.kind === "known" ? { continueOnError: leg.continueOnError.value } : {}),
+    ...(leg.assumed === undefined ? {} : { assumed: leg.assumed }),
   };
 };
 
@@ -172,8 +189,18 @@ export const projectJobIntent = Effect.fnUntraced(function* (
     needs: (job.needs ?? []).map((need) => safeText(need.value)),
     condition: {
       status: condition.status,
-      ...(condition.status === "runtime" ? { depends: condition.depends } : {}),
+      ...(condition.status === "runtime" ? projectUnresolved(projector, condition) : {}),
       ...(intent.conditionSource === undefined ? {} : { source: sourceLocation(intent.conditionSource) }),
+      ...(condition.status === "runtime" || condition.assumed === undefined
+        ? {}
+        : { assumed: condition.assumed }),
+      ...(condition.status === "never" && condition.because !== undefined
+        ? {
+            because: condition.because
+              .slice(0, referenceLimits.count)
+              .map(({ job, result }) => ({ job: textOrMarker(projector, job), result })),
+          }
+        : {}),
     },
     strategy:
       strategy.status === "known"
@@ -181,9 +208,10 @@ export const projectJobIntent = Effect.fnUntraced(function* (
             status: "known",
             failFast: strategy.failFast,
             ...(strategy.maxParallel === undefined ? {} : { maxParallel: strategy.maxParallel }),
+            ...(strategy.assumed === undefined ? {} : { assumed: strategy.assumed }),
           }
         : strategy.status === "runtime"
-          ? { status: "runtime", depends: strategy.depends }
+          ? { status: "runtime", ...projectUnresolved(projector, strategy) }
           : { status: strategy.status },
     legCount: intended.length,
     legs,

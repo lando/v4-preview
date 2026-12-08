@@ -20,6 +20,7 @@ test.each([
   ["    - =value", 0, "environment.empty-name", "KEY=value"],
   ['    "": value', "", "environment.empty-name", "KEY: value"],
   ["    FOO: null", "FOO", "environment.null-value", 'FOO: ""'],
+  ['    "EXAMPLE=": value', "EXAMPLE=", "environment.equals-in-name", "Rename the key without ="],
 ] as const)("merges located environment diagnostics for #2194: %s", async (value, key, reason, fix) => {
   for (const [prefix, path] of [
     ["tooling:\n  task:\n    cmd: echo ok\n    env:", ["tooling", "task", "env"]],

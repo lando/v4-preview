@@ -1,10 +1,11 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import type {
-  AppPlan,
-  AppliedAppPlan,
-  InternalEndpoint,
-  PublishedEndpoint,
-  ServicePlan,
+import {
+  type AppPlan,
+  type AppliedAppPlan,
+  type InternalEndpoint,
+  type PublishedEndpoint,
+  type ServicePlan,
+  canonicalBindAddress,
 } from "@lando/sdk/schema";
 import { serviceProcessLowering } from "./command-supervision.ts";
 import { containerMountIntent } from "./container-mounts.ts";
@@ -13,7 +14,11 @@ import { ContainerPlanError } from "./container-plan-error.ts";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "./create-fingerprint.ts";
 import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
 import { dataRootLabels } from "./data-root-labels.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "./environment-values.ts";
+import {
+  literalServiceEnvironment,
+  requireAssignableEnvironmentNames,
+  requireCurrentCreationPlan,
+} from "./environment-values.ts";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
@@ -194,7 +199,7 @@ export const fingerprintPortBindings = (
   const parts: string[] = [];
   for (const [key, list] of Object.entries(bindings)) {
     for (const item of list) {
-      parts.push(`${key}@${item.HostIp ?? ""}:${item.HostPort ?? ""}`);
+      parts.push(`${key}@${canonicalBindAddress(item.HostIp ?? "")}:${item.HostPort ?? ""}`);
     }
   }
   return [...new Set(parts)].sort().join("|");
@@ -302,6 +307,7 @@ export const containerCreateBodyFragment = (
   options: ContainerCreateBodyOptions = {},
 ): Record<string, unknown> => {
   requireCurrentCreationPlan(plan);
+  requireAssignableEnvironmentNames(plan, service, options.environment);
   const artifact = service.artifact;
   if (artifact?.kind !== "ref") {
     return (options.onMissingArtifact ?? missingArtifact)(artifact);

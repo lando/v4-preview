@@ -383,6 +383,72 @@ Lando can stop independent services at the same time. If `web` uses `db` during 
 
 If Lando can't stop a service, it leaves that service's dependencies alone and continues stopping unrelated services. The error names the failed service. Use `--format=json` to see skipped services in `error.details.notAttemptedServices`. `lando stop -s` stops only the services you name, one at a time.
 
+### Check the stop signal and grace period
+
+`lando info --format=json` reports the stop signal and grace period of each service's container under `services[].stop`. Lando reads them from the container inspection `info` already performs, so they describe the container that exists now, not your Landofile. Take this service:
+
+```yaml fixture="app-lifecycle-stop-settings/.lando.yml"
+name: app-lifecycle-stop-settings
+services:
+  worker:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    command: tail -f /dev/null
+    stop_signal: SIGINT
+    stop_grace_period: 3s
+```
+
+After `lando start`, ask `info` for the `worker` service's stop settings:
+
+```sh
+lando info --jq '.result.services[] | select(.service == "worker") | .stop'
+```
+
+The result has `signal` set to `SIGINT` and `gracePeriodSeconds` set to `3`. Lando reports the signal by name, such as `SIGINT`, even when the runtime stores it as a number, as Podman does, and shows a signal it doesn't recognize as the runtime reports it. A value the runtime doesn't report is left out, and a service that has no container yet has no `stop` at all. The human `lando info` view shows the same facts on a `stop` line, such as `SIGINT, 3s grace`.
+
+Change `stop_grace_period` and `info` keeps reporting `3` until `lando start` replaces the container with one that has the new setting:
+
+```sh
+lando app:config:set services.worker.stop_grace_period 5s
+
+# Still 3: the running container was created with the old value
+lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'
+
+# Replace the container, then read 5
+lando start
+lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'
+```
+
+See [Set the signal and grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) for what the two settings do.
+
+  <Scenario id="info-stop-settings" layer="e2e" timeout={300000} render>
+    <Step name="start">
+      <UseFixture name="app-lifecycle-stop-settings" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="observe">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .stop'`} expect={{ stdout: { regex: "\"signal\":\\s*\"SIGINT\",\\s*\"gracePeriodSeconds\":\\s*3\\s*\\}" } }} />
+    </Step>
+    <Step name="edit">
+      <Run command="lando app:config:set services.worker.stop_grace_period 5s" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'`} expect={{ stdout: { regex: "^\\s*3\\s*$" } }} />
+    </Step>
+    <Step name="apply">
+      <Verify command="lando start" expect={{ stderr: { regex: "Lando replaced worker.s container because its configuration changed" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'`} expect={{ stdout: { regex: "^\\s*5\\s*$" } }} />
+    </Step>
+    <Hidden reason="A desired-only service has no container, so info reports no stop settings">
+      <Step name="desired-only">
+        <Run command="lando app:config:set services.extra '{type: compose, image: docker.io/library/busybox:1.37}' --type yaml" />
+        <Verify command={`lando info --jq '.result.services[] | select(.service == "extra") | has("stop")'`} expect={{ stdout: { regex: "^\\s*false\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="stop-order" layer="e2e" timeout={900000} render={false} reason="Concurrent bring-down keeps dependency order and reports every halt">
     <Step name="stop">
       <UseFixture name="app-lifecycle-stop-order" />

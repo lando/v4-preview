@@ -10,6 +10,7 @@ import { type ReadWorkflow, readWorkflow } from "./inspect.ts";
 import { readInventory, unreadWorkflow } from "./inventory.ts";
 import { tokenSource } from "./language/template.ts";
 import { type AdmittedRequest, admitPlanRequest } from "./plan-admission.ts";
+import { assumeGithub, assumeJobs, checkAssumedJobs } from "./plan-assume.ts";
 import { type GithubActionsPlanError, planError } from "./plan-errors.ts";
 import { type MatrixTally, matrixTally, selectJobs } from "./plan-filter.ts";
 import {
@@ -23,7 +24,8 @@ import {
 } from "./plan-report.ts";
 import { type PlannedWorkflow, type WorkflowPlanReport, decodePlanWorkflowsOptions } from "./plan-schema.ts";
 import { workflowEventTriggers } from "./planning/events.ts";
-import { analyzeWorkflow } from "./planning/intent.ts";
+import { type JobIntent, analyzeWorkflow } from "./planning/intent.ts";
+import { markAssumed } from "./planning/provenance.ts";
 import { detectFeatures } from "./planning/registry.ts";
 
 // GitHub supplies `github` and `vars` only partly here: unsupplied members stay unknown.
@@ -47,6 +49,11 @@ const contextFacts = Effect.fnUntraced(function* (request: AdmittedRequest, trig
         ? {}
         : { ref, ref_name: ref.replace(/^refs\/(?:heads|tags)\//u, ""), ref_type: tag ? "tag" : "branch" }),
       ...(event.baseRef === undefined ? {} : { base_ref: event.baseRef }),
+      // GitHub sets these only for pull requests; elsewhere they read as empty. A called
+      // workflow sees its caller's event, which this plan does not know.
+      ...(event.name === "pull_request" || event.name === "workflow_call"
+        ? {}
+        : { head_ref: "", base_ref: "" }),
       ...(event.name === "workflow_call"
         ? {}
         : {
@@ -85,6 +92,7 @@ const planWorkflow = Effect.fnUntraced(function* (
   } satisfies PlannedWorkflow;
   if (parsed === undefined) return base;
   const file = parsed.source.file;
+  const jobAssumptions = yield* assumeJobs(parsed, request.assumptions);
   const on = isMapping(parsed.token) ? parsed.token.find("on") : undefined;
   const triggers = workflowEventTriggers(parsed);
   const decision = selectEvent(triggers, request.event, tokenSource(on ?? parsed.token, file));
@@ -111,15 +119,27 @@ const planWorkflow = Effect.fnUntraced(function* (
     trigger,
     ...(requiredSecrets.length === 0 ? {} : { requiredSecrets }),
   };
-  const analysis = yield* analyzeWorkflow(parsed, yield* contextFacts(request, declared)).pipe(Effect.result);
+  const facts = yield* contextFacts(request, declared);
+  const analysis = yield* analyzeWorkflow(
+    parsed,
+    { ...facts, github: yield* assumeGithub(facts.github ?? {}, request.assumptions) },
+    jobAssumptions,
+  ).pipe(Effect.result);
   if (analysis._tag === "Failure")
     return {
       ...matched,
       analysis: { status: "failed", diagnostics: [projectAnalysisFailure(analysis.failure)] },
       findings: findings.map(projectFinding),
     };
+  yield* checkAssumedJobs(analysis.success, request.assumptions);
+  // Provenance: the same analysis without the assumptions shows which decisions needed them.
+  let intents: readonly JobIntent[] = analysis.success;
+  if (request.assumptions.length > 0) {
+    const baseline = yield* analyzeWorkflow(parsed, facts).pipe(Effect.result);
+    intents = markAssumed(intents, baseline._tag === "Success" ? baseline.success : []);
+  }
   const jobs = [];
-  for (const intent of selectJobs(request, analysis.success, context.tally))
+  for (const intent of selectJobs(request, intents, context.tally))
     jobs.push(yield* projectJobIntent(context.projector, file, intent, findings));
   return {
     ...matched,
@@ -178,7 +198,24 @@ const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(fu
           : event.changedFiles.length === 0
             ? "empty"
             : event.changedFiles.length,
+      ...(request.comparison === undefined
+        ? {}
+        : {
+            gitComparison: {
+              source: "caller-supplied-local-git",
+              base: {
+                ref: safeText(request.comparison.base.ref),
+                commit: request.comparison.base.commit,
+                ...(request.comparison.base.branch === undefined
+                  ? {}
+                  : { branch: safeText(request.comparison.base.branch) }),
+              },
+              mergeBase: request.comparison.mergeBase,
+              head: request.comparison.head,
+            },
+          }),
       vars: Object.keys(request.vars).map(safeText),
+      assumptions: request.assumptions.map((assumption) => safeText(assumption.path)),
     },
     workflows,
     summary: {
@@ -198,6 +235,9 @@ const planWorkflowsWithAcquisition = Effect.fn("GithubActions.planWorkflows")(fu
     truncated: projector.budget.truncated || workflows.some((workflow) => workflow.diagnosticsTruncated),
   };
 });
+
+export { admitEventFlags } from "./plan-admission.ts";
+export { decodePlanWorkflowsOptions } from "./plan-schema.ts";
 
 export const planWorkflowsFromInput = (
   input: unknown,

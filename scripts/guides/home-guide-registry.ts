@@ -1,7 +1,8 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { listGitVisibleFiles } from "../git-changes.ts";
-import { discoverGuideMdxFiles } from "./discovery.ts";
+import { discoverGuideMdxFiles, pathTouchesSharedFixture, sharedGuideFixturesRoot } from "./discovery.ts";
+import { sharedFixtureRootsFor } from "./fixture-dependencies.ts";
 import { HOME_GUIDES } from "./home-guides.ts";
 import { parseGuideScenarioAst } from "./parser.ts";
 
@@ -15,7 +16,12 @@ export interface HomeGuideEntry {
 }
 
 export type MappedGuide =
-  | { readonly kind: "parsed"; readonly guideId: string; readonly scenarioCount: number }
+  | {
+      readonly kind: "parsed";
+      readonly guideId: string;
+      readonly scenarioCount: number;
+      readonly sharedFixtureRoots?: readonly string[];
+    }
   | { readonly kind: "invalid"; readonly error: string };
 
 export interface RegistryDiagnostic {
@@ -27,7 +33,7 @@ interface ValidateHomeGuidesInput {
   readonly entries: readonly HomeGuideEntry[];
   /**
    * Every guide `discoverGuideMdxFiles` returned, mapped to its parse outcome
-   * (`undefined` for a discovered guide the map does not name).
+   * (`undefined` when metadata for an unmapped guide was not requested).
    */
   readonly guides: ReadonlyMap<string, MappedGuide | undefined>;
   /** Git-visible repo-relative files: tracked plus non-ignored untracked. */
@@ -43,6 +49,10 @@ export interface HomeGuideRegistry {
    */
   readonly ownersOf: (path: string) => readonly HomeGuideEntry[];
   readonly guide: (path: string) => MappedGuide | undefined;
+  /** Consumers discovered from guide declarations, independent of source ownership. */
+  readonly sharedFixtureOwnersOf: (
+    path: string,
+  ) => readonly { readonly guidePath: string; readonly guideId: string }[];
 }
 
 const KEBAB_FEATURE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -222,14 +232,25 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
 
   const guide = (path: string): MappedGuide | undefined => input.guides.get(normalize(path));
 
-  return { entries: input.entries, diagnostics, ownersOf, guide };
+  const sharedFixtureOwnersOf = (path: string) => {
+    if (!path.startsWith(sharedGuideFixturesRoot)) return [];
+    return [...input.guides].flatMap(([guidePath, parsed]) =>
+      parsed?.kind === "parsed" && pathTouchesSharedFixture(path, parsed.sharedFixtureRoots ?? [])
+        ? [{ guidePath, guideId: parsed.guideId }]
+        : [],
+    );
+  };
+
+  return { entries: input.entries, diagnostics, ownersOf, guide, sharedFixtureOwnersOf };
 };
 
 interface LoadHomeGuideRegistryOptions {
   readonly entries?: readonly HomeGuideEntry[];
+  /** Affected fixture selection also needs consumers without source ownership. */
+  readonly includeUnmappedGuides?: boolean;
 }
 
-/** Loads the checked-in map, parses each mapped guide once, and validates it. */
+/** Loads source ownership and derived fixture dependencies for guide selection. */
 export const loadHomeGuideRegistry = async (
   root: string,
   options: LoadHomeGuideRegistryOptions = {},
@@ -237,7 +258,10 @@ export const loadHomeGuideRegistry = async (
   const entries = options.entries ?? HOME_GUIDES;
   const discovered = await discoverGuideMdxFiles(root);
   const guides = new Map<string, MappedGuide | undefined>(discovered.map((path) => [path, undefined]));
-  for (const guidePath of [...new Set(entries.map((entry) => normalize(entry.guide)))].sort()) {
+  const paths = options.includeUnmappedGuides
+    ? discovered
+    : [...new Set(entries.map((entry) => normalize(entry.guide)))].sort();
+  for (const guidePath of paths) {
     if (!guides.has(guidePath)) continue;
     try {
       const ast = parseGuideScenarioAst(guidePath, await Bun.file(resolve(root, guidePath)).text());
@@ -245,6 +269,7 @@ export const loadHomeGuideRegistry = async (
         kind: "parsed",
         guideId: ast.frontmatter.id,
         scenarioCount: ast.scenarios.length,
+        sharedFixtureRoots: await sharedFixtureRootsFor(root, ast),
       });
     } catch (error) {
       guides.set(guidePath, {

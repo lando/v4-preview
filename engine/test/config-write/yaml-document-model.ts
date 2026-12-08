@@ -61,7 +61,7 @@ const entry = <N>(node: Arbitrary.Arbitrary<N>) =>
 
 const mapNode = (field: Arbitrary.Arbitrary<Node>): Arbitrary.Arbitrary<MapNode> =>
   Arbitrary.all({
-    fields: Arbitrary.array(entry(field), { minLength: 1, maxLength: 3 }),
+    fields: Arbitrary.array(entry(field), { maxLength: 3 }),
     trailing: upTo(1),
   }).pipe(Arbitrary.map((map) => ({ kind: "map" as const, ...map })));
 
@@ -109,7 +109,6 @@ const walk = (node: Node): ReadonlyArray<Node> => {
  * a `|+` scalar keeps trailing blank lines and a final block scalar's line break depends on the file's last
  * newline, so `|+` only appears without blank lines and block scalars only in files that end with a newline.
  * A compact item's first field shares the marker line, so the item carries its leading trivia and comment.
- * An empty `[]` list has no trailing comments.
  */
 function normalize(document: DocumentModel): DocumentModel {
   const all = [document.root, ...document.root.fields.flatMap((field) => walk(field.node))];
@@ -130,18 +129,15 @@ function normalize(document: DocumentModel): DocumentModel {
         return node satisfies never;
     }
   };
-  // Comments after `[]` would sit deeper than the field with nothing to belong to.
   const fixNode = (node: Node): Node =>
-    node.kind === "list"
-      ? { ...node, items: node.items.map(fixEntry), trailing: node.items.length === 0 ? 0 : node.trailing }
-      : fixItem(node);
+    node.kind === "list" ? { ...node, items: node.items.map(fixEntry) } : fixItem(node);
   const fixMap = (map: MapNode): MapNode => ({
     ...map,
     fields: map.fields.map((field) => ({ ...field, node: fixNode(field.node) })),
   });
   const fixEntry = (item: Entry<ItemNode>): Entry<ItemNode> => {
     const node = fixItem(item.node);
-    return node.kind === "map"
+    return node.kind === "map" && node.fields.length > 0
       ? {
           lead: item.lead,
           comment: false,

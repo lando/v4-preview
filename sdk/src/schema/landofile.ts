@@ -18,7 +18,11 @@ import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { EndpointInput } from "./endpoint.ts";
-import { ComposeEnvironmentInput, ToolingEnvironment } from "./environment-input.ts";
+import {
+  ComposeEnvironmentInput,
+  ToolingEnvironment,
+  assignableEnvironmentNames,
+} from "./environment-input.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
@@ -1175,7 +1179,7 @@ export type ToolingDefaultsShape = typeof ToolingDefaultsShape.Type;
  * - `flags:` / `args:` / `disabled:` — shared tooling input declarations and visibility.
  * - `env:` — literal environment values for the script process, plus public
  *   route facts such as `{{ services.web.url }}` that Lando resolves when the
- *   script runs. Names cannot be `LANDO` or start with `LANDO_`.
+ *   script runs. Names cannot contain `=`, be `LANDO`, or start with `LANDO_`.
  *
  * Unsupported fields (`aliases`, `topLevelAlias`, `bootstrap`,
  * `passThrough`, `sources`, `generates`, `status`,
@@ -1193,7 +1197,9 @@ export const BunShellScriptFrontMatter = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   summary: Schema.optionalKey(Schema.String),
   ...ToolingAuthoredInputFields,
-  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotateKey({
+  env: Schema.optionalKey(
+    propertyNameCheckedRecord(Schema.Record(Schema.String, Schema.String), assignableEnvironmentNames),
+  ).annotateKey({
     description:
       "Environment values for the script process: literal text, or a public service route fact such as {{ services.web.url }} that Lando resolves when the script runs.",
   }),

@@ -39,6 +39,11 @@ export const spec = {
       description: "A path the event changed; repeat for each file.",
     },
     "no-changed-files": { type: "boolean", description: "The event changed no files." },
+    diff: {
+      type: "string",
+      description:
+        "Read a pull request's changed files from local git: committed changes from merge-base(<base>, HEAD) to HEAD.",
+    },
     input: { type: "string", multiple: true, description: "Workflow input as name=value; repeatable." },
     var: { type: "string", multiple: true, description: "vars context value as name=value; repeatable." },
     schedule: { type: "string", description: "The declared cron expression that fired." },
@@ -49,16 +54,23 @@ export const spec = {
       multiple: true,
       description: "Show only legs whose axis equals value (axis=value); needs --job.",
     },
+    assume: {
+      type: "string",
+      multiple: true,
+      description:
+        "What-if fact as path=value: needs.<job>.result, needs.<job>.outputs.<name>, or an allowed github field; repeatable.",
+    },
   },
   resultSchema: WorkflowPlanReport,
   run: Effect.fnUntraced(function* (input) {
     const flags = input.flags;
     const cwd = yield* RuntimeCwd;
     const root = text(flags.root);
+    const repository = root === undefined ? cwd : resolve(cwd, root);
     const eventPath = text(flags["event-path"]);
     const options = Object.fromEntries(
       Object.entries({
-        root: root === undefined ? cwd : resolve(cwd, root),
+        root: repository,
         event: flags.event,
         workflow: text(flags.workflow),
         ref: text(flags.ref),
@@ -72,10 +84,17 @@ export const spec = {
         eventPath: eventPath === undefined ? undefined : resolve(cwd, eventPath),
         job: text(flags.job),
         matrix: texts(flags.matrix),
+        assume: texts(flags.assume),
       }).filter(([, value]) => value !== undefined),
     );
     const module = yield* Effect.promise(() => import("./plan.ts"));
-    return yield* module.planWorkflowsFromInput(options);
+    const diff = text(flags.diff);
+    if (diff === undefined) return yield* module.planWorkflowsFromInput(options);
+    // Refuse a misplaced --diff before running git; planning itself never reads git.
+    yield* module.admitEventFlags(yield* module.decodePlanWorkflowsOptions(options), true);
+    const { readGitChanges } = yield* Effect.promise(() => import("./git-changes.ts"));
+    const gitComparison = yield* readGitChanges({ root: repository, base: diff });
+    return yield* module.planWorkflowsFromInput({ ...options, gitComparison });
   }),
   completion: () => ({ ok: true, exitCode: 0 }),
   render: Effect.fnUntraced(function* ({ result }) {

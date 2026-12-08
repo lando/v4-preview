@@ -3,6 +3,7 @@ export * from "./app-features.ts";
 export * from "./cache.ts";
 export * from "./certificate-authority.ts";
 export * from "./cli.ts";
+export * from "./command-stop.ts";
 export * from "./config.ts";
 export * from "./config-translator.ts";
 export * from "./data-transfer.ts";

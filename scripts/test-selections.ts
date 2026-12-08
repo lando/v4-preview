@@ -302,6 +302,12 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
+    id: "providers-create-roundtrip",
+    paths: ["container-runtime/test/create-inspect-replan.integration.test.ts"],
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
+  },
+  {
     id: "proxy-traefik-certificate-live",
     paths: [
       "plugins/proxy-traefik/test/router-certificate-publication.integration.test.ts",
@@ -487,6 +493,18 @@ export const TEST_SELECTIONS = [
 
 export const TEST_PRESETS = [
   {
+    id: "schema-contracts",
+    kind: "preset",
+    ignore: ["**/*.integration.test.ts"],
+    paths: [
+      "sdk/test/schema/",
+      "core/test/build/x-extension-*.test.ts",
+      "core/test/build/schema-snapshot.test.ts",
+      "core/test/build/schema-compatibility*.test.ts",
+      "scripts/schema-compatibility/",
+    ],
+  },
+  {
     id: "effect-upgrade",
     kind: "preset",
     ignore: ["**/*.integration.test.ts"],
@@ -500,6 +518,7 @@ export const TEST_PRESETS = [
       "container-runtime/test/",
       "http-client/test/",
       "plugins/sql/test/",
+      "plugins/schedule/test/schedule-occurrences.test.ts",
       "core/test/cli/doctor-chaos.test.ts",
       "core/test/cli/doctor-database-credentials.test.ts",
       "core/test/cli/doctor-layer-build-characterization.test.ts",

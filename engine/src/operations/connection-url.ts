@@ -5,6 +5,7 @@ import {
   type ServiceConnection,
   type ServicePlan,
   type ServiceRoute,
+  canonicalBindAddress,
   isWildcardHostname,
   routeListenerPreference,
   selectHttpEndpoint,
@@ -95,7 +96,7 @@ export const routeFacts = ({ url, host, protocol, port }: ExactRouteAddress): Ro
 });
 
 export const connectionHost = (address: string): string => {
-  const host = address.replace(/^\[|\]$/gu, "").toLowerCase();
+  const host = canonicalBindAddress(address.replace(/^\[|\]$/gu, "").toLowerCase());
   return host === "0.0.0.0" || host === "127.0.0.1" ? "localhost" : host === "::" ? "::1" : host;
 };
 

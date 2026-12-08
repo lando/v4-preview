@@ -63,14 +63,26 @@ it("names every context a deferred field waits on", async () => {
   );
   expect(planned.get("gated")?.condition).toMatchObject({
     status: "runtime",
-    depends: ["needs", "job-status"],
+    depends: ["vars", "needs"],
   });
-  expect(planned.get("both")?.legs[0]?.runsOn).toEqual({ status: "runtime", depends: ["vars", "needs"] });
-  expect(planned.get("fan")?.strategy).toEqual({ status: "runtime", depends: ["vars", "needs"] });
+  expect(planned.get("both")?.legs[0]?.runsOn).toEqual({
+    status: "runtime",
+    depends: ["vars", "needs"],
+    references: ["vars.RUNNER", "needs.build.outputs.runner"],
+  });
+  expect(planned.get("fan")?.strategy).toEqual({
+    status: "runtime",
+    depends: ["vars", "needs"],
+    references: ["vars.A", "needs.build.outputs.b"],
+  });
   const named = await jobs(
     on + job("build") + job("label", "    needs: build\n    name: ${{ needs.build.outputs.label }}\n"),
   );
-  expect(named.get("label")?.legs[0]?.name).toEqual({ status: "runtime", depends: ["needs"] });
+  expect(named.get("label")?.legs[0]?.name).toEqual({
+    status: "runtime",
+    depends: ["needs"],
+    references: ["needs.build.outputs.label"],
+  });
 });
 
 it("does not expand a job whose condition is false, even with an invalid matrix", async () => {
@@ -125,8 +137,16 @@ it("reports a matrix that depends on runtime facts instead of guessing", async (
       ) +
       job("vars", "    strategy:\n      matrix:\n        os: ${{ fromJSON(vars.OSES) }}\n"),
   );
-  expect(planned.get("fan")?.strategy).toEqual({ status: "runtime", depends: ["needs"] });
-  expect(planned.get("vars")?.strategy).toEqual({ status: "runtime", depends: ["vars"] });
+  expect(planned.get("fan")?.strategy).toEqual({
+    status: "runtime",
+    depends: ["needs"],
+    references: ["needs.build.outputs.list"],
+  });
+  expect(planned.get("vars")?.strategy).toEqual({
+    status: "runtime",
+    depends: ["vars"],
+    references: ["vars.OSES"],
+  });
   const supplied = await jobs(
     on + job("vars", "    strategy:\n      matrix:\n        os: ${{ fromJSON(vars.OSES) }}\n"),
     {
@@ -144,8 +164,8 @@ it("reads runs-on as a label, a label list, or a runner group, and keeps legs wh
   expect(planned.get("many")?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["self-hosted", "linux"] });
   expect(planned.get("group")?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["x64"], group: "large" });
   expect(planned.get("dynamic")?.legs.map((leg) => leg.runsOn)).toEqual([
-    { status: "runtime", depends: ["vars"] },
-    { status: "runtime", depends: ["vars"] },
+    { status: "runtime", depends: ["vars"], references: ["vars.RUNNER"] },
+    { status: "runtime", depends: ["vars"], references: ["vars.RUNNER"] },
   ]);
 });
 
@@ -159,6 +179,23 @@ it("knows only the github facts the event supplies", async () => {
   expect(planned.get("ref")?.condition.status).toBe("always");
   expect(planned.get("actor")?.condition).toMatchObject({ status: "runtime", depends: ["github"] });
   expect(planned.get("payload")?.condition).toMatchObject({ status: "runtime", depends: ["github"] });
+});
+
+it("reads head_ref and base_ref as empty outside pull requests", async () => {
+  const workflow =
+    on.replace("on: push", "on: [push, pull_request]") +
+    job("push-only", "    if: github.head_ref == '' && github.base_ref == ''\n") +
+    job("head", "    if: github.head_ref == ''\n");
+  expect((await jobs(workflow)).get("push-only")?.condition.status).toBe("always");
+  await using repo = await repository({ "ci.yml": workflow });
+  const pr = await Effect.runPromise(
+    planWorkflows({ root: repo.root, event: "pull_request", baseRef: "main" }),
+  );
+  expect(pr.workflows[0]?.jobs[0]?.condition.status).toBe("never");
+  expect(pr.workflows[0]?.jobs[1]?.condition).toMatchObject({
+    status: "runtime",
+    references: ["github.head_ref"],
+  });
 });
 
 it("lists step kinds and authored action references, never script bodies or step inputs", async () => {

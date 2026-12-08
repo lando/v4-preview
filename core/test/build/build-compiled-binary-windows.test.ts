@@ -33,7 +33,7 @@ describe("compiled Windows branding", () => {
       autoloadDotenv: false,
       autoloadBunfig: false,
       autoloadTsconfig: false,
-      execArgv: ["--disallow-code-generation-from-strings=strict"],
+      execArgv: ["--disallow-code-generation-from-strings"],
       windows: {
         icon,
         title: "Lando",

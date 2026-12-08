@@ -117,6 +117,19 @@ Page Down to move one visible page at a time. The muted `PgUp/Dn 1-2/6` hint
 reports the visible line range only when a description overflows. Keep the
 highlighted choice and its original answer index unchanged; changing choices
 resets the page, and resizing rewraps and clamps the current page.
+For the fit check, budget eight list rows, or the choice count for shorter lists,
+with a two-row minimum.
+
+Single-select lists share filtering whether or not choices have descriptions.
+One compact status row says `Type to filter` before input and labels the query
+and match count during filtering. Empty results say `No matches`; Enter waits
+for a match. Escape clears an active query, then cancels when the query is empty.
+Backspace removes one grapheme. Filtering preserves original answer indices;
+clearing the query restores the last unfiltered highlight. Resize keeps the
+current highlight and preview page. The status row fits within the existing
+chrome budget so it does not displace the minimum list or preview.
+When validation leaves too few rows, remove the panel's blank gaps before
+reducing the space for choices. Count wrapped validation lines at the current width.
 
 ### Task tree
 

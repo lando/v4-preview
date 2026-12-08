@@ -137,6 +137,25 @@ test("direct provider rejects host readiness before any API action", async () =>
   if (Result.isFailure(result)) expect(result.failure._tag).toBe("HealthcheckTargetUnsupportedError");
 });
 
+test("direct provider refuses a sub-millisecond native healthcheck interval before any API action", async () => {
+  // Given a healthcheck the Engine API cannot hold: positive but below 1 ms.
+  const original = planWith(probe);
+  const db = original.services[ServiceName.make("db")];
+  if (db === undefined) throw new TypeError("Missing fixture service");
+  const plan = {
+    ...original,
+    services: { ...original.services, db: { ...db, healthcheck: { ...probe, intervalSeconds: 0.0005 } } },
+  };
+  const { api, requests } = fixture(plan);
+  // When
+  const result = await Effect.runPromise(Effect.result(bringUp(plan, { api, ctx })));
+  // Then
+  expect(requests).toEqual([]);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result))
+    expect(result.failure).toMatchObject({ _tag: "ProviderConfigError", operation: "healthcheck.preflight" });
+});
+
 test.each([true, false])(
   "disabled readiness cannot relax explicit healthy dependencies before apply (required=%s)",
   async (required) => {

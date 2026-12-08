@@ -10,12 +10,14 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
+import { printUnitSelection } from "../../../scripts/test-affected-report.ts";
 import {
   affectedRunOutcome,
   affectedTestCommand,
   nothingExecutedReport,
   unitTestEnvironment,
 } from "../../../scripts/test-affected-run.ts";
+import type { Selection } from "../../../scripts/test-affected-selection.ts";
 import { selectAffectedTests } from "../../../scripts/test-affected-selection.ts";
 import { collectShardedTestFiles } from "../../../scripts/test-shards.ts";
 import { commitBase, git, put } from "./support/test-affected-repo.ts";
@@ -581,6 +583,55 @@ test("forms exact test paths for Bun so similarly named suites cannot match", ()
   expect(affectedTestCommand(["pkg/test/one.test.ts"]).slice(-1)).toEqual(["./pkg/test/one.test.ts"]);
 });
 
+const printedUnitSelection = (changed: readonly string[]): readonly string[] => {
+  const selection: Selection = {
+    changed,
+    eligibleCount: 0,
+    selected: [],
+    witnesses: new Map(),
+    fixtureTests: [],
+    priorTests: [],
+    sharedPreloadTests: [],
+    preloadGlobalTests: [],
+    unmatched: [],
+    uncertain: [],
+    manifestFields: new Map(),
+  };
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: readonly unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    printUnitSelection({
+      result: selection,
+      base: "origin/main",
+      explicitPaths: false,
+      guideSelectedPaths: new Set(),
+    });
+  } finally {
+    console.log = original;
+  }
+  return lines;
+};
+
+test("names the schema-contracts preset when a schema path changed", () => {
+  for (const path of [
+    "sdk/src/schema/landofile.ts",
+    "sdk/compatibility-exceptions.json",
+    "scripts/schema-compatibility/internal-stores.ts",
+  ]) {
+    const hint = printedUnitSelection([path]).find((line) => line.includes("schema-contracts"));
+    expect(hint ?? "", path).toContain("bun run test:selection schema-contracts");
+    expect(hint ?? "", path).toContain("bun run codegen");
+  }
+});
+
+test("prints no schema-contracts hint for a change outside the schema paths", () => {
+  const lines = printedUnitSelection(["core/src/cli/run.ts"]);
+  expect(lines.some((line) => line.includes("schema-contracts"))).toBe(false);
+});
+
 test("reports unresolved workspace exports", async () => {
   const root = await fixture();
   await put(root, "pkg/test/a.test.ts", 'import "@demo/lib/missing";\n');
@@ -803,6 +854,60 @@ test("a covered source, a guide page, and a fixture each select their guide", as
   expect(await guideIdsFor(root, ["pkg/src/covered.ts"])).toEqual(["demo"]);
   expect(await guideIdsFor(root, ["docs/guides/variant-demo.mdx"])).toEqual(["variant-demo"]);
   expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/app/.lando.yml"])).toEqual(["demo"]);
+});
+
+test("a shared fixture selects all discovered consumers, including unmapped guides and recipe READMEs", async () => {
+  const root = await guideRepository();
+  const consumer = (id: string) =>
+    guideFile(
+      id,
+      `<Scenario id="uses-fixture"><Step name="fixture"><UseFixture name="shared" /><Run command="version" /></Step></Scenario>`,
+    );
+  await put(root, "docs/guides/demo.mdx", consumer("demo"));
+  await put(root, "docs/guides/unmapped.mdx", consumer("unmapped"));
+  await put(root, "recipes/example/README.mdx", consumer("recipe-example"));
+  await put(root, "docs/guides/invalid.mdx", "---\nid: [broken\n---\n");
+  const changed = "docs/guides/fixtures/shared/deleted.txt";
+  await put(root, changed, "removed fixture file\n");
+  await rm(resolve(root, changed));
+  const selection = await selectAffectedGuides({ root, changed: [changed], entries: demoEntries });
+  expect(selection.diagnostics).toEqual([]);
+  expect(selection.guides.map((guide) => guide.guideId)).toEqual(["demo", "unmapped", "recipe-example"]);
+  expect(selection.selectedPaths).toEqual([changed]);
+
+  await put(root, "docs/guides/demo/fixtures/shared/local.txt", "local fixture\n");
+  expect(await guideIdsFor(root, [changed])).toEqual(["unmapped", "recipe-example"]);
+  expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/shared/local.txt"])).toEqual(["demo"]);
+});
+
+test("shared fixture selection keeps directory boundaries and excludes case files", async () => {
+  const root = await guideRepository();
+  await put(
+    root,
+    "docs/guides/demo.mdx",
+    guideFile(
+      "demo",
+      '<Scenario id="uses"><Step name="fixture"><UseFixture name="shared" /><Run command="version" /></Step></Scenario>',
+    ),
+  );
+  for (const changed of [
+    "docs/guides/fixtures/shared-sibling/file.txt",
+    "docs/guides/fixtures/shared/example.cases.ts",
+    "docs/guides/fixtures/unreferenced/file.txt",
+  ]) {
+    expect(await guideIdsFor(root, [changed])).toEqual([]);
+  }
+});
+
+test("a guide page under the shared fixture root is not itself a fixture dependency", async () => {
+  const root = await guideRepository();
+  const changed = "docs/guides/fixtures/nested.mdx";
+  await put(root, changed, guideFile("nested", scenario("runs")));
+  const result = await selectAffectedGuides({ root, changed: [changed], entries: demoEntries });
+  expect(result.diagnostics).toEqual([]);
+  expect(result.guides.map((guide) => [guide.guideId, guide.reasons])).toEqual([
+    ["nested", [`${changed} guide changed`]],
+  ]);
 });
 
 test("a case file and an uncovered source select no guide", async () => {

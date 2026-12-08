@@ -273,6 +273,12 @@ const nestedListItemEdits: typeof listItemEdits = [
     expected: "jobs:\n  - env: # keep\n      X: 1\n",
   },
   {
+    source: "jobs:\n  - {} # keep\n    # about item\n\n  # about next\n  - name: two\n",
+    key: "jobs[0].env.X",
+    value: 1,
+    expected: "jobs:\n  - env: # keep\n      X: 1\n    # about item\n\n  # about next\n  - name: two\n",
+  },
+  {
     source: "jobs:\n  -   {}\n",
     key: "jobs[0].env.X",
     value: 1,
@@ -487,6 +493,15 @@ for (const mode of ["landofile", "config"] as const) {
       const result = await prepare(source, key, "set", value);
       // Then
       expect(result).toEqual(Result.succeed(expected));
+    });
+    test("expands an empty mapping around comments and stays stable on repeat", async () => {
+      const source = "a: {} # keep\n  # inside a\n\n# about c\nc: 2\n";
+      const expected = "a: # keep\n  b: 3\n  # inside a\n\n# about c\nc: 2\n";
+      const result = await prepare(source, "a.b", "set", 3);
+      expect(result).toEqual(Result.succeed(expected));
+      if (Result.isFailure(result)) return;
+      expect(await prepare(result.success, "a.b", "set", 3)).toEqual(Result.succeed(expected));
+      expect(await prepare(result.success, "a.b", "unset")).toEqual(Result.succeed(source));
     });
     test.each(listItemEdits)(
       "edits $key inside a list item of $source byte for byte",

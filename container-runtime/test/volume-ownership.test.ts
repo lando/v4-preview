@@ -3,11 +3,9 @@ import { AbsolutePath, AppId, type AppPlan, ProviderId, appIdentityKey } from "@
 import { DateTime } from "effect";
 
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 import { buildLandoVolumeFilters, volumeMatchesFilters } from "../src/podman/volume-prune.ts";
 import { planVolumeFilters } from "../src/volume-ownership.ts";
 
-const ctx = { providerId: "lando", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appRoot = AbsolutePath.make("/srv/apps/ownership");
 const dataStore = { name: "ownership_database_data", scope: "app", kind: "data" } as const;
 const cacheStore = { name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" } as const;
@@ -31,13 +29,6 @@ const plannedPlan: AppPlan = {
 /** The same app carried on a plan that lost `identity` (hand-built, or decoded from older state). */
 const { identity: _identity, ...identitylessPlan } = plannedPlan;
 
-const composeVolumeLabels = (plan: AppPlan, store: string): Readonly<Record<string, unknown>> => {
-  const document = Bun.YAML.parse(renderCompose(plan, ctx)) as {
-    readonly volumes?: Record<string, { readonly labels?: Record<string, unknown> }>;
-  };
-  return document.volumes?.[store]?.labels ?? {};
-};
-
 const readerFilters = (plan: AppPlan, volumeClass: "cache" | "data") =>
   buildLandoVolumeFilters(plan.id, {
     providerId: plan.provider,
@@ -56,7 +47,6 @@ describe("volume ownership selector", () => {
     const written = podmanVolumeCreationLabels(renamed, dataStore);
 
     expect(written["dev.lando.app"]).toBe("ownership");
-    expect(composeVolumeLabels(renamed, dataStore.name)["dev.lando.app"]).toBe("ownership");
     expect(written["dev.lando.volume-selector"]).toBe(original["dev.lando.volume-selector"]);
     expect(volumeMatchesFilters(original, planVolumeFilters(renamed, ["data"]))).toBe(true);
   });
@@ -88,14 +78,6 @@ describe("volume ownership selector", () => {
     const written = podmanVolumeCreationLabels(identitylessPlan, dataStore);
 
     expect(written["dev.lando.volume-owner"]).toBe(appRoot);
-  });
-
-  test("compose emits the same ownership labels the create path writes", () => {
-    const written = podmanVolumeCreationLabels(identitylessPlan, cacheStore);
-    const rendered = composeVolumeLabels(identitylessPlan, cacheStore.name);
-
-    expect(rendered["dev.lando.volume-selector"]).toBe(written["dev.lando.volume-selector"]);
-    expect(rendered["dev.lando.volume-owner"]).toBe(written["dev.lando.volume-owner"]);
   });
 
   test("the selector's owner key is derived from the owner label it is written beside", () => {

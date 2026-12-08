@@ -47,7 +47,41 @@ export async function successfulCall(pipe: ReturnType<typeof startPipe>, id: str
   expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(result.structuredContent);
 }
 
-export async function abandonment(
+export async function immediateEof(command: readonly string[], cwd: string) {
+  await using pipe = startPipe(command, cwd);
+  await pipe.sendRaw(
+    [
+      {
+        jsonrpc: "2.0",
+        id: "initialize",
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "real-pipe-test", version: "1" },
+        },
+      },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: "call", method: "tools/call", params: { name: "app:info" } },
+    ]
+      .map((message) => `${JSON.stringify(message)}\n`)
+      .join(""),
+  );
+  await pipe.closeInput();
+  expect(await pipe.finish()).toBe(0);
+  expect(pipe.messages.map((message) => message.id)).toEqual(["initialize", "call"]);
+  expect(pipe.messages[0]?.result).toMatchObject({ serverInfo: { name: "lando" } });
+  expect(pipe.messages[1]?.result).toMatchObject({
+    isError: false,
+    structuredContent: { ok: true, result: { value: "real-pipe", items: [2, 7] } },
+  });
+  expect(pipe.diagnostics).toEqual([
+    { event: "finalized", kind: "runtime" },
+    { event: "serverExit", exit: "Success" },
+  ]);
+}
+
+export async function inFlightAtShutdown(
   command: readonly string[],
   cwd: string,
   scenario: { readonly kind: "tool" | "resource"; readonly shutdown: "EOF" | "SIGTERM" | "cancel" },
@@ -58,7 +92,7 @@ export async function abandonment(
   const { kind, shutdown } = scenario;
   await pipe.send({
     jsonrpc: "2.0",
-    id: "abandoned",
+    id: "active",
     method: kind === "tool" ? "tools/call" : "resources/read",
     params: kind === "tool" ? { name: "app:logs" } : { uri: "lando://real-pipe/follow" },
   });
@@ -72,7 +106,7 @@ export async function abandonment(
   await pipe.send({ jsonrpc: "2.0", id: "barrier", method: "ping" });
   expect(await pipe.response("barrier")).toEqual({ jsonrpc: "2.0", id: "barrier", result: {} });
 
-  // When EOF, an OS signal, or explicit cancellation abandons the request.
+  // When EOF drains the session, or an OS signal or explicit cancellation abandons the requests.
   switch (shutdown) {
     case "EOF":
       await pipe.closeInput();
@@ -91,7 +125,7 @@ export async function abandonment(
       await pipe.send({
         jsonrpc: "2.0",
         method: "notifications/cancelled",
-        params: { requestId: "abandoned" },
+        params: { requestId: "active" },
       });
       await pipe.waitFor(
         () => pipe.diagnostics.some((entry) => entry.event === "finalized" && entry.kind === kind),
@@ -108,13 +142,24 @@ export async function abandonment(
       break;
   }
 
-  // Then all readers reach EOF, cleanup runs once, and no reply of any kind escapes for either ID.
+  // Then all readers reach EOF and cleanup runs once. EOF answers every request read before it
+  // exactly once; abandonment sends no reply of any kind for either id.
   expect(await pipe.finish()).toBe(0);
-  expect(pipe.messages.filter((message) => message.id === "abandoned" || message.id === "queued")).toEqual(
-    [],
+  const replies = pipe.messages.filter((message) => message.id === "active" || message.id === "queued");
+  const drained = shutdown === "EOF";
+  expect(replies.map((message) => message.id)).toEqual(
+    drained ? (kind === "tool" ? ["active", "queued"] : ["active"]) : [],
   );
+  for (const reply of replies) expect(reply.error).toBeUndefined();
+  if (drained && kind === "tool")
+    expect(replies.map((reply) => reply.result)).toMatchObject([
+      { isError: false, structuredContent: { ok: true, command: "app:logs" } },
+      { isError: false, structuredContent: { ok: true, command: "app:exec" } },
+    ]);
   expect(pipe.diagnostics.filter((entry) => entry.event === "started")).toEqual([{ event: "started", kind }]);
-  expect(pipe.diagnostics.filter((entry) => entry.event === "queuedExecuted")).toEqual([]);
+  expect(pipe.diagnostics.filter((entry) => entry.event === "queuedExecuted")).toEqual(
+    drained && kind === "tool" ? [{ event: "queuedExecuted" }] : [],
+  );
   expect(pipe.diagnostics.filter((entry) => entry.event === "finalized")).toEqual([
     { event: "finalized", kind },
     { event: "finalized", kind: "runtime" },

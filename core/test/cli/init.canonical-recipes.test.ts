@@ -173,6 +173,15 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     expectedTooling: ["bee", "composer", "create-project", "php"],
   },
   {
+    recipe: "craft",
+    answers: { name: "craft-app", php: "8.3", database: "mariadb:11.4" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["craft", "craft-install", "composer", "create-project", "php"],
+  },
+  {
     recipe: "joomla",
     answers: { name: "joomla-app", php: "8.3", database: "mariadb:11.4" },
     expectedServices: [
@@ -304,6 +313,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "node-ts",
       "toolbox",
       "backdrop",
+      "craft",
       "joomla",
       "mean",
     ];

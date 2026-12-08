@@ -821,6 +821,52 @@ describe("lando logs", () => {
     expect(released).toBe(true);
   });
 
+  test("Ctrl+C on a CLI log follower cancels the command rather than returning a result", async () => {
+    // Given a CLI follow whose run input and command boundary share one SIGINT signal, as the CLI wires them.
+    let released = false;
+    const controller = new AbortController();
+    let ticks = 0;
+    const infinite = (target: LogTarget): Stream.Stream<LogChunk, never> =>
+      Stream.fromEffectRepeat(
+        Effect.sync(() => {
+          ticks += 1;
+          if (ticks === 3) controller.abort("SIGINT");
+          return { service: target.service, stream: "stdout" as const, line: "tick" };
+        }),
+      ).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            released = true;
+          }),
+        ),
+      );
+    const harness = makeLogsLayer({ serviceLogs: true, logs: infinite });
+    const io = createBufferedRendererIO({ isTTY: false });
+    const codes: number[] = [];
+    // When SIGINT arrives while the follow runs.
+    await runWithRendererHandling(followLogsApp({ follow: true, signal: controller.signal }), {
+      runtime: harness.layer,
+      signal: controller.signal,
+      rendererMode: "json",
+      resultFormat: "json",
+      command: "app:logs",
+      resultSchema: LogsAppResult,
+      streaming: StreamFrame,
+      streamingMode: "live",
+      io,
+      setExitCode: (code) => codes.push(code),
+      formatError: ({ error }) => String(error),
+    });
+    // Then the command ends as interrupted with exit 130 and the provider stream is released.
+    const terminal = Schema.decodeUnknownSync(StreamFrame)(JSON.parse(io.stdoutLines().at(-1) ?? "null"));
+    expect(terminal).toMatchObject({
+      _tag: "result",
+      envelope: { ok: false, error: { _tag: "CommandInterruptedError", signal: "SIGINT" } },
+    });
+    expect(codes).toEqual([130]);
+    expect(released).toBe(true);
+  });
+
   test("followLogsApp without options.signal stays cancellable via Effect interruption with Scope cleanup", async () => {
     let released = false;
     const infinite = (target: LogTarget): Stream.Stream<LogChunk, never> =>

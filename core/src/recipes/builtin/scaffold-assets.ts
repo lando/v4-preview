@@ -1,4 +1,5 @@
 import type { RecipeFile } from "@lando/sdk/schema";
+import { CRAFT_PHP_INI, CRAFT_PHP_INI_PATH } from "./craft/php-config.ts";
 import { ELEVENTY_PACKAGE_JSON_TEMPLATE } from "./eleventy/scaffold.ts";
 import { HUGO_SCAFFOLD } from "./hugo/scaffold.ts";
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "./mean/scaffold.ts";
@@ -14,6 +15,7 @@ import { RAILS_GEMFILE } from "./rails/scaffold.ts";
  * published in each recipe snapshot hash exactly these values.
  */
 const BUNDLED_SCAFFOLD_ASSETS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  ["craft", new Map([[CRAFT_PHP_INI_PATH, CRAFT_PHP_INI]])],
   ["eleventy", new Map([["package.json", ELEVENTY_PACKAGE_JSON_TEMPLATE]])],
   ["hugo", new Map(Object.entries(HUGO_SCAFFOLD))],
   [

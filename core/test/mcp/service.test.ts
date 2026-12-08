@@ -714,7 +714,7 @@ describe("McpService.serve", () => {
     expect(outcome.replies).toBe(5);
   });
 
-  test("interrupts and finalizes in-flight calls when the transport closes", async () => {
+  test("interrupts and finalizes in-flight calls when the session is terminated", async () => {
     let finalized = false;
     const hanging = spec("app:exec", () =>
       Effect.never.pipe(
@@ -742,8 +742,8 @@ describe("McpService.serve", () => {
         .pipe(Effect.provideService(Stdio.Stdio, inmem.stdio), Effect.forkScoped);
       yield* inmem.push({ toolId: "app:exec" });
       yield* Effect.sleep("50 millis");
-      yield* inmem.close;
-      yield* Fiber.join(fiber);
+      // Stdin EOF would drain the call; terminating the session abandons it.
+      yield* Fiber.interrupt(fiber);
     }).pipe(Effect.scoped, Effect.provide(serviceLayer(config)));
 
     await Effect.runPromise(program);

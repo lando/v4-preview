@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseStopSignal } from "../src/stop-signal.ts";
+import { observedStopSignalName, parseStopSignal } from "../src/stop-signal.ts";
 
 describe("parseStopSignal", () => {
   test.each([
@@ -61,5 +61,24 @@ describe("parseStopSignal", () => {
     "23",
   ])("rejects %p", (text) => {
     expect(parseStopSignal(text)).toBeUndefined();
+  });
+});
+
+describe("observedStopSignalName", () => {
+  test.each([
+    ["15", "SIGTERM"],
+    ["SIGINT", "SIGINT"],
+    ["quit", "SIGQUIT"],
+    // A container may carry a signal Lando never requests itself.
+    ["17", "SIGCHLD"],
+    ["SIGURG", "SIGURG"],
+    ["32", "32"],
+    ["RTMIN+3", "37"],
+  ])("names %s as %s", (text, name) => {
+    expect(observedStopSignalName(text)).toBe(name);
+  });
+
+  test.each(["", "0", "65", "SIGBANANA", "RTMIN+99"])("does not name %p", (text) => {
+    expect(observedStopSignalName(text)).toBeUndefined();
   });
 });

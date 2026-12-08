@@ -21,6 +21,7 @@ import {
 } from "./connection-summary";
 import { fileSyncSection, plainFileSyncLines } from "./info-file-sync-render.ts";
 import { probeFields } from "./info-probes-render.ts";
+import { stopFields } from "./info-stop-render.ts";
 import { homeFields, plainStorageRows, storageFields, storageRemedy } from "./info-storage-render";
 import { INFO_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
@@ -136,6 +137,7 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
         { label: "provider", value: service.provider },
         ...planMetadataFields(service),
         ...probeFields(service),
+        ...stopFields(service),
         ...(service.url === undefined ? [] : [{ label: "URL", value: service.url }]),
         ...addressFields(service),
         ...storageFields(service),
@@ -271,7 +273,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
     const metadataRows = planMetadataFields(service).map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
-    const probes = probeFields(service).map(
+    const probes = [...probeFields(service), ...stopFields(service)].map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
     const urlRows = service.url === undefined ? [] : [`${service.service}\turl\t${service.url}`];

@@ -214,3 +214,55 @@ test("a plugin that fails to import fails only its own tools, and recovers once 
     await rm(join(parent, "pair-plugins"), { recursive: true, force: true });
   }
 }, 60_000);
+
+test("closing stdin stops a plugin follower so a call waiting for a plugin reload still runs", async () => {
+  // Given a plugin follower that holds the app's generation until a stop is requested
+  const app = await writeFixtureApp(parent, "drain", {
+    commands: ["fixture:shared", "fixture:follow"],
+    serviceType: "drain-thing",
+  });
+  const value = join(dirname(app.entry), "value.ts");
+  const started = join(app.root, "follow-started");
+  await writeFile(value, 'export const version = "before";');
+  await writeFile(
+    app.entry,
+    `import { CommandStop } from "@lando/sdk/services";\nimport { version } from "./value.ts";\n${(
+      await Bun.file(app.entry).text()
+    ).replace(
+      'run: () => Effect.succeed({ app: "drain", id }),',
+      `run: () => id === "fixture:follow"
+      ? Effect.gen(function* () {
+          const stop = yield* CommandStop;
+          yield* Effect.promise(() => Bun.write(${JSON.stringify(started)}, "started"));
+          yield* stop.requested;
+          return { app: version, id };
+        })
+      : Effect.succeed({ app: version, id }),`,
+    )}`,
+  );
+  const session = openStdioSession(app.root, ["--allow", "fixture:shared", "--allow", "fixture:follow"]);
+  try {
+    await session.initialize();
+    const follow = session.request("tools/call", { name: "fixture:follow", arguments: {} });
+    while (!(await Bun.file(started).exists())) await Bun.sleep(20);
+    // When the plugin changes, a call needs the reloaded generation, and the client closes stdin
+    await writeFile(value, 'export const version = "after";');
+    const reloaded = session.request("tools/call", { name: "fixture:shared", arguments: {} });
+    const { exit, stderr } = await session.finish();
+
+    // Then the follower returns from the old generation and the waiting call runs on the new one
+    expect(structured(await follow)).toMatchObject({
+      ok: true,
+      result: { app: "before", id: "fixture:follow" },
+    });
+    expect(structured(await reloaded)).toMatchObject({
+      ok: true,
+      result: { app: "after", id: "fixture:shared" },
+    });
+    expect(exit, stderr).toBe(0);
+  } finally {
+    session.child.kill();
+    await session.child.exited;
+    await rm(app.root, { recursive: true, force: true });
+  }
+}, 60_000);

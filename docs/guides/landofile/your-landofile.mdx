@@ -448,6 +448,8 @@ lando app:config unset 'services.web.routes[0].pathPrefix'
 
 Only that field changes; the other fields, comments, and entries keep their exact bytes. New fields go after the entry's last field. Removing the first field moves the `- ` marker onto the next field.
 
+Adding a field to an empty `{}` expands it into a block mapping. Comments and blank lines around the mapping stay in place, including in list entries.
+
 To replace a whole entry, set its index to a mapping with `--type yaml`:
 
 ```sh
@@ -589,6 +591,26 @@ A preview reports on the files as they are now. Run the command again without `-
 Lando validates a no-op the same way and writes nothing. A `set` whose value already sits in `.lando.yml` as written reports `<key> is already set to <value> (no change)`; `unset` of a key the file doesn't hold reports `(no change)` too; `edit` where you save the buffer untouched reports `no edits made to Landofile (no change)`. In JSON, `"changed": false` says the same thing, with or without `--dry-run`. A no-op isn't reported as a write or a preview, and it isn't a validity stamp: a pre-existing problem elsewhere in the file still shows up as a warning.
 
 "As written" means the authored file, before merging and defaults. A value the app inherits from an included fragment or another layer is not a key in `.lando.yml`: `set` to that same value writes the key, and `unset` of it reports `(no change)` and leaves the effective value where it was. To remove a merged value, use [`!override` or `!reset`](#replace-or-remove-a-value-with-override-and-reset) in a layer above the one that supplies it.
+
+### When another writer changes the file
+
+`set` and `unset` hold the app's lock while they read, validate, and write `.lando.yml`. Run two at once, or run one while `lando start` is working on the same app, and the second waits, then reads the file the first one left. Neither change is lost.
+
+Programs other than Lando don't take that lock. If one saves `.lando.yml` while `set` or `unset` is validating, Lando notices before it writes, reads the file again, and applies your change on top of the save. If the file keeps changing through three tries, the command fails with `ConfigWriteConflictError` and leaves the file as the other program last wrote it; retry once nothing else is writing it.
+
+`edit` doesn't hold the lock while your editor is open, so other writers and lifecycle commands aren't blocked while you type. When you save, Lando takes the lock and compares `.lando.yml` with the bytes it opened. If another `lando app:config set` or a save from your IDE changed the file in the meantime, Lando merges your edits into the current file line by line, the way `git merge` combines two branches, then validates the merged file and writes it. Both changes end up in `.lando.yml`. The output starts with `Merged your edits with changes made to <file> while the editor was open.`, and the JSON result has `"merged": true`. If you saved the buffer unchanged, or your edits were already in the current file, there is nothing to merge: the result is `"merged": false` and `"changed": false`, and the file keeps the other change.
+
+When your edits and the other change touch the same lines, or lines right next to each other, Lando can't tell which version you want, so it writes nothing. The edit fails with `ConfigWriteConflictError` and the message `Your edits overlap changes made to the app Landofile while the editor was open, so nothing was saved.` `.lando.yml` keeps the other change, and Lando saves your buffer to a file under `config-recovery` in your user data root, readable only by you. The error's `recoveryFile` field and its remediation give the path. Run `lando app:config edit` again, copy your edits from that file into the current one, and delete the recovery file once they're in.
+
+A merge that combines cleanly line by line can still produce a file that doesn't validate, for example when you and the other writer add the same key in different places. Lando saves nothing then either: the edit fails with `ConfigWriteConflictError`, its `issues` list what was wrong with the merged file, and your buffer goes to a recovery file the same way.
+
+If `.lando.yml` changes again while Lando validates a merge, Lando merges again against the new bytes. After three tries it stops and fails the same way, with your buffer in a recovery file.
+
+Lando never writes through a symbolic link. If `.lando.yml` is a link, `set`, `unset`, and `edit` fail with `NotImplementedError` before they read it or open an editor, and the link and the file it points to stay as they are. Edit that file directly, or replace the link with a regular file.
+
+One limit remains: a program that ignores Lando's lock can still replace `.lando.yml` in the instant between Lando's last check and its write. Lando catches any change made before that check, and it never replaces a file that appeared where it expected none.
+
+`--dry-run` takes no lock and writes nothing to `.lando.yml`. A dry-run `edit` still merges your buffer with any change made while the editor was open and validates the result, reporting `"merged": true` when it did. When the changes overlap, the dry run fails the same way and still saves your buffer to a recovery file, so you don't lose what you typed.
 
 ### Include pins arrive with the next load
 
@@ -1181,6 +1203,66 @@ for (const { source, includes } of sources) {
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="edit-merges-changed-landofile" render={false} reason="An edit merges with a separate change made while the editor was open">
+    <Step name="save-beside-an-external-change">
+      <Run runtime="library" displayCode="lando app:config edit" code={`{
+const file = join(context.testDir, ".lando.yml");
+const editor = join(context.testDir, "editor.ts");
+const original = "name: merge-edit\nservices:\n  web:\n    image: alpine\n";
+const external = original + "x-external: kept\n";
+const buffer = original.replace("name: merge-edit\n", "name: merge-edit\nx-buffer: kept\n");
+yield* Effect.promise(() => Bun.write(file, original));
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringify(file) + ", " + JSON.stringify(external) + ");\nawait Bun.write(process.argv[2], " + JSON.stringify(buffer) + ");\n"));
+const command = ["lando", "app:config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'"];
+const preview = yield* context.runCli([...command, "--dry-run", "--format=json"]);
+expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
+expect(JSON.parse(preview.stdout)).toMatchObject({ ok: true, result: { merged: true, changed: true, dryRun: true } });
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
+yield* Effect.promise(() => Bun.write(file, original));
+const edit = yield* context.runCli([...command, "--format=json"]);
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(0);
+const merged = JSON.parse(edit.stdout);
+expect(merged).toMatchObject({ ok: true, result: { merged: true, changed: true, dryRun: false } });
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(buffer + "x-external: kept\n");
+yield* Effect.promise(() => Bun.write(file, original));
+const human = yield* context.runCli(command);
+expect(human.exitCode, human.stdout + human.stderr).toBe(0);
+// Name the file the way Lando resolved it; Windows can hand the test a short 8.3 path.
+expect(human.stdout).toContain("Merged your edits with changes made to " + merged.result.filePath + " while the editor was open.");
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="edit-refuses-changed-landofile" render={false} reason="An edit never overwrites a Landofile change that overlaps the buffer">
+    <Step name="save-over-an-overlapping-change">
+      <Run runtime="library" displayCode="lando app:config edit" code={`{
+const file = join(context.testDir, ".lando.yml");
+const editor = join(context.testDir, "editor.ts");
+const original = "name: stale-edit\nservices:\n  web:\n    image: alpine\n";
+const external = original + "x-external: kept\n";
+const buffer = original + "x-buffer: recovered\n";
+yield* Effect.promise(() => Bun.write(file, original));
+yield* Effect.promise(() => Bun.write(editor, "await Bun.write(" + JSON.stringify(file) + ", " + JSON.stringify(external) + ");\nawait Bun.write(process.argv[2], " + JSON.stringify(buffer) + ");\n"));
+const edit = yield* context.runCli(["lando", "app:config", "edit", "--editor", "'" + process.execPath + "' '" + editor + "'", "--format=json"]);
+expect(edit.exitCode, edit.stdout + edit.stderr).toBe(1);
+const { error } = JSON.parse(edit.stdout);
+expect(error).toMatchObject({
+  _tag: "ConfigWriteConflictError",
+  message: "Your edits overlap changes made to the app Landofile while the editor was open, so nothing was saved.",
+});
+const { basename, dirname } = yield* Effect.promise(() => import("node:path"));
+expect(basename(dirname(error.recoveryFile))).toBe("config-recovery");
+expect(error.remediation).toBe("Your edits are saved at " + error.recoveryFile + ". Run \`lando app:config edit\` again and apply them to the current file.");
+expect(yield* Effect.promise(() => Bun.file(error.recoveryFile).text())).toBe(buffer);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(external);
+const set = yield* context.runCli("lando app:config set services.web.image nginx --format=json");
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+const saved = yield* Effect.promise(() => Bun.file(file).text());
+expect(saved).toContain("x-external: kept");
+expect(saved).toContain("image: nginx");
+expect(saved).not.toContain("x-buffer");
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="list-item-field-edits" render>
     <Step name="scaffold-list-entries">
       <UseFixture name="list-item-edits" />
@@ -1316,6 +1398,32 @@ for (const { source, includes } of sources) {
       <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: # one-line list\\n      - api\\.lndo\\.site\\n      - ws\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n$" }} />
     </Step>
     <Step name="cleanup-flow-list">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="empty-map-edits" render={false} reason="Adding fields to empty mappings preserves surrounding comments and blank lines">
+    <Step name="scaffold-empty-mappings">
+      <UseFixture name="empty-map-edits" />
+    </Step>
+    <Step name="expand-empty-root-mapping">
+      <Run command="lando app:config set x-options.mode demo --format=json" />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: # options\\n  mode: demo\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - \\{\\}\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="expand-empty-list-mapping">
+      <Run command="lando app:config set 'x-items[0].mode' demo --format=json" />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: # options\\n  mode: demo\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - mode: demo\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="repeat-without-changing-bytes">
+      <Verify command="lando app:config set x-options.mode demo --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+      <Verify command="lando app:config set 'x-items[0].mode' demo --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: # options\\n  mode: demo\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - mode: demo\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="empty-the-mappings-again">
+      <Run command="lando app:config unset x-options.mode --format=json" />
+      <Run command="lando app:config unset 'x-items[0].mode' --format=json" />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: \\{\\} # options\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - \\{\\}\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="cleanup-empty-mappings">
       <Cleanup />
     </Step>
   </Scenario>

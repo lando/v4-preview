@@ -37,6 +37,10 @@
       "digest": "65528e5ec2aca0481de3c1d31e90d39859eec6a7bc766b35615b81ade783fe8c"
     },
     {
+      "fixture": "docs/guides/app-lifecycle/fixtures/app-lifecycle-stop-settings",
+      "digest": "ad739f781388a4ff44597147334d145ffdd688f782a2dae653bb0d5617265f22"
+    },
+    {
       "fixture": "docs/guides/app-name-edge-cases/fixtures/non-kebab-landofile",
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
@@ -319,6 +323,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/environment-equals-in-name",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/environment-null-value",
       "invalid": {
         "status": "invalid",
@@ -331,6 +342,10 @@
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/config-lint/fixtures/healthcheck-duration-out-of-range",
+      "digest": "8baa8f4b6f9bbb649b9e85957ecc488ef94c44db788466f7e4849128ebe0fd93"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/key-renamed-dockerfile-inline",
@@ -1721,6 +1736,14 @@
       }
     },
     {
+      "fixture": "docs/guides/schedule/fixtures/schedule-rejected-zone",
+      "digest": "9ca4d99aeedac331d630b042b7283c50f03755fec491609d4e130cfef20c515e"
+    },
+    {
+      "fixture": "docs/guides/schedule/fixtures/schedule-status",
+      "digest": "bbebf4ac0bfb2867f3f8933e9341e647f55b5635ce849754a67ef27cb5d6e346"
+    },
+    {
       "fixture": "docs/guides/scripting-with-json/fixtures/project-script",
       "digest": "9942ee3c3be445567566a7dd2c59733ed33fb9e1339411438ee165c383b74a47"
     },
@@ -2108,6 +2131,10 @@
         "status": "invalid",
         "tag": "LandofileFormConflictError"
       }
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/empty-map-edits",
+      "digest": "c8ae9d0b8e8f41b4201f0e3dff19d18a5f9f321026f820de36320d4f0270aed9"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/empty-routes-overlay",

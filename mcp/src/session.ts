@@ -5,7 +5,7 @@ import { McpToolInputError } from "@lando/sdk/errors";
 import type { McpServeOptions } from "@lando/sdk/schema";
 import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
 import { RuntimeCwd } from "@lando/sdk/services";
-import { Context, Effect, Exit, Fiber, Layer, Schema, Scope, Semaphore, Stdio } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Semaphore, Stdio } from "effect";
 import * as McpProtocol from "effect/ai/McpProtocol";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
@@ -42,7 +42,7 @@ interface McpSession {
 
 export const serveSession = Effect.fnUntraced(
   function* (session: McpSession) {
-    return yield* withStdioConnection((stdio) =>
+    return yield* withStdioConnection((stdio, inputEnded) =>
       Effect.gen(function* () {
         const sessionCwd = session.options.cwd ?? session.config.cwd;
         const apps = yield* session.config.apps;
@@ -53,6 +53,8 @@ export const serveSession = Effect.fnUntraced(
         const sessionGeneration = yield* Effect.exit(
           withAppDiscovery(sessionCwd, Scope.provide(apps.acquire(sessionCwd), startup)),
         );
+        // Closing stdin asks every call that runs until stopped to return its result.
+        const stop = { requested: Deferred.await(inputEnded) };
         const semaphore = yield* Semaphore.make(session.options.maxConcurrent ?? DEFAULT_MCP_MAX_CONCURRENT);
         let outstanding = 0;
         const detach = attachMemoryPressureListener(session.handleMemoryPressure);
@@ -62,6 +64,8 @@ export const serveSession = Effect.fnUntraced(
             name: "lando",
             version: session.config.version ?? CORE_VERSION,
             protocols: [McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05],
+            // Answer every request read before stdin closes; the guard bounds the drain.
+            onStdinEnd: "drain",
           }).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio))),
         ).pipe(Effect.forkScoped, Effect.flatMap(Fiber.join));
         const server = Context.get(context, McpServer.McpServer);
@@ -134,6 +138,7 @@ export const serveSession = Effect.fnUntraced(
               const prompt = yield* confirmationPrompt(
                 { toolId, app: appPath ?? sessionCwd },
                 session.redactor,
+                inputEnded,
               );
               const output = makeStreamFrameSink(
                 notify,
@@ -148,6 +153,7 @@ export const serveSession = Effect.fnUntraced(
                 advertised,
                 scope: yield* Effect.scope,
                 prompt,
+                stop,
                 output,
                 published: (appPath, publication) => {
                   notice = { appPath, ...publication };

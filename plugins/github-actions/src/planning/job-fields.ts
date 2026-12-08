@@ -6,7 +6,7 @@ import {
   type ContextFacts,
   type ContextSite,
   type Deferred,
-  deferredOn,
+  deferTemplate,
   evaluateContextTemplate,
 } from "../contexts/index.ts";
 import { type LanguageError, UnavailableContext, languageError } from "../language/errors.ts";
@@ -65,7 +65,8 @@ export const evaluateField = Effect.fnUntraced(function* (
   }).pipe(
     Effect.catchIf(
       (error) => error.code === "context-unavailable",
-      (error) => Effect.succeed<Decision<MatrixValue>>(deferredOn(error)),
+      (error) =>
+        deferTemplate(token, site, facts, source, error.context === undefined ? [] : [error.context]),
     ),
   );
 });

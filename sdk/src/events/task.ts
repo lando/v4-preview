@@ -48,6 +48,9 @@ export const TaskDetailEvent = Schema.TaggedStruct("task.detail", {
   stream: Schema.Literals(["stdout", "stderr"]),
   line: Schema.String,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "One line of task output for the renderer's streaming tail. The publisher redacts the text before publishing.",
 });
 export type TaskDetailEvent = typeof TaskDetailEvent.Type;
 

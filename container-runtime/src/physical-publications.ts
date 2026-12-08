@@ -1,10 +1,18 @@
-import type { EndpointPlan, ObservedPublication, PublishedEndpoint } from "@lando/sdk/schema";
+import {
+  type EndpointPlan,
+  type ObservedPublication,
+  type PublishedEndpoint,
+  canonicalBindAddress,
+} from "@lando/sdk/schema";
+
+const publicationBindAddress = (endpoint: PublishedEndpoint): string =>
+  canonicalBindAddress(endpoint.publication.bindAddress ?? "127.0.0.1");
 
 export const physicalPublicationIdentity = (endpoint: PublishedEndpoint): string =>
   JSON.stringify([
     endpoint.port,
     endpoint.protocol === "udp" ? "udp" : "tcp",
-    endpoint.publication.bindAddress ?? "127.0.0.1",
+    publicationBindAddress(endpoint),
     endpoint.publication.hostPort ?? null,
   ]);
 
@@ -18,8 +26,7 @@ export const matchPublicationBindings = (
       (binding) =>
         binding.port === endpoint.port &&
         binding.transport === (endpoint.protocol === "udp" ? "udp" : "tcp") &&
-        binding.bindAddress.replace(/^\[|\]$/gu, "") ===
-          (endpoint.publication.bindAddress ?? "127.0.0.1").replace(/^\[|\]$/gu, "") &&
+        canonicalBindAddress(binding.bindAddress) === publicationBindAddress(endpoint) &&
         (endpoint.publication.hostPort === undefined || endpoint.publication.hostPort === binding.hostPort),
     );
   const reserved = new Set(
@@ -50,7 +57,7 @@ export const physicalPublications = (endpoints: readonly EndpointPlan[]) => {
     publications.set(physicalPublicationIdentity(endpoint), {
       port: endpoint.port,
       transport: endpoint.protocol === "udp" ? "udp" : "tcp",
-      bindAddress: endpoint.publication.bindAddress ?? "127.0.0.1",
+      bindAddress: publicationBindAddress(endpoint),
       ...(endpoint.publication.hostPort === undefined ? {} : { hostPort: endpoint.publication.hostPort }),
     });
   }

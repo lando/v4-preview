@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { pinnedAction, pinnedActionRef } from "../../../scripts/action-pins.ts";
+import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import { collectTestFiles, resolveTestSelection } from "../../../scripts/test-selection-files.ts";
 import { TEST_SELECTIONS } from "../../../scripts/test-selections.ts";
+import { createMaintenanceFixture } from "./support/maintenance-workflow-harness.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const appLifecycleGuidePath = resolve(repoRoot, "docs/guides/tutorial/app-lifecycle.mdx");
@@ -1529,6 +1531,7 @@ describe("ci workflow", () => {
           "run test:selection providers-ephemeral-data",
           "run test:selection providers-host-reachability",
           "run test:selection providers-listener-observation",
+          "run test:selection providers-create-roundtrip",
           "run test:selection proxy-traefik-certificate-live",
           "run test:selection file-sync-mutagen-live",
           "run test:selection providers-sqlite-integrity",
@@ -1828,3 +1831,74 @@ test.skipIf(process.platform === "win32")(
   },
   20000,
 );
+
+describe("main CI failure reporter", () => {
+  const CiJobs = Schema.Struct({
+    permissions: Schema.Record(Schema.String, Schema.String),
+    jobs: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        if: Schema.optionalKey(Schema.String),
+        needs: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+        permissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        "continue-on-error": Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  });
+  const parsed = () => Schema.decodeUnknownSync(CiJobs)(Bun.YAML.parse(renderCiWorkflow()));
+
+  test("waits for every job that may not fail and is the only job with issue permission", () => {
+    const { jobs, permissions } = parsed();
+    const reporter = jobs["report-failure"];
+    expect([...(Array.isArray(reporter?.needs) ? reporter.needs : [])].sort()).toEqual(
+      Object.entries(jobs)
+        .filter(([id, job]) => id !== "report-failure" && job["continue-on-error"] !== true)
+        .map(([id]) => id)
+        .sort(),
+    );
+    expect(permissions).toEqual({ contents: "read", "pull-requests": "read" });
+    expect(reporter?.permissions).toEqual({ actions: "read", issues: "write" });
+    expect(
+      Object.entries(jobs)
+        .filter(([, job]) => job.permissions?.issues !== undefined)
+        .map(([id]) => id),
+    ).toEqual(["report-failure"]);
+  });
+
+  test.each([
+    ["push", "refs/heads/main", false, true],
+    ["push", "refs/heads/main", true, false],
+    ["pull_request", "refs/pull/1/merge", false, false],
+    ["merge_group", "refs/heads/gh-readonly-queue/main/pr-1", false, false],
+    ["workflow_dispatch", "refs/heads/main", false, false],
+  ] as const)("reports for %s on %s (run cancelled: %p): %p", (event, ref, runCancelled, expected) => {
+    const condition = parsed().jobs["report-failure"]?.if;
+    if (condition === undefined) throw new TypeError("Missing reporter condition");
+    const evaluate = new Function("cancelled", "github", `return (${condition.slice(3, -2)});`);
+    expect(evaluate(() => runCancelled, { event_name: event, ref })).toBe(expected);
+  });
+
+  test.skipIf(process.platform === "win32")("files main failures under their own issue title", async () => {
+    await using fixture = await createMaintenanceFixture({ domain: "tomcat" });
+    const result = await fixture.failure(
+      renderCiWorkflow(),
+      [{ number: 7, title: "nightly automation failure" }],
+      {
+        "guide-scenarios-linux-arm64": { result: "failure" },
+        ci: { result: "failure" },
+        "build-linux-x64": { result: "success" },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const commands = await fixture.commands();
+    expect(commands.match(/^gh issue (create|comment) /gm)).toEqual(["gh issue create "]);
+    expect(commands).toContain("gh issue create --title main CI failure --body");
+    expect(commands).toContain("--assignee AaronFeledy");
+    expect(
+      (await fixture.issueBody())
+        .match(/^Failed jobs: (.+)$/m)?.[1]
+        ?.split(", ")
+        .sort(),
+    ).toEqual(["ci", "guide-scenarios-linux-arm64"]);
+  });
+});
