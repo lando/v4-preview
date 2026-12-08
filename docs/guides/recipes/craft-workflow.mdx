@@ -28,7 +28,7 @@ lando exec appserver -- printenv PRIMARY_SITE_URL
 
 Craft's installer asks questions, so run this in an interactive terminal:
 
-{/* lando-lint: not-e2e Craft's installer prompts need a terminal; the install-path e2e runs the prompt-free install below */}
+{/* lando-lint: not-e2e Craft's installer prompts need a terminal; e2e runs this command only without one (no-terminal) and the prompt-free install below (install-path) */}
 
 ```sh
 lando create-project craftcms/craft "^5"
@@ -195,6 +195,20 @@ The recipe's init declares the Craft tooling, the dotenv block, and the site URL
       <Run command="lando craft clear-caches/all" />
       <Run command="lando db:snapshot --label before-update" />
       <Run command="lando db:restore before-update --yes" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge --format=json" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="no-terminal" layer="e2e" timeout={600000} render={false} reason="Tripwire for the Install without prompts claim: with no terminal, the starter's hooks stop at Craft's installer with Invalid options">
+    <Step name="scaffold">
+      <Run command="lando init --recipe craft --name=craft-noterm --yes" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="hooks-stop-at-the-installer">
+      <Verify command={`lando create-project craftcms/craft "^5"`} expectExit={1} expect={{ anyOf: [{ stdout: { regex: "Invalid options:[\\s\\S]*--username" } }, { stderr: { regex: "Invalid options:[\\s\\S]*--username" } }] }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
