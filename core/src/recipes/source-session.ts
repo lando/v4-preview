@@ -12,6 +12,7 @@ const recipeKind = (
 ): RecipeSourceError["kind"] => {
   switch (kind) {
     case "auth":
+    case "missing-executable":
     case "checksum-mismatch":
     case "extract-failed":
     case "integrity-mismatch":
@@ -25,7 +26,6 @@ const recipeKind = (
       return context === "npm" ? "package-not-found" : "recipe-not-found";
     case "invalid-locator":
       return context === "npm" ? "missing-package" : context === "git" ? "clone-failed" : "download-failed";
-    case "missing-executable":
     case "fetch-failed":
       return phase === "metadata"
         ? "registry-failed"

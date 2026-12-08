@@ -2832,6 +2832,17 @@
     "justification": "Unreleased. A compiled Landofile embeds the authored service config, which gains the optional dotenv object as one union arm. Previously compiled documents decode unchanged."
   },
   {
+    "fingerprint": "sha256:ce506c082522c69aa66b2a8ada13976776ad098b68d894b1c5bcbaedb09f6846",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CommandWarningCode",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. The warning-code catalog gains LANDO_RECIPE_SOURCE_STALE and LANDO_RECIPE_CHECKSUM_UNVERIFIED, so the CommandWarningCode literal union gains two arms. Every previously published warning code remains valid; only lando init with a git recipe that falls back to a cached commit, or a tarball recipe without --checksum, emits the new ones, so agents can read those notices from the result envelope."
+  },
+  {
     "fingerprint": "sha256:cffae6a3580044a5a33524cbbb466641dbe37f8a33fa4a89f08544f5fc20b391",
     "changeKind": "property-removed",
     "locations": [

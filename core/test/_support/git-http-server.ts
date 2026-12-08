@@ -8,6 +8,8 @@ export interface GitHttpRequest {
 export interface GitHttpServer {
   readonly url: (repoName: string) => string;
   readonly requests: readonly GitHttpRequest[];
+  /** Answer every later request with this HTTP status until called with `undefined`. */
+  readonly failWith: (status: number | undefined) => void;
   readonly stop: () => Promise<void>;
 }
 
@@ -18,10 +20,12 @@ export const startGitHttpServer = (
 ): GitHttpServer => {
   const requests: GitHttpRequest[] = [];
   const backends = new Set<Bun.Subprocess>();
+  let failure: number | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
+      if (failure !== undefined) return new Response("Unavailable", { status: failure });
       const url = new URL(request.url);
       const protocol = request.headers.get("git-protocol") ?? "";
       const body = request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
@@ -84,6 +88,9 @@ export const startGitHttpServer = (
   return {
     url: (repoName) => `${origin}/${encodeURIComponent(repoName)}`,
     requests,
+    failWith: (status) => {
+      failure = status;
+    },
     // Reap in-flight backends so callers can remove the repositories they still hold open.
     stop: async () => {
       await server.stop(true);
