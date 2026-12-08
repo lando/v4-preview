@@ -64,7 +64,6 @@ test.each(["provider", "ca", "selection-failure", "selection-defect"] as const)(
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("podman")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select,
         }),
       ),

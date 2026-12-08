@@ -1496,7 +1496,6 @@ describe("AppPlannerLayer.layer", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([appPlan.provider]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         });
         // When

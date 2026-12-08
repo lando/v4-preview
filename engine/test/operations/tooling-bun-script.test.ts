@@ -161,7 +161,6 @@ test.each(["direct", "fallback"] as const)(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.die("unused"),
-            capabilities: Effect.die("unused"),
             select: () => Effect.die("unused"),
           }),
         ),

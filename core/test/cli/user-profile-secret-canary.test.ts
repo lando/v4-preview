@@ -154,7 +154,6 @@ test.each([
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

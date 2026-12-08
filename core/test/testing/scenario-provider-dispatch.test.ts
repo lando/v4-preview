@@ -119,7 +119,6 @@ test.each([
           ]),
         });
         const selected = yield* registry.select(applied);
-        expect(yield* registry.capabilities).toBe(selected.capabilities);
         expect(selected.capabilities).toBe(provider.provider.capabilities);
       }),
     ),

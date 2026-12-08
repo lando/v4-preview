@@ -80,7 +80,6 @@ describe("log-follow completion", () => {
     };
     const registry = makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     });
     // When: follow runs without a renderer sink.
@@ -116,7 +115,6 @@ describe("log-follow completion", () => {
       const frames: StreamFrameSinkFrame[] = [];
       const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const exit = yield* Effect.exit(
@@ -227,7 +225,6 @@ describe("log-follow completion", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([providerId]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(provider),
           }),
         ),

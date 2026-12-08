@@ -135,9 +135,10 @@ test("an MCP tool call for another app resolves that app's script route fact", a
               Context.get(context, LandofileService),
               AbsolutePath.make(called),
             );
-            applied = yield* planWithCapabilities(landofile, yield* registryService.capabilities).pipe(
-              Effect.provideService(AppPlanner, planner),
-            );
+            applied = yield* planWithCapabilities(
+              landofile,
+              (yield* registryService.select()).capabilities,
+            ).pipe(Effect.provideService(AppPlanner, planner));
             const redactor = createRedactor("secrets");
             const deps: McpDispatchDeps = {
               registry: new Map([[entry.spec.id, entry]]),

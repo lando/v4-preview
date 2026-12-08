@@ -430,16 +430,6 @@ describe("SDK plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("RuntimeProviderRegistry.capabilities retains its pre-refactor members", () => {
-    assertType<
-      Equal<
-        ErrOf<ServiceOf<typeof RuntimeProviderRegistry>["capabilities"]>,
-        NoProviderInstalledError | ProviderConfigError | ProviderUnavailableError
-      >
-    >(true);
-    expect(true).toBe(true);
-  });
-
   test("RuntimeProviderRegistry.select retains its pre-refactor members", () => {
     assertType<
       Equal<

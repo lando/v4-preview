@@ -324,7 +324,6 @@ const makeRestartLayer = (
         resolveTeardownEvidence: () => Effect.succeed({ kind: "applied" as const, plan: appliedRecord }),
         appliedPlansFor: () => Effect.succeed([appliedRecord]),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.succeed(appliedRecord),
       }),

@@ -419,7 +419,6 @@ export const makeHarness = (
       }),
     ...(options.resourceOwnership === undefined ? {} : { resourceOwnership: options.resourceOwnership }),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(capabilities),
     select: selectProvider,
     resolveAppliedPlan: (
       root: AbsolutePath,

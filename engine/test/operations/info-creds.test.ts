@@ -89,7 +89,6 @@ const provide = (plan: AppPlan, publications: ServiceRuntimeInfo["publications"]
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

@@ -233,7 +233,6 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.die("live provider capabilities must not be read"),
               select: () => {
                 selectCalls += 1;
                 return Effect.die("provider must not be selected");
@@ -324,7 +323,6 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.die("live provider capabilities must not be read"),
               select: () => Effect.die("provider must not be selected"),
             }),
           ),

@@ -25,7 +25,6 @@ test("projects optional listenerAuthority onto service info", async () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([withAuthority.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

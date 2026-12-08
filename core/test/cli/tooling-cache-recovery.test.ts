@@ -279,7 +279,6 @@ test.each(["missing", "stale", "invalid"] as const)(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: blocked("provider"),
-              capabilities: blocked("provider"),
               appliedPlansFor: () => blocked("provider"),
               select: () => blocked("provider"),
               resolveAppliedPlan: () => blocked("provider"),

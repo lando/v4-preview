@@ -151,7 +151,6 @@ const withRefreshFixture = async <T>(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.die("provider must not be selected"),
       }),
     ),

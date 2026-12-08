@@ -234,7 +234,6 @@ export const appliedClientFixture = (
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([base.provider]),
-        capabilities: Effect.succeed(provider.capabilities),
         appliedPlansFor: () => Effect.succeed(input.applied === "missing" ? [] : [applied]),
         readAppliedPlanStrict: () =>
           "appliedFailure" in input

@@ -377,7 +377,6 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       listResourceOwnership: (provider) =>
         Effect.sync(() => ownership.filter((hints) => hints.providerId === provider)),
       list: Effect.succeed([ProviderId.make("docker"), ProviderId.make("lando"), ProviderId.make("podman")]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
