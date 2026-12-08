@@ -20,6 +20,8 @@ lando info
 
 `--yes` uses PHP 8.4 and no Redis cache. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`. The 512M limit lives in the image as `50-lando-wordpress.ini`; mount a later drop-in like `zz-custom.ini` to change it.
 
+Pass `--answer=cron=true` at init to run due WP-Cron events every five minutes as `www-data`. Scheduled cron is off by default. During installation, after creating `wp-config.php`, run `lando wp config set DISABLE_WP_CRON true --raw` to stop page loads from spawning WP-Cron. After installation, `lando schedule:run wp-cron` runs the due events immediately.
+
 `lando start` prints the app URL. `lando info` repeats it.
 
 The Landofile declares `lando wp` and `lando composer`, plus two tasks that hand WP-CLI the URL Lando publishes for `appserver`, so you don't type it. `lando wp-install` runs `wp core install --url=<site URL>` with the options you add, such as `--title`. `lando wp-replace-url <old URL>` runs `wp search-replace` to point an imported database at the local address. Both read the URL from the last `lando start`, so they need a started app.

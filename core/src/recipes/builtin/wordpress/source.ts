@@ -9,7 +9,15 @@ export const source = {
   version: "0.1.0",
   authors: ["Lando Core Team"],
   tags: ["wordpress", "php", "mariadb"],
-  options: { php: phpOption, redis: redisOption },
+  options: {
+    php: phpOption,
+    redis: redisOption,
+    cron: {
+      type: { kind: "boolean" },
+      default: false,
+      prompt: { message: "Run WordPress cron every five minutes?" },
+    },
+  },
   config: {
     runtime: 4,
     primary: "appserver",
@@ -54,6 +62,23 @@ export const source = {
     },
   },
   variants: [
+    {
+      when: "{{ options.cron }}",
+      config: {
+        services: {
+          appserver: {
+            schedule: [
+              {
+                name: "wp-cron",
+                every: "*/5 * * * *",
+                run: ["wp", "cron", "event", "run", "--due-now"],
+                user: "www-data",
+              },
+            ],
+          },
+        },
+      },
+    },
     {
       when: "{{ options.redis }}",
       config: { services: { appserver: { depends_on: ["cache"] }, cache: { type: "redis" } } },

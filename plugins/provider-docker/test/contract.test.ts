@@ -14,7 +14,6 @@ import {
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import {
   inspectNamedVolumeBinds,
@@ -490,7 +489,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -815,7 +813,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -1036,7 +1033,6 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls, running, existing, volumes, volumeLabels, containerIds, retentionHooks };
 };

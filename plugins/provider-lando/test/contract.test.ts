@@ -6,7 +6,6 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import {
   type VolumeArchiveSnapshot,
@@ -372,7 +371,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -824,7 +822,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

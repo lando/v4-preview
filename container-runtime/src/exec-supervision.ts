@@ -2,16 +2,17 @@ import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import type { AppPlan, ContainerHelperTarget } from "@lando/sdk/schema";
 import type { CommandSpec, ExecChunk, ExecTarget, ProviderError } from "@lando/sdk/services";
-import { type Cause, Deferred, Effect, Exit, Fiber, Queue, Schema, type Scope, Stream } from "effect";
-import { containerHelperDelivery } from "./container-helper.ts";
+import { type Cause, Deferred, Effect, Exit, Fiber, Queue, Schema, Stream } from "effect";
+import { containerHelperDelivery, hasContainerHelperMount } from "./container-helper.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { serviceNotRunning } from "./engine-errors.ts";
 import { cancelWedgedExec } from "./exec-cancellation.ts";
 import { execDataFrames, execEofFrame, execSignalFrame } from "./exec-control.ts";
-import { InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
+import { InspectMounts, InspectState, type NotRunningState, notRunningState } from "./exec-refusal.ts";
 import type { ResolveContainerHelper } from "./log-source-binding.ts";
 import { serviceContainerName } from "./plan.ts";
 import { interruptOnSignal, execStream as transportExecStream } from "./podman/exec-transport.ts";
+import { EXEC_UMASK_COMPENSATION, EXEC_UMASK_IF_ZERO_FLAG } from "./podman/exec-umask.ts";
 import { runObservationFromInspectState } from "./run-observation.ts";
 
 export interface ExecSupervisionOptions {
@@ -19,23 +20,12 @@ export interface ExecSupervisionOptions {
   readonly ctx: ProviderErrorContext;
   readonly resolveContainerHelper?: ResolveContainerHelper | undefined;
   readonly helperTarget?: ContainerHelperTarget | undefined;
-  readonly prepareCommand?: (
-    containerId: string,
-  ) => Effect.Effect<{ readonly command: CommandSpec; readonly umask?: string }, ProviderError, Scope.Scope>;
 }
 
 const Container = Schema.Struct({
   Id: Schema.NonEmptyString,
   State: Schema.optionalKey(InspectState),
-  Mounts: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        Source: Schema.String,
-        Destination: Schema.String,
-        RW: Schema.Boolean,
-      }),
-    ),
-  ),
+  Mounts: Schema.optionalKey(InspectMounts),
 });
 
 /** The detached attach stays owned until cancellation has joined the helper. */
@@ -99,15 +89,8 @@ export const supervisedExecStream = (
         ),
       );
       const delivery = containerHelperDelivery(helper);
-      if (
-        !container.Mounts?.some(
-          (mount) => mount.Destination === delivery.target && mount.Source === delivery.source && !mount.RW,
-        )
-      )
+      if (!hasContainerHelperMount(container.Mounts ?? [], delivery))
         return yield* Effect.fail(failure("helper-mount-missing"));
-      const preparation =
-        options.prepareCommand === undefined ? { command } : yield* options.prepareCommand(container.Id);
-      const prepared = preparation.command;
       const nonce = yield* Effect.sync(() =>
         Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex"),
       );
@@ -186,8 +169,8 @@ export const supervisedExecStream = (
         }),
       );
       owned.producer = yield* Effect.gen(function* () {
-        if (prepared.stdinStream !== undefined) {
-          yield* Stream.fromAsyncIterable(prepared.stdinStream, (cause) => failure("stdin", cause)).pipe(
+        if (command.stdinStream !== undefined) {
+          yield* Stream.fromAsyncIterable(command.stdinStream, (cause) => failure("stdin", cause)).pipe(
             Stream.runForEach((bytes) =>
               Effect.gen(function* () {
                 for (const frame of execDataFrames(bytes)) yield* Queue.offer(input, frame);
@@ -201,7 +184,7 @@ export const supervisedExecStream = (
         Effect.asVoid,
         Effect.forkDetach,
       );
-      const { signal: _signal, ...payload } = prepared;
+      const { signal: _signal, ...payload } = command;
       owned.attach = yield* Effect.scoped(
         transportExecStream(
           plan,
@@ -213,9 +196,10 @@ export const supervisedExecStream = (
               "exec-run",
               "--nonce",
               nonce,
-              ...(preparation.umask === undefined ? [] : ["--umask", preparation.umask]),
+              EXEC_UMASK_IF_ZERO_FLAG,
+              EXEC_UMASK_COMPENSATION,
               "--",
-              ...prepared.command,
+              ...command.command,
             ],
             raw: true,
             tty: false,

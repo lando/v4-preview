@@ -249,7 +249,7 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
 
-A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries, the selector picks the tests that import a changed, added, or removed subpath, plus tests that import the manifest or name its repository path in a string. A module that imports the manifest but reads only other fields, such as `version`, does not count. A changed subpath pattern (`./*`) still selects every test.
+A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
 
 Guide selection is separate from unit selection and has its own count line:
 
@@ -593,7 +593,9 @@ The JSON identifies each binary by path, byte size, and SHA-256 after timing fin
 
 ## Workflow performance history
 
-The `workflow-performance` workflow times real workflows end to end with the compiled binary on the `linux-x64` and `linux-arm64` managed-runtime readiness cells. Start-class lanes are cold first start, warm stop/start, and unchanged rebuild. Heavy lanes are MySQL and PostgreSQL import and snapshot restore, plus the Drupal and Rails journeys. Every sample gets fresh Lando roots and owned app identities. Its images are pre-pulled and the global services its app needs are started before timing, so cold start measures the app's own startup rather than image downloads or the one-time global service build. Timings are advisory. A failed command fails its sample, and the job exits nonzero after uploading the report.
+The `workflow-performance` workflow times real workflows end to end with the compiled binary on the `linux-x64` and `linux-arm64` managed-runtime readiness cells. Start-class lanes are cold first start, warm stop/start, no-op start (`noop-start`), and unchanged rebuild. Heavy lanes are MySQL and PostgreSQL import and snapshot restore, plus the Drupal and Rails journeys. Every sample gets fresh Lando roots and owned app identities. Its images are pre-pulled and the global services its app needs are started before timing, so cold start measures the app's own startup rather than image downloads or the one-time global service build.
+
+Each no-op start sample starts its Node app before timing, then measures a single `lando start` without stopping the app or changing its configuration. Like the other lanes, the report includes the median and 95th percentile of successful samples. Timings are advisory. A failed command fails its sample, and the job exits nonzero after uploading the report.
 
 The workflow runs nightly at 04:00 UTC. To check a branch, dispatch one sample per lane:
 

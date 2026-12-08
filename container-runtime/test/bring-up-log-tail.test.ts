@@ -23,7 +23,6 @@ import { serviceContainerName } from "../src/plan.ts";
 import { StartFailureLogRedactor } from "../src/redact.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 import { APPLY_REMEDIATION, bringUp } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
@@ -267,7 +266,6 @@ const makeApi = (options: {
       return Stream.fromIterable(options.honorTail === true ? chunks.slice(-tail) : chunks);
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, requests };
 };

@@ -8,6 +8,7 @@ import { DateTime, Effect, Layer } from "effect";
 import { renderLandoLine } from "../src/format.ts";
 import { capabilitiesForIO } from "../src/renderer-capabilities.ts";
 import { makeLandoEventConsumer, makeLandoService } from "../src/renderer-runtime.ts";
+import { QuietTreeLedger } from "../src/task-tree-quiet.ts";
 import { makeTaskTreeSubstrateHandler } from "../src/task-tree-substrate-handler.ts";
 import { TREE_FIXTURES } from "./frame-fixtures.ts";
 
@@ -37,7 +38,7 @@ for (const fixture of TREE_FIXTURES) {
           exitFullTail: async () => {},
           dispose: async () => {},
         },
-        capabilitiesForIO(io).color,
+        { color: capabilitiesForIO(io).color, ledger: new QuietTreeLedger() },
       );
       try {
         for (const event of fixture.events) await handler.consume(event);

@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runServiceStartSchedule } from "@lando/container-runtime/service-start-schedule";
+import {
+  type ScheduledStart,
+  runServiceStartSchedule,
+} from "@lando/container-runtime/service-start-schedule";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -110,16 +113,22 @@ for (const failBuild of [false, true]) {
       apply: (applied: AppPlan) =>
         applied.id === globalPlan.id
           ? runServiceStartSchedule(applied, {
-              startService: (service) =>
-                Effect.promise(async () => {
-                  if (service.name === traefik) {
-                    expect(await readFile(fallback, "utf8")).toContain("traefik-diagnostics");
-                    expect(running.has(diagnostics)).toBe(true);
-                  }
-                  steps.push(`start:${service.name}`);
-                  running.add(service.name);
-                  return { changed: true };
-                }),
+              startService: (service, admit) =>
+                Effect.flatMap(
+                  admit,
+                  (admission): Effect.Effect<ScheduledStart> =>
+                    admission._tag === "Blocked"
+                      ? Effect.succeed({ changed: false, gateBlocked: true as const })
+                      : Effect.promise(async () => {
+                          if (service.name === traefik) {
+                            expect(await readFile(fallback, "utf8")).toContain("traefik-diagnostics");
+                            expect(running.has(diagnostics)).toBe(true);
+                          }
+                          steps.push(`start:${service.name}`);
+                          running.add(service.name);
+                          return { changed: true };
+                        }),
+                ),
               execHealthcheck: () =>
                 Effect.sync(() => {
                   steps.push("healthy:diagnostics");

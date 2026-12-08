@@ -99,7 +99,7 @@ describe("drupal-contrib decomposition", () => {
           environment: {
             SIMPLETEST_BASE_URL: "http://appserver:{{ service.port }}",
             SIMPLETEST_DB:
-              "mysql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+              '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
             BROWSERTEST_OUTPUT_DIRECTORY: "/app/web/sites/simpletest/browser_output",
             MINK_DRIVER_ARGS_WEBDRIVER:
               '["chrome", {"browserName":"chrome","goog:chromeOptions":{"w3c":true,"args":["--headless=new","--disable-gpu","--no-sandbox"]}}, "http://chrome:4444"]',
@@ -139,7 +139,7 @@ describe("drupal-contrib decomposition", () => {
     });
   });
 
-  test("adds the nginx edge service and postgres SIMPLETEST_DB when nondefault options are supplied", () => {
+  test("adds the nginx edge service and database-dependent SIMPLETEST_DB when nondefault options are supplied", () => {
     const authoring = authoringOf(alternatives) as {
       services: Record<string, Record<string, unknown>>;
     };
@@ -151,7 +151,7 @@ describe("drupal-contrib decomposition", () => {
       environment: {
         SIMPLETEST_BASE_URL: "http://edge:{{ services.edge.port }}",
         SIMPLETEST_DB:
-          "pgsql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+          '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
       },
     });
     expect(authoring.services.edge).toEqual({
