@@ -9,7 +9,7 @@ import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-v
 import corePackage from "../../package.json";
 import { compileCliTo } from "../_support/compiled-cli.ts";
 import { withFifoChild } from "../cli/stdio-file-status-support.ts";
-import { writeLinkedPluginFixture, writeRecipeTsFixture } from "./fixtures/compiled-author-modules.ts";
+import { expectCompiledAuthorModulesLoad } from "./fixtures/compiled-author-modules.ts";
 import { stubContainerHelperDir } from "./fixtures/container-helper-stubs.ts";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
@@ -150,86 +150,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
       });
     }
 
-    const tsAppRoot = resolve(relocatedRoot, "ts-app");
-    await mkdir(tsAppRoot);
-    await Bun.write(
-      resolve(tsAppRoot, ".lando.yml"),
-      "name: compiled-author\nservices:\n  web:\n    type: nginx\n",
-    );
-    await Bun.write(
-      resolve(tsAppRoot, ".lando.local.ts"),
-      `
-      import { defineLandofile } from "@lando/sdk";
-      import { Effect } from "effect";
-      export default () => Effect.succeed(defineLandofile({ services: { web: { environment: { EXTRA: "host-modules" } } } }));
-    `,
-    );
-    const authorConfig = await runCommand([relocatedBinary, "app:config", "--format=json"], {
-      cwd: tsAppRoot,
-      env,
-    });
-    expect(authorConfig.exitCode, authorConfig.stderr + authorConfig.stdout).toBe(0);
-    expect(decodeEnvelope(authorConfig.stdout)).toMatchObject({
-      ok: true,
-      result: { landofile: { services: { web: { environment: { EXTRA: "host-modules" } } } } },
-    });
-
-    const codegenAppRoot = resolve(relocatedRoot, "codegen-app");
-    await mkdir(codegenAppRoot);
-    await Bun.write(
-      resolve(codegenAppRoot, ".lando.yml"),
-      "name: compiled-codegen\nservices:\n  web:\n    type: nginx\n",
-    );
-    await Bun.write(
-      resolve(codegenAppRoot, ".lando.local.ts"),
-      `
-      import { defineLandofile } from "@lando/sdk";
-      import { Effect } from "effect";
-      const generated = new Function("return 'generated'")();
-      export default () => Effect.succeed(defineLandofile({ services: { web: { environment: { EXTRA: generated } } } }));
-    `,
-    );
-    const codegenConfig = await runCommand([relocatedBinary, "app:config", "--format=json"], {
-      cwd: codegenAppRoot,
-      env,
-    });
-    expect(codegenConfig.exitCode).toBe(1);
-    expect(decodeEnvelope(codegenConfig.stdout)).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "LandofileParseError",
-        message: expect.stringContaining("Code generation from strings disallowed"),
-      },
-    });
-
-    const pluginRoot = resolve(relocatedRoot, "plugin");
-    await writeLinkedPluginFixture(pluginRoot);
-    const linked = await runCommand([relocatedBinary, "meta:plugin:link", pluginRoot, "--format=json"], {
-      cwd: appRoot,
-      env,
-    });
-    expect(linked.exitCode, linked.stderr + linked.stdout).toBe(0);
-    const pluginCommand = await runCommand([relocatedBinary, "compiled:hello", "--format=json"], {
-      cwd: appRoot,
-      env,
-    });
-    expect(pluginCommand.exitCode, pluginCommand.stderr + pluginCommand.stdout).toBe(0);
-    expect(decodeEnvelope(pluginCommand.stdout)).toMatchObject({
-      ok: true,
-      result: { message: "hello from disk" },
-    });
-
-    const recipeRoot = resolve(relocatedRoot, "compiled-recipe");
-    await writeRecipeTsFixture(recipeRoot);
-    const recipe = await runCommand([relocatedBinary, "meta:recipes:validate", recipeRoot, "--format=json"], {
-      cwd: appRoot,
-      env,
-    });
-    expect(recipe.exitCode, recipe.stderr + recipe.stdout).toBe(0);
-    expect(decodeEnvelope(recipe.stdout)).toMatchObject({
-      ok: true,
-      result: { valid: true, id: "compiled-recipe" },
-    });
+    await expectCompiledAuthorModulesLoad(relocatedBinary, relocatedRoot, env);
 
     const jqOk = await runCommand([relocatedBinary, "version", "--jq", ".ok"], {
       cwd: appRoot,
