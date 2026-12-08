@@ -172,6 +172,33 @@ describe("SourceSession git acquisition", () => {
     );
   });
 
+  test("stale fallback never reuses a commit cached for a different URL and ref", async () => {
+    const git = makeFakeGitTransport();
+    git.setRef("branch#main", FULL_SHA, { "first.txt": "first\n" });
+    const primed = { url: "https://example.test/recipe.git", ref: "branch#main" };
+    const other = { url: "https://example.test/recipe.git#branch", ref: "main" };
+    const networkDown = () => Object.assign(new Error("network down"), { kind: "fetch-failed" });
+    const stale: string[] = [];
+
+    await withTestSources({ git: git.transport }, ({ session }) =>
+      Effect.gen(function* () {
+        yield* session.acquireGit(primed);
+        git.nextError = networkDown();
+        const result = yield* Effect.result(
+          session.acquireGit(other, { onStaleFallback: (commit) => void stale.push(commit) }),
+        );
+        expect(result).toMatchObject({ _tag: "Failure", failure: { kind: "fetch-failed" } });
+        expect(stale).toEqual([]);
+        git.nextError = networkDown();
+        const reopened = yield* session.acquireGit(primed, {
+          onStaleFallback: (commit) => void stale.push(commit),
+        });
+        expect(reopened.key).toEqual({ kind: "git", commit: FULL_SHA });
+        expect(stale).toEqual([FULL_SHA]);
+      }),
+    );
+  });
+
   test("auth-tagged transport error preserves auth kind without stale fallback", async () => {
     const git = makeFakeGitTransport();
     git.nextError = Object.assign(new Error("Authentication failed: publickey"), {

@@ -111,7 +111,8 @@ export const sourceRecords = (state: StateStoreShape) => ({
       .open({
         root: "userCache",
         namespace: "sources",
-        key: `ref-${sha256Hex(`${url}#${ref}`)}`,
+        // URLs and literal refs cannot contain NUL, so the pair stays unambiguous.
+        key: `ref-${sha256Hex(`${url}\0${ref}`)}`,
         schema: Schema.NullOr(RefRecord),
         default: null,
         version: 1,
