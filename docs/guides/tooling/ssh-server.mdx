@@ -101,10 +101,10 @@ An SSH session gets sshd's login environment, not the service's. PHP and Compose
 
 ## Copy files with rsync or sftp
 
-Your app directory is already mounted at `/app`, so you don't need rsync to edit code. rsync over SSH is useful when you rehearse a deploy script that ships a build to a server. This copies `dist/` into `deploy-test` in the `www-data` home, `/var/www`, which Lando keeps across rebuilds. `--delete` removes files in `deploy-test` that aren't in `dist/`, so point it only at a directory you can lose:
+Your app directory is already mounted at `/app`, so you don't need rsync to edit code. rsync over SSH is useful when you rehearse a deploy script that ships a build to a server. This copies `public/` into `deploy-test` in the `www-data` home, `/var/www`, which Lando keeps across rebuilds. `--delete` removes files in `deploy-test` that aren't in `public/`, so point it only at a directory you can lose:
 
 ```sh
-rsync -av --delete dist/ ssh-demo:deploy-test/
+rsync -av --delete public/ ssh-demo:deploy-test/
 ssh ssh-demo ls deploy-test
 ```
 
@@ -171,7 +171,7 @@ If `lando start` says host port `2222` is already in use, another app or program
         <Run command={`lando app:config:set tooling.ssh-login '{"service":":host","cmd":"echo pwd | ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo"}' --type json`} />
         <Run command={`lando app:config:set tooling.ssh-php '{"service":":host","cmds":["ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo id -un","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo php -v","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo command -v php composer"]}' --type json`} />
         <Run command={`lando app:config:set tooling.ssh-env '{"service":":host","cmd":"ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo env"}' --type json`} />
-        <Run command={`lando app:config:set tooling.ssh-rsync '{"service":":host","cmds":["rsync -av --delete dist/ ssh-demo:deploy-test/","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo ls deploy-test"]}' --type json`} />
+        <Run command={`lando app:config:set tooling.ssh-rsync '{"service":":host","cmds":["rsync -av --delete public/ ssh-demo:deploy-test/","ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo ls deploy-test"]}' --type json`} />
         <Run command="lando app:config:set tooling.ssh-rsync.env.RSYNC_RSH 'ssh -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes'" />
         <Run command={`lando app:config:set tooling.ssh-sftp '{"service":":host","cmds":["sftp -F ssh_config -i test-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo:deploy-test/release.txt release-copy.txt","cat release-copy.txt"]}' --type json`} />
         <Run command={`lando app:config:set tooling.ssh-other-key '{"service":":host","cmd":"ssh -F ssh_config -i other-key -o IdentitiesOnly=yes -o BatchMode=yes ssh-demo true"}' --type json`} />
