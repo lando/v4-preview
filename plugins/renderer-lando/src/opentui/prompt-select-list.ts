@@ -1,6 +1,6 @@
-import { rankFuzzy } from "@lando/sdk/fuzzy";
+import { graphemes } from "../terminal-width.ts";
 
-import { choiceDescription, choiceLabel, selectedChoiceIndex } from "./prompt-choice.ts";
+import { choiceDescription } from "./prompt-choice.ts";
 import type {
   KeyEventLike,
   PromptDriverRequestLike,
@@ -12,10 +12,16 @@ import { type PromptDisposer, removeListener } from "./prompt-listeners.ts";
 import {
   TEXT_BOLD,
   applyMode,
-  describedPanelWidth,
-  issueRowsOf,
+  issueChromeRows,
   printableChar,
-} from "./prompt-select-described-chrome.ts";
+  selectFilterStatus,
+  selectPanelWidth,
+} from "./prompt-select-chrome.ts";
+import {
+  createSelectFilterState,
+  filterSelectChoices,
+  highlightSelectChoice,
+} from "./prompt-select-state.ts";
 import { type PromptModuleLike, promptSelectColors } from "./prompt-theme.ts";
 import {
   SELECT_PREVIEW_LAYOUT,
@@ -24,41 +30,38 @@ import {
   resolveSelectPreviewLayout,
 } from "./select-preview-layout.ts";
 
-export const addDescribedSelect = <R extends RendererLike>(
+export const addSelectList = <R extends RendererLike>(
   mod: PromptModuleLike<R>,
   renderer: R,
   panel: RenderableLike,
   request: PromptDriverRequestLike,
   done: (value: string) => void,
+  hasPreview: boolean,
 ): PromptDisposer => {
   const choices = request.choices ?? request.prompt.choices ?? [];
   const defaultRaw =
     request.defaultRaw ?? (request.prompt.default === undefined ? undefined : String(request.prompt.default));
-  const catalog: SelectOptionLike[] = choices.map((choice, index) => ({
-    name: choiceLabel(choice),
-    description: "",
-    value: String(index + 1),
-  }));
-  const issueRows = issueRowsOf(request);
-  let query = "";
-  let catalogHighlight = selectedChoiceIndex(choices, defaultRaw);
-  let searchAttached = false;
+  let state = createSelectFilterState(choices, defaultRaw);
+  const catalog = state.catalog;
+  const panelCols = () => selectPanelWidth(renderer, hasPreview ? SELECT_PREVIEW_LAYOUT.PANEL_MAX : 72);
   let previewChoice: string | undefined;
   let previewWindow: SelectDescriptionWindow | undefined;
-  let layout = resolveSelectPreviewLayout({
-    cols: renderer.width,
-    rows: renderer.height,
-    hasPreview: true,
-    optionCount: catalog.length,
-    issueRows,
-    searchRows: 0,
-  });
+  const resolveLayout = (issueRows: number) =>
+    resolveSelectPreviewLayout({
+      cols: renderer.width,
+      rows: renderer.height,
+      hasPreview,
+      optionCount: catalog.length,
+      issueRows,
+      searchRows: 0,
+    });
+  let layout = resolveLayout(0);
 
   const body = new mod.BoxRenderable(renderer, {
     id: "lando-prompt-select-body",
     flexDirection: layout.mode === "side" ? "row" : "column",
     gap: 1,
-    width: Math.max(10, describedPanelWidth(renderer) - SELECT_PREVIEW_LAYOUT.INNER_PAD),
+    width: Math.max(10, panelCols() - SELECT_PREVIEW_LAYOUT.INNER_PAD),
   });
   const select = new mod.SelectRenderable(renderer, {
     id: "lando-prompt-select",
@@ -66,7 +69,7 @@ export const addDescribedSelect = <R extends RendererLike>(
     height: layout.listRows,
     options: catalog,
     showDescription: false,
-    selectedIndex: catalogHighlight,
+    selectedIndex: state.selectedIndex,
     ...promptSelectColors(mod.theme),
     showScrollIndicator: false,
   });
@@ -94,6 +97,12 @@ export const addDescribedSelect = <R extends RendererLike>(
     content: "",
     fg: mod.theme.accent,
     height: 1,
+  });
+  const empty = new mod.TextRenderable(renderer, {
+    id: "lando-prompt-select-empty",
+    content: "No matches",
+    fg: mod.theme.muted,
+    visible: false,
   });
   preview.add?.(previewTitle);
   preview.add?.(previewBody);
@@ -124,53 +133,61 @@ export const addDescribedSelect = <R extends RendererLike>(
   };
 
   const applyLayout = (): void => {
-    layout = resolveSelectPreviewLayout({
-      cols: renderer.width,
-      rows: renderer.height,
-      hasPreview: true,
-      optionCount: catalog.length,
-      issueRows,
-      searchRows: query === "" ? 0 : 1,
-    });
-    panel.width = describedPanelWidth(renderer);
-    body.width = Math.max(10, describedPanelWidth(renderer) - SELECT_PREVIEW_LAYOUT.INNER_PAD);
+    const issueRows = issueChromeRows(request, panelCols() - SELECT_PREVIEW_LAYOUT.INNER_PAD);
+    const compact = issueRows > 0 && renderer.height < SELECT_PREVIEW_LAYOUT.CHROME_ROWS + issueRows + 2;
+    // Three panel children normally have two gap rows. Reclaim them before
+    // sacrificing validation, filter feedback, or the last two choice rows.
+    const budgetedIssueRows = compact ? issueRows - 2 : issueRows;
+    panel.gap = compact ? 0 : 1;
+    layout = resolveLayout(budgetedIssueRows);
+    panel.width = panelCols();
+    body.width = Math.max(10, panelCols() - SELECT_PREVIEW_LAYOUT.INNER_PAD);
+    if (!hasPreview) {
+      layout = {
+        ...layout,
+        listCols: Number(body.width),
+        listRows: Math.max(
+          2,
+          Math.min(
+            renderer.height - SELECT_PREVIEW_LAYOUT.CHROME_ROWS - budgetedIssueRows,
+            catalog.length + 1,
+          ),
+        ),
+      };
+    }
+    search.width = Number(body.width);
+    search.content = selectFilterStatus(
+      state.query,
+      state.options.length,
+      catalog.length,
+      Number(body.width),
+    );
+    select.visible = state.options.length > 0;
+    if (select.visible) select.focus?.();
+    empty.visible = state.options.length === 0;
+    empty.width = layout.listCols;
+    empty.height = layout.listRows;
     applyMode(layout, { body, select, preview });
     paintPreview(select.getSelectedIndex());
     renderer.requestRender?.();
   };
 
-  const applyQuery = (next: string): void => {
-    query = next;
-    if (query === "") {
-      if (searchAttached) {
-        panel.remove?.(search);
-        searchAttached = false;
-      }
-      select.options = catalog;
-      select.setSelectedIndex?.(catalogHighlight < catalog.length ? catalogHighlight : 0);
-      applyLayout();
-      return;
-    }
-    if (!searchAttached) {
-      panel.add?.(search, issueRows);
-      searchAttached = true;
-    }
-    search.content = query;
-    const hits = rankFuzzy(query, catalog, (option) => option.name);
-    select.options = hits.map((hit) => hit.item);
-    if (hits.length > 0) select.setSelectedIndex?.(0);
+  const applyQuery = (query: string): void => {
+    state = filterSelectChoices(state, query);
+    select.options = state.options;
+    if (state.options.length > 0) select.setSelectedIndex?.(state.selectedIndex);
     applyLayout();
   };
 
-  applyMode(layout, { body, select, preview });
-  paintPreview(catalogHighlight);
   body.add?.(select);
+  body.add?.(empty);
   body.add?.(preview);
+  panel.add?.(search);
   panel.add?.(body);
-  select.focus?.();
+  applyLayout();
 
   const onSelection = (index: number): void => {
-    if (query === "") catalogHighlight = index;
+    state = highlightSelectChoice(state, index);
     paintPreview(index);
   };
   select.on(mod.SelectRenderableEvents.SELECTION_CHANGED, onSelection);
@@ -190,21 +207,21 @@ export const addDescribedSelect = <R extends RendererLike>(
       }
       return;
     }
-    if (query !== "" && key.name === "escape") {
+    if (state.query !== "" && key.name === "escape") {
       key.preventDefault?.();
       applyQuery("");
       return;
     }
     if (key.name === "backspace") {
-      if (query === "") return;
+      if (state.query === "") return;
       key.preventDefault?.();
-      applyQuery(query.slice(0, -1));
+      applyQuery(graphemes(state.query).slice(0, -1).join(""));
       return;
     }
     const character = printableChar(key);
     if (character === undefined) return;
     key.preventDefault?.();
-    applyQuery(`${query}${character}`);
+    applyQuery(`${state.query}${character}`);
   };
   if (renderer.keyInput.prependListener !== undefined) {
     renderer.keyInput.prependListener("keypress", onKey);
