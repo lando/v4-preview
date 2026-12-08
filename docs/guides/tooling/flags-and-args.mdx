@@ -727,6 +727,13 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
     <Step name="run-deploy-with-default">
       <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"deploy\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
     </Step>
+    <Hidden reason="The command line carries neither the selector flag nor its value, whether typed, aliased, or defaulted">
+      <Step name="selector-never-reaches-the-command">
+        <Verify command="lando deploy -s worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --service=worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!--service)[^\"\\\\]|\\\\.)*\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
