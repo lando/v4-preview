@@ -56,7 +56,7 @@ const mutationIo = Effect.fnUntraced(function* (
         verb === "edit" ? readAppConfigFile(inputPath) : readMutableAppConfigFile(inputPath, verb),
       ),
     ),
-    editCommand: "lando app:config edit",
+    configCommand: "lando app:config",
     schema: "LandofileShape" as const,
     parse: (content: string) =>
       parseLandofile({ file: inputPath, content, cwd: appRoot }).pipe(

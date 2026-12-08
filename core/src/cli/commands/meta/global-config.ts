@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
-import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
+import { selectConfigValue } from "@lando/engine/config-write/selector";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
@@ -254,7 +254,9 @@ export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
   if (subcommand === "view") {
     const view = yield* globalConfigView();
     if (options.path === undefined) return view;
-    const value = getAtPath(view.landofile, options.path);
+    const value = yield* Effect.fromResult(
+      selectConfigValue(view.landofile, options.path, view.userLandofile),
+    );
     return { source: "global", path: options.path, ...(value === undefined ? {} : { value }) };
   }
   if (subcommand === "get") {
@@ -269,8 +271,8 @@ export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
         }),
       );
     }
-    const { landofile } = yield* globalConfigView();
-    const value = getAtPath(landofile, key);
+    const { landofile, userLandofile } = yield* globalConfigView();
+    const value = yield* Effect.fromResult(selectConfigValue(landofile, key, userLandofile));
     return { subcommand, key, ...(value === undefined ? {} : { value }) };
   }
   let filePath = options.userLandofilePath;

@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import type { StateStore } from "@lando/sdk/services";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 
 import {
   appConfigEdit,
@@ -67,6 +68,75 @@ describe("app config set", () => {
     expect(await readLandofile()).toBe(source.replace("        pathPrefix: /v1\n", ""));
   });
 
+  test("appends a scheduled job with [+] after the last entry", async () => {
+    // Given
+    const source =
+      'name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat # keep\n        every: "@every 5m"\n        run: echo heartbeat\n# tail\n';
+    await seed(source);
+    // When
+    const result = await run(
+      appConfigSet({
+        key: "services.web.schedule[+]",
+        value: "{name: report, every: '@every 1h', run: echo report}",
+        type: "yaml",
+        cwd: dir,
+      }),
+    );
+    // Then
+    expect(result).toMatchObject({ key: "services.web.schedule[+]", changed: true });
+    expect(await readLandofile()).toBe(
+      source.replace(
+        "# tail\n",
+        '      - name: report\n        every: "@every 1h"\n        run: "echo report"\n# tail\n',
+      ),
+    );
+  });
+
+  test("refuses an index past the end of a list without writing", async () => {
+    // Given
+    const source =
+      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    command:\n      - one\n";
+    await seed(source);
+    // When
+    const error = await run(
+      Effect.flip(appConfigSet({ key: "services.web.command[2]", value: "three", cwd: dir })),
+    );
+    // Then
+    expect(error).toMatchObject({
+      _tag: "LandofileWriteValidationError",
+      issues: [{ reason: "index-past-end", path: ["services", "web", "command", 2] }],
+    });
+    expect(await readLandofile()).toBe(source);
+  });
+
+  test("a refusal names its reason, where it stopped, and a verified whole-value replacement", async () => {
+    // Given
+    const source =
+      "name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    command: [one, two] # keep\n";
+    await seed(source);
+    // When
+    const error = await run(
+      Effect.flip(appConfigSet({ key: "services.web.command[0]", value: "three", cwd: dir })),
+    );
+    // Then
+    const command = `lando app:config set 'services.web.command' "<value>" --type yaml`;
+    expect(error).toMatchObject({
+      _tag: "LandofileWriteValidationError",
+      path: "services.web.command[0]",
+      issues: [
+        {
+          reason: "flow-collection",
+          path: ["services", "web", "command"],
+          suggestion: expect.stringContaining(`\`${command}\``),
+        },
+      ],
+      remediation: expect.stringMatching(
+        /^Replace `services\.web\.command` as a whole: .*lando app:config edit/u,
+      ),
+    });
+    expect(await readLandofile()).toBe(source);
+  });
+
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
     const source = "# keep\nname: myapp\nruntime: 4\nrouter: { }\n";
@@ -127,6 +197,88 @@ describe("app config set", () => {
       }),
     );
     expect(await readLandofile()).toContain("APP_ENV");
+  });
+});
+
+describe("app config entries selected by a field", () => {
+  const scheduled =
+    'name: myapp\nruntime: 4\nservices:\n  web:\n    image: nginx\n    schedule:\n      - name: heartbeat\n        every: "@every 5m"\n        run: echo heartbeat\n      - name: report # nightly\n        every: "@every 1h"\n        run: echo report\n        overlap: skip\n';
+
+  test("set changes one field of the named job", async () => {
+    // Given
+    await seed(scheduled);
+    // When
+    const result = await run(
+      appConfigSet({ key: "services.web.schedule[name=report].every", value: "@every 2h", cwd: dir }),
+    );
+    // Then
+    expect(result).toMatchObject({ key: "services.web.schedule[name=report].every", changed: true });
+    expect(await readLandofile()).toBe(scheduled.replace('"@every 1h"', '"@every 2h"'));
+  });
+
+  test("unset removes one field of the named job", async () => {
+    // Given
+    await seed(scheduled);
+    // When
+    const result = await run(appConfigUnset({ key: "services.web.schedule[name=report].overlap", cwd: dir }));
+    // Then
+    expect(result).toMatchObject({ changed: true });
+    expect(await readLandofile()).toBe(scheduled.replace("        overlap: skip\n", ""));
+  });
+
+  test("refuses a name two jobs share with every matching index, without writing", async () => {
+    // Given
+    const twins = scheduled.replace("name: heartbeat", "name: report");
+    await seed(twins);
+    // When
+    const error = await run(
+      Effect.flip(
+        appConfigSet({ key: "services.web.schedule[name=report].every", value: "@every 2h", cwd: dir }),
+      ),
+    );
+    // Then
+    if (!(error instanceof LandofileWriteValidationError)) throw error;
+    expect(Schema.encodeSync(LandofileWriteValidationError)(error)).toEqual({
+      _tag: "LandofileWriteValidationError",
+      message:
+        '`services.web.schedule[name=report].every` matches 2 entries of `services.web.schedule` whose `name` is "report".',
+      file: landofilePath(),
+      path: "services.web.schedule[name=report].every",
+      issues: [
+        {
+          path: ["services", "web", "schedule"],
+          message: "Entries 0, 1 all have this `name`.",
+          suggestion: "Select one by index, for example `services.web.schedule[0]`.",
+          reason: "ambiguous-selector",
+        },
+      ],
+      remediation:
+        "Address one entry by index (`services.web.schedule[0]`, `services.web.schedule[1]`), or give the entries distinct `name` values.",
+    });
+    expect(await readLandofile()).toBe(twins);
+  });
+
+  test("set refuses a name no job has instead of creating one; unset is a no-op", async () => {
+    // Given
+    await seed(scheduled);
+    // When
+    const error = await run(
+      Effect.flip(
+        appConfigSet({ key: "services.web.schedule[name=nightly].every", value: "@daily", cwd: dir }),
+      ),
+    );
+    const unset = await run(appConfigUnset({ key: "services.web.schedule[name=nightly]", cwd: dir }));
+    // Then
+    expect(error).toMatchObject({
+      issues: [
+        {
+          reason: "no-match",
+          suggestion: 'Append one with `services.web.schedule[+]` whose `name` is "nightly".',
+        },
+      ],
+    });
+    expect(unset).toMatchObject({ changed: false });
+    expect(await readLandofile()).toBe(scheduled);
   });
 });
 

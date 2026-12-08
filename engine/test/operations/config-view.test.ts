@@ -152,3 +152,30 @@ test("the result schema rejects projections carrying full trees and incomplete v
   ])
     expect(Schema.is(ConfigResultSchema)(result)).toBe(false);
 });
+
+test("raw get selects a config.yml list entry by a field and refuses a field two entries share", async () => {
+  await writeFile(
+    join(root, "config.yml"),
+    "jobs:\n  - name: a\n    every: 1h\n  - name: b\n    every: 2h\n  - name: b\n    every: 3h\n",
+  );
+  expect(await run({ subcommand: "get", source: "raw", key: "jobs[name=a].every" })).toMatchObject({
+    key: "jobs[name=a].every",
+    value: "1h",
+  });
+  expect(await run({ subcommand: "get", source: "raw", key: "jobs[name=c]" })).toEqual({
+    subcommand: "get",
+    key: "jobs[name=c]",
+    format: "table",
+  });
+  const ambiguous = await Effect.runPromise(
+    Effect.result(
+      config({ subcommand: "get", source: "raw", key: "jobs[name=b]" }).pipe(
+        Effect.provide(LandoConfigService.layer),
+      ),
+    ),
+  );
+  expect(ambiguous._tag === "Failure" && ambiguous.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: ["jobs"], reason: "ambiguous-selector" }],
+  });
+});

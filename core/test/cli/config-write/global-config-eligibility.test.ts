@@ -208,6 +208,27 @@ test("global config get selects a literal dotted key from the effective Landofil
   });
 });
 
+test("global config get and view select a list entry by a field and refuse a field two entries share", async () => {
+  await writeFile(
+    file(),
+    `${original}    x-jobs:\n      - name: report\n        every: 1h\n      - name: twin\n      - name: twin\n`,
+  );
+  expect(
+    await run(globalConfig({ subcommand: "get", key: "services.custom.x-jobs[name=report].every" })),
+  ).toEqual({ subcommand: "get", key: "services.custom.x-jobs[name=report].every", value: "1h" });
+  expect(await run(globalConfig({ path: "services.custom.x-jobs[name=nightly]" }))).toEqual({
+    source: "global",
+    path: "services.custom.x-jobs[name=nightly]",
+  });
+  const ambiguous = await run(
+    Effect.result(globalConfig({ subcommand: "get", key: "services.custom.x-jobs[name=twin]" })),
+  );
+  expect(Result.isFailure(ambiguous) && ambiguous.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: ["services", "custom", "x-jobs"], reason: "ambiguous-selector" }],
+  });
+});
+
 test("candidate validation retains exact deferred dependency sites through save, view and planning", async () => {
   const deferred = `${original}    depends_on: ["{{ app.name }}"]\n  global:\n    type: compose\n    image: alpine:3.21\n`;
   const compiled = await run(compileGlobalConfigDocument(file(), deferred));
