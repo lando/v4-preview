@@ -4,18 +4,22 @@ import { Effect, Schema } from "effect";
 import { compileResolvedRecipe } from "../../../src/recipes/compiled-source.ts";
 import { prepareRecipeInit } from "../../../src/recipes/prepared-init.ts";
 import { resolveRecipeSource } from "../../../src/recipes/resolved-source.ts";
+import { recipeTsConsent } from "../../../src/recipes/ts-consent.ts";
 
 export const compileTestSource = async (source: unknown, root: string) => {
-  const authoredSource = Schema.decodeUnknownSync(RecipeSource)(source);
+  const authoredSource = Schema.decodeUnknownSync(RecipeSource)(source, { onExcessProperty: "error" });
   return Effect.runPromise(
-    resolveRecipeSource({
-      id: authoredSource.id,
-      source: `${root}/recipe.ts`,
-      manifestYaml: "",
-      root,
-      authoredSource,
-      evaluation: "typescript",
-    }).pipe(Effect.flatMap(compileResolvedRecipe)),
+    resolveRecipeSource(
+      {
+        id: authoredSource.id,
+        source: `${root}/recipe.ts`,
+        manifestYaml: "",
+        root,
+        authoredSource,
+        evaluation: "typescript",
+      },
+      { recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized") },
+    ).pipe(Effect.flatMap(compileResolvedRecipe)),
   );
 };
 export const testSource = {

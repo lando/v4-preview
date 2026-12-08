@@ -12,8 +12,8 @@ const declaredEntry = (resolution: ResolvedRecipeSource, [collection, key]: Vali
       return typeof key === "number" ? resolution.configLayers[key] : undefined;
     case "files":
       return typeof key === "number" ? resolution.files[key] : undefined;
-    case "postInit":
-      return typeof key === "number" ? resolution.postInit[key] : undefined;
+    case "messages":
+      return typeof key === "number" ? resolution.messages[key] : undefined;
     default:
       return undefined;
   }

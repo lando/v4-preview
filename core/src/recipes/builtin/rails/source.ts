@@ -64,7 +64,7 @@ export const source = {
       },
     },
   },
-  files: [{ src: "assets/Gemfile", dest: "Gemfile", template: false }],
+  files: [{ src: "assets/Gemfile", dest: "Gemfile" }],
   variants: [
     {
       when: '{{ eq(options.database, "postgres") }}',
@@ -98,9 +98,8 @@ export const source = {
       },
     },
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.",
     },
   ],

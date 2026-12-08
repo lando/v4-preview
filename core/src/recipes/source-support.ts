@@ -1,6 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { RecipeManifestNotFoundError } from "@lando/sdk/errors";
+import { RecipeManifestNotFoundError, RecipeManifestValidationError } from "@lando/sdk/errors";
+import { validationIssue } from "@lando/sdk/schema";
 import type { RecipeTransportEvidence } from "./resolved-source-types";
 import type { ResolvedRecipe } from "./source";
 
@@ -75,6 +76,13 @@ export const resolveRecipeManifest = async (input: {
   const { publishedDir, safeSubpath, sourceKind, source, fail } = input;
   const recipeRoot = safeSubpath === undefined ? publishedDir : join(publishedDir, safeSubpath);
   const manifestPath = join(recipeRoot, "recipe.yml");
+  if (await recipeFileExists(join(recipeRoot, "recipe.ts"))) {
+    throw new RecipeManifestValidationError({
+      message: "Remote recipes must ship recipe.yml without a recipe.ts.",
+      source: recipeRoot,
+      issues: [validationIssue([], "Remove recipe.ts and publish exactly one declarative recipe.yml.")],
+    });
+  }
   if (!(await recipeFileExists(manifestPath))) {
     if (safeSubpath !== undefined) {
       fail({

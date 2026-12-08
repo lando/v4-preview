@@ -8,7 +8,6 @@ import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { exec, execStream } from "../src/podman/exec.ts";
 import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
 import { ContainerTransportError } from "../src/transport.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 
 const ctx = { providerId: "podman", remediation: "Run `lando doctor`.", env: {} } as const;
 const provider = ProviderId.make("podman");
@@ -123,7 +122,6 @@ const execApi = (input: {
         );
       }),
   };
-  installNonCompensatingExecUmask(api);
   rememberExecUmask(api, "container", { status: "ok", umask: "0022" });
   rememberContainerHasShell(api, "container", true);
   return { api, requests };

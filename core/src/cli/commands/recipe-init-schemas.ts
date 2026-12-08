@@ -11,9 +11,7 @@ export const RecipeInitPreviewSchema = Schema.Struct({
       bytes: Schema.Number,
     }),
   ),
-  actions: Schema.Array(
-    Schema.Struct({ index: Schema.Number, type: Schema.String, authorized: Schema.Boolean }),
-  ),
+  messages: Schema.Array(Schema.String),
   conflicts: Schema.Array(Schema.String),
   skippedScaffold: Schema.Array(Schema.String),
 });
@@ -28,16 +26,7 @@ export const InitAppResultSchema = Schema.Struct({
   appName: Schema.String,
   directory: Schema.String,
   answers: Schema.Record(Schema.String, Schema.Unknown),
-  postInit: Schema.Struct({
-    executed: Schema.Array(
-      Schema.Struct({
-        index: Schema.Number,
-        type: Schema.String,
-        verb: Schema.optionalKey(Schema.String),
-        skipped: Schema.optionalKey(Schema.Boolean),
-      }),
-    ),
-  }),
+  messages: Schema.Array(Schema.String),
   skippedScaffold: Schema.Array(Schema.String),
   preview: RecipeInitPreviewSchema,
   receipt: Schema.Struct({

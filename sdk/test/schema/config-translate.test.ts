@@ -68,7 +68,7 @@ describe("config translation schemas", () => {
         recipe: { id: "php", version: "1" },
         sourceId: "recipe",
         answers: { php: "8.5" },
-        secretAnswers: { pass: { disposition: "postInit.stdin" } },
+        secretAnswers: { pass: { disposition: "secret-store", reference: "${secret:API_KEY}" } },
       },
       true,
     ],

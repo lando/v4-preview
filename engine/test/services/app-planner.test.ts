@@ -841,7 +841,6 @@ describe("AppPlannerLayer.layer", () => {
         "service-lando.apache:ssl-module",
         "lando-log-redirect-mkdir:access",
         "lando-log-redirect:access",
-        "lando-log-redirect-mkdir:error",
         "lando-log-redirect:error",
       ]);
       expect(buildSteps?.slice(2)).toEqual([
@@ -855,12 +854,6 @@ describe("AppPlannerLayer.layer", () => {
           id: "lando-log-redirect:access",
           phase: "build",
           command: ["ln", "-sf", "/dev/stdout", "/usr/local/apache2/logs/access_log"],
-          user: "root",
-        },
-        {
-          id: "lando-log-redirect-mkdir:error",
-          phase: "build",
-          command: ["mkdir", "-p", "/usr/local/apache2/logs"],
           user: "root",
         },
         {

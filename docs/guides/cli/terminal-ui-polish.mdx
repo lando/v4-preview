@@ -14,6 +14,8 @@ Everyday CLI work lives in [everyday commands](./everyday-commands.mdx). Do not 
 
 You get a compact live task tree on the stderr terminal, even when you redirect stdout to a file. Piping stdout into another command switches to one line per event. plain and json output stay undecorated. So do non-TTY and CI output, unless the [color mode](#color-modes) is `always`. All narration, prompts, and notification controls use stderr, leaving stdout for command results and output. Result summaries use stdout's terminal width and styling. A missing native binding never fails the command. The process falls back to line input.
 
+The `lando` renderer leaves two kinds of step out of both surfaces when they finish in under a second with nothing to report: a build whose every step was cached, and the checks that keep global services running for another command. `plain`, `json`, and `verbose` narrate every event. [See the steps the default renderer leaves out](./verbosity-and-debug.mdx#see-the-steps-the-default-renderer-leaves-out) has the reader-facing rule and its test. The rule itself lives in `plugins/renderer-lando/src/task-tree-quiet.ts`.
+
 Redirect stderr to hide the tree without hiding your result summary. Prompts need terminal stdin and stderr, but still work with stdout redirected. Expand a task with Enter and collapse it with Escape; the alternate-screen tail and resize handling use the stderr terminal too.
 
 If you are changing renderer goldens, start from the contributing visual-QA page, then use this reference to check the presentation rules.

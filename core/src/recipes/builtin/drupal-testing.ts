@@ -16,8 +16,8 @@ const chrome = {
   },
 } as const;
 
-export const drupalDatabaseUrl = (driver: "mysql" | "pgsql") =>
-  `${driver}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}`;
+export const drupalDatabaseUrl =
+  '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}';
 
 export const drupalSimpletestBaseUrl = (service: "appserver" | "edge") =>
   service === "appserver" ? "http://appserver:{{ service.port }}" : "http://edge:{{ services.edge.port }}";
@@ -30,7 +30,7 @@ export const drupalTestingConfig = (webroot: string) =>
         depends_on: ["database", "chrome"],
         environment: {
           SIMPLETEST_BASE_URL: drupalSimpletestBaseUrl("appserver"),
-          SIMPLETEST_DB: drupalDatabaseUrl("mysql"),
+          SIMPLETEST_DB: drupalDatabaseUrl,
           BROWSERTEST_OUTPUT_DIRECTORY: `${webroot}/sites/simpletest/browser_output`,
           MINK_DRIVER_ARGS_WEBDRIVER:
             '["chrome", {"browserName":"chrome","goog:chromeOptions":{"w3c":true,"args":["--headless=new","--disable-gpu","--no-sandbox"]}}, "http://chrome:4444"]',
@@ -57,12 +57,6 @@ export const drupalTestingOverrides = (optIn: boolean) =>
       config: {
         services: { appserver: { environment: { SIMPLETEST_BASE_URL: drupalSimpletestBaseUrl("edge") } } },
       },
-    },
-    {
-      when: optIn
-        ? '{{ and(options.testing, eq(options.database, "postgres:16")) }}'
-        : '{{ eq(options.database, "postgres:16") }}',
-      config: { services: { appserver: { environment: { SIMPLETEST_DB: drupalDatabaseUrl("pgsql") } } } },
     },
   ] as const satisfies readonly RecipeConfigLayer[];
 

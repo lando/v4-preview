@@ -49,6 +49,25 @@
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
   },
   {
+    "fingerprint": "sha256:07ba5483558a04e309826e9a2fa73ef5f7c4f2ffc8770aafd523313c029b5929",
+    "changeKind": "union-narrowed",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf[1].secretAnswers.additionalProperties.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateRecipeRequestInput",
+        "path": "$.secretAnswers.additionalProperties.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeInput",
+        "path": "$.secrets.additionalProperties.anyOf"
+      }
+    ],
+    "justification": "Recipe translation and decomposition receive only stored-secret references. They do not accept raw secret values or executable init-only secret sinks."
+  },
+  {
     "fingerprint": "sha256:089adac7aedb2d084710bb642b7d4ba97ad6fd782730e4dbb066376db9eb46d9",
     "changeKind": "enum-widened",
     "locations": [
@@ -122,6 +141,29 @@
       }
     ],
     "justification": "The <Run command> branch gains an optional env map for hidden guide steps. The shell and library branches and every existing field are unchanged, so guides that validated before still validate."
+  },
+  {
+    "fingerprint": "sha256:0d1a8958c87d4604f7a257cd0a1b8c26391102a4491e450a7374b0bae2fe6910",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.fetchAllowlist"
+      },
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.runs"
+      },
+      {
+        "surface": "schema:RecipeSource",
+        "path": "$.fetchAllowlist"
+      },
+      {
+        "surface": "schema:RecipeSource",
+        "path": "$.runs"
+      }
+    ],
+    "justification": "Recipe init runs no authored commands and reads only declared support files from the acquired source. Author-controlled run and fetch allowlists are no longer applicable."
   },
   {
     "fingerprint": "sha256:0d7608fdac438112d08e2cfc5953ec14250fe2bcb618ea31f0223b3b9827fc64",
@@ -292,6 +334,17 @@
       }
     ],
     "justification": "Unreleased. LandoEvent and the renderer panel context carry CommandWarningCode, which gains the LANDO_DOTENV_NOT_WRITTEN arm. Existing event payloads decode unchanged."
+  },
+  {
+    "fingerprint": "sha256:1f6fcd855a39c69efa572a10da1a6a417a22c5a43840b395529d70a5a9a84952",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:RecipeSource",
+        "path": "$.files.items.anyOf"
+      }
+    ],
+    "justification": "Authored support files select rendering by suffix and can use an options-only when condition instead of template or engine keys. Inherited-file drops remain valid."
   },
   {
     "fingerprint": "sha256:2047bf0bb7fe56199df170a24f6e4a54b52759289bb0b8e4bf84b257d877605d",
@@ -526,6 +579,21 @@
     "justification": "Unreleased. The warning-code catalog gains `LANDO_RAILS_DATABASE_CONFIG`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app with a Rails service whose container environment or config/database.yml has a database isolation or mismatch hazard emits the new one."
   },
   {
+    "fingerprint": "sha256:2fbbe6a3aa8227033a884ba418e99263dc0689679611a29afc7937c1b0ac31dc",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.postInit"
+      },
+      {
+        "surface": "schema:RecipeSource",
+        "path": "$.postInit"
+      }
+    ],
+    "justification": "RecipeSource rejects postInit and RecipeManifest no longer carries executable actions. Ordered conditional messages replace authored hooks."
+  },
+  {
     "fingerprint": "sha256:30746961593d48f95a9fad7efe9e9cd630f99e4621cd2cf421d9bd47d60c789b",
     "changeKind": "property-added",
     "locations": [
@@ -541,6 +609,21 @@
         "version": 3
       }
     ]
+  },
+  {
+    "fingerprint": "sha256:32518a8ba25a68c68cb8e1d818e2b3987cb733858cde6eb9cd8700ed1fffb9cc",
+    "changeKind": "union-narrowed",
+    "locations": [
+      {
+        "surface": "schema:RecipeSource",
+        "path": "$.options.additionalProperties.anyOf[1].disposition.anyOf"
+      },
+      {
+        "surface": "schema:RecipeSourceOption",
+        "path": "$.anyOf[1].disposition.anyOf"
+      }
+    ],
+    "justification": "Authored secret options use only secret-store. Raw values and executable init-only secret sinks are not accepted by recipe init."
   },
   {
     "fingerprint": "sha256:328ace7ade6be92dc3a8c0ef1a3954b56c1c0f4d2ea40ccddebc46d552a811a0",
@@ -730,9 +813,13 @@
       {
         "surface": "schema:ServiceConfigInput",
         "path": "$.primary"
+      },
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.files.items.template"
       }
     ],
-    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+    "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning. Separately, a registered safe whole-file suffix opts a recipe support file into rendering, so plain sources copy byte-for-byte without a template flag."
   },
   {
     "fingerprint": "sha256:3d4c11136494b13c88a84e02f723ca8e563197856c8a31bb97a17f672a54737f",
@@ -794,6 +881,17 @@
       }
     ],
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:442ad6cb765babff44faaf5d487bbbf1fff2fa921ea70b8d00828bc6e8fe5509",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.files.items.engine"
+      }
+    ],
+    "justification": "A registered safe whole-file suffix selects the support-file engine. The recipe cannot override that choice with an engine field."
   },
   {
     "fingerprint": "sha256:446d3f5446928363048adf16882404203bab1f1c8510e569094e669968817d96",
@@ -1174,6 +1272,17 @@
     "justification": "Unreleased. Events and renderer panel contexts embed plans or Landofiles that gain the optional service dotenv field. Existing payloads decode unchanged; absence means no dotenv file."
   },
   {
+    "fingerprint": "sha256:6311bb1b9cf5af7f2a24636153b2b648b4612aadd217312e081a4ee36d875892",
+    "changeKind": "surface-removed",
+    "locations": [
+      {
+        "surface": "schema:RecipeChoicesFrom",
+        "path": "$"
+      }
+    ],
+    "justification": "The retired RecipeChoicesFrom schema described an executable command. Declarative prompt choices do not execute a host command."
+  },
+  {
     "fingerprint": "sha256:690ff23be434e80377d8ea3ebbb5a52280b7eb4fa7d9f60796bd2590997c2ae3",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1374,6 +1483,17 @@
       }
     ],
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
+  },
+  {
+    "fingerprint": "sha256:7ee1c02d9e508d98062ea0010381b2e84c8e9ff181de82520d324d5843e1141f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.prompts.items.disposition.anyOf"
+      }
+    ],
+    "justification": "Recipe secret prompts accept only a stored-secret reference. They no longer declare executable init-only secret sinks."
   },
   {
     "fingerprint": "sha256:7f012de6daf6f45aba882119ceb2bd995b80a4fa7d21dd7fdd672113bf75697e",
@@ -2391,6 +2511,17 @@
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
+    "fingerprint": "sha256:c4fdcb9fbfd88bacfca4212ed9146d69445cccf6ed2008f4c6cb9812c18a19b3",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateSecretReference",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Recipe translation accepts one canonical stored-secret reference. The removed union variants described init-only sinks and cannot be supplied to a declarative recipe."
+  },
+  {
     "fingerprint": "sha256:c6c45495e237671b3ce0f71f211745e889b7f02b656cd1595b96127f8b491890",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -2416,6 +2547,17 @@
       }
     ],
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
+  },
+  {
+    "fingerprint": "sha256:c9d1be0ff3911d68e1f4b062fc3affe4116d04386224cd16dc6c408cabdb96dd",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
   },
   {
     "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
@@ -2903,15 +3045,34 @@
     "justification": "Unreleased. A compiled Landofile embeds the authored service config, which gains the optional dotenv object as one union arm. Previously compiled documents decode unchanged."
   },
   {
-    "fingerprint": "sha256:d16da06063c98b36798815953de467bc6d633a5de5461ac72e48268704112cbb",
-    "changeKind": "unsupported-construct",
+    "fingerprint": "sha256:cffae6a3580044a5a33524cbbb466641dbe37f8a33fa4a89f08544f5fc20b391",
+    "changeKind": "property-removed",
     "locations": [
       {
-        "surface": "schema:ConfigTranslateInput",
-        "path": "$.anyOf"
+        "surface": "command:apps:init",
+        "path": "$.preview.actions"
+      },
+      {
+        "surface": "command:meta:recipes:describe",
+        "path": "$.preview.actions"
+      },
+      {
+        "surface": "command:meta:recipes:validate",
+        "path": "$.preview.actions"
       }
     ],
-    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+    "justification": "Init, describe and validate share a read-only preview of the applicable messages. Recipes no longer declare executable actions to preview."
+  },
+  {
+    "fingerprint": "sha256:d02a7f5bebb353bded8c42b85abc5b8c76c36951501e33b4a5f3d869870147d0",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "command:meta:recipes:describe",
+        "path": "$.postInit"
+      }
+    ],
+    "justification": "Recipe description reports applicable messages in its readiness preview. It no longer exposes a separate list of executable hooks."
   },
   {
     "fingerprint": "sha256:d486bed2418b72d0d7816d25abe8bf42e58cee385014355b0da86d1df1691f37",
@@ -3214,6 +3375,21 @@
       }
     ],
     "justification": "Unreleased. The config-lint rule registry gains `service.phpunit-env`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a PHP service that shadows a PHPUnit `<env>` name reports the new warning."
+  },
+  {
+    "fingerprint": "sha256:de172e3030474f130dd5307aace84f72e6f371bd14a6ae23c0fc1fb2175e619f",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "schema:PromptSpec",
+        "path": "$.choicesFrom"
+      },
+      {
+        "surface": "schema:RecipeManifest",
+        "path": "$.prompts.items.choicesFrom"
+      }
+    ],
+    "justification": "Recipe prompts use literal choices. The retired choicesFrom field executed a command; declarative choice sources are tracked separately in #2511."
   },
   {
     "fingerprint": "sha256:dee432fb140567edf6cd4fee6dbb686065c0d1a886b7f5aeac746a96f47b14d5",
@@ -6914,6 +7090,17 @@
       }
     ],
     "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
+    "fingerprint": "sha256:f318a476a15dfc7a31cd5b4c3953e057750dae5dc53e5039bf2663af8f940ace",
+    "changeKind": "property-removed",
+    "locations": [
+      {
+        "surface": "command:apps:init",
+        "path": "$.postInit"
+      }
+    ],
+    "justification": "Init emits conditional next-step messages. Its result reports emitted messages rather than receipts for executable hooks, which recipes no longer support."
   },
   {
     "fingerprint": "sha256:f32b6ae2ef742d02c289509d29538ce3bff8759b260baac8bb16570c6a2e640f",

@@ -4,26 +4,56 @@ import ts from "@typescript/typescript6";
 import type { WorkspacePackage } from "./boundary/graph.ts";
 import { readFileAtCommit, resolveMergeBase } from "./git-changes.ts";
 
+/**
+ * Top-level manifest fields nothing reads except as package metadata: not Bun's
+ * module resolution, `bun install`, builds, packaging, plugin discovery, or the
+ * codegen that runs bundled plugins to derive gitignored command surfaces.
+ * A change confined to these (and `exports`) reaches only modules that read the
+ * manifest as data. Anything else, including unknown fields, selects every test.
+ */
+const METADATA_FIELDS: ReadonlySet<string> = new Set([
+  "author",
+  "bugs",
+  "contributors",
+  "description",
+  "funding",
+  "homepage",
+  "keywords",
+  "license",
+  "repository",
+]);
+
 /** How one changed configuration file reaches tests. */
 type ConfigChange =
   | { readonly kind: "broad"; readonly path: string }
-  | { readonly kind: "exports"; readonly path: string; readonly specifiers: readonly string[] };
+  | {
+      readonly kind: "fields";
+      readonly path: string;
+      readonly fields: ReadonlySet<string>;
+      readonly specifiers: readonly string[];
+    };
 
 export interface ConfigImpact {
   /** The first changed configuration file that selects every test. */
   readonly broadPath?: string;
   /** Workspace export specifier -> absolute path of the manifest whose change re-targets it. */
   readonly exportManifests: ReadonlyMap<string, string>;
-  /** Absolute paths of workspace manifests whose only change is in `exports`. */
-  readonly exportsOnlyManifests: ReadonlySet<string>;
+  /** Absolute path of each workspace manifest whose change is attributable -> its changed top-level fields. */
+  readonly changedFields: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The same manifests by repository-relative path -> sorted changed fields, for reporting. */
+  readonly manifestFields: ReadonlyMap<string, readonly string[]>;
 }
 
 /**
- * Whether a module that imports a JSON manifest as data can observe its
- * `exports` field. Only a default import used solely as `binding.<field>`,
- * or named imports, with no field named `exports`, cannot.
+ * Whether a module that imports a JSON manifest as data can observe a change to
+ * `fields`. Only a default import used solely as `binding.<field>`, or named
+ * imports, naming none of `fields`, cannot.
  */
-const readsManifestExports = (source: ts.SourceFile, specifier: string): boolean => {
+const readsManifestFields = (
+  source: ts.SourceFile,
+  specifier: string,
+  fields: ReadonlySet<string>,
+): boolean => {
   const clauses = source.statements.flatMap((statement) =>
     ts.isImportDeclaration(statement) &&
     ts.isStringLiteral(statement.moduleSpecifier) &&
@@ -38,14 +68,14 @@ const readsManifestExports = (source: ts.SourceFile, specifier: string): boolean
     const named = clause.namedBindings;
     if (named && !ts.isNamedImports(named)) return true;
     for (const element of named?.elements ?? [])
-      if ((element.propertyName ?? element.name).text === "exports") return true;
+      if (fields.has((element.propertyName ?? element.name).text)) return true;
   }
   let observed = false;
   const visit = (node: ts.Node): void => {
     if (observed || ts.isImportDeclaration(node)) return;
     if (ts.isIdentifier(node) && bindings.has(node.text)) {
       const parent = node.parent;
-      observed = !ts.isPropertyAccessExpression(parent) || parent.name.text === "exports";
+      observed = !ts.isPropertyAccessExpression(parent) || fields.has(parent.name.text);
       return;
     }
     ts.forEachChild(node, visit);
@@ -81,12 +111,15 @@ const exportEntries = (value: unknown): ReadonlyMap<string, string> | undefined 
   return new Map(Object.entries(value).map(([key, target]) => [key, JSON.stringify(target)]));
 };
 
-/** Specifiers whose resolution differs, or undefined when the diff is not exports-only. */
+const changedFields = (before: Manifest, after: Manifest): ReadonlySet<string> =>
+  new Set(
+    [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+      (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]),
+    ),
+  );
+
+/** Specifiers whose resolution differs, or undefined when the selector cannot enumerate them. */
 const changedSpecifiers = (before: Manifest, after: Manifest): readonly string[] | undefined => {
-  const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
-  fields.delete("exports");
-  for (const field of fields)
-    if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) return undefined;
   const name = after.name;
   const old = exportEntries(before.exports);
   const next = exportEntries(after.exports);
@@ -99,25 +132,48 @@ const changedSpecifiers = (before: Manifest, after: Manifest): readonly string[]
   return subpaths.map((subpath) => (subpath === "." ? name : `${name}${subpath.slice(1)}`));
 };
 
+/** The change to a manifest, or undefined when it may alter resolution or installation. */
+const attributeChange = (
+  path: string,
+  before: Manifest,
+  after: Manifest,
+): Extract<ConfigChange, { kind: "fields" }> | undefined => {
+  const fields = changedFields(before, after);
+  if ([...fields].some((field) => field !== "exports" && !METADATA_FIELDS.has(field))) return undefined;
+  const specifiers = fields.has("exports") ? changedSpecifiers(before, after) : [];
+  return specifiers && { kind: "fields", path, fields, specifiers };
+};
+
 /**
- * Specifiers that load an exports-only-changed manifest as data without
- * reading its `exports`; neither the import nor its specifier literal links
- * the module to that change.
+ * Specifiers that load an attributably changed manifest as data without reading
+ * any changed field; neither the import nor its specifier literal links the
+ * module to that change.
  */
 export const blindManifestImports = (
   source: ts.SourceFile,
-  isExportsOnlyManifest: (specifier: string) => boolean,
+  changedManifestFields: (specifier: string) => ReadonlySet<string> | undefined,
 ): ReadonlySet<string> =>
   new Set(
-    source.statements.flatMap((statement) =>
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      isExportsOnlyManifest(statement.moduleSpecifier.text) &&
-      !readsManifestExports(source, statement.moduleSpecifier.text)
-        ? [statement.moduleSpecifier.text]
-        : [],
-    ),
+    source.statements.flatMap((statement) => {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
+      const specifier = statement.moduleSpecifier.text;
+      const fields = changedManifestFields(specifier);
+      return fields && !readsManifestFields(source, specifier, fields) ? [specifier] : [];
+    }),
   );
+
+/**
+ * Whether a literal in the module at repository-relative POSIX path `path` may
+ * name any workspace manifest: a bare `package.json` joined onto a computed
+ * directory, a template tail, or a glob. Only tests and repository scripts read
+ * workspace manifests this way; production code reaches its own manifest
+ * through an import.
+ */
+export const namesAnyManifest = (path: string, value: string): boolean =>
+  /(?:^|\/)(?:test|scripts)\//u.test(path) &&
+  (value === "package.json" ||
+    value === "/package.json" ||
+    (value.endsWith("/package.json") && value.includes("*")));
 
 export const classifyConfigChanges = async (input: {
   readonly root: string;
@@ -139,18 +195,24 @@ export const classifyConfigChanges = async (input: {
       if (mergeBase === undefined || !manifests.has(absolute)) return { kind: "broad", path };
       const before = parseManifest(await readFileAtCommit(input.root, mergeBase, path));
       const after = parseManifest(await Bun.file(absolute).text());
-      const specifiers = before && after ? changedSpecifiers(before, after) : undefined;
-      return specifiers ? { kind: "exports", path, specifiers } : { kind: "broad", path };
+      return (before && after && attributeChange(path, before, after)) ?? { kind: "broad", path };
     }),
   );
   const broadPath = changes.find((change) => change.kind === "broad")?.path;
   const exportManifests = new Map<string, string>();
-  const exportsOnlyManifests = new Set<string>();
+  const fields = new Map<string, ReadonlySet<string>>();
+  const manifestFields = new Map<string, readonly string[]>();
   for (const change of changes) {
     if (change.kind === "broad") continue;
     const manifest = resolve(input.root, change.path);
-    exportsOnlyManifests.add(manifest);
+    fields.set(manifest, change.fields);
+    manifestFields.set(change.path, [...change.fields].sort());
     for (const specifier of change.specifiers) exportManifests.set(specifier, manifest);
   }
-  return { ...(broadPath === undefined ? {} : { broadPath }), exportManifests, exportsOnlyManifests };
+  return {
+    ...(broadPath === undefined ? {} : { broadPath }),
+    exportManifests,
+    changedFields: fields,
+    manifestFields,
+  };
 };

@@ -45,6 +45,23 @@ lando info --renderer=json
 
 An unknown mode fails with `RendererSelectionError`.
 
+### See the steps the default renderer leaves out
+
+The default renderer keeps two kinds of step out of your progress when they finish in under a second with nothing to report:
+
+- A build in which every step was cached.
+- The checks that the global services your app needs, such as the router, are running. The phase around those checks keeps one row per global service in a terminal. Piped, it keeps one line, such as `▶ quiet-progress-demo global services ready (1 ✓ · 0 ✗) (24ms)`.
+
+Every other step is shown in full. A step of either kind is shown in full too when it warns, fails, prints output, or takes a second or longer, or when a warning appears while it runs. A build in which any step ran lists all of its steps and marks the cached ones.
+
+`--renderer=plain` narrates every step:
+
+```sh
+lando start --renderer=plain
+```
+
+`--format=json` and `--renderer=verbose` carry every event as well, whatever the default renderer shows.
+
 ## Turn on more output
 
 `--verbose` flips the default renderer to `verbose`. An explicit `--renderer`, `LANDO_RENDERER`, or `renderer:` config value stays put.
@@ -165,6 +182,24 @@ Lando doesn't pass `always`, `FORCE_COLOR`, or `CLICOLOR_FORCE` into a container
     <Step name="lando-debug">
       <Run command="lando version --renderer=lando --debug" expectExit={0} />
       <Verify command="lando version --renderer=lando --debug" expect={{ stdout: { regex: "." } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="quiet-steps-stay-in-plain" render={false} reason="Start keeps global service checks out of default progress; the plain renderer narrates them">
+    <Step name="start">
+      <UseFixture name="quiet-progress-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="default-keeps-one-line">
+      <Verify command="lando start" expect={{ stderr: { regex: "▶ quiet-progress-demo global services ready" } }} />
+      <Verify command="lando start" expect={{ stderr: { not: { regex: "▼ Global services quiet-progress-demo" } } }} />
+    </Step>
+    <Step name="plain-narrates-every-step">
+      <Verify command="lando start --renderer=plain" expect={{ stderr: { regex: "▼ Global services quiet-progress-demo" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 

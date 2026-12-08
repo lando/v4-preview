@@ -78,7 +78,7 @@ export const recipeSchemaIssues = (
   return first === undefined ? [recipeIssue(reason, authoredPath([]), fallback)] : [first, ...rest];
 };
 
-const SECTION_ORDER = ["options", "config", "variants", "configLayers", "files", "postInit", "context"];
+const SECTION_ORDER = ["options", "config", "variants", "configLayers", "files", "messages", "context"];
 
 const compareSegments = (left: string | number | undefined, right: string | number | undefined) => {
   if (left === right) return 0;

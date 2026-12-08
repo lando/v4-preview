@@ -41,7 +41,6 @@ export const recompiledBundledDigest = async (manifest: RecipeManifest) => {
         sourceKind: "bundled",
         packageName: `@lando/recipe-${source.value.id}`,
         assets,
-        inputs: {},
         parents,
         configLayers: current.configLayers.map(({ value }) => value),
       }),

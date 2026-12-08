@@ -12,6 +12,7 @@ import { resolveRecipeSource } from "../../recipes/resolved-source";
 import { retainedRecipeSourceStore } from "../../recipes/runtime-sources";
 import { resolveRecipeRef } from "../../recipes/source";
 import { mapSourceAcquisitionError } from "../../recipes/source-session";
+import type { RecipeTsConsent } from "../../recipes/ts-consent";
 import { defaultAppNameFromCwd } from "./init-app-name";
 import { initOptionPrompts } from "./init-option-answers";
 import { loadRecipeEncoder } from "./init-preparation";
@@ -45,7 +46,6 @@ export const RecipesDescribeResultSchema = Schema.Struct({
   tags: Schema.Array(Schema.String),
   prompts: Schema.Array(RecipesPromptSchema),
   files: Schema.Array(Schema.String),
-  postInit: Schema.Array(Schema.String),
   ...RecipeReadinessFields,
 });
 export type RecipesDescribeResult = typeof RecipesDescribeResultSchema.Type;
@@ -70,6 +70,7 @@ const inspectionRef = (ref: string, cwd: string, pathOnly: boolean): string => {
 export interface InspectRecipeOptions {
   readonly cwd: string;
   readonly registryUrl?: string;
+  readonly recipeTsConsent: RecipeTsConsent;
 }
 
 const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
@@ -78,15 +79,11 @@ const inspectWithSources = Effect.fn("Recipes.inspectWithSources")(function* (
   pathOnly: boolean,
 ) {
   const resolved = yield* resolveRecipeRef(inspectionRef(ref, options.cwd, pathOnly), options);
-  const resolution = yield* resolveRecipeSource(
-    resolved,
-    options.sources === undefined
-      ? {}
-      : {
-          sources: options.sources,
-          ...(options.registryUrl === undefined ? {} : { registryUrl: options.registryUrl }),
-        },
-  );
+  const resolution = yield* resolveRecipeSource(resolved, {
+    ...(options.sources === undefined ? {} : { sources: options.sources }),
+    ...(options.registryUrl === undefined ? {} : { registryUrl: options.registryUrl }),
+    recipeTsConsent: options.recipeTsConsent,
+  });
   const compiled = yield* compileResolvedRecipe(resolution);
   const encoder = yield* Effect.promise(loadRecipeEncoder);
   const preparation = yield* prepareRecipeInit({
@@ -156,7 +153,6 @@ export const recipesDescribe = Effect.fn("Recipes.describe")(function* (
     tags: [...(manifest.tags ?? [])],
     prompts: promptsFromManifest(manifest),
     files: (manifest.files ?? []).map(({ dest }) => dest),
-    postInit: (manifest.postInit ?? []).map(({ type }) => type),
     ...readiness,
   } satisfies RecipesDescribeResult;
 });
@@ -185,7 +181,6 @@ export const renderRecipesDescribeResult = (result: RecipesDescribeResult): stri
     ...(result.tags.length === 0 ? [] : [`tags: ${result.tags.join(", ")}`]),
     ...result.prompts.map((prompt) => `  ${prompt.name} (${prompt.type}) - ${prompt.message}`),
     `files: ${result.files.join(", ")}`,
-    `postInit: ${result.postInit.join(", ")}`,
   ].join("\n");
 export const renderRecipesValidateResult = (result: RecipesValidateResult): string =>
   `${result.source} is a valid recipe source (id: ${result.id}; readiness: ${result.readiness}; history eligible: ${result.historyEligible}).`;

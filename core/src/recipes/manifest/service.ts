@@ -15,16 +15,11 @@ import { resolveRecipeSource } from "../resolved-source";
 import { retainedRecipeSourceStore } from "../runtime-sources";
 import { invalidRecipeMessage } from "../source-parse";
 import { mapSourceAcquisitionError } from "../source-session";
-import { postInitSemanticIssues } from "./action-semantics.ts";
+import { recipeTsConsent } from "../ts-consent";
 
 export { RecipeManifestService } from "@lando/sdk/services";
 
 const UNSUPPORTED_REMEDIATION = "Remove the section; this surface is not supported.";
-
-// Forward-compat verb gate: every shipped `bun:` verb is supported, so this
-// set is empty. A future deferred verb is added here to fail loudly before
-// strict decode instead of as an opaque union mismatch.
-const REJECTED_BUN_VERBS = new Set<string>();
 
 // Forward-compat prompt-type gate: every published prompt type (including
 // `editor`) is supported in recipes, so this set is empty. A future deferred
@@ -55,32 +50,11 @@ const scanPromptUnsupported = (parsed: unknown, source: string): UnsupportedFind
   return undefined;
 };
 
-const scanPostInitUnsupported = (parsed: unknown, source: string): UnsupportedFinding | undefined => {
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-  const obj = parsed as Record<string, unknown>;
-  const actions = obj.postInit;
-  if (!Array.isArray(actions)) return undefined;
-
-  for (const [index, raw] of actions.entries()) {
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
-    const action = raw as Record<string, unknown>;
-    if (action.type !== "bun") continue;
-    const verb = action.verb;
-    if (typeof verb !== "string") continue;
-    if (REJECTED_BUN_VERBS.has(verb)) {
-      return {
-        message: `postInit \`bun\` verb \`${verb}\` (postInit[${index}]) is not supported in recipes at ${source}.`,
-      };
-    }
-  }
-  return undefined;
-};
-
 const rejectUnsupportedSections = (
   source: string,
   parsed: unknown,
 ): Effect.Effect<unknown, NotImplementedError> => {
-  const finding = scanPromptUnsupported(parsed, source) ?? scanPostInitUnsupported(parsed, source);
+  const finding = scanPromptUnsupported(parsed, source);
   if (finding === undefined) return Effect.succeed(parsed);
   return Effect.fail(
     new NotImplementedError({
@@ -129,26 +103,16 @@ const validateSemantics = (
       seen.add(prompt.name);
     }
 
-    // `choices:` is required and non-empty for `select`/`multiselect`,
-    // unless `choicesFrom:` supplies them dynamically.
     for (const [index, prompt] of manifest.prompts.entries()) {
       if (prompt.type !== "select" && prompt.type !== "multiselect") continue;
-      if (prompt.choicesFrom !== undefined) continue;
       if (prompt.choices === undefined || prompt.choices.length === 0) {
         issues.push(
           validationIssue(
             ["prompts", index],
-            `("${prompt.name}", type: ${prompt.type}): choices must be a non-empty list (or use choicesFrom:).`,
+            `("${prompt.name}", type: ${prompt.type}): choices must be a non-empty list.`,
           ),
         );
       }
-    }
-  }
-
-  if (manifest.postInit !== undefined) {
-    for (const [index, action] of manifest.postInit.entries()) {
-      for (const issue of postInitSemanticIssues(action, manifest.prompts ?? []))
-        issues.push(validationIssue(["postInit", index], issue));
     }
   }
 
@@ -183,7 +147,11 @@ const parseWithSources = Effect.fn("RecipeManifestService.parseWithSources")(fun
       manifestYaml: content,
       root: isAbsolute(source) ? dirname(source) : undefined,
     },
-    sources === undefined ? {} : { sources },
+    {
+      // The manifest service has no host terminal to consent through.
+      recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+      ...(sources === undefined ? {} : { sources }),
+    },
   );
   const { compileResolvedRecipeSource } = yield* Effect.promise(() => import("../compiled-source"));
   const manifest = yield* compileResolvedRecipeSource(resolution);

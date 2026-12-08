@@ -40,7 +40,5 @@ export const source = {
       },
     },
   },
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to serve the Jekyll site." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to serve the Jekyll site." }],
 } as const satisfies RecipeSource;

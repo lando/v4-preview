@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256Hex } from "@lando/sdk/digest";
 import { override, withValueOrigins } from "@lando/sdk/landofile";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -15,6 +14,7 @@ import {
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
 import { type AuthoredDocument, authoredDocumentFrom, emptyProvenance } from "../src/provenance.ts";
 import { loadLandofileFile } from "../src/service.ts";
+import { landofileSourceDigest } from "../src/source-file.ts";
 import { provenanceIn } from "./provenance-support.ts";
 
 test.each(["base", "dist", "upstream", "canonical", "local", "user"] as const)(
@@ -100,7 +100,7 @@ test.each([
           form,
           content,
           document: { password: raw },
-          digest: sha256Hex(content),
+          digest: landofileSourceDigest(new TextEncoder().encode(content)),
         },
       ],
     },
@@ -126,7 +126,7 @@ test("does not turn missing or synthesized origins into occurrence evidence", ()
           form: "yaml" as const,
           content: "",
           document,
-          digest: sha256Hex(""),
+          digest: landofileSourceDigest(new Uint8Array()),
         },
       ],
     },
@@ -161,7 +161,7 @@ test("committed proof walks authored directives and list env without proving unr
       layer: "canonical",
       document,
       content: "",
-      digest: sha256Hex(""),
+      digest: landofileSourceDigest(new Uint8Array()),
     }),
   );
   expect(committedSensitiveLiterals(prepared.value, prepared.provenance)).toEqual(
@@ -198,7 +198,7 @@ test.each([
       layer: "canonical",
       document,
       content: "",
-      digest: sha256Hex(""),
+      digest: landofileSourceDigest(new Uint8Array()),
       include: { kind: "landofile", location },
     }),
   );

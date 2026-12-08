@@ -8,7 +8,7 @@ tags: [docs, service, lando, boot]
 
 # See what lando.boot adds
 
-Every `type: lando` service includes `lando.boot`, which creates the directories that Lando's environment and certificate features use. It runs `mkdir -p` during the image build at priority 100. This creates directories without mounting over files already in the image:
+Every `type: lando` service includes `lando.boot`, which creates the directories that Lando's environment and certificate features use. At priority 100 it adds one build step that creates these directories in the service image:
 
 ```text
 /etc/lando
@@ -16,17 +16,18 @@ Every `type: lando` service includes `lando.boot`, which creates the directories
 /etc/lando/certs
 ```
 
+The step runs no command in the image, so it works on images with no shell or `mkdir`. The provider
+copies an empty directory into `/etc/lando/env.d` and `/etc/lando/certs`. Each copy commits an image
+layer, so `/etc/lando` gets no copy of its own: it is created as the parent of the other two. New
+directories are owned by root with mode `0755`. A directory the image already has keeps its owner,
+its mode, and its files, and a symlinked directory keeps pointing where it did.
+
 Because the scaffold is not a mount, it does not hide files that higher-priority features add under
-these directories. The scaffold step declares `user: root`, the same per-step `user` any build step
-can name (see [Run build steps as root or as your app user](./build-steps.mdx)). Planning resolves
-every step's user before the provider runs, so the provider never re-resolves one. When the base is a
-referenced parent image, the artifact realizer still builds a local intermediate base from that
-parent and inspects the built artifact to learn that image's own effective user, because that
-identity is not knowable at planning time. The realizer then emits a `USER` switch only when a step's
-resolved user differs from the active one and restores the service's final user after the last step.
-That final user is `services.<name>.user` when you set it, otherwise the base image's own user. A
-service `user:` override is therefore both the identity the derived artifact ends on and the identity
-the container runs as.
+these directories. The step names no `user` and switches no user: a directory copy doesn't run as
+anyone, so the derived image ends on the same user it would have without `lando.boot`. That final
+user is `services.<name>.user` when you set it, otherwise the base image's own user. Build steps
+that do run commands can name a user; see
+[Run build steps as root or as your app user](./build-steps.mdx).
 
 `lando.certs` mounts service leaf material under the certificate directory. `lando.security`
 creates `/etc/lando/certs` itself when it writes the injected CA bundle described in

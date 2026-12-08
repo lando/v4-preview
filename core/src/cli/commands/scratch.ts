@@ -42,6 +42,7 @@ import { extractSpecAbortSignal } from "../spec/command-base";
 import { commandResultFormatAmong, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { patternRouteText } from "./connection-summary";
 import { renderLogsAppResult } from "./logs";
+import { withRecipeTsAuthority } from "./recipe-ts-authorization";
 import { SCRATCH_STATUS_TONES, summaryToneFromTable } from "./service-summary";
 
 export interface ScratchStartOptions {
@@ -54,12 +55,12 @@ export interface ScratchStartOptions {
   readonly answersFile?: string;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  readonly recipeTsConsent?: ScratchAcquireInput["recipeTsConsent"];
   readonly isolate?: IsolateMode;
   readonly cwdMountTarget?: string;
   readonly shareGlobalStorage?: boolean;
   readonly excludes?: NonNullable<ScratchAcquireInput["excludes"]>;
   readonly keepOnFailure?: boolean;
-  readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
   readonly hostnames?: ReadonlyArray<string>;
@@ -203,6 +204,7 @@ export const scratchStartOptionsFromInput = (input: unknown): ScratchStartOption
     answers,
     ...(typeof flags.answers === "string" ? { answersFile: flags.answers } : {}),
     yes: flags.yes === true,
+    ...withRecipeTsAuthority(input),
     nonInteractive:
       flags.interactive === true
         ? false
@@ -212,7 +214,6 @@ export const scratchStartOptionsFromInput = (input: unknown): ScratchStartOption
     ...(flags["share-global-storage"] === true ? { shareGlobalStorage: true } : {}),
     ...(excludes.length === 0 ? {} : { excludes }),
     ...(flags["keep-on-failure"] === true ? { keepOnFailure: true } : {}),
-    ...(flags["run-post-init"] === true ? { runPostInit: true } : {}),
     ...(flags["no-local-overrides"] === true ? { noLocalOverrides: true } : {}),
     ...(flags["no-hostname-suffix"] === true ? { noHostnameSuffix: true } : {}),
     ...(hostnames.length === 0 ? {} : { hostnames }),
@@ -319,12 +320,12 @@ export const scratchStartWithSource = Effect.fn("Scratch.start")(function* (
     ...(Object.keys(answers).length === 0 ? {} : { answers }),
     ...(options.yes === undefined ? {} : { yes: options.yes }),
     ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+    ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
     ...(options.isolate === undefined ? {} : { isolate: options.isolate }),
     ...(options.cwdMountTarget === undefined ? {} : { cwdMountTarget: options.cwdMountTarget }),
     ...(options.shareGlobalStorage === undefined ? {} : { shareGlobalStorage: options.shareGlobalStorage }),
     ...(options.excludes === undefined ? {} : { excludes: options.excludes }),
     ...(options.keepOnFailure === undefined ? {} : { keepOnFailure: options.keepOnFailure }),
-    ...(options.runPostInit === undefined ? {} : { runPostInit: options.runPostInit }),
     ...(options.noLocalOverrides === undefined ? {} : { noLocalOverrides: options.noLocalOverrides }),
     ...(options.noHostnameSuffix === undefined ? {} : { noHostnameSuffix: options.noHostnameSuffix }),
     ...(options.hostnames === undefined ? {} : { hostnames: options.hostnames }),

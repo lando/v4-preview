@@ -3,6 +3,7 @@ import type { LandoEvent } from "@lando/sdk/services";
 
 import { isRenderableTaskTreeEvent, renderLandoLine } from "./format.ts";
 import { TaskTreeCollection } from "./task-tree-collection.ts";
+import type { QuietTreeLedger } from "./task-tree-quiet.ts";
 
 export interface LiveRegionHandle {
   setFooter(lines: ReadonlyArray<string>): void;
@@ -20,7 +21,7 @@ export interface LiveRegionHandle {
 export const makeTaskTreeSubstrateHandler = (
   io: RendererNarrationIO,
   controller: LiveRegionHandle,
-  color: boolean,
+  { color, ledger }: { readonly color: boolean; readonly ledger: QuietTreeLedger },
 ) => {
   let terminalColumns = io.terminalColumns;
   let terminalRows = io.terminalRows;
@@ -39,11 +40,18 @@ export const makeTaskTreeSubstrateHandler = (
   );
   const renderFooter = output.render;
   const consume = async (event: LandoEvent): Promise<void> => {
+    const note = ledger.observe(event);
     if (isRenderableTaskTreeEvent(event)) {
       const expandedTaskId = viewModel.expandedTaskId;
       const result = viewModel.consume(event);
       if (expandedTaskId !== undefined && viewModel.expandedTaskId === undefined) {
         await controller.exitFullTail();
+      }
+      if (note.kind === "closed" && note.presentation === "hidden" && viewModel.retire(note.parentId)) {
+        // Erase the rows instead of releasing them into scrollback.
+        if (viewModel.frameLines().length === 0) controller.clearFooter();
+        else renderFooter();
+        return;
       }
       if (
         event._tag === "task.tree.complete" &&
@@ -58,7 +66,10 @@ export const makeTaskTreeSubstrateHandler = (
       return;
     }
     const line = renderLandoLine(event, true, terminalColumns, color);
-    if (line !== null) controller.commitScrollback(line.endsWith("\n") ? line : `${line}\n`);
+    if (line === null) return;
+    // The open trees are this notice's context, so they stay in the frame.
+    ledger.noteNotice();
+    controller.commitScrollback(line.endsWith("\n") ? line : `${line}\n`);
   };
   const resize = (width: number, height: number): void => {
     terminalColumns = width;
@@ -69,7 +80,6 @@ export const makeTaskTreeSubstrateHandler = (
     viewModel.openSession(commandId);
   };
   const closeSession = (): ReadonlyArray<string> => viewModel.closeSession();
-  const hasTasks = (): boolean => viewModel.hasTasks();
   return {
     viewModel,
     consume,
@@ -77,7 +87,6 @@ export const makeTaskTreeSubstrateHandler = (
     renderFooter,
     openSession,
     closeSession,
-    hasTasks,
     dispose: () => viewModel.dispose(),
   };
 };

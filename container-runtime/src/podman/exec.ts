@@ -13,7 +13,6 @@ import {
 import {
   type ExecOptions as TransportOptions,
   isPodmanAttachCopyError,
-  prepareExecCommand,
   execStream as transportExecStream,
 } from "./exec-transport.ts";
 
@@ -80,15 +79,7 @@ export const execStream = (
           ...(target.expectedContainerId === undefined ? {} : { containerId: target.expectedContainerId }),
         }),
       );
-    return withCrunExecDenial(
-      target,
-      options,
-      supervisedExecStream(plan, target, command, {
-        ...options,
-        prepareCommand: (containerId) =>
-          prepareExecCommand(plan, target, command, { ...options, containerId }),
-      }),
-    );
+    return withCrunExecDenial(target, options, supervisedExecStream(plan, target, command, options));
   }).pipe(Stream.withSpan("RuntimeProvider.execStream"));
 
 export const exec = Effect.fn("RuntimeProvider.exec")(function* (
