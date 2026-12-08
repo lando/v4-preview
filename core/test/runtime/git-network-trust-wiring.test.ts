@@ -107,6 +107,32 @@ for (const owner of ["landofile", "recipe"]) {
   }
 }
 
+test.each([
+  ["EAI_AGAIN", true],
+  ["ENOTFOUND", true],
+  ["ECONNRESET", true],
+  ["EPROTO", false],
+])("a bundled Git %s transport failure is temporary: %p", async (code, transient) => {
+  const failing = Object.assign(
+    () => Promise.reject(Object.assign(new Error(`transport failed: ${code}`), { code })),
+    { preconnect: () => {} },
+  );
+  const runner = { ...makeTestProcessRunner(), run: () => Effect.die("host Git must not run") };
+  const transports = await Effect.runPromise(
+    retainedSourceTransports().pipe(
+      Effect.provideService(ProcessRunner, runner),
+      Effect.provide(layerWith({ fetch: failing, env: {}, systemCaPems: () => [] })),
+      Effect.provideService(NetworkTrust, { proxy: { noProxy: [] }, caPems: [], trustHost: true }),
+    ),
+  );
+  const resolve = transports.transports.git?.resolve;
+  if (resolve === undefined) throw new Error("composition must supply Git discovery");
+  const error = await resolve({ url: "https://example.test/repo.git" }).catch((cause: unknown) => cause);
+  expect(error).toMatchObject({ kind: "fetch-failed" });
+  if (transient) expect(error).toMatchObject({ transient: true });
+  else expect(error).not.toHaveProperty("transient");
+});
+
 test("HTTPS Git discovery refuses a redirect to plain HTTP before any credential fallback", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lando-git-redirect-"));
   const cert = join(directory, "cert.pem");
