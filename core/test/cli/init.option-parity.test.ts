@@ -601,7 +601,6 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         yes: true,
         answers: { name: "craft-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
