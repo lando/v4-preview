@@ -16,6 +16,7 @@ import type {
   CompatibilityException,
   CompatibilityReview,
   JsonSchema,
+  PersistedStoreId,
 } from "../../../scripts/schema-compatibility/model.ts";
 import {
   formatReviewSuggestions,
@@ -89,14 +90,15 @@ describe("compatibility review files", () => {
     ]);
   });
 
-  test.each([
-    [5, true],
-    [4, false],
-  ])("applies the review's persistedState version %d to every change it lists", (version, accepted) => {
-    // Given persisted surfaces whose store advanced from 4 to 5, and a review declaring one version.
+  test("enforces each change's own persistedState", () => {
+    // Given persisted surfaces whose store advanced from 4 to 5, one change proving 5 and one stale at 4.
+    const reviewed = portAndName("Version 5 rewrites both fields.");
     const review = {
-      ...portAndName("Version 5 rewrites both fields."),
-      persistedState: [{ store: "applied-state" as const, version }],
+      ...reviewed,
+      changes: reviewed.changes.map((change, index) => ({
+        ...change,
+        persistedState: [{ store: "applied-state" as const, version: index === 0 ? 5 : 4 }],
+      })),
     };
     const persistedStoresBySurface = new Map(
       listedSurfaces.map((surface) => [surface, new Set(["applied-state"] as const)]),
@@ -110,10 +112,17 @@ describe("compatibility review files", () => {
       baseStoreVersions: { "applied-state": 4 },
     });
 
-    // Then only the current version proves the migration, for both changes.
+    // Then only the change declaring the current version is accepted, at its listed surfaces.
     expect(
-      findings.filter((entry) => listedSurfaces.includes(entry.surface)).map((entry) => entry.accepted),
-    ).toEqual([accepted, accepted, accepted, accepted]);
+      findings
+        .filter((entry) => listedSurfaces.includes(entry.surface))
+        .map(({ surface, path, accepted }) => [surface, path, accepted]),
+    ).toEqual([
+      ["schema:Alpha", "$.name", false],
+      ["schema:Alpha", "$.port", true],
+      ["schema:Beta", "$.name", false],
+      ["schema:Beta", "$.port", true],
+    ]);
   });
 
   test("rejects a fingerprint reviewed in two files", async () => {
@@ -159,6 +168,12 @@ describe("compatibility review files", () => {
     ["a blank justification", "blank.json", { ...valid, justification: "  " }, "empty justification"],
     ["an unknown key", "extra.json", { ...valid, origin: "Config" }, "must contain"],
     ["no changes", "empty.json", { ...valid, changes: [] }, "lists no changes"],
+    [
+      "a file-level persistedState",
+      "file-level.json",
+      { ...valid, persistedState: [{ store: "applied-state", version: 1 }] },
+      "must contain",
+    ],
     ["a non-slug file name", "Port_Name.json", valid, "lowercase kebab-case"],
     ["a file that is not JSON", "notes.txt", valid, "only <slug>.json"],
     [
@@ -264,6 +279,140 @@ describe("compatibility review suggestions", () => {
     expect(suggestion).toMatchObject({ kind: "update", slug: "port-type" });
     expect(suggestion?.review.justification).toBe("Ports are opaque strings.");
     expect(suggestion?.review.changes.map((change) => change.fingerprint)).toEqual([current.fingerprint]);
+  });
+
+  test("a fingerprint gaining a location on another store keeps its siblings' persistedState", () => {
+    // Given a review of port and name on applied-state Alpha, and the port change also reaching tunnel-registry Beta.
+    const surfaces = new Map([
+      ["schema:Alpha", config({ type: "string" }, { type: "number" })],
+      ["schema:Beta", config({ type: "string" }, { type: "string" })],
+    ]);
+    const original = new Map(
+      [...surfaces.keys()].map((surface) => [
+        surface,
+        { surface, polarity: "strict" as const, schema: config({ type: "number" }, { type: "string" }) },
+      ]),
+    );
+    const changed = new Map(
+      [...surfaces].map(([surface, schema]) => [surface, { surface, polarity: "strict" as const, schema }]),
+    );
+    const policy = {
+      persistedStoresBySurface: new Map<string, ReadonlySet<PersistedStoreId>>([
+        ["schema:Alpha", new Set(["applied-state"])],
+        ["schema:Beta", new Set(["tunnel-registry"])],
+      ]),
+      storeVersions: { "applied-state": 5, "tunnel-registry": 3 },
+      baseStoreVersions: { "applied-state": 4, "tunnel-registry": 2 },
+    };
+    const appliedState = [{ store: "applied-state" as const, version: 5 }];
+    const existing = {
+      slug: "port-and-name",
+      review: normalizeCompatibilityReview({
+        justification: "Version 5 rewrites both fields.",
+        changes: ["$.port", "$.name"].map((path) => ({
+          ...changeAt(path),
+          locations: [{ surface: "schema:Alpha", path }],
+          persistedState: appliedState,
+        })),
+      }),
+    };
+    const findings = compareArtifactSets(original, changed, {
+      ...policy,
+      exceptions: flattenCompatibilityReviews([existing]),
+    });
+
+    // When the gate suggests reviews.
+    const [suggestion, ...rest] = suggestCompatibilityReviews(findings, [existing], policy);
+    if (suggestion === undefined) throw new Error("expected an update suggestion");
+
+    // Then only the port change gains Beta and the tunnel-registry proof, and the next run accepts everything.
+    expect(rest).toEqual([]);
+    expect(suggestion.kind).toBe("update");
+    const byPath = (path: string) =>
+      suggestion.review.changes.find((change) => change.locations[0]?.path === path);
+    expect(byPath("$.name")).toEqual(
+      existing.review.changes.find((change) => change.locations[0]?.path === "$.name"),
+    );
+    expect(byPath("$.port")?.persistedState).toEqual([
+      ...appliedState,
+      { store: "tunnel-registry", version: 3 },
+    ]);
+    const next = compareArtifactSets(original, changed, {
+      ...policy,
+      exceptions: flattenCompatibilityReviews([{ slug: suggestion.slug, review: suggestion.review }]),
+    });
+    expect(next.map(({ surface, path, accepted }) => [surface, path, accepted])).toEqual([
+      ["schema:Alpha", "$.name", true],
+      ["schema:Alpha", "$.port", true],
+      ["schema:Beta", "$.port", true],
+    ]);
+  });
+
+  test("a change that loses a location keeps only the persistedState its remaining surfaces need", () => {
+    // Given a port change reviewed on applied-state Alpha and tunnel-registry Beta, then replaced on Beta.
+    const strict = (schema: JsonSchema) => ({ polarity: "strict" as const, schema });
+    const original = new Map(
+      ["schema:Alpha", "schema:Beta"].map((surface) => [
+        surface,
+        { surface, ...strict(config({ type: "number" }, { type: "string" })) },
+      ]),
+    );
+    const changed = new Map([
+      [
+        "schema:Alpha",
+        { surface: "schema:Alpha", ...strict(config({ type: "string" }, { type: "string" })) },
+      ],
+      ["schema:Beta", { surface: "schema:Beta", ...strict(config({ type: "boolean" }, { type: "string" })) }],
+    ]);
+    const policy = {
+      persistedStoresBySurface: new Map<string, ReadonlySet<PersistedStoreId>>([
+        ["schema:Alpha", new Set(["applied-state"])],
+        ["schema:Beta", new Set(["tunnel-registry"])],
+      ]),
+      storeVersions: { "applied-state": 5, "tunnel-registry": 3 },
+      baseStoreVersions: { "applied-state": 4, "tunnel-registry": 2 },
+    };
+    const existing = {
+      slug: "port-type",
+      review: normalizeCompatibilityReview({
+        justification: "Ports change type in both stores.",
+        changes: [
+          {
+            ...changeAt("$.port"),
+            locations: ["schema:Alpha", "schema:Beta"].map((surface) => ({ surface, path: "$.port" })),
+            persistedState: [
+              { store: "applied-state" as const, version: 5 },
+              { store: "tunnel-registry" as const, version: 3 },
+            ],
+          },
+        ],
+      }),
+    };
+    const findings = compareArtifactSets(original, changed, {
+      ...policy,
+      exceptions: flattenCompatibilityReviews([existing]),
+    });
+
+    // When the gate suggests reviews.
+    const [suggestion] = suggestCompatibilityReviews(findings, [existing], policy);
+    if (suggestion === undefined) throw new Error("expected an update suggestion");
+
+    // Then the old change keeps Alpha with its applied-state proof, and the next run accepts both surfaces.
+    expect(
+      suggestion.review.changes.find((change) => change.fingerprint === changeAt("$.port").fingerprint),
+    ).toEqual({
+      ...changeAt("$.port"),
+      locations: [{ surface: "schema:Alpha", path: "$.port" }],
+      persistedState: [{ store: "applied-state", version: 5 }],
+    });
+    const next = compareArtifactSets(original, changed, {
+      ...policy,
+      exceptions: flattenCompatibilityReviews([{ slug: suggestion.slug, review: suggestion.review }]),
+    });
+    expect(next.map(({ surface, accepted }) => [surface, accepted])).toEqual([
+      ["schema:Alpha", true],
+      ["schema:Beta", true],
+    ]);
   });
 
   test("prints each suggested file's repo path and exact content", () => {

@@ -18,8 +18,8 @@ export const COMPATIBILITY_REVIEWS_DIR = "sdk/compatibility-exceptions";
 export const REVIEW_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FIX_COMMAND = "Run bun run fix:compat-exceptions.";
 
-const REVIEW_KEYS = new Set(["justification", "persistedState", "changes"]);
-const CHANGE_KEYS = new Set(["fingerprint", "changeKind", "locations"]);
+const REVIEW_KEYS = new Set(["justification", "changes"]);
+const CHANGE_KEYS = new Set(["fingerprint", "changeKind", "locations", "persistedState"]);
 
 const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
@@ -83,13 +83,20 @@ const parseChange = (value: JsonValue, source: string): CompatibilityReviewChang
     typeof value.changeKind !== "string"
   ) {
     throw new SchemaCompatibilityInputError(
-      `${source} contains an invalid change; expected { fingerprint, changeKind, locations } as printed by check:schema-compatibility.`,
+      `${source} contains an invalid change; expected { fingerprint, changeKind, locations, persistedState? } as printed by check:schema-compatibility.`,
     );
   }
+  const persistedState: PersistedStateDeclaration | undefined =
+    value.persistedState === undefined
+      ? undefined
+      : Array.isArray(value.persistedState)
+        ? value.persistedState.map((ref) => parsePersistedState(ref, source))
+        : parsePersistedState(value.persistedState, source);
   return {
     fingerprint: value.fingerprint,
     changeKind: value.changeKind,
     locations: parseLocations(value.locations, source),
+    ...(persistedState === undefined ? {} : { persistedState }),
   };
 };
 
@@ -103,7 +110,7 @@ export const parseCompatibilityReview = (text: string, source: string): Compatib
     !Array.isArray(value.changes)
   ) {
     throw new SchemaCompatibilityInputError(
-      `${source} must contain { justification, persistedState?, changes: [{ fingerprint, changeKind, locations }] }.`,
+      `${source} must contain { justification, changes: [{ fingerprint, changeKind, locations, persistedState? }] }.`,
     );
   }
   if (value.justification.trim().length === 0) {
@@ -124,17 +131,7 @@ export const parseCompatibilityReview = (text: string, source: string): Compatib
     }
     seen.add(fingerprint);
   }
-  const persistedState: PersistedStateDeclaration | undefined =
-    value.persistedState === undefined
-      ? undefined
-      : Array.isArray(value.persistedState)
-        ? value.persistedState.map((ref) => parsePersistedState(ref, source))
-        : parsePersistedState(value.persistedState, source);
-  return {
-    justification: value.justification,
-    ...(persistedState === undefined ? {} : { persistedState }),
-    changes,
-  };
+  return { justification: value.justification, changes };
 };
 
 export const normalizeCompatibilityReview = (review: CompatibilityReview): CompatibilityReview => ({
@@ -199,12 +196,8 @@ export const loadCompatibilityReviews = (directory: string): ReadonlyArray<Compa
 export const flattenCompatibilityReviews = (
   files: ReadonlyArray<CompatibilityReviewFile>,
 ): ReadonlyArray<CompatibilityException> =>
-  files.flatMap(({ review: { justification, persistedState, changes } }) =>
-    changes.map((change) => ({
-      ...change,
-      justification,
-      ...(persistedState === undefined ? {} : { persistedState }),
-    })),
+  files.flatMap(({ review: { justification, changes } }) =>
+    changes.map((change) => ({ ...change, justification })),
   );
 
 if (import.meta.main) {

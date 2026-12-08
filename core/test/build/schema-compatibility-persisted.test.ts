@@ -40,13 +40,8 @@ const exception = {
   locations: [{ surface: "schema:HostAliasPlan", path: "$" }],
   justification: "Applied-state v4 migrates historical names.",
 } satisfies CompatibilityException;
-const reviewOf = ({
+const reviewOf = ({ justification, ...change }: CompatibilityException): CompatibilityReview => ({
   justification,
-  persistedState,
-  ...change
-}: CompatibilityException): CompatibilityReview => ({
-  justification,
-  ...(persistedState === undefined ? {} : { persistedState }),
   changes: [change],
 });
 const roundTrip = (review: CompatibilityReview) =>
@@ -191,7 +186,13 @@ test.each([
   { store: "applied-state", version: "4" },
 ])("rejects malformed migration metadata: %j", (persistedState) => {
   expect(() =>
-    parseCompatibilityReview(JSON.stringify({ ...reviewOf(exception), persistedState }), "fixture"),
+    parseCompatibilityReview(
+      JSON.stringify({
+        ...reviewOf(exception),
+        changes: [{ ...reviewOf(exception).changes[0], persistedState }],
+      }),
+      "fixture",
+    ),
   ).toThrow("invalid persistedState");
 });
 
@@ -283,9 +284,11 @@ test("suggests persisted metadata for every store a merged review reaches", () =
   });
 
   // Then its persistedState covers both stores at their current versions.
-  expect(suggestion?.review.persistedState).toEqual([
-    { store: "applied-state", version: 4 },
-    { store: "tunnel-registry", version: 2 },
+  expect(suggestion?.review.changes.map((change) => change.persistedState)).toEqual([
+    [
+      { store: "applied-state", version: 4 },
+      { store: "tunnel-registry", version: 2 },
+    ],
   ]);
 });
 

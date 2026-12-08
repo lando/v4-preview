@@ -51,12 +51,12 @@ test.each([false, true])(
     const review = parseCompatibilityReview(
       JSON.stringify({
         justification: "Version 2 migrates historical stopping entries to running.",
-        persistedState: { store: "scratch-registry", version: 2 },
         changes: [
           {
             fingerprint: compareArtifactSets(before, after, { exceptions: [] })[0]?.fingerprint,
             changeKind: "enum-narrowed",
             locations: [{ surface, path: "$.items.status" }],
+            persistedState: { store: "scratch-registry", version: 2 },
           },
         ],
       }),

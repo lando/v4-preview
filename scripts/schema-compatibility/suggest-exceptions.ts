@@ -48,28 +48,36 @@ const persistedStateFor = (
   return refs.length === 0 ? undefined : refs;
 };
 
-/**
- * One review's persistedState must cover every store its persisted changes
- * touch, so changes on different store sets cannot share a review; changes on
- * no store fit anywhere.
- */
-const storesCompatible = (left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean =>
-  left.length === 0 || right.length === 0 || left.join("\0") === right.join("\0");
-
 const allLocations = (changes: ReadonlyArray<CompatibilityReviewChange>) =>
   changes.flatMap((change) => change.locations);
 
-const withChanges = (
-  base: CompatibilityReview,
-  changes: ReadonlyArray<CompatibilityReviewChange>,
+/** A change that lost locations keeps its reviewed versions only for stores its remaining surfaces persist. */
+const narrowedChange = (
+  change: CompatibilityReviewChange,
+  locations: ReadonlyArray<CompatibilityLocation>,
   options: AcceptCompatibilityOptions,
-): CompatibilityReview => {
-  const persistedState = persistedStateFor(allLocations(changes), options) ?? base.persistedState;
-  return normalizeCompatibilityReview({
-    justification: base.justification,
-    ...(persistedState === undefined ? {} : { persistedState }),
-    changes,
-  });
+): CompatibilityReviewChange => {
+  const { persistedState, ...rest } = change;
+  if (persistedState === undefined) return { ...rest, locations };
+  const stores = new Set(storesFor(locations, options));
+  const refs = ("store" in persistedState ? [persistedState] : persistedState).filter((ref) =>
+    stores.has(ref.store),
+  );
+  return refs.length === 0
+    ? { ...rest, locations }
+    : { ...rest, locations, persistedState: "store" in persistedState ? persistedState : refs };
+};
+
+/** A suggested change records the current version of every store its own locations persist. */
+const suggestedChange = (
+  fingerprint: string,
+  changeKind: string,
+  locations: ReadonlyArray<CompatibilityLocation>,
+  reviewed: CompatibilityReviewChange | undefined,
+  options: AcceptCompatibilityOptions,
+): CompatibilityReviewChange => {
+  const persistedState = persistedStateFor(locations, options) ?? reviewed?.persistedState;
+  return { fingerprint, changeKind, locations, ...(persistedState === undefined ? {} : { persistedState }) };
 };
 
 const slugWords = (surface: string): string =>
@@ -99,7 +107,7 @@ const suggestSlug = (changes: ReadonlyArray<CompatibilityReviewChange>, taken: S
  * already covers one of its locations (a reviewed change replaced by a new
  * fingerprint, typically after a merge), where it takes over those locations
  * from changes that no longer occur there. Everything else lands in one new
- * review per persisted store set.
+ * review. Each change carries the persisted-state proof for its own locations.
  */
 export const suggestCompatibilityReviews = (
   findings: ReadonlyArray<LocatedFinding>,
@@ -124,17 +132,13 @@ export const suggestCompatibilityReviews = (
   const unplaced: CompatibilityReviewChange[] = [];
   for (const [fingerprint, group] of pending) {
     const keys = new Set(group.locations.map(locationKey));
-    const stores = storesFor(group.locations, options);
     const target =
       reviews.find(({ review }) => review.changes.some((change) => change.fingerprint === fingerprint)) ??
-      reviews.find(
-        ({ review }) =>
-          review.changes.some((change) =>
-            change.locations.some((location) => keys.has(locationKey(location))),
-          ) && storesCompatible(stores, storesFor(allLocations(review.changes), options)),
+      reviews.find(({ review }) =>
+        allLocations(review.changes).some((location) => keys.has(locationKey(location))),
       );
     if (target === undefined) {
-      unplaced.push({ fingerprint, changeKind: group.changeKind, locations: group.locations });
+      unplaced.push(suggestedChange(fingerprint, group.changeKind, group.locations, undefined, options));
       continue;
     }
     const update = updates.get(target.slug) ?? { changes: [...target.review.changes], fingerprints: [] };
@@ -144,10 +148,16 @@ export const suggestCompatibilityReviews = (
         (location) =>
           !keys.has(locationKey(location)) || occurring.get(locationKey(location))?.has(change.fingerprint),
       );
-      return change === merged || locations.length === 0 ? [] : [{ ...change, locations }];
+      if (change === merged || locations.length === 0) return [];
+      return [
+        locations.length === change.locations.length ? change : narrowedChange(change, locations, options),
+      ];
     });
     const locations = [...(merged?.locations ?? []), ...group.locations];
-    update.changes = [...replaced, { fingerprint, changeKind: group.changeKind, locations }];
+    update.changes = [
+      ...replaced,
+      suggestedChange(fingerprint, group.changeKind, locations, merged, options),
+    ];
     update.fingerprints.push(fingerprint);
     updates.set(target.slug, update);
   }
@@ -160,28 +170,17 @@ export const suggestCompatibilityReviews = (
           {
             kind: "update" as const,
             slug,
-            review: withChanges(review, update.changes, options),
+            review: normalizeCompatibilityReview({ ...review, changes: update.changes }),
             fingerprints: update.fingerprints.toSorted(),
           },
         ];
   });
 
-  const bundles: { stores: ReadonlyArray<string>; changes: CompatibilityReviewChange[] }[] = [];
-  for (const change of unplaced) {
-    const stores = storesFor(change.locations, options);
-    const bundle = bundles.find((candidate) => storesCompatible(stores, candidate.stores));
-    if (bundle === undefined) bundles.push({ stores, changes: [change] });
-    else {
-      bundle.changes.push(change);
-      if (bundle.stores.length === 0) bundle.stores = stores;
-    }
-  }
-  const taken = new Set(reviews.map(({ slug }) => slug));
-  for (const { changes } of bundles) {
-    const review = withChanges({ justification: "", changes: [] }, changes, options);
+  if (unplaced.length > 0) {
+    const review = normalizeCompatibilityReview({ justification: "", changes: unplaced });
     suggestions.push({
       kind: "new",
-      slug: suggestSlug(review.changes, taken),
+      slug: suggestSlug(review.changes, new Set(reviews.map(({ slug }) => slug))),
       review,
       fingerprints: review.changes.map((change) => change.fingerprint),
     });
