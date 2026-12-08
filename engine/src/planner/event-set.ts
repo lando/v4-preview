@@ -338,19 +338,24 @@ export const resolveKnownEventSet = Effect.fn("AppPlanner.discover")(function* (
       if (invalid !== undefined) return yield* Effect.fail(invalid);
     }
   }
-  const [refusal] = result.resolution.capabilityRefusals;
-  if (refusal !== undefined) return yield* Effect.fail(refusal);
   const invocationSites = yield* invocationSitesOf(result.resolution);
   const issues = [
     ...(result._tag === "Invalid" ? result.issues : []),
     ...toolingAndEventIssues(result.resolution),
     ...planningHostShellIssues(result.resolution, invocationSites),
   ];
+  const { capabilityRefusals } = result.resolution;
+  // Alone, a refusal keeps its type so a caller can retry with live capabilities; beside other
+  // issues it is one more issue, so every problem is reported at once.
+  const [refusal] = capabilityRefusals;
+  if (issues.length === 0 && refusal !== undefined) return yield* Effect.fail(refusal.error);
   if (issues.length > 0)
     return yield* Effect.fail(
-      landofileValidationError(result.resolution.landofilePath, issues, {
-        appRoot: result.resolution.appRoot,
-      }),
+      landofileValidationError(
+        result.resolution.landofilePath,
+        [...capabilityRefusals.map(({ issue }) => issue), ...issues],
+        { appRoot: result.resolution.appRoot },
+      ),
     );
   return yield* knownEventSetFrom(result.resolution, invocationSites);
 });

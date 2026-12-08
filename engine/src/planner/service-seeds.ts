@@ -16,6 +16,12 @@ import { type ResolvedServiceSeed, type ServiceSeedInput, resolveSeed } from "./
 
 export type { ResolvedServiceSeed };
 
+/** A service type's capability refusal, typed for planning and as the issue it adds to an aggregate. */
+export interface CapabilityRefusal {
+  readonly error: CapabilityError;
+  readonly issue: PlannerIssue;
+}
+
 export interface PlanningUnavailableSite {
   readonly path: ValidationIssuePath;
   readonly failure: LandofileLoadFailure;
@@ -29,8 +35,9 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name ?? "app", appRoot);
   const issues: PlannerIssue[] = [];
   // A service type's capability refusal stays typed for planning, so a caller holding a stricter
-  // capability set can ask a provider that may have the capability.
-  const capabilityRefusals: CapabilityError[] = [];
+  // capability set can ask a provider that may have the capability. Its issue joins the aggregate
+  // when planning fails for another reason too.
+  const capabilityRefusals = new Map<string, CapabilityRefusal>();
   const record = (error: LandofileValidationError) => {
     const attributed = error.issues.map((issue) =>
       attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
@@ -133,7 +140,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
             suggestion: remediation,
           });
           if (input.mode === "diagnostic") issues.push(issue);
-          else capabilityRefusals.push(resolved.error);
+          else capabilityRefusals.set(name, { error: resolved.error, issue });
           unavailable.set(name, [issue]);
           break;
         }
@@ -162,7 +169,10 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     topLevelEnvFiles,
     serviceCredsScope,
     issues,
-    capabilityRefusals,
+    capabilityRefusals: Object.keys(landofile.services ?? {}).flatMap((name) => {
+      const refusal = capabilityRefusals.get(name);
+      return refusal === undefined ? [] : [refusal];
+    }),
     unavailable,
     skippedServices,
     document: { ...landofile, services: documents },
