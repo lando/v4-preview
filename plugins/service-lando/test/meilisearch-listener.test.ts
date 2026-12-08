@@ -7,8 +7,8 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { meilisearchServiceFeature, meilisearchServiceType } from "../src/services/meilisearch.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
@@ -98,9 +98,7 @@ test.each(["appEnv", "app-file", "service-file"])("rejects Meilisearch mismatch 
     );
     // When
     const result = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(compileTestLandofile(landofile), TestRuntimeProvider.capabilities),
-      ).pipe(
+      planWithCapabilities(compileTestLandofile(landofile), TestRuntimeProvider.capabilities).pipe(
         Effect.result,
         Effect.provide(
           AppPlannerLayer.layer.pipe(

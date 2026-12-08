@@ -70,7 +70,6 @@ describe("loadGlobalPlan host provider", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-            capabilities: Effect.succeed({} as never),
             select: (plan) => {
               selected.push(typeof plan === "string" ? plan : plan?.provider);
               return Effect.succeed({

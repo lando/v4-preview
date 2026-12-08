@@ -28,7 +28,6 @@ const makeLayer = (selected: string[]) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([plan.provider]),
-        capabilities: Effect.succeed(fallback.capabilities),
         select: (target) =>
           Effect.sync(() => {
             if (typeof target !== "string") selected.push("registry");

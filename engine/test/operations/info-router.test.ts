@@ -53,7 +53,6 @@ const infoOf = (
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([planned.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

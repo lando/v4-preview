@@ -262,7 +262,6 @@ const makeFixture = async (directory: string) => {
     appliedPlansFor: () => Effect.succeed(applied === undefined ? [] : [applied]),
     resolveAppliedPlan: () => Effect.succeed(applied),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.sync(() => capabilities),
     select: () => Effect.succeed(provider),
   });
   const state = makeTestStateStore();

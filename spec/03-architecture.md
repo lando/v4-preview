@@ -90,7 +90,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `RouterService` | Realize provider-neutral route plans (§10.2) |
 | `HealthcheckRunner` | Run provider or host health probes (§10.5) |
 | `CheckRunner` | Run the app's checks after start and on demand, through the canonical probe model (§10.5.2) |
-| `AppPlanner` | Produce provider-neutral service, route, and app plans (§5–§7) |
+| `AppPlanner` | Produce provider-neutral service, route, and app plans (§5–§7). `plan(landofile, options)` resolves the plan's provider and its capabilities itself from the caller's capability source (`live`, `available` by default, `declared-first`, or `placed`; §5.2) and needs `RuntimeProviderRegistry` per call |
 | `BuildOrchestrator` | Build and execute the `BuildPlan` DAG, lifecycle, cache, transcripts, and progress (§6.13) |
 | `EventService` | Typed lifecycle pub/sub, waiting, and bounded history (§11) |
 | `CacheService` | Atomic ephemeral cache operations (§12) |

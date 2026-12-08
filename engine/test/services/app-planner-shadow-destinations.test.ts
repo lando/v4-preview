@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { FileIoError, FileNotFoundError, FilePermissionError } from "@lando/sdk/errors";
 import { LandofileShape, PortablePath, ServiceName, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner, CacheService, FileSystem, PathsService } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { CacheService, FileSystem, PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as AppCacheService from "../../src/cache/service.ts";
 import { canShadowHostPath } from "../../src/planner/shadow-host-checks.ts";
@@ -36,9 +36,9 @@ const planAppMount = async (appMount: { readonly includes: string[]; readonly ex
       ),
     );
     return await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (service) =>
-        service.plan(literalTestLandofile(landofile, appRoot), TestRuntimeProvider.capabilities),
-      ).pipe(Effect.provide(planner)),
+      planWithCapabilities(literalTestLandofile(landofile, appRoot), TestRuntimeProvider.capabilities).pipe(
+        Effect.provide(planner),
+      ),
     );
   } finally {
     await rm(appRoot, { recursive: true, force: true });
@@ -176,13 +176,11 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
 
       // When planning with accelerated bind mounts.
       const plan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (service) =>
-          service.plan(literalTestLandofile(landofile, appRoot), {
-            ...TestRuntimeProvider.capabilities,
-            bindMountPerformance: "slow",
-            fileSyncTargets: "prepared-volume",
-          }),
-        ).pipe(Effect.provide(planner)),
+        planWithCapabilities(literalTestLandofile(landofile, appRoot), {
+          ...TestRuntimeProvider.capabilities,
+          bindMountPerformance: "slow",
+          fileSyncTargets: "prepared-volume",
+        }).pipe(Effect.provide(planner)),
       );
 
       // Then only directories (and missing paths) get volumes, without dropping ignores.
@@ -252,9 +250,7 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
     );
     const runPlan = () =>
       Effect.runPromise(
-        Effect.flatMap(AppPlanner, (service) =>
-          service.plan(landofile, TestRuntimeProvider.capabilities),
-        ).pipe(Effect.provide(planner)),
+        planWithCapabilities(landofile, TestRuntimeProvider.capabilities).pipe(Effect.provide(planner)),
       );
     const first = await runPlan();
     expect(

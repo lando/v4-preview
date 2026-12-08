@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { GlobalConfig, LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider, testCaPem } from "@lando/sdk/test";
+import { ConfigService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities, testCaPem } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -49,8 +49,9 @@ const planEffect = (input: {
     ),
   );
   const planner = AppPlannerLayer.layer.pipe(Layer.provide(dependencies));
-  return Effect.flatMap(AppPlanner, (service) =>
-    service.plan(literalTestLandofile(input.landofile, input.appRoot), TestRuntimeProvider.capabilities),
+  return planWithCapabilities(
+    literalTestLandofile(input.landofile, input.appRoot),
+    TestRuntimeProvider.capabilities,
   ).pipe(Effect.provide(planner));
 };
 

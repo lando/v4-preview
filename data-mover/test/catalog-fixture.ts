@@ -96,7 +96,6 @@ const catalogFixture = async (root: string) => {
   const recording = provider();
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("A")]),
-    capabilities: Effect.succeed(recording.capabilities),
     select: (id) =>
       id === "A"
         ? Effect.succeed(recording)

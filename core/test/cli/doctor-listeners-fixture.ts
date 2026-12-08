@@ -116,7 +116,6 @@ export const listenerRegistry = (plan: AppPlan | undefined, provider: RuntimePro
       resolveAppliedPlan: () => Effect.succeed(plan),
       appliedPlansFor: () => Effect.succeed(plan === undefined ? [] : [plan]),
       list: Effect.succeed([ProviderId.make(provider.id)]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: (target) =>
         Effect.succeed(
           typeof target === "object" && target.provider === plan?.provider ? provider : TestRuntimeProvider,

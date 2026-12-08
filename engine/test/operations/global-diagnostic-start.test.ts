@@ -214,7 +214,6 @@ for (const failBuild of [false, true]) {
             resolveAppliedPlan: (requestedRoot) =>
               Effect.sync(() => (requestedRoot === globalRoot ? appliedGlobal : undefined)),
             list: Effect.succeed([plan.provider]),
-            capabilities: Effect.succeed(provider.capabilities),
             select: () => Effect.succeed(provider),
           }),
         ),

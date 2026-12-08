@@ -61,7 +61,6 @@ describe("lifecycle confirmation boundary", () => {
                   RuntimeProviderRegistry,
                   makeTestRuntimeProviderRegistry({
                     list: Effect.die("Unexpected provider list"),
-                    capabilities: Effect.die("Unexpected capabilities"),
                     select: () => Effect.die("Unexpected provider selection"),
                     resolveTeardownEvidence: () => Effect.die("Unexpected teardown resolution"),
                   }),
@@ -106,7 +105,6 @@ describe("lifecycle confirmation boundary", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.die("Unexpected provider list"),
-              capabilities: Effect.die("Unexpected provider capabilities"),
               select: () => Effect.die("Unexpected provider selection"),
             }),
           ),

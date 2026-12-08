@@ -23,7 +23,7 @@ test("reconcile prefers the durable name over applied and prepared plan names", 
   const prepared = identityPlan("current", "current");
   await Effect.runPromise(recordAppDataIdentity(identity, "recorded").pipe(Effect.provide(store.layer)));
   const result = await Effect.runPromise(
-    reconcileAppDataIdentity(identityTarget(prepared)).pipe(
+    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available" }).pipe(
       Effect.provide(store.layer),
       Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("applied", "applied")])),
       Effect.provideService(AppPlanner, identityPlanner(prepared)),
@@ -36,7 +36,7 @@ test("reconcile seeds from a legacy same-root applied plan", async () => {
   const store = makeTestStateStore();
   const prepared = identityPlan("renamed", "renamed");
   const result = await Effect.runPromise(
-    reconcileAppDataIdentity(identityTarget(prepared)).pipe(
+    reconcileAppDataIdentity(identityTarget(prepared), { capabilities: "available" }).pipe(
       Effect.provide(store.layer),
       Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("original")])),
       Effect.provideService(AppPlanner, identityPlanner(prepared)),
@@ -50,7 +50,9 @@ test.each([undefined, "renamed"])(
   async (stamped) => {
     const store = makeTestStateStore();
     const result = await Effect.runPromise(
-      reconcileAppDataIdentity(identityTarget(identityPlan("renamed", stamped), false)).pipe(
+      reconcileAppDataIdentity(identityTarget(identityPlan("renamed", stamped), false), {
+        capabilities: "available",
+      }).pipe(
         Effect.provide(store.layer),
         Effect.provideService(RuntimeProviderRegistry, identityRegistry([identityPlan("original")])),
         Effect.provideService(AppPlanner, identityPlanner(identityPlan("renamed"))),
@@ -74,7 +76,7 @@ test.each(["scratch", "global"] as const)(
       app: { ...identityTarget(identityPlan("current")).app, kind },
     };
     const result = await Effect.runPromise(
-      reconcileAppDataIdentity(target).pipe(
+      reconcileAppDataIdentity(target, { capabilities: "live" }).pipe(
         Effect.provide(store.layer),
         Effect.provideService(
           RuntimeProviderRegistry,

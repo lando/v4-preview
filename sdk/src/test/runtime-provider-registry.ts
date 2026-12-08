@@ -1,6 +1,5 @@
 import { type Context, Effect } from "effect";
 import { RuntimeProviderRegistry } from "../services/provider.ts";
-import { testCapabilities } from "./_shared.ts";
 import { makeTestRuntimeProvider } from "./provider-data-plane.ts";
 
 type Registry = Context.Service.Shape<typeof RuntimeProviderRegistry>;
@@ -20,7 +19,6 @@ export const makeTestRuntimeProviderRegistry = (overrides: Partial<Registry> = {
     })();
   return RuntimeProviderRegistry.of({
     list: Effect.succeed([]),
-    capabilities: Effect.succeed(testCapabilities),
     appliedPlansFor: () => Effect.succeed([]),
     resolveAppliedPlan: () => Effect.succeed(undefined),
     resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),

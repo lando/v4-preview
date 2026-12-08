@@ -10,8 +10,8 @@ import {
   type ProviderCapabilities,
   ServiceName,
 } from "@lando/sdk/schema";
-import { AppPlanner, FileSystem, PluginRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { FileSystem, PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { compileAuthoredMounts } from "../../src/planner/authored-mounts.ts";
@@ -47,9 +47,7 @@ const withApp = async <A>(
       root,
       plan: (capabilities = TestRuntimeProvider.capabilities) =>
         Effect.runPromise(
-          Effect.flatMap(AppPlanner, (planner) =>
-            planner.plan(literalTestLandofile(document, root), capabilities),
-          ).pipe(
+          planWithCapabilities(literalTestLandofile(document, root), capabilities).pipe(
             Effect.provide(
               Planner.layer.pipe(
                 Layer.provide(Layer.mergeAll(Plugins.layer, BunFileSystem.layer, pathsServiceLayer())),

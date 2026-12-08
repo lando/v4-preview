@@ -93,7 +93,6 @@ test("selected global stop retries failed route cleanup after its container was 
           appliedPlansFor: () => Effect.succeed([plan]),
           readAppliedPlanStrict: () => Effect.succeed(plan),
           list: Effect.succeed([plan.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

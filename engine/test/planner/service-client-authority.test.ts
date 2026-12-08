@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
-import {
-  AppPlanner,
-  PluginRegistry,
-  type ServiceType,
-  type ServiceTypeResolution,
-} from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType, type ServiceTypeResolution } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { connectionClientsForPlan, effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Registry from "../../src/plugins/registry.ts";
@@ -79,8 +74,7 @@ const planClient = (options: {
         },
       },
     });
-    const planner = yield* AppPlanner;
-    return yield* planner.plan(landofile, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
   }).pipe(Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))), Effect.provide(plugins));
 };
 

@@ -103,7 +103,6 @@ export const layer = dataMoverLayer.pipe(
         } satisfies AppPlan;
         return makeTestRuntimeProviderRegistry({
           list: Effect.succeed([plan.provider]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
           appliedStateInventory: () => Effect.succeed({ plans: [plan], unreadable: [] }),
           readAppliedPlanStrict: ({ id }) => Effect.succeed(id === plan.id ? plan : undefined),

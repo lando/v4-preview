@@ -69,7 +69,9 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
   request: { readonly services: ReadonlyArray<ServiceName>; readonly scope: StorageResetScope },
   target?: ResolvedAppTarget,
 ) {
-  const reconciled = yield* reconcileAppDataIdentity(target ?? (yield* resolveDesiredAppTarget));
+  const reconciled = yield* reconcileAppDataIdentity(target ?? (yield* resolveDesiredAppTarget("live")), {
+    capabilities: "live",
+  });
   const plan = reconciled.plan;
   const { relaunchPlan: _, ...selection } = yield* select(plan, request.services, request.scope);
   const volumes = yield* withAppMutationLock(

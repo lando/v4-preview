@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { deserialize } from "node:v8";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as AppPlanCache from "../../src/cache/app-plan.ts";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
@@ -39,9 +39,9 @@ test("read-only planning computes the same plan without publishing a cold cache 
   );
   const plan = (readOnly: boolean) =>
     Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(document, TestRuntimeProvider.capabilities, { readOnly }),
-      ).pipe(Effect.provide(layer)),
+      planWithCapabilities(document, TestRuntimeProvider.capabilities, { readOnly }).pipe(
+        Effect.provide(layer),
+      ),
     );
   try {
     const cache = Bun.file(appPlanCachePath(paths.roots.userCacheRoot, name, root));
@@ -76,9 +76,7 @@ test("#2122 replans a cached service that predates the artifact requirement", as
   );
   const plan = () =>
     Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(document, TestRuntimeProvider.capabilities)).pipe(
-        Effect.provide(layer),
-      ),
+      planWithCapabilities(document, TestRuntimeProvider.capabilities).pipe(Effect.provide(layer)),
     );
   try {
     const first = await plan();
@@ -125,9 +123,7 @@ test("a scripts-only manifest edit replans but reuses the Node artifact", async 
   );
   const plan = () =>
     Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(document, TestRuntimeProvider.capabilities)).pipe(
-        Effect.provide(layer),
-      ),
+      planWithCapabilities(document, TestRuntimeProvider.capabilities).pipe(Effect.provide(layer)),
     );
   const writeManifest = (value: Record<string, unknown>) =>
     writeFile(join(root, "package.json"), JSON.stringify(value));

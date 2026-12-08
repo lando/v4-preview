@@ -47,7 +47,6 @@ test("reports a stopped native provider as unavailable without invoking data-pla
   const mover = { ...emptySnapshots, findOrphanedSnapshots: Effect.die("must not inspect stopped runtime") };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const report = await Effect.runPromise(
@@ -82,7 +81,6 @@ test.each([false, true])("reports orphan details and prunes only when requested 
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const report = await Effect.runPromise(
@@ -152,7 +150,6 @@ test("reports a failing provider without hiding another provider's orphans", asy
   };
   const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("broken"), ProviderId.make("healthy")]),
-    capabilities: Effect.succeed(healthy.capabilities),
     select: (target) => Effect.succeed(String(target) === "broken" ? broken : healthy),
   });
   const report = await Effect.runPromise(

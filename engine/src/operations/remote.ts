@@ -32,14 +32,13 @@ import {
 } from "@lando/sdk/schema";
 import type { RedactionProfile } from "@lando/sdk/secrets";
 import {
-  type AppPlanner,
+  AppPlanner,
   DataMover,
   Dataset,
   LandofileService,
   RemoteSource,
   type RemoteSourceShape,
   type RuntimeProviderRegistry,
-  planUserApp,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
@@ -217,7 +216,7 @@ const resolvePlan = Effect.fnUntraced(function* (
   if (target !== undefined) return target.plan;
   const landofileService = yield* LandofileService;
   const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  return yield* planUserApp(landofile);
+  return yield* AppPlanner.use((planner) => planner.plan(landofile));
 });
 
 const validDatasetKinds = [

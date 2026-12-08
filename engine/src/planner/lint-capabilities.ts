@@ -84,8 +84,8 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
   resolution: ResolvedLandofile,
   alternatives: ReadonlyArray<ProviderAlternative>,
 ): Effect.fn.Return<readonly CapabilityIssue[]> {
-  const { capabilities, provider, landofile } = resolution;
-  if (capabilities === undefined)
+  const { placement, provider, landofile } = resolution;
+  if (placement === undefined)
     return [
       {
         rule: "landofile.capability",
@@ -96,6 +96,7 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
           "Install or select a provider with an offline capability declaration, or run lando start to check runtime capabilities.",
       },
     ];
+  const { capabilities } = placement;
   const context = { provider, capabilities, alternatives };
   const issues: CapabilityIssue[] = [];
   const ssh = resolveSshAgentIntent({ landofile, globalConfig: resolution.globalConfig });

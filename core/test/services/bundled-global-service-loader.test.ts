@@ -17,8 +17,8 @@ import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
 import { GlobalAppError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { LandofileShape, type PluginManifest, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { literalLandofile } from "../_support/value-contracts.ts";
 
@@ -70,9 +70,7 @@ describe("bundled-first global service loader", () => {
     });
     // When
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalLandofile(landofile, process.cwd()), TestRuntimeProvider.capabilities),
-      ).pipe(
+      planWithCapabilities(literalLandofile(landofile, process.cwd()), TestRuntimeProvider.capabilities).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
         ),

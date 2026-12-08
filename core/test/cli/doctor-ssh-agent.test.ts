@@ -78,7 +78,6 @@ const applied = globalPlanAt(root, {
 const sidecarRegistry = makeTestRuntimeProviderRegistry({
   resolveAppliedPlan: () => Effect.succeed(applied),
   list: Effect.succeed([ProviderId.make("lando")]),
-  capabilities: Effect.succeed(runningSidecar.capabilities),
   select: () => Effect.succeed(runningSidecar),
 });
 
@@ -471,7 +470,6 @@ describe("SSH agent doctor posture", () => {
             makeTestRuntimeProviderRegistry({
               resolveAppliedPlan: () => Effect.succeed(applied),
               list: Effect.succeed([provider.id]),
-              capabilities: Effect.succeed(provider.capabilities),
               select: () => Effect.succeed(provider),
             }),
           ),

@@ -12,14 +12,13 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import {
-  AppPlanner,
   PathsService,
   PluginRegistry,
   type ServiceFeatureDefinition,
   type ServiceMountIntent,
   type ServiceType,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
@@ -90,7 +89,7 @@ const plan = async (mounts: ReadonlyArray<ServiceMountIntent>, caps = capabiliti
   const landofile = snapshot.resolved;
   if (landofile === undefined) throw new Error("Expected a resolved Landofile");
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, caps)).pipe(
+    planWithCapabilities(landofile, caps).pipe(
       Effect.result,
       Effect.provide(Planner.layer),
       Effect.provideService(PathsService, makeLandoPaths()),

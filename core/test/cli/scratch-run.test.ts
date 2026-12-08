@@ -286,7 +286,6 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );

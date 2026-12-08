@@ -15,8 +15,8 @@ import {
   landoAppStoreName,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
 
@@ -43,13 +43,11 @@ const planContribApp = async (name: string, answers: Readonly<Record<string, str
       ),
     );
     return await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (service) =>
-        service.plan(compiled, {
-          ...TestRuntimeProvider.capabilities,
-          bindMountPerformance: slow ? "slow" : "native",
-          fileSyncTargets: "prepared-volume",
-        }),
-      ).pipe(Effect.provide(planner)),
+      planWithCapabilities(compiled, {
+        ...TestRuntimeProvider.capabilities,
+        bindMountPerformance: slow ? "slow" : "native",
+        fileSyncTargets: "prepared-volume",
+      }).pipe(Effect.provide(planner)),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
