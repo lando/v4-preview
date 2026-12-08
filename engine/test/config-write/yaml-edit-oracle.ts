@@ -108,12 +108,16 @@ export const expectationFor = (document: RenderedDocument, operation: Operation)
     }
     case "add-field": {
       const path = [...operation.map, ADDED_KEY];
+      const holder = operation.map.length === 0 ? undefined : locate(document, operation.map);
       return {
         operation: "set",
         path,
         value: operation.value,
         expectedTree: edit(document.value, path, () => operation.value) ?? {},
-        span: insertionAfterLast(document, operation.map),
+        span:
+          holder?.node.kind === "map" && holder.node.fields.length === 0
+            ? { start: holder.valueStart, end: holder.headerEnd }
+            : insertionAfterLast(document, operation.map),
         replacedComments: none,
       };
     }
@@ -129,7 +133,7 @@ export const expectationFor = (document: RenderedDocument, operation: Operation)
         // An empty `[]` becomes a block list: its field line from the `:` on is rewritten.
         span:
           items === 0
-            ? { start: list.valueStart, end: list.end }
+            ? { start: list.valueStart, end: list.headerEnd }
             : insertionAfterLast(document, operation.list),
         replacedComments: none,
       };
@@ -148,6 +152,34 @@ export const expectationFor = (document: RenderedDocument, operation: Operation)
     default:
       return operation satisfies never;
   }
+};
+
+/** Remove a container's only child and populate it again, or add and remove a root field. */
+export const cycleFor = (document: RenderedDocument, index: number) => {
+  const singletons = [...document.located.values()].filter(
+    ({ node }) =>
+      (node.kind === "map" && node.fields.length === 1) || (node.kind === "list" && node.items.length === 1),
+  );
+  const holder = singletons.length === 0 ? undefined : singletons[index % singletons.length];
+  const path = holder === undefined ? [ADDED_KEY] : [...holder.path, holder.node.kind === "map" ? "k0" : 0];
+  const first = expectationFor(
+    document,
+    holder === undefined
+      ? { tag: "add-field", map: [], value: 7 }
+      : { tag: holder.node.kind === "map" ? "unset-field" : "unset-item", path },
+  );
+  return {
+    kind: holder?.node.kind ?? "root",
+    compact: typeof holder?.path.at(-1) === "number",
+    first,
+    second: {
+      operation: holder === undefined ? ("unset" as const) : ("set" as const),
+      path,
+      value: 7 as const,
+      expectedTree: edit(first.expectedTree, path, () => (holder === undefined ? undefined : 7)) ?? {},
+      replacedComments: first.replacedComments,
+    },
+  };
 };
 
 type Candidate = (scalar: Scalar, mapping: ModelValue) => Operation;
