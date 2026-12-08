@@ -114,10 +114,8 @@ export const parseStopSignal = (text: string): CanonicalStopSignal | undefined =
 };
 
 /**
- * The canonical name of a stop signal an engine reports for a container,
- * which Podman spells as a number and Docker as written at create. Unlike
- * {@link parseStopSignal}, any signal is accepted: this reports what the
- * container has, not what Lando may request.
+ * Unlike {@link parseStopSignal}, observation accepts signals reserved by the helper:
+ * this reports what the container has, not what Lando may request.
  */
 export const observedStopSignalName = (text: string): string | undefined => {
   const number = signalNumber(text);

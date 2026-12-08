@@ -13,9 +13,7 @@ const StopSignal = Schema.Union([Schema.String, Schema.Number.check(Schema.isInt
 const StopTimeout = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 
 /**
- * The stop settings a container inspection reports. Each value is decoded on its own, so a
- * malformed value never hides the other; an explicit `0` grace is kept. A signal is reported by
- * its canonical name whatever spelling the engine used.
+ * Decode each setting independently so a malformed value never hides the other.
  */
 export const stopObservationFromInspect = (inspect: unknown): ServiceStopObservation | undefined => {
   const config = Schema.decodeUnknownOption(StopInspect)(inspect).pipe(Option.map(({ Config }) => Config));
