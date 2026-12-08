@@ -200,6 +200,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
     return {
       admin: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
       delta: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
+      verify: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
     };
   }
 
@@ -498,5 +499,5 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
     if (result.exitCode !== 0) return yield* context.failure("Could not read the MySQL database inventory.");
     return lines(result.stdout);
   });
-  return { admin, delta, listSiblings, managed: { prove, adoption } };
+  return { admin, delta, verify: delta, listSiblings, managed: { prove, adoption } };
 };

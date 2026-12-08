@@ -63,4 +63,7 @@ export interface CredentialAdapter {
   readonly delta: (
     admin: AdminCredential,
   ) => Effect.Effect<readonly CredentialStep[], SqlCredentialApplyError>;
+  readonly verify: (
+    admin: AdminCredential,
+  ) => Effect.Effect<readonly CredentialStep[], SqlCredentialApplyError>;
 }
