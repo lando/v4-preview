@@ -87,7 +87,6 @@
     "./podman/bring-up": "./src/podman/bring-up.ts",
     "./podman/bring-up-recreate": "./src/podman/bring-up-recreate.ts",
     "./podman/bring-down": "./src/podman/bring-down.ts",
-    "./podman/compose": "./src/podman/compose.ts",
     "./podman/compose-knobs": "./src/podman/compose-knobs.ts",
     "./podman/volume-prune": "./src/podman/volume-prune.ts",
     "./podman/inspect": "./src/podman/inspect.ts",

@@ -179,7 +179,9 @@ An unknown key gets a `suggestion` naming the closest allowed key when the typo 
 
 A removed spelling such as `workingDirectory` or `dockerfileInline` is one `landofile.validation` finding with `reason: "key.renamed"`. The `suggestion` names the canonical key (`working_dir`, `dockerfile_inline`). Match on `reason` rather than the message.
 
-If your service has `environment: [FOO]`, lint reports `environment.bare-entry` at `services.web.environment[0]` (for a service named `web`). To pass `FOO` from your host, use the suggested entry `"FOO={{ env.FOO }}"` and set `FOO` before running Lando. For a literal value, write `FOO=value`; `FOO=` passes an empty string. When scripting against lint JSON, match `rule` and `reason` rather than the message. The [rule reference](../../reference/config-lint-rules.mdx#reasons-within-a-rule) lists the documented reasons.
+If your service has `environment: [FOO]`, lint reports `environment.bare-entry` at `services.web.environment[0]` (for a service named `web`). To pass `FOO` from your host, use the suggested entry `"FOO={{ env.FOO }}"` and set `FOO` before running Lando. For a literal value, write `FOO=value`; `FOO=` passes an empty string.
+
+An environment name can't contain `=`, because the container splits each variable at its first `=` and would read a different name. A map key such as `"EXAMPLE=": value` gets `environment.equals-in-name` at that key, and the finding never repeats the value. The same rule covers tooling `env` and [script front-matter `env`](../tooling/bun-shell-scripts.mdx). Names with dots or hyphens, such as `app.mode-name`, are fine, and so are values that contain `=`, such as `app.mode-name: a=b`. When scripting against lint JSON, match `rule` and `reason` rather than the message. The [rule reference](../../reference/config-lint-rules.mdx#reasons-within-a-rule) lists the documented reasons.
 
 ## Read rejected Compose keys
 
@@ -190,6 +192,8 @@ A rejected Compose key keeps its full authored path, for example `["services", "
 [`healthcheck.bare-compose-marker`](../../reference/config-lint-rules.mdx#healthcheck-bare-compose-marker) means a bare argv list starts with `CMD`, `CMD-SHELL`, or `NONE`. Bare lists execute literally, including that first item. Remove the marker, or move the list under `test:` in a block YAML healthcheck object.
 
 [`healthcheck.mixed-dialects`](../../reference/config-lint-rules.mdx#healthcheck-mixed-dialects) reports conflicting Lando and Compose fields. It is an error when both fields come from the same source. For example, keep `command:` and change `interval: 1s` to `intervalSeconds: 1`. When the fields come from different sources, lint warns and Lando fields take precedence. Fields discarded during layering and shared `retries` do not trigger the rule.
+
+A native `healthcheck` duration must be 0 or at least 1 ms. Container engines count `interval`, `timeout`, `start_period`, and `start_interval` in whole nanoseconds and refuse a shorter positive value, so `interval: 500us` is a [`landofile.healthcheck`](../../reference/config-lint-rules.mdx#landofile-healthcheck) error with `reason: "duration-out-of-range"` at `["services", "web", "healthcheck", "interval"]`. A duration past the engine's nanosecond range, about 104 days, gets the same reason. The path names the field you wrote, so the Lando spelling reports `intervalSeconds` instead. `lando start` and `lando app:cache:refresh` fail at the same field. `readiness` timing has no such floor, because Lando runs those probes itself.
 
 The same checks apply independently to `readiness`, using [`readiness.bare-compose-marker`](../../reference/config-lint-rules.mdx#readiness-bare-compose-marker) and [`readiness.mixed-dialects`](../../reference/config-lint-rules.mdx#readiness-mixed-dialects). Native `healthcheck` cannot select a host target or an explicit probe user; move that command to `readiness` instead of changing monitoring through execution metadata. Use `lando app:cache:refresh --format=json` to validate the effective plan without starting services. See [Make start wait for your app](../services/wait-for-your-app.mdx) for defaults and disabling either policy.
 
@@ -382,6 +386,21 @@ Your editor can catch the structural problems (unknown keys, wrong literal types
     <Step name="lint">
       <UseFixture name="environment-reserved-name" />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]reserved-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"__proto__\"\\].*\"suggestion\":.*KEY: value", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="environment-equals-in-name" render={false} reason="Check the located repair for an equals sign in a map key">
+    <Step name="lint">
+      <UseFixture name="environment-equals-in-name" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"EXAMPLE=\"\\].*\"suggestion\":.*Rename the key without =", not: { regex: "value-canary" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"tooling\",\"check\",\"env\",\"TOOL=\"\\]" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="healthcheck-duration-out-of-range" render={false} reason="Issue 3361: a sub-millisecond native healthcheck duration is a located finding in lint and planning">
+    <Step name="lint">
+      <UseFixture name="healthcheck-duration-out-of-range" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]healthcheck\",\"reason\":\"duration-out-of-range\".*\"path\":\\[\"services\",\"web\",\"healthcheck\",\"interval\"\\].*\"suggestion\":\"Use at least 1 ms", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "duration-out-of-range" }} />
     </Step>
   </Scenario>
   <Scenario id="environment-null-value" render={false} reason="Check the literal empty and explicit host repairs">

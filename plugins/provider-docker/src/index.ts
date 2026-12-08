@@ -36,10 +36,6 @@ import {
   type StartFailureRemediation,
   isMissingImageCreateResponse,
 } from "@lando/container-runtime/podman/bring-up";
-import type {
-  EmitComposeResult,
-  EmitComposeOptions as RuntimeEmitComposeOptions,
-} from "@lando/container-runtime/podman/compose";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import {
   mountObservationFromInspect,
@@ -48,7 +44,6 @@ import {
 } from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs } from "@lando/container-runtime/podman/logs";
 import {
-  composeAdaptersFor,
   makeResourceOwnershipStore,
   notImplementedError,
   providerHostInputs,
@@ -132,8 +127,6 @@ const DOCKER_CTX_BASE = {
     "Run `lando doctor --provider=docker` to inspect the Docker provider, then retry `lando start`.",
 } as const;
 
-const DOCKER_CTX: ProviderErrorContext = { ...DOCKER_CTX_BASE, env: {} };
-
 const dockerContextForEnv = (env: ProviderErrorContext["env"]): ProviderErrorContext => ({
   ...DOCKER_CTX_BASE,
   env,
@@ -160,9 +153,6 @@ export interface ProviderLayerOptions {
   /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
   readonly fileModeStagingRoot?: string;
 }
-
-export type EmitComposeOptions = Omit<RuntimeEmitComposeOptions, "ctx">;
-export type { EmitComposeResult };
 
 const unavailable = (
   operation: string,
@@ -407,8 +397,6 @@ const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =
     details: { ...unsupportedEndpointDetails(error), reason: error.reason },
     cause: error,
   });
-
-export const { renderCompose, emitCompose, composePath } = composeAdaptersFor(DOCKER_CTX);
 
 const dockerEnsureImage = (
   api: DockerApiClient,

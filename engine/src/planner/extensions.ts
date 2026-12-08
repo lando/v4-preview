@@ -27,16 +27,9 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
   service: ServiceConfig,
 ): S => {
   // Native start_interval comes only from healthcheck (not readiness): Compose
-  // start_interval stays lossless; Lando startIntervalSeconds becomes "<n>s".
+  // start_interval stays lossless; Lando startIntervalSeconds lowers as numeric seconds.
   const healthcheck = service.healthcheck === false ? undefined : service.healthcheck;
-  const startInterval =
-    healthcheck === undefined
-      ? undefined
-      : healthcheck.start_interval !== undefined
-        ? healthcheck.start_interval
-        : healthcheck.startIntervalSeconds === undefined
-          ? undefined
-          : `${healthcheck.startIntervalSeconds}s`;
+  const startInterval = healthcheck?.start_interval ?? healthcheck?.startIntervalSeconds;
   const hasDependencyRestart =
     service.depends_on?.some((dependency) => dependency.restart !== undefined) ?? false;
   const authoredExtensions = Object.entries(service).filter(([key]) => key.startsWith("x-"));

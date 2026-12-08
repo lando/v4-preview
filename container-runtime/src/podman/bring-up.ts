@@ -66,7 +66,11 @@ import type {
   ProviderErrorContext,
 } from "../engine-api.ts";
 import { missingApi, parseEngineJson } from "../engine-errors.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "../environment-values.ts";
+import {
+  literalServiceEnvironment,
+  requireAssignableEnvironmentNames,
+  requireCurrentCreationPlan,
+} from "../environment-values.ts";
 import { prepareFileModeMounts } from "../file-mode-mounts.ts";
 import {
   interruptOnAbort,
@@ -302,9 +306,12 @@ interface BringUpDeps {
   readonly redactor: ReturnType<typeof redactorFor>;
 }
 
-const creationEligibility = (plan: AppPlan) =>
+const creationEligibility = (plan: AppPlan, service?: ServicePlan) =>
   Effect.try({
-    try: () => requireCurrentCreationPlan(plan),
+    try: () => {
+      requireCurrentCreationPlan(plan);
+      if (service !== undefined) requireAssignableEnvironmentNames(plan, service);
+    },
     catch: (error) => {
       if (error instanceof PlanReplanRequiredError) return error;
       throw error;
@@ -318,7 +325,7 @@ const prepareCreationEnvironment = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Readonly<Record<string, string>>, ProviderError> {
   const prepared = deps.creationEnvironments.get(service.name);
   if (prepared !== undefined) return prepared;
-  yield* creationEligibility(plan);
+  yield* creationEligibility(plan, service);
   const environment = yield* deps.options.resolveServiceEnvironment === undefined
     ? Effect.try({
         try: () => literalServiceEnvironment(service),

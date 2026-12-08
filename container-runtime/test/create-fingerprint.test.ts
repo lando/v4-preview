@@ -20,7 +20,6 @@ import {
   HOST_PROXY_TRANSPORT_EXTENSION_KEY,
 } from "../src/labels.ts";
 import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
@@ -103,7 +102,7 @@ test("HTTP readiness URL and native TCP port participate in container identity",
   );
 });
 
-test("direct create and Compose emit native HTTP healthcheck argv and timing", () => {
+test("direct create emits native HTTP healthcheck argv and timing", () => {
   const healthcheck = {
     kind: "http",
     url: "http://localhost:8080/ready?token=$token",
@@ -130,22 +129,6 @@ test("direct create and Compose emit native HTTP healthcheck argv and timing", (
       Timeout: 750_000_000,
       Retries: 3,
       StartPeriod: 5_000_000_000,
-    },
-  });
-  const compose: unknown = Bun.YAML.parse(
-    renderCompose(input, { providerId: "lando", remediation: "Retry.", env: {} }),
-  );
-  expect(compose).toMatchObject({
-    services: {
-      web: {
-        healthcheck: {
-          test: argv.map((arg) => arg.replaceAll("$", "$$")),
-          interval: "2000000000ns",
-          timeout: "750000000ns",
-          retries: 3,
-          start_period: "5000000000ns",
-        },
-      },
     },
   });
 });
@@ -730,13 +713,10 @@ describe("desired immutable create config", () => {
     expect(labels[AGENT_SESSION_LABEL]).toBe("session-1");
   });
 
-  test("emits the identical fingerprint through Compose and direct create", () => {
-    // Given one desired service consumed by both provider paths.
+  test("emits the fingerprint label on the direct create request", () => {
+    // Given / When
     const body = containerCreateBodyFragment(plan, service);
-    // When Compose emits that same plan.
-    const content = renderCompose(plan, { providerId: "podman", remediation: "Retry.", env: {} });
-    // Then both actual output surfaces carry the same opaque label.
+    // Then
     expect(body).toMatchObject({ Labels: { [CREATE_CONFIG_LABEL]: fingerprint(service) } });
-    expect(content).toContain(`dev.lando.create-config: "${fingerprint(service)}"`);
   });
 });

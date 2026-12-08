@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
-import { renderCompose as renderDockerCompose } from "@lando/provider-docker";
-import { renderCompose as renderLandoCompose } from "@lando/provider-lando";
 import {
   type LandofileShape,
   PortablePath,
@@ -87,32 +85,7 @@ const composeLandofile: LandofileShape = {
   },
 };
 
-describe("compose passthrough through provider-lando and provider-docker", () => {
-  test("provider-lando renderCompose emits the compose image, named volume, env, and port mapping", async () => {
-    const plan = await planFor(composeLandofile, "lando");
-
-    expect(plan.stores.map((s) => s.name)).toContain("lando-composeapp_worker-state");
-    expect(plan.stores.find((s) => s.name === "lando-composeapp_worker-state")?.scope).toBe("app");
-
-    const document = renderLandoCompose(plan);
-    expect(document).toContain('image: "ghcr.io/example/worker:latest"');
-    expect(document).toContain('"127.0.0.1:9000:9000"');
-    expect(document).toContain('- "lando-composeapp_worker-state:/var/state"');
-    expect(document).toContain('WORKER_ENV: "prod"');
-    expect(document).toContain("volumes:");
-    expect(document).toContain("lando-composeapp_worker-state:");
-  });
-
-  test("provider-docker renderCompose emits the compose image and port mapping from a compose-typed plan", async () => {
-    const plan = await planFor(composeLandofile, "docker");
-
-    expect(plan.stores.map((s) => s.name)).toContain("lando-composeapp_worker-state");
-
-    const document = renderDockerCompose(plan);
-    expect(document).toContain("ghcr.io/example/worker:latest");
-    expect(document).toContain("9000:9000");
-  });
-
+describe("compose passthrough planning for provider-lando and provider-docker", () => {
   test("compose-declared named volumes follow destroy-preserves-volumes for both providers", async () => {
     const landoPlan = await planFor(composeLandofile, "lando");
     const dockerPlan = await planFor(composeLandofile, "docker");

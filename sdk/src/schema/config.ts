@@ -1,9 +1,8 @@
 import { Schema } from "effect";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
-
+import { BindAddress } from "./bind-address.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { withDefaultKey } from "./default-key.ts";
-import { BindAddress } from "./endpoint.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { isCoreServiceEnvKey } from "./generated/core-service-env.ts";
 import {
