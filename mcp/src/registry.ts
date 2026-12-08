@@ -64,6 +64,7 @@ export interface McpInputMemberView {
   readonly min?: number;
   readonly options?: ReadonlyArray<string>;
   readonly stdio?: "stdin" | "stdout";
+  readonly attachedValue?: { readonly remediation: string };
 }
 
 /** A JSON-Schema-shaped object (the value carried in `McpToolDescriptor.inputSchema`). */
@@ -93,6 +94,7 @@ const memberSchema = (view: McpInputMemberView): JsonSchemaObject => {
     type: memberType(view),
     ...optionEnum(view),
     ...(memberType(view) === "integer" && view.min !== undefined ? { minimum: view.min } : {}),
+    ...(view.attachedValue === undefined ? {} : { minLength: 1 }),
   };
   const base: JsonSchemaObject = view.multiple === true ? { type: "array", items: scalar } : scalar;
   let description = view.description;
@@ -103,7 +105,7 @@ const memberSchema = (view: McpInputMemberView): JsonSchemaObject => {
   return description === undefined ? base : { ...base, description };
 };
 
-const groupSchema = (members: Readonly<Record<string, unknown>> | undefined): JsonSchemaObject => {
+const groupSchema = (members: Readonly<Record<string, unknown>> | undefined) => {
   const properties: JsonSchemaObject = {};
   const required: string[] = [];
   for (const [name, raw] of Object.entries(members ?? {})) {
@@ -111,8 +113,8 @@ const groupSchema = (members: Readonly<Record<string, unknown>> | undefined): Js
     properties[name] = memberSchema(view);
     if (view.required === true) required.push(name);
   }
-  const schema: JsonSchemaObject = { type: "object", properties, additionalProperties: false };
-  return required.length === 0 ? schema : { ...schema, required };
+  const schema = { type: "object", properties, additionalProperties: false };
+  return { ...schema, ...(required.length === 0 ? {} : { required }) };
 };
 
 /**
@@ -120,18 +122,17 @@ const groupSchema = (members: Readonly<Record<string, unknown>> | undefined): Js
  * declared `flags`/`args`, plus the shared `appPath` selector. Commands that
  * declare neither get a closed object with empty `flags`/`args` groups.
  */
-export const deriveToolInputSchema = (spec: McpCommandSpec): JsonSchemaObject =>
-  spec.toolingInput === undefined
-    ? {
-        type: "object",
-        properties: {
-          flags: groupSchema(spec.flags),
-          args: groupSchema(spec.args),
-          appPath: appPathInputSchema(),
-        },
-        additionalProperties: false,
-      }
-    : toolingInputSchema(spec.toolingInput);
+export const deriveToolInputSchema = (spec: McpCommandSpec): JsonSchemaObject => {
+  if (spec.toolingInput !== undefined) return toolingInputSchema(spec.toolingInput);
+  const groups = { flags: groupSchema(spec.flags), args: groupSchema(spec.args) };
+  const required = (["flags", "args"] as const).filter((group) => groups[group].required !== undefined);
+  return {
+    type: "object",
+    properties: { ...groups, appPath: appPathInputSchema() },
+    additionalProperties: false,
+    ...(required.length === 0 ? {} : { required }),
+  };
+};
 
 /** The `{ flags?, args? }` payload an MCP tool call carries. */
 export interface McpToolInput {
@@ -187,7 +188,7 @@ const validateGroup = (
   const declared = members ?? {};
   const values = provided ?? {};
   for (const [name, value] of Object.entries(values)) {
-    if (!(name in declared)) {
+    if (!Object.hasOwn(declared, name)) {
       throw new McpToolInputError({
         message: `Unknown ${group === "flags" ? "flag" : "argument"} "${name}" for tool ${toolId}.`,
         toolId,
@@ -212,6 +213,14 @@ const validateGroup = (
         remediation: `Provide ${group}.${name} as a ${jsonTypeFor(view)} value.`,
       });
     }
+    if (view.attachedValue !== undefined && (Array.isArray(value) ? value.includes("") : value === "")) {
+      throw new McpToolInputError({
+        message: `Empty value for ${group}.${name} on tool ${toolId}.`,
+        toolId,
+        path: `${group}.${name}`,
+        remediation: `Provide a non-empty value for ${group}.${name}, or omit it.`,
+      });
+    }
     if (!valuesMatchOptions(view, value)) {
       const options = declaredOptions(view) ?? [];
       throw new McpToolInputError({
@@ -224,7 +233,7 @@ const validateGroup = (
   }
   for (const [name, raw] of Object.entries(declared)) {
     const view = asView(raw);
-    if (view.required === true && !(name in values)) {
+    if (view.required === true && !Object.hasOwn(values, name)) {
       throw new McpToolInputError({
         message: `Missing required ${group === "flags" ? "flag" : "argument"} "${name}" for tool ${toolId}.`,
         toolId,
@@ -264,17 +273,15 @@ export const validateToolInput = (
   input: McpToolInput | undefined,
 ): { readonly flags: Record<string, unknown>; readonly args: Record<string, unknown> } => {
   validateTopLevelInput(spec, input);
-  if (spec.toolingInput !== undefined) {
-    for (const group of ["flags", "args"] as const) {
-      const value = input?.[group];
-      if (value !== undefined && !Predicate.isObject(value))
-        throw new McpToolInputError({
-          toolId: spec.id,
-          path: group,
-          message: `Tooling ${group} must be an object.`,
-          remediation: `Supply named ${group} as an object.`,
-        });
-    }
+  for (const group of ["flags", "args"] as const) {
+    const value = input?.[group];
+    if (value !== undefined && !Predicate.isObject(value))
+      throw new McpToolInputError({
+        toolId: spec.id,
+        path: group,
+        message: `Tool ${group} must be an object.`,
+        remediation: `Supply named ${group} as an object.`,
+      });
   }
   const flags = input?.flags ?? {};
   const args = input?.args ?? {};

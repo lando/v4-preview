@@ -11,6 +11,8 @@ test.each([
   ],
   ['"quoted # key": ["escaped \\" # quote"] # tail', { "quoted # key": ['escaped " # quote'] }],
   ["value: it's fine # tail", { value: "it's fine" }],
+  ["value: word\u00a0#42 # tail", { value: "word\u00a0#42" }],
+  ["value: word\u3000#42 # tail", { value: "word\u3000#42" }],
   ["value: sh -c 'echo # hi'", { value: "sh -c 'echo" }],
   ['value: &text "echo # hi" # tail\ncopy: *text', { value: "echo # hi", copy: "echo # hi" }],
   ["value: ${HOME}\nescaped: $${HOME}", { value: "${HOME}", escaped: "$${HOME}" }],

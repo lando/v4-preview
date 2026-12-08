@@ -19,10 +19,10 @@ This app builds its one service from a Dockerfile whose `RUN` instruction prints
 
 ```yaml
 name: bt-failbuild
+primary: app
 services:
   app:
     type: compose
-    primary: true
     build:
       context: .
 ```
@@ -101,10 +101,10 @@ This app runs one `build.app` step that prints a few lines, including its proxy 
 
 ```yaml
 name: bt-failapp
+primary: app
 services:
   app:
     type: compose
-    primary: true
     image: docker.io/library/alpine:3.20
     command: sleep infinity
     environment:

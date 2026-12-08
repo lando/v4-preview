@@ -37,7 +37,6 @@ const service: ServicePlan = {
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "alpine:3.20" },
   command: [
     "sh",

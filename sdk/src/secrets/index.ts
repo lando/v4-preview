@@ -31,6 +31,7 @@ export {
   isSecretFieldName,
   isSecretStructuralName,
   isSignedQueryName,
+  nameSegments,
 } from "./secret-names.ts";
 export { findOpenSecretConstruct, maskOpenSecretConstruct } from "./secret-scanner.ts";
 export { encodeUriComponent } from "./uri-component.ts";

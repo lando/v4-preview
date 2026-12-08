@@ -5,7 +5,8 @@ import { Effect } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
 import { type BugReportContext, type RendererMode, formatBugReport } from "./bug-report";
 import { type CliInvocationSnapshot, newInvocationId } from "./command-lifecycle";
-import { DEFAULT_RESULT_FORMAT, JSON_CONTROL_OFF, type JsonControl, type ResultFormat } from "./format-flags";
+import type { JsonControl, ResultFormat } from "./format-flags";
+import { currentInvocationSession } from "./invocation-session-state";
 import { landoRenderer } from "./renderer/bundled-renderers";
 import { activeRendererMode } from "./renderer-mode-state";
 
@@ -28,40 +29,41 @@ export interface CompiledCommandInput {
 
 const assertNever = (value: never): never => value;
 
-export let activeResultFormat: ResultFormat = DEFAULT_RESULT_FORMAT;
-export let activeJsonControl: JsonControl = JSON_CONTROL_OFF;
-export let activeJq: string | undefined;
-export let activeDeprecationWarnings = true;
-export let activeCommandId = "cli:unknown";
-let activeCommandInvocation: CliInvocationSnapshot | undefined;
+export const activeResultFormat = (): ResultFormat => currentInvocationSession().resultFormat;
+export const activeJsonControl = (): JsonControl => currentInvocationSession().jsonControl;
+export const activeJq = (): string | undefined => currentInvocationSession().jq;
+export const activeDeprecationWarnings = (): boolean => currentInvocationSession().deprecationWarnings;
+export const activeCommandId = (): string => currentInvocationSession().commandId;
 
-export const getActiveCommandInvocation = (): CliInvocationSnapshot | undefined => activeCommandInvocation;
+export const getActiveCommandInvocation = (): CliInvocationSnapshot | undefined =>
+  currentInvocationSession().invocation;
 
 export const clearActiveCommandInvocation = (): void => {
-  activeCommandInvocation = undefined;
+  currentInvocationSession().invocation = undefined;
 };
 
 export const setActiveResultFormat = (format: ResultFormat): void => {
-  activeResultFormat = format;
+  currentInvocationSession().resultFormat = format;
 };
 
 export const setActiveJsonControl = (control: JsonControl): void => {
-  activeJsonControl = control;
+  currentInvocationSession().jsonControl = control;
 };
 
 export const setActiveJq = (jq: string | undefined): void => {
-  activeJq = jq;
+  currentInvocationSession().jq = jq;
 };
 
 export const activeProjectResultKeys = (): readonly string[] | undefined => {
-  switch (activeJsonControl.mode) {
+  const control = activeJsonControl();
+  switch (control.mode) {
     case "keys":
-      return activeJsonControl.keys;
+      return control.keys;
     case "off":
     case "list":
       return undefined;
     default:
-      return assertNever(activeJsonControl);
+      return assertNever(control);
   }
 };
 
@@ -69,7 +71,8 @@ export const emitJsonListModeIfRequested = async (
   resultSchema: unknown,
   context?: CliInvocationContext,
 ): Promise<boolean> => {
-  switch (activeJsonControl.mode) {
+  const control = activeJsonControl();
+  switch (control.mode) {
     case "list":
       await emitResultLine(JSON.stringify(listSelectableResultKeys(resultSchema)), context);
       return true;
@@ -77,16 +80,16 @@ export const emitJsonListModeIfRequested = async (
     case "keys":
       return false;
     default:
-      return assertNever(activeJsonControl);
+      return assertNever(control);
   }
 };
 
 export const setActiveDeprecationWarnings = (enabled: boolean): void => {
-  activeDeprecationWarnings = enabled;
+  currentInvocationSession().deprecationWarnings = enabled;
 };
 
 export const setActiveCommandId = (commandId: string): void => {
-  activeCommandId = commandId;
+  currentInvocationSession().commandId = commandId;
 };
 
 export const setActiveCommandInvocation = (
@@ -94,6 +97,8 @@ export const setActiveCommandInvocation = (
   input: Pick<CompiledCommandInput, "argv" | "args" | "flags" | "context">,
   options: { readonly parentInvocationId?: string } = {},
 ): void => {
+  const session = currentInvocationSession();
+  const activeCommandInvocation = session.invocation;
   const sameCommand = activeCommandInvocation?.commandId === commandId;
   const invocationId =
     sameCommand && activeCommandInvocation?.invocationId !== undefined
@@ -101,7 +106,7 @@ export const setActiveCommandInvocation = (
       : newInvocationId();
   const parentInvocationId =
     options.parentInvocationId ?? (sameCommand ? activeCommandInvocation?.parentInvocationId : undefined);
-  activeCommandInvocation = {
+  session.invocation = {
     commandId,
     argv: input.argv,
     args: input.args,
@@ -117,7 +122,7 @@ export const resetActiveCommandInvocation = (
   argv: ReadonlyArray<string>,
   options: { readonly parentInvocationId?: string; readonly context?: CliInvocationContext } = {},
 ): void => {
-  activeCommandInvocation = {
+  currentInvocationSession().invocation = {
     commandId,
     argv,
     args: {},
@@ -132,16 +137,16 @@ export const beginNestedCommandInvocation = (
   commandId: string,
   argv: ReadonlyArray<string>,
 ): CliInvocationSnapshot => {
-  const parentInvocationId = activeCommandInvocation?.invocationId;
+  const parentInvocationId = getActiveCommandInvocation()?.invocationId;
   resetActiveCommandInvocation(commandId, argv, {
     ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
   });
-  return activeCommandInvocation as CliInvocationSnapshot;
+  return getActiveCommandInvocation() as CliInvocationSnapshot;
 };
 
 export const commandErrorMessage = (
   failure: import("@lando/sdk/command-result").ProjectedFailure,
-  commandId: string = activeCommandId,
+  commandId: string = activeCommandId(),
   redactor?: import("@lando/sdk/secrets").Redactor,
   sourceEnv?: Readonly<Record<string, string | undefined>>,
   usage = false,
@@ -150,7 +155,7 @@ export const commandErrorMessage = (
   return formatBugReport({
     ...failure,
     context,
-    rendererMode: activeRendererMode,
+    rendererMode: activeRendererMode(),
     ...(redactor === undefined ? {} : { redactor }),
     ...(sourceEnv === undefined ? {} : { sourceEnv }),
     ...(usage ? { usage } : {}),
@@ -160,13 +165,13 @@ export const commandErrorMessage = (
 export const emitResultLine = (text: string, context?: CliInvocationContext): Promise<void> =>
   Effect.runPromise(
     writeResultLine(text).pipe(
-      Effect.provide(RendererOutput.layerServiceForMode(activeRendererMode, landoRenderer, context?.io)),
+      Effect.provide(RendererOutput.layerServiceForMode(activeRendererMode(), landoRenderer, context?.io)),
     ),
   );
 
 export const emitDiagnosticLine = (text: string, context?: CliInvocationContext): Promise<void> =>
   Effect.runPromise(
     writeDiagnosticLine(text).pipe(
-      Effect.provide(RendererOutput.layerServiceForMode(activeRendererMode, landoRenderer, context?.io)),
+      Effect.provide(RendererOutput.layerServiceForMode(activeRendererMode(), landoRenderer, context?.io)),
     ),
   );

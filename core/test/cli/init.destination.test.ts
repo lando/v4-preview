@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
@@ -28,6 +29,33 @@ const fileExists = async (path: string): Promise<boolean> => {
 };
 
 describe("initApp destination + runPostInit", () => {
+  test("rejects invalid installation config before creating the destination", async () => {
+    await withTempDir("lando-init-invalid-config-", async (cwd) => {
+      const path = join(cwd, "config.yml");
+      const destination = join(cwd, "not-created");
+      await Bun.write(path, "notes: |\n  not a root\n");
+      await withEnvVar("LANDO_USER_CONF_ROOT", cwd, () =>
+        withEnvVar("LANDO_USER_DATA_ROOT", "", async () => {
+          await expect(
+            initApp({
+              cwd,
+              destination,
+              full: false,
+              recipe: "empty",
+              nonInteractive: true,
+              runPostInit: false,
+            }),
+          ).rejects.toMatchObject({
+            _tag: "ConfigError",
+            path,
+            remediation: expect.stringContaining("Edit"),
+          });
+          expect(await fileExists(join(destination, ".lando.yml"))).toBe(false);
+        }),
+      );
+    });
+  });
+
   test("creates a destination directory that does not exist yet", async () => {
     // The scaffold transaction locks a canonical app root, so `--name` /
     // `--destination` targets must be created before it prepares anything.

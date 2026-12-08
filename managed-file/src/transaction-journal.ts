@@ -156,9 +156,7 @@ export const openJournal = Effect.fnUntraced(function* (
     ) {
       return yield* Effect.fail(transactionError("journal", "inspect"));
     }
-    yield* transactionIO("inspect", () => privateFileAccess.verify(bucket.path)).pipe(
-      mapFailures(() => transactionError("journal", "inspect")),
-    );
+    yield* transactionIO("inspect", () => privateFileAccess.verify(bucket.path), "journal");
   });
   const read = inspectFile.pipe(
     Effect.andThen(

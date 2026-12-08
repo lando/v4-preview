@@ -5,8 +5,7 @@
  * imports (host shell-out, network fetch, host filesystem access outside the
  * app root), and bounds module evaluation with a configurable timeout.
  */
-import { isBuiltin } from "node:module";
-import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { normalizeHostPlatform } from "@lando/paths";
 import {
   LandofileParseError,
@@ -15,6 +14,9 @@ import {
   causeMessage,
 } from "@lando/sdk/errors";
 import { Clock, Duration, Effect, Predicate } from "effect";
+import { assertContainedImports, layerHasVerifiedEdges } from "./author-edge-replay.ts";
+import { authorImportViolation, literalRequireCalls } from "./author-import-policy.ts";
+import { authorTranspiler, isRelativeAuthorImport } from "./author-imports.ts";
 import { importAuthorModule, missingPackageRemediation } from "./author-modules.ts";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import { assertUnderRoot } from "./include-guard.ts";
@@ -28,48 +30,10 @@ const SANDBOX_REMEDIATION =
 
 const TIMEOUT_REMEDIATION = `Reduce work in the Landofile or raise the timeout via the ${TS_TIMEOUT_ENV} environment variable.`;
 
-const FORBIDDEN_NODE_MODULES: ReadonlySet<string> = new Set([
-  "fs",
-  "fs/promises",
-  "child_process",
-  "http",
-  "https",
-  "http2",
-  "net",
-  "tls",
-  "dgram",
-  "cluster",
-  "worker_threads",
-  "vm",
-  "dns",
-  "dns/promises",
-  "repl",
-  "inspector",
-]);
-
-// Matches bare `require("x")`, `(require)("x")`, and template-literal forms
-// like ``require(`x`)``.
-const FORBIDDEN_REQUIRE_REGEX =
-  /(?:\brequire\b|\(\s*require\s*\))\s*\(\s*(?:"([^"]*)"|'([^']*)'|`([^`$]*)`)\s*\)/g;
-
 interface ImportLike {
   readonly path: string;
   readonly kind: string;
 }
-
-const isUrlProtocol = (path: string): string | undefined => {
-  const match = path.match(/^([a-z][a-z0-9+.-]*):/i);
-  if (match === null) return undefined;
-  const protocol = match[1]?.toLowerCase();
-  if (protocol === "node") return undefined;
-  return protocol;
-};
-
-const stripNodePrefix = (path: string): string =>
-  path.startsWith("node:") ? path.slice("node:".length) : path;
-
-const isRelative = (path: string): boolean =>
-  path.startsWith("./") || path.startsWith("../") || path === "." || path === "..";
 
 const violationFor = (filePath: string, importPath: string, reason: string): LandofileSandboxError =>
   new LandofileSandboxError({
@@ -84,55 +48,13 @@ const checkImport = (
   appRoot: string,
   importPath: string,
 ): LandofileSandboxError | undefined => {
-  const protocol = isUrlProtocol(importPath);
-  if (protocol !== undefined) {
-    if (protocol === "bun" || protocol === "data") {
-      return violationFor(filePath, importPath, `${protocol}: imports are not allowed`);
-    }
-    return violationFor(filePath, importPath, `remote module fetch via ${protocol}: is not allowed`);
-  }
-
-  const normalized = stripNodePrefix(importPath);
-  if (FORBIDDEN_NODE_MODULES.has(normalized)) {
-    return violationFor(filePath, importPath, `import of node built-in "${normalized}" is not allowed`);
-  }
-
-  if (isRelative(importPath)) {
-    const resolved = resolve(dirname(filePath), importPath);
-    const rel = relative(appRoot, resolved);
-    if (rel.startsWith("..") || isAbsolute(rel)) {
-      return violationFor(filePath, importPath, "relative import resolves outside the app root");
-    }
-  }
-
-  return undefined;
+  const reason = authorImportViolation(filePath, appRoot, importPath);
+  return reason === undefined ? undefined : violationFor(filePath, importPath, reason);
 };
 
 const scanImports = (filePath: string, content: string): ReadonlyArray<ImportLike> => {
-  const extension = extname(filePath);
-  const loader =
-    extension === ".tsx"
-      ? "tsx"
-      : extension === ".jsx"
-        ? "jsx"
-        : extension === ".js" || extension === ".mjs" || extension === ".cjs"
-          ? "js"
-          : "ts";
-  const transpiler = new Bun.Transpiler({ loader });
-  const scanned = transpiler.scan(content);
+  const scanned = authorTranspiler(filePath).scan(content);
   return scanned.imports.map((entry) => ({ path: entry.path, kind: entry.kind }));
-};
-
-const scanRequireCalls = (content: string): ReadonlyArray<string> => {
-  const found: string[] = [];
-  FORBIDDEN_REQUIRE_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null = FORBIDDEN_REQUIRE_REGEX.exec(content);
-  while (match !== null) {
-    const captured = match[1] ?? match[2] ?? match[3];
-    if (captured !== undefined) found.push(captured);
-    match = FORBIDDEN_REQUIRE_REGEX.exec(content);
-  }
-  return found;
 };
 
 export const sandboxScan = (
@@ -162,7 +84,7 @@ export const sandboxScan = (
       if (failure !== undefined) return Effect.fail(failure);
     }
 
-    const requiredCalls = scanRequireCalls(content);
+    const requiredCalls = literalRequireCalls(content);
     for (const required of requiredCalls) {
       const failure = checkImport(filePath, appRoot, required);
       if (failure !== undefined) return Effect.fail(failure);
@@ -257,7 +179,7 @@ export const resolveTsModuleResult = async (result: unknown): Promise<unknown> =
 };
 
 const evaluateImport = Effect.fnUntraced(function* (
-  filePath: string,
+  { filePath, contained }: Pick<LoadLandofileTsOptions, "filePath" | "contained">,
   env: Readonly<Record<string, string | undefined>>,
 ) {
   const importTime = yield* Clock.currentTimeMillis;
@@ -266,19 +188,24 @@ const evaluateImport = Effect.fnUntraced(function* (
       const module = await importAuthorModule(`${filePath}?t=${importTime}`);
       return await unwrapDefault(filePath, module, env);
     },
-    catch: (cause) =>
-      cause instanceof LandofileParseError
-        ? cause
-        : new LandofileParseError({
-            message: `Failed to load programmatic Landofile at ${filePath}: ${causeMessage(cause)}`,
-            filePath,
-            line: undefined,
-            column: undefined,
-            remediation:
-              missingPackageRemediation(causeMessage(cause)) ??
-              `Fix the TypeScript, imports, and default export in ${filePath} so the module evaluates successfully.`,
-            cause,
-          }),
+    catch: (cause) => {
+      if (cause instanceof LandofileParseError) return cause;
+      const detail = causeMessage(cause);
+      const missing = missingPackageRemediation(detail);
+      const remediation =
+        contained && (missing !== undefined || /Cannot find module '[^']+'/u.test(detail))
+          ? "Use a literal import for cross-package dependencies or keep the computed load within the copied package files. A full fork does not install packages."
+          : (missing ??
+            `Fix the TypeScript, imports, and default export in ${filePath} so the module evaluates successfully.`);
+      return new LandofileParseError({
+        message: `Failed to load programmatic Landofile at ${filePath}: ${detail}`,
+        filePath,
+        line: undefined,
+        column: undefined,
+        remediation,
+        cause,
+      });
+    },
   });
 });
 
@@ -329,43 +256,11 @@ const readsAmbientEnvironment = async (
   if (AMBIENT_ENVIRONMENT_REFERENCE.test(content)) return true;
   for (const entry of scanImports(filePath, content)) {
     if (HOST_SUPPLIED_MODULE.test(entry.path)) continue;
-    if (!isRelative(entry.path)) return true;
+    if (!isRelativeAuthorImport(entry.path)) return true;
     const local = await localModuleSource(resolve(dirname(filePath), entry.path));
     if (local === undefined || (await readsAmbientEnvironment(local.path, local.content, seen))) return true;
   }
   return false;
-};
-
-const assertContainedImports = async (
-  input: Pick<LoadLandofileTsOptions, "filePath" | "appRoot" | "content">,
-): Promise<void> => {
-  const { hostModules } = await import("./host-module-table.ts");
-  const seen = new Set([input.filePath]);
-  const visit = async (filePath: string, content: string): Promise<void> => {
-    for (const { path } of scanImports(filePath, content)) {
-      if (Object.hasOwn(hostModules, path)) continue;
-      let resolved: string;
-      try {
-        resolved = Bun.resolveSync(path, dirname(filePath));
-      } catch (cause) {
-        throw new LandofileParseError({
-          message: `Cannot resolve '${path}' from ${filePath} in the copied app: ${causeMessage(cause)}`,
-          filePath,
-          line: undefined,
-          column: undefined,
-          remediation:
-            "Check that the import resolves using files included in the full fork. Excluded directories such as node_modules are not copied.",
-          cause,
-        });
-      }
-      if (isBuiltin(resolved)) continue;
-      const physical = await assertUnderRoot(input.appRoot, resolved, path);
-      if (seen.has(physical)) continue;
-      seen.add(physical);
-      if (/\.(?:[cm]?[jt]s|[jt]sx)$/u.test(physical)) await visit(physical, await Bun.file(physical).text());
-    }
-  };
-  await visit(input.filePath, input.content);
 };
 
 export const loadLandofileTs = Effect.fnUntraced(function* (
@@ -378,12 +273,12 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
       })
     : options.filePath;
   yield* sandboxScan(physical, options.appRoot, options.content);
-  if (options.contained)
+  if (options.contained && !(yield* layerHasVerifiedEdges(options, physical)))
     yield* Effect.tryPromise({
       // Bun resolves dependencies of a symlinked module relative to its physical target.
       try: () => assertContainedImports({ ...options, filePath: physical }),
       catch: (cause) =>
-        cause instanceof LandofileParseError
+        cause instanceof LandofileParseError || cause instanceof LandofileSandboxError
           ? cause
           : new LandofileSandboxError({
               message: `Cannot load a copied Landofile module at ${options.filePath}: ${causeMessage(cause)}`,
@@ -407,7 +302,7 @@ export const loadLandofileTs = Effect.fnUntraced(function* (
     Object.freeze({
       ...(options.env !== undefined ? hostExpressionEnvironment(options.env) : hostExpressionEnvironment()),
     });
-  return yield* Effect.timeoutOrElse(evaluateImport(options.filePath, env), {
+  return yield* Effect.timeoutOrElse(evaluateImport(options, env), {
     duration: Duration.millis(timeoutMs),
     orElse: () =>
       Effect.fail(

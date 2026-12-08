@@ -7,10 +7,10 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { type LoadScopedLandofile, ServiceName } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
-import { BUNDLED_RECIPES } from "../../src/recipes/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
@@ -51,6 +51,10 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
     name: "drupal-contrib-canon",
     extras: { php: "8.3", database: "mariadb:11.4", project: "example" },
   },
+  "wordpress-plugin": {
+    name: "wordpress-plugin-canon",
+    extras: { php: "8.3", database: "mariadb:11.4", slug: "example" },
+  },
   fastapi: { name: "fastapi-canon" },
   rails: { name: "rails-canon" },
   jekyll: { name: "jekyll-canon" },
@@ -80,6 +84,7 @@ const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   drupal: "appserver",
   "drupal-cms": "appserver",
   "drupal-contrib": "appserver",
+  "wordpress-plugin": "appserver",
   fastapi: "web",
   rails: "web",
   jekyll: "builder",
@@ -170,7 +175,15 @@ const planLandofile = (landofile: LoadScopedLandofile) =>
     ),
   );
 
-const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "NODE_ENV"] as const;
+const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "LOG_LEVEL"] as const;
+const FORBIDDEN_CONTAINER_SELECTOR_ENV = [
+  "NODE_ENV",
+  "RAILS_ENV",
+  "DJANGO_SETTINGS_MODULE",
+  "FLASK_APP",
+  "APP_ENV",
+  "SYMFONY_ENV",
+] as const;
 
 const withScrubbedRecipeEnv = async <T>(run: () => Promise<T>): Promise<T> => {
   const scrubbed = DETERMINISTIC_RECIPE_ENV_KEYS;
@@ -264,6 +277,14 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           });
 
           const appPlan = await planLandofile(landofile);
+          for (const planned of Object.values(appPlan.services)) {
+            for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
+              expect(
+                planned.environment[key],
+                `[${recipeId}/${planned.name}] must not export ${key} in container environment`,
+              ).toBeUndefined();
+            }
+          }
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
           if (recipeId === "laravel") {
             const appserver = appPlan.services[ServiceName.make("appserver")];
@@ -290,6 +311,27 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
               ).toEqual(["DB_CONNECTION", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME"]);
             }
           }
+          if (recipeId === "rails") {
+            const web = appPlan.services[ServiceName.make("web")];
+            expect(web?.environment.RAILS_ENV).toBeUndefined();
+            expect(web?.environment.DATABASE_URL).toBeUndefined();
+            expect(web?.environment.RAILS_LOG_TO_STDOUT).toBe("true");
+            if (sqlite) {
+              for (const key of ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD"]) {
+                expect(web?.environment[key]).toBeUndefined();
+              }
+            } else {
+              expect(web?.environment).toMatchObject({
+                PGHOST: "database",
+                PGPORT: "5432",
+                PGUSER: "lando",
+              });
+              expect(web?.environment.PGPASSWORD).toBeDefined();
+              expect(appPlan.services[ServiceName.make("database")]?.connection?.creds.database).toBe(
+                "app_development",
+              );
+            }
+          }
           if (recipeId === "hugo" || recipeId === "jekyll") {
             const builder = Object.values(appPlan.services).find((service) => service.name === "builder");
             expect(builder?.command).toBe(
@@ -302,10 +344,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             answersEntry.name,
           );
           expect(appPlan.services, `[${recipeId}] AppPlanner.plan returned no services record`).toBeDefined();
-          const primaries = Object.values(appPlan.services).filter((service) => service.primary);
           const expectedPrimary = EXPECTED_PRIMARY_SERVICE[recipeId];
           expect(
-            primaries.map((service) => String(service.name)),
+            appPlan.primaryService === undefined ? [] : [String(appPlan.primaryService)],
             `[${recipeId}] default exec target`,
           ).toEqual(expectedPrimary === undefined ? [] : [expectedPrimary]);
         });

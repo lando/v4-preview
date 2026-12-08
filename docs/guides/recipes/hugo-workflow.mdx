@@ -32,7 +32,7 @@ lando npm --version
 lando info
 ```
 
-Open the **builder** URL `lando info` prints (for example `https://builder.hugo-demo.lndo.site`). That's the Hugo development server with live reload. If host ports 80 or 443 are already taken, the URL may use a fallback port such as `:8443`.
+Open the **builder** URL `lando info` prints (for example `https://builder.hugo-demo.lndo.site`). That's the Hugo development server with live reload. When the router isn't on port 443, `lando info` shows the port it chose, usually `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 The app hostname URL (the **web** entry, for example `https://hugo-demo.lndo.site`) is nginx serving `public/`. Hugo 0.167.0's server writes its output to disk by default, so `web` has pages as soon as `hugo server` finishes its first render.
 

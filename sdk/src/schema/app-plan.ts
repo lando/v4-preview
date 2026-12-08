@@ -97,7 +97,6 @@ const ServicePlanFields = {
       "Canonical registry ID of the effective service-type declaration or composed inheritance chain.",
   }),
   provider: ProviderId,
-  primary: Schema.Boolean,
   artifact: Schema.optionalKey(Schema.Union([ArtifactRef, ArtifactBuildSpec])),
   pullPolicy: Schema.optionalKey(ServicePullPolicy).annotate({
     description:
@@ -196,7 +195,10 @@ export const ServicePlan = Schema.Union([
     connection: Schema.optionalKey(Schema.Never),
     nonSqlCreds: Schema.optionalKey(Schema.Never),
   }),
-]);
+]).annotate({
+  description:
+    "Resolved description of one service in an application plan. Includes its selected type, artifact, mounts, listeners, dependencies and configuration; it does not report whether the service is running.",
+});
 export type ServicePlan = typeof ServicePlan.Type;
 
 /**
@@ -503,6 +505,9 @@ export const AppPlan = Schema.Struct({
   services: Schema.Record(ServiceName, ServicePlan).annotate({
     description: "Service plans keyed by service name.",
   }),
+  primaryService: Schema.optionalKey(ServiceName).annotate({
+    description: "Elected app-wide default service, which may be outside a selected plan slice.",
+  }),
   routes: Schema.Array(RoutePlan).annotate({ description: "Resolved application routes." }),
   /**
    * Typed per-app networking intent: the per-app bridge plus optional
@@ -566,6 +571,9 @@ export const AppPlan = Schema.Struct({
       globalServices: Schema.Array(Schema.String),
     }),
   ).annotate({ description: "Global services that must be running before application start." }),
+}).annotate({
+  description:
+    "Provider-neutral plan for an application after its Landofile and service contributions have been resolved. Contains service plans, routes, data stores, networking and file-sync intent; it describes desired configuration rather than observed runtime state.",
 });
 export type AppPlan = typeof AppPlan.Type;
 

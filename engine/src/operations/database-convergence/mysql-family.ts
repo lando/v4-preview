@@ -8,6 +8,7 @@ import {
 import { Effect } from "effect";
 import { step } from "./client.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
+import { type MysqlTestSchemaGrant, mysqlTestSchemaGrants } from "./mysql-test-grants.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -106,24 +107,28 @@ const grantPattern = (database: string, partialRevokes: boolean): string =>
     ? `${quoteMysqlIdentifier(database)}.*`
     : `${quoteMysqlIdentifier(database.replaceAll("_", "\\_"))}.*`;
 
-const hasDirectDatabaseGrant = (
-  grants: readonly string[],
-  database: string,
-  partialRevokes: boolean,
-): boolean => {
-  const scopes = [
-    `${quoteMysqlIdentifier(database)}.*`,
-    `${database}.*`,
-    grantPattern(database, partialRevokes),
-  ];
-  return grants.some((grant) => {
+const hasGrantOnScopes = (grants: readonly string[], scopes: readonly string[]): boolean =>
+  grants.some((grant) => {
     if (!/GRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+/iu.test(grant)) return false;
     return scopes.some((scope) => {
       const escaped = scope.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
       return new RegExp(`\\sON\\s+${escaped}\\s+TO\\s`, "iu").test(grant);
     });
   });
-};
+
+const hasDirectDatabaseGrant = (
+  grants: readonly string[],
+  database: string,
+  partialRevokes: boolean,
+): boolean =>
+  hasGrantOnScopes(grants, [
+    `${quoteMysqlIdentifier(database)}.*`,
+    `${database}.*`,
+    grantPattern(database, partialRevokes),
+  ]);
+
+const hasTestDatabaseGrant = (grants: readonly string[], testGrant: MysqlTestSchemaGrant): boolean =>
+  hasGrantOnScopes(grants, testGrant.acceptedScopes);
 
 const privilegeDenied = (result: ClientResult): boolean =>
   /ERROR\s+1227\b/u.test(result.stderr) ||
@@ -272,6 +277,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
+    const testGrants = mysqlTestSchemaGrants(desired.database, catalog.partialRevokes);
+
     if (appRow === undefined) {
       steps.push(
         step(
@@ -293,6 +300,18 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           ),
         ),
       );
+      for (const testGrant of testGrants) {
+        steps.push(
+          step(
+            ["user"],
+            socketRequest(
+              context,
+              adminCredential,
+              `GRANT ALL PRIVILEGES ON ${testGrant.scope} TO ${account(desired.user, "%")};`,
+            ),
+          ),
+        );
+      }
     } else {
       yield* requireNativePlugin(context, appRow, "login");
       const login = yield* context.run(
@@ -336,7 +355,8 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
           context.failure("Could not read grants for the application login.", grantsResult.exitCode),
         );
       }
-      if (!hasDirectDatabaseGrant(lines(grantsResult.stdout), desired.database, catalog.partialRevokes)) {
+      const grantLines = lines(grantsResult.stdout);
+      if (!hasDirectDatabaseGrant(grantLines, desired.database, catalog.partialRevokes)) {
         steps.push(
           step(
             ["user"],
@@ -347,6 +367,20 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
             ),
           ),
         );
+      }
+      for (const testGrant of testGrants) {
+        if (!hasTestDatabaseGrant(grantLines, testGrant)) {
+          steps.push(
+            step(
+              ["user"],
+              socketRequest(
+                context,
+                adminCredential,
+                `GRANT ALL PRIVILEGES ON ${testGrant.scope} TO ${account(desired.user, "%")};`,
+              ),
+            ),
+          );
+        }
       }
     }
 

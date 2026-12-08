@@ -173,7 +173,7 @@ describe("renderInspection", () => {
         source: { workflow: nightly, line: 2, column: 5 },
         remediation: "Correct the expression.",
       }),
-      fileLevel("yaml-alias", nightly, "Replace YAML aliases with explicit values."),
+      fileLevel("yaml-alias-cycle", nightly, "Remove the circular alias reference."),
     ];
     const failed: InspectedWorkflow = {
       source: { workflow: nightly },
@@ -191,7 +191,7 @@ describe("renderInspection", () => {
     expect(rows).toContain(`  ${nightly}:14:5  workflow-required in jobs.runs-on`);
     expect(occurrences(output, "Add the required runs-on property")).toBe(1);
     expect(rows).toContain(`  ${nightly}:2:5  workflow-invalid (expression) in on`);
-    expect(rows.filter((row) => row.includes("yaml-alias"))).toEqual(["  yaml-alias"]);
+    expect(rows.filter((row) => row.includes("yaml-alias"))).toEqual(["  yaml-alias-cycle"]);
     expect(occurrences(output, "Nothing was executed")).toBe(1);
   });
 

@@ -46,7 +46,6 @@ const web = (input: {
   name: ServiceName.make("web"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: input.artifact,
   ...(input.pullPolicy === undefined ? {} : { pullPolicy: input.pullPolicy }),
   environment: {},

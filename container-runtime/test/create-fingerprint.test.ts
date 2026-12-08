@@ -31,7 +31,6 @@ const service: ServicePlan = {
   name: ServiceName.make("web"),
   type: "web",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine", digest: "sha256:before" },
   environment: { MODE: "before", PASSWORD: "${secret:db/password}" },
   mounts: [],

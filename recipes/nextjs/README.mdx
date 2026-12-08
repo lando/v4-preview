@@ -83,11 +83,11 @@ lando next dev
 `lando next` runs the `next` binary your project installed, through the
 project's own manager: `pnpm exec`, `yarn run`, or `npm exec`. It never
 downloads Next for you, so run the install first. For Yarn Plug'n'Play, see
-[how Lando handles the linker and dependency directory](https://aaronfeledy.github.io/core4/guides/services/node/#use-yarn-plugnplay).
+[how Lando handles the linker and dependency directory](https://lando.github.io/v4-preview/guides/services/node/#use-yarn-plugnplay).
 
 In a pnpm project there is no `lando npm`, and in a Yarn project there is
 neither `lando npm` nor `lando pnpm`. See
-[Use your project's package manager](https://aaronfeledy.github.io/core4/guides/services/node/#use-your-projects-package-manager).
+[Use your project's package manager](https://lando.github.io/v4-preview/guides/services/node/#use-your-projects-package-manager).
 
 ## Run the development server
 
@@ -133,7 +133,7 @@ These tooling commands run inside the `web` service. The Landofile declares the 
 | `lando pnpm`, `lando pnpx` | pnpm, when `package.json` declares pnpm |
 | `lando yarn` | Yarn, when `package.json` declares Yarn |
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 <Guide>
   <Scenario id="reader-path" render>

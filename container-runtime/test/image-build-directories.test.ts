@@ -30,7 +30,6 @@ const planFor = (
       name: serviceName,
       type: "lando",
       provider: providerId,
-      primary: true,
       artifact: { kind: "ref", ref: "scratch" },
       environment: {},
       mounts: [],

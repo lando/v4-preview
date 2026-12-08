@@ -6,6 +6,7 @@ import {
   parseLandofile,
 } from "@lando/sdk/landofile";
 import { Effect } from "effect";
+import { parse } from "yaml";
 
 const roundTrip = (value: Record<string, unknown>): Promise<unknown> =>
   Effect.runPromise(parseLandofile({ file: ".lando.yml", content: emitLandofileYaml(value), cwd: "/tmp" }));
@@ -36,6 +37,16 @@ describe("Landofile serializer hardening — key canonicalization", () => {
   test("quotes number-looking and reserved-word keys so they stay strings", () => {
     expect(keyLine({ "0": "z" })).toBe('"0": z');
     expect(keyLine({ on: "z" })).toBe('"on": z');
+  });
+
+  test("reparses oversized keys in block mappings and sequence items", async () => {
+    const key = "É".repeat(1023);
+    const value = { outer: [{ [key]: { amount: 1 }, second: true }], [key]: "value" };
+    const document = emitLandofileYaml(value);
+    expect(await roundTrip(value)).toEqual(value);
+    expect(Bun.YAML.parse(document)).toEqual(value);
+    expect(parse(document, { version: "1.1" })).toEqual(value);
+    expect(parse(document)).toEqual(value);
   });
 
   test("keeps conforming keys with dots, dashes, underscores plain", () => {

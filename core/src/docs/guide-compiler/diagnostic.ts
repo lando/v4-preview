@@ -82,6 +82,12 @@ export const semanticError = (
     "guide.command.syntax":
       "Quote the argument the way a POSIX shell needs it: close every quote, and wrap operators, redirections, $ or backtick substitution, globs, braces, !, and a leading ~ or # in single quotes. Guide commands run as the argv a reader gets by pasting them into a shell.",
     "guide.capture.hidden-only": "Move the Run to a scenario with render={false}.",
+    "guide.env.visible":
+      'Move the step into <Hidden reason="..."> or the scenario to render={false}; a reader who pastes the visible command never sets these variables.',
+    "guide.env.refused":
+      "Remove this variable. The scenario runner owns the isolated Lando roots (including LANDO_CONFIG__ root overlays), its LANDO_SCENARIO_, LANDO_TEST_, and LANDO_GUIDE_ controls, and PATH, PATHEXT, SystemRoot, ComSpec, and WINDIR.",
+    "guide.env.duplicate":
+      "Keep one spelling of each variable. Windows treats names that differ only by case as the same variable.",
     "guide.capture.json-required":
       "Run the command with --format=json and without a projection or help flag.",
     "guide.capture.duplicate": "Give each capture a distinct name in this scenario path.",

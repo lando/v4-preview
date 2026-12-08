@@ -144,6 +144,10 @@ export const ServiceInfo = Schema.Struct({
   provider: Schema.String,
   primary: Schema.Boolean,
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
+  removedFromLandofile: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The Landofile no longer defines this service; the next whole-app `lando start` removes its container if still present.",
+  }),
   artifact: Schema.optionalKey(ServiceInfoArtifact).annotate({
     description: "Selected artifact identity without build context, arguments, or inline source.",
   }),

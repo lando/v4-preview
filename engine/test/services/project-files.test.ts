@@ -77,7 +77,7 @@ for (const separator of separators) {
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("LandofileValidationError");
-          expect(result.failure.message).toContain("escapes the app root");
+          expect(result.failure.issues[0]?.message).toContain("escapes the app root");
         }
       } finally {
         await rm(directory, { recursive: true, force: true });
@@ -129,7 +129,7 @@ for (const separator of separators) {
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("LandofileValidationError");
-          expect(result.failure.message).toContain("is a symbolic link");
+          expect(result.failure.issues[0]?.message).toContain("is a symbolic link");
         }
       } finally {
         await rm(directory, { recursive: true, force: true });
@@ -178,7 +178,7 @@ test.each([
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) {
       expect(result.failure._tag).toBe("LandofileValidationError");
-      expect(result.failure.message).toContain(message);
+      expect(result.failure.issues[0]?.message).toContain(message);
     }
   } finally {
     await rm(appRoot, { recursive: true, force: true });
@@ -324,7 +324,7 @@ test("attributes a symlinked candidate to the contained path, never the link tar
       expect(result.failure.issues).toMatchObject([
         { path: ["services", "web"], source: { layer: "project-file", file, path: [] } },
       ]);
-      expect(result.failure.message).toContain("package.json is a symbolic link");
+      expect(result.failure.issues[0]?.message).toContain("package.json is a symbolic link");
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

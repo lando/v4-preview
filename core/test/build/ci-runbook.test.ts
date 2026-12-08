@@ -66,11 +66,8 @@ describe("ci runbook", () => {
     expect(unitShardCommands()).toEqual(runbook.match(/^bun run test:unit:shard \d+\/\d+$/gm) ?? []);
     expect(runbook).toContain("`--parallel --no-isolate` was tried on the shard runtime and rejected");
     expect(runbook).toContain("bun run scripts/update-test-timings.ts");
-    expect(runbook).toContain("refresh-test-timings-linux-x64");
     expect(runbook).toContain("Every platform cell runs the fork-safe portable static gates");
-    expect(runbook).toContain(
-      "The `unit-tests-linux-x64` job aggregates a `unit-tests-linux-x64-shard` matrix",
-    );
+    expect(runbook).toContain("`unit-tests-linux-x64-shard`");
     expect(runbook).toContain("nightly-tier-unit-tests-linux-x64");
     expect(runbook).toContain("static-checks-scope");
     expect(runbook).toContain("unit-tests-linux-x64");
@@ -117,9 +114,7 @@ describe("ci runbook", () => {
     expect(coreTypecheckIndex).toBeGreaterThan(landofileBuildIndex);
     expect(runbook).toContain("`latest` dist-tag is unchanged");
     expect(runbook).not.toContain("npm install @lando/core@dev");
-    expect(runbook).toContain(
-      "Actions > ci > provider-integration-linux-x64 > Artifacts > provider-integration-diagnostics-linux-x64",
-    );
+    expect(runbook).toContain("`provider-integration-diagnostics-linux-x64-<runner>-<suite>`");
     expect(runbook).toContain("## Provider matrix");
     expect(runbook).toContain(
       "runs weekly, on manual dispatch, on pull request when provider-matrix or Docker exec paths change",
@@ -138,7 +133,7 @@ describe("ci runbook", () => {
 
   test("documents schema artifact checks from the generated workflow structure", async () => {
     const [runbook, workflow] = await Promise.all([readText(runbookPath), readText(ciWorkflowPath)]);
-    const schemaJob = workflow.match(/^ {2}schema-snapshot:\n[\s\S]*?(?=^ {2}bundled-codegen:)/m)?.[0];
+    const schemaJob = workflow.match(/^ {2}schema-snapshot:\n[\s\S]*?(?=^ {2}\w)/m)?.[0];
     const schemaSection = runbook.match(
       /^## Generated schema and bundled-codegen gates\n[\s\S]*?(?=^## )/m,
     )?.[0];
@@ -154,13 +149,17 @@ describe("ci runbook", () => {
         .match(/git status --porcelain=v1 --untracked-files=all -- ([^)]+)\)/)?.[1]
         ?.trim()
         .split(/\s+/) ?? [];
-    const referencePaths = Array.from(schemaJob.matchAll(/git diff --exit-code -- ([^\n]+)/g)).flatMap(
+    const driftPaths = Array.from(schemaJob.matchAll(/git diff --exit-code -- ([^\n]+)/g)).flatMap(
       (match) => match[1]?.trim().split(/\s+/) ?? [],
     );
 
     expect(porcelainPaths).toEqual(["sdk/test/fixtures/bundled-plugin-manifests.json"]);
-    expect(referencePaths).toEqual(["docs/reference/commands.mdx", "docs/reference/compose-key-matrix.mdx"]);
-    for (const path of [...porcelainPaths, ...referencePaths]) {
+    expect(driftPaths).toEqual([
+      "plugins/file-sync-mutagen/mutagen-versions.json",
+      "docs/reference/commands.mdx",
+      "docs/reference/compose-key-matrix.mdx",
+    ]);
+    for (const path of [...porcelainPaths, ...driftPaths]) {
       expect(schemaSection).toContain(`\`${path}\``);
     }
     expect(schemaSection).toContain("ignored derived outputs");

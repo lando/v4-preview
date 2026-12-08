@@ -124,9 +124,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   }
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.
-    const located = Result.flatMap(scanYamlLines(source), (lines) =>
-      locateYamlEdit(lines, [key], { flowComments: true }),
-    );
+    const located = Result.flatMap(scanYamlLines(source), (lines) => locateYamlEdit(lines, [key]));
     if (Result.isFailure(located)) return yield* editManually([key], located.failure.reason);
     return { kind: "duplicate" as const };
   }

@@ -2,11 +2,30 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { GlobalConfig } from "@lando/sdk/schema";
+import { ConfigService } from "@lando/sdk/services";
+import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 
-const lint = async (scripts: Readonly<Record<string, string>>, landofile = "name: scripts\n") => {
+/** Global config holding only `commandAliases`, the layer every app's policy merges over. */
+const globalConfig = (commandAliases: GlobalConfig["commandAliases"]) => {
+  const load = Effect.succeed(Schema.decodeUnknownSync(GlobalConfig)({ commandAliases }));
+  return Layer.succeed(
+    ConfigService,
+    ConfigService.of({
+      load,
+      get: <K extends keyof GlobalConfig>(key: K) =>
+        Effect.map(load, (config): GlobalConfig[K] => config[key]),
+    }),
+  );
+};
+
+const lint = async (
+  scripts: Readonly<Record<string, string>>,
+  landofile = "name: scripts\n",
+  global?: GlobalConfig["commandAliases"],
+) => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-scripts-"));
   try {
     await writeFile(join(root, ".lando.yml"), landofile);
@@ -15,9 +34,11 @@ const lint = async (scripts: Readonly<Record<string, string>>, landofile = "name
       await mkdir(join(file, ".."), { recursive: true });
       await writeFile(file, content);
     }
-    const result = await Effect.runPromise(
-      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
-    );
+    const layers =
+      global === undefined
+        ? PluginRegistryLayer.layer
+        : Layer.merge(PluginRegistryLayer.layer, globalConfig(global));
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(layers)));
     return { root, result };
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -195,4 +216,78 @@ test("skips a shadowed script body when a local load failure leaves a diagnostic
   expect(result.violations.map(({ rule, path }) => [rule, path])).toEqual([
     ["landofile.load", ["services", "other", "environment", "FOO"]],
   ]);
+});
+
+const script = "# ---\n# summary: Fixture\n# ---\necho hi\n";
+
+test.each([
+  { file: "info.bun.sh", reason: "built-in-command-id", fixes: false },
+  { file: "doctor.bun.sh", reason: "built-in-alias", fixes: true },
+  { file: "help.bun.sh", reason: "reserved-token", fixes: false },
+])("reports script $file, which an index rebuild refuses, as $reason", async (row) => {
+  // When
+  const { root, result } = await lint({ [row.file]: script }, "name: scripts\n");
+  // Then
+  expect(result.valid).toBe(false);
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "script.front-matter",
+      reason: row.reason,
+      severity: "error",
+      source: { layer: "script", file: join(root, ".lando", "scripts", row.file), path: [] },
+    }),
+  ]);
+  expect(result.violations[0]?.suggestion?.includes("commandAliases.custom")).toBe(row.fixes);
+});
+
+test.each([
+  "commandAliases:\n  disabled: [doctor]\n",
+  "commandAliases:\n  enabled: false\n",
+  "commandAliases:\n  custom:\n    doctor: app:doctor\n",
+])(
+  "accepts a script a built-in alias would take once the app's policy frees the name: %s",
+  async (policy) => {
+    // When
+    const { result } = await lint({ "doctor.bun.sh": script }, `name: scripts\n${policy}`);
+    // Then
+    expect(result).toMatchObject({ valid: true, violations: [] });
+  },
+);
+
+test.each([{ disabled: ["doctor"] }, { enabled: false }])(
+  "accepts a script a built-in alias would take once the global policy %j frees the name",
+  async (global) => {
+    // When
+    const { result } = await lint({ "doctor.bun.sh": script }, "name: scripts\n", global);
+    // Then
+    expect(result).toMatchObject({ valid: true, violations: [] });
+  },
+);
+
+test("reports the script again when the app's own disabled list replaces the global one", async () => {
+  // When
+  const { result } = await lint(
+    { "doctor.bun.sh": script },
+    "name: scripts\ncommandAliases:\n  disabled: []\n",
+    {
+      disabled: ["doctor"],
+    },
+  );
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({ rule: "script.front-matter", reason: "built-in-alias" }),
+  ]);
+});
+
+test("reports the registration conflict of a malformed script, which an index rebuild still registers", async () => {
+  // Given a doctor script without front matter: refresh indexes it as an unavailable app:doctor
+  const { root, result } = await lint({ "doctor.bun.sh": "echo hi\n" }, "name: scripts\n");
+  // Then lint reports the conflict that refusal hits, beside the front-matter finding
+  expect(result.violations).toContainEqual(
+    expect.objectContaining({
+      rule: "script.front-matter",
+      reason: "built-in-alias",
+      source: { layer: "script", file: join(root, ".lando", "scripts", "doctor.bun.sh"), path: [] },
+    }),
+  );
 });

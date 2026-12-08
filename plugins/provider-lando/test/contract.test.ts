@@ -6,7 +6,6 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import {
   type VolumeArchiveSnapshot,
@@ -372,7 +371,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -388,6 +386,7 @@ const makeFakeApiWithHooks = () => {
   let createGeneration = 0;
   const calls: EngineHttpRequest[] = [];
   const failStartFor = new Set<string>();
+  const refusedStarts = new Set<string>();
   let abortAfterStarts = 0;
   let abortController: AbortController | undefined;
   let successfulStarts = 0;
@@ -400,8 +399,10 @@ const makeFakeApiWithHooks = () => {
   const retentionHooks = {
     setFailStartFor: (containerNames: ReadonlyArray<string>) => {
       failStartFor.clear();
+      refusedStarts.clear();
       for (const name of containerNames) failStartFor.add(name);
     },
+    didRefuseStartFor: (name: string) => refusedStarts.has(name),
     setAbortAfterStarts: (count: number, controller?: AbortController) => {
       abortAfterStarts = count;
       abortController = controller;
@@ -466,6 +467,7 @@ const makeFakeApiWithHooks = () => {
             decodeURIComponent(request.path.slice("/containers/".length, -"/start".length)),
           );
           if (failStartFor.has(name)) {
+            refusedStarts.add(name);
             return { status: 500, body: `forced start failure for ${name}` };
           }
           if (running.has(name)) return { status: 304, body: "" };
@@ -820,7 +822,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

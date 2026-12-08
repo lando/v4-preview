@@ -31,7 +31,12 @@ export type LandofileReset = typeof LandofileReset.Type;
 
 /** Describe the JSON transport envelope for a replacement operation. */
 export const LandofileOverrideWire = <S extends Schema.Top>(value: S) =>
-  Schema.Struct({ _tag: Schema.Literal("LandofileOverride"), value }).annotate({
+  Schema.Struct({
+    _tag: Schema.Literal("LandofileOverride").annotate({
+      description: "Selects replacement of the inherited value with this payload.",
+    }),
+    value,
+  }).annotate({
     [MERGE_DIRECTIVE_MEMBER]: true,
     identifier: "LandofileOverrideWire",
     title: "Landofile override envelope",

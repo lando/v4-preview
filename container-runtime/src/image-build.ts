@@ -171,11 +171,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
   if (service.user !== undefined) {
     yield* validateDockerfileUser(service.user, "final service user", options.providerId);
   }
-  const { steps, entries: derivedEntries } = yield* prepareDerivedBuild(
-    service,
-    options.providerId,
-    input.contextTrees,
-  );
+  const { steps, entries: derivedEntries } = yield* prepareDerivedBuild(service, options.providerId, input);
   const needsInheritedUser = service.user !== undefined || steps.some((step) => step.user !== undefined);
   const tag = input.ref;
   let digest: string | undefined;

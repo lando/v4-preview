@@ -245,6 +245,14 @@ describe("resolveTarballRecipeSource", () => {
       });
     });
 
+    test("names the requested file when its download fails", async () => {
+      const archive = await downloaderArchiveTransport(() => new Response("gone", { status: 404 }), []);
+
+      await expect(archive.fetch("https://downloads.example.test/tools/composer.phar")).rejects.toThrow(
+        "Couldn't download composer.phar from https://downloads.example.test",
+      );
+    });
+
     test("follows a redirect to another https origin", async () => {
       await withTempRoot(async (dir) => {
         const bytes = await makeTarball({ "recipe.yml": VALID_RECIPE });

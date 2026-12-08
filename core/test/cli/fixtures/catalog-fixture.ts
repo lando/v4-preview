@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { CommandContribution } from "@lando/sdk/schema";
+import { SOURCE_CLI_DEADLINE_MS, runSource } from "../subprocess-support.ts";
 
 export const createCatalogFixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-unified-catalog-"));
-  const repo = resolve(import.meta.dirname, "../../../..");
   const env = {
     ...process.env,
     LANDO_USER_DATA_ROOT: join(root, "data"),
@@ -27,18 +27,8 @@ export const createCatalogFixture = async () => {
   };
   const landofile = (body = "") => writeFile(join(root, ".lando.yml"), `name: catalog-fixture\n${body}`);
   const invoke = async (args: readonly string[]) => {
-    const child = Bun.spawn([process.execPath, join(repo, "core/bin/lando.ts"), ...args], {
-      cwd: root,
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exit, stdout, stderr] = await Promise.all([
-      child.exited,
-      child.stdout.text(),
-      child.stderr.text(),
-    ]);
-    return { exit, stdout, stderr };
+    const result = await runSource({ root, env, deadlineMs: SOURCE_CLI_DEADLINE_MS }, args);
+    return { exit: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   };
   await landofile();
   return { root, env, install, landofile, invoke, cleanup: () => rm(root, { recursive: true, force: true }) };

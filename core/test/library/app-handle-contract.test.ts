@@ -35,7 +35,7 @@ import { AppResolveError, ComposeKeyRejectedError, LandofileLoadOutsideRootError
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
-import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { TestRouterService, makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
@@ -52,7 +52,7 @@ const testProviderLayers = [
 // A single `redis` service keeps the plan route-free (tcp endpoint), so
 // `app.start()` performs no global-service auto-start and no file-sync work.
 const landofileYaml = (name = "embedded-app"): string =>
-  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  cache:\n    type: redis\n    primary: true\n`;
+  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: cache\nservices:\n  cache:\n    type: redis\n`;
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-06-22T00:00:00Z"),
@@ -64,7 +64,6 @@ const cacheService: ServicePlan = {
   name: ServiceName.make("cache"),
   type: "redis",
   provider: ProviderId.make(TestRuntimeProvider.id),
-  primary: true,
   artifact: { kind: "ref", ref: "redis:latest" },
   command: [],
   environment: {},
@@ -414,9 +413,10 @@ describe("@lando/core App-handle library contract", () => {
           [tracking.engine.id, { make: () => Layer.succeed(FileSyncEngine, tracking.engine) }],
         ]),
       });
+      const baseProvider = makeTestRuntimeProvider();
       const acceleratedProvider = RuntimeProvider.of({
-        ...TestRuntimeProvider,
-        capabilities: { ...TestRuntimeProvider.capabilities, fileSyncTargets: "prepared-volume" },
+        ...baseProvider,
+        capabilities: { ...baseProvider.capabilities, fileSyncTargets: "prepared-volume" },
         inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
         prepareFileSyncTargets: (syncPlan: AppPlan) =>
           Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),

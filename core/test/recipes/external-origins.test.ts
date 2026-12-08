@@ -130,6 +130,7 @@ test("remote initial local-parent hop never executes recipe.ts", async () => {
       ).rejects.toMatchObject({
         _tag: "RecipeManifestValidationError",
         source: expect.stringContaining("parent"),
+        issues: [{ path: ["extends"], message: "Remote extends hops load YAML only." }],
       });
     },
   );

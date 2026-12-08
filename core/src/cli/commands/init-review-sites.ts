@@ -7,11 +7,11 @@ import {
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { SNAPSHOT_RENDER_BUDGET } from "@lando/sdk/recipes";
-import { AuthoringExpression, type GlobalConfig } from "@lando/sdk/schema";
+import { AuthoringExpression, type GlobalConfig, type RouterConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import type { RecipeInitReview } from "../../recipes/prepared-init";
 
-export type InitReviewConfig = Pick<GlobalConfig, "proxy" | "router">;
+export type InitReviewConfig = Pick<GlobalConfig, "proxy"> & { readonly router?: RouterConfig };
 export const UNRESOLVED_REVIEW_SITE = Symbol("unresolved-review-site");
 export const INIT_REVIEW_LIMIT = 64;
 

@@ -58,6 +58,7 @@ export type GlobalGroups<E> = {
   readonly outcome: {
     readonly builtPlan: AppPlan;
     readonly services: ReadonlyArray<ServicePlan>;
+    readonly credentialUnready?: Readiness["credentialUnready"];
     readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;
   };
   readonly signal?: AbortSignal;

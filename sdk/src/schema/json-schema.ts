@@ -41,6 +41,7 @@ import {
   LandofileImportRefMisuseError,
   LandofileLoadLimitError,
   LandofileLoadOutsideRootError,
+  PublishRefusal,
   RouteInputError,
   RouteProviderMismatchError,
   SubscriberLevelMismatchError,
@@ -187,6 +188,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetResult,
   ToolingResult,
@@ -202,6 +205,7 @@ import {
   ProviderArtifactRef,
 } from "./artifacts.ts";
 import { BuildPlan, BuildStep } from "./build-plan.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
 import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
@@ -220,6 +224,7 @@ import {
   AppEnvironmentDefaults,
   AppLabelDefaults,
   GlobalConfig,
+  InstallationRouterConfig,
   McpConfig,
   NetworkCaConfig,
   NetworkConfig,
@@ -359,7 +364,6 @@ import {
   AppMountInput,
   CaInput,
   CertsInput,
-  CommandAliasesShape,
   EndpointInput,
   HealthcheckInput,
   IncludeEntry,
@@ -481,6 +485,10 @@ import {
   ProxyStatus,
   RouteEvidence,
   RouterConfig,
+  RouterFallbackReason,
+  RouterPortMode,
+  RouterPortSelection,
+  RouterSchemeSelection,
 } from "./proxy.ts";
 import {
   RecipeChoicesFrom,
@@ -550,6 +558,7 @@ import {
 import { OwnedResourcesCleanupResult, ResourceOwnership } from "./resource-ownership.ts";
 import { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 import { CronExpression, ScheduleConfig, ScheduleJob, ScheduleJobName } from "./schedule.ts";
+import { ScratchForkExcludes, ScratchForkPattern } from "./scratch-fork-excludes.ts";
 import { ServiceConnection, ServiceState } from "./service-connection.ts";
 import {
   ServiceDataVersion,
@@ -590,6 +599,7 @@ import { SqliteTargetConfig } from "./sqlite.ts";
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
+import { ComposedTemplateFileStep, ComposedTemplateMessageStep } from "./template-steps.ts";
 import {
   NormalizedToolingArg,
   NormalizedToolingFlag,
@@ -805,6 +815,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   PublishedEndpoint,
   EndpointPlan,
   EndpointDeclaration,
+  PublishRefusal,
   RouteRef,
   RoutePlan,
   ProxyCapabilities,
@@ -816,6 +827,10 @@ const basePublicSchemaRegistry = schemaRegistry({
   AppDataIdentityError,
   ProxyConfig,
   RouterConfig,
+  RouterFallbackReason,
+  RouterPortMode,
+  RouterPortSelection,
+  RouterSchemeSelection,
   ProxyAuthority,
   AppRouteOwner,
   ProxyApplyResult,
@@ -898,6 +913,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   NetworkConfig,
   GlobalConfig,
   GlobalConfigView,
+  InstallationRouterConfig,
   HostEventCmdStep,
   HostEventCommandStep,
   HostEventName,
@@ -1005,6 +1021,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   StorageResetApproval,
   StorageResetRequest,
   StorageResetResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
@@ -1061,6 +1079,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   RecipeRegistryResolution,
   RecipeRegistryResponse,
   TemplateRenderContext,
+  ComposedTemplateFileStep,
+  ComposedTemplateMessageStep,
   RecipeSource,
   RecipeSourceOption,
   RecipeSourcePrompt,
@@ -1200,6 +1220,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   CommandWarning,
   CommandWarningCode,
   CommandWarningDescriptor,
+  ScratchForkExcludes,
+  ScratchForkPattern,
   TrustStoreState,
   TrustStoreStatus,
   TrustStoreChange,
@@ -1308,6 +1330,7 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   PortNumber: "Integer network port in the inclusive range 1 through 65535.",
   InternalEndpoint: "Service-facing endpoint that is never published on the host.",
   PublishedEndpoint: "Service endpoint carrying explicit nested host-publication intent.",
+  PublishRefusal: "Container engine refusal to publish one or more pinned service host ports.",
   RouteFilterKind: "Supported provider-neutral route filter kinds.",
   RouteFilter:
     "Provider-neutral route filter discriminated by kind, shared by Landofile routes and route plans.",
@@ -1319,6 +1342,11 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   ProxyCapabilities: "Proxy route features truthfully supported by an implementation.",
   ProxyConfig: "Proxy setup configuration supplied by core.",
   RouterConfig: "Shared host-router bind address and port policy.",
+  InstallationRouterConfig: "Installation-scoped host-router bind, port, and helper policy.",
+  RouterFallbackReason: "Why a router selected a host port other than the preferred port.",
+  RouterPortMode: "Mode of a router's recorded host-port selection.",
+  RouterPortSelection: "Recorded router host ports and reasons, independent of live ingress status.",
+  RouterSchemeSelection: "Recorded host-port selection for one router scheme.",
   ProxyAuthority: "Externally visible authority selected by a proxy implementation.",
   AppRouteOwner: "Rename-stable owner of durable router artifacts for one application.",
   ProxyApplyResult: "Durable route-application result returned by a proxy implementation.",
@@ -2456,7 +2484,6 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "ServicePlan.logSources",
   "ServicePlan.metadata",
   "ServicePlan.name",
-  "ServicePlan.primary",
   "ServicePlan.provider",
   "ServicePlan.routes",
   "ServicePlan.type",

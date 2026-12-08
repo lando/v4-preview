@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ServiceName } from "@lando/sdk/schema";
 import { HealthcheckRunner, type RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
@@ -33,10 +33,11 @@ test.each([false, true])(
       ...plan,
       services: { [web.name]: { ...web, ...(healthcheck ? { healthcheck: check } : {}) } },
     };
-    await Effect.runPromise(Effect.scoped(TestRuntimeProvider.apply(planned, { reconcile: true })));
+    const provider = makeTestRuntimeProvider();
+    await Effect.runPromise(Effect.scoped(provider.apply(planned, { reconcile: true })));
     await Effect.runPromise(
       waitForServiceReadiness({
-        provider: { ...TestRuntimeProvider, inspect: running },
+        provider: { ...provider, inspect: running },
         plan: planned,
         services: [web.name],
       }).pipe(Effect.provide(harness.layer), Effect.provide(TestClock.layer())),
@@ -46,7 +47,7 @@ test.each([false, true])(
   },
 );
 
-test("delayed readiness shows waiting services and completes their rows independently", async () => {
+test("delayed readiness keeps failed credentials unhealthy despite a green liveness probe", async () => {
   const slow = ServiceName.make("slow");
   const planned = {
     ...plan,
@@ -68,9 +69,10 @@ test("delayed readiness shows waiting services and completes their rows independ
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
         waitForServiceReadiness({
-          provider: { ...TestRuntimeProvider, inspect: running },
+          provider: { ...makeTestRuntimeProvider(), inspect: running },
           plan: planned,
           services: [web.name, slow],
+          credentialUnready: new Set([slow]),
           runner,
         }),
       );
@@ -90,17 +92,19 @@ test("delayed readiness shows waiting services and completes their rows independ
       ]);
       expect(byTag(harness.events, "task.tree.complete")).toEqual([]);
       yield* TestClock.adjust("1 second");
-      yield* Fiber.join(fiber);
+      expect((yield* Fiber.join(fiber)).map(({ state }) => state)).toEqual(["ready", "unhealthy"]);
     }).pipe(Effect.provide(harness.layer), Effect.provide(TestClock.layer())),
   );
-  expect(byTag(harness.events, "task.tree.complete")).toMatchObject([{ parentId, succeeded: 2, failed: 0 }]);
+  expect(byTag(harness.events, "task.tree.complete")).toMatchObject([
+    { parentId, succeeded: 2, failed: 0, summary: expect.stringContaining("credentials unavailable") },
+  ]);
 });
 
 test("an exit during a healthcheck reports the readiness reason and stopped exit evidence in progress", async () => {
   const harness = makeHarness();
   let exited = false;
   const provider = {
-    ...TestRuntimeProvider,
+    ...makeTestRuntimeProvider(),
     inspect: (target) =>
       exited
         ? Effect.succeed({

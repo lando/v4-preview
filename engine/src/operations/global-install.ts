@@ -10,7 +10,7 @@ import { withGlobalMutation } from "../global-app/mutation.ts";
 import { selectGlobalCreateProvider } from "../global-app/placement.ts";
 import { prepareGlobalConfiguration } from "../global-app/preparation.ts";
 import { recordGlobalGeneration } from "../global-app/reconciliation.ts";
-import { assertGlobalResolution } from "../global-app/resolution.ts";
+import { assertGlobalResolution, withGlobalPrimaryExclusions } from "../global-app/resolution.ts";
 
 export interface GlobalInstallOptions {
   readonly services?: ReadonlyArray<string>;
@@ -93,7 +93,10 @@ export const installAndLoadGlobalPlan = Effect.fn("GlobalApp.installAndLoadPlan"
     const planner = yield* AppPlanner;
     const plan = yield* withDiscoveryCwd(
       candidate.paths.root,
-      planner.plan(candidate.landofile, provider.capabilities, { kind: "global" }),
+      withGlobalPrimaryExclusions(
+        candidate.resolution,
+        planner.plan(candidate.landofile, provider.capabilities, { kind: "global" }),
+      ),
     );
     return { materialized: true as const, paths: candidate.paths, landofile: candidate.landofile, plan };
   },

@@ -113,8 +113,10 @@ type ControllerCall =
 
 class FakeController {
   readonly calls: ControllerCall[] = [];
+  constructor(private readonly onFooter?: (lines: ReadonlyArray<string>) => void) {}
   setFooter(lines: ReadonlyArray<string>): void {
     this.calls.push({ kind: "setFooter", lines: [...lines] });
+    this.onFooter?.(lines);
   }
   clearFooter(): void {
     this.setFooter([]);
@@ -981,16 +983,35 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
 
   test("recomputes the live footer when the substrate reports a resize", async () => {
     const { io } = ttyIo();
-    const controller = new FakeController();
+    const detail = "a deliberately long build detail that must reflow";
+    const initialPaint = Promise.withResolvers<ReadonlyArray<string>>();
+    const resizedPaint = Promise.withResolvers<ReadonlyArray<string>>();
+    let resized = false;
+    const controller = new FakeController((lines) => {
+      if (!resized) {
+        if (lines.some((line) => line.includes(detail))) initialPaint.resolve([...lines]);
+      } else if (
+        lines.some((line) => line.includes("a deliberately long")) &&
+        lines.some((line) => line.includes("must reflow")) &&
+        lines.every((line) => Bun.stringWidth(line) <= 40)
+      ) {
+        resizedPaint.resolve([...lines]);
+      }
+    });
     let resize: ((width: number, height: number) => void) | undefined;
     const program = Effect.gen(function* () {
       const svc = yield* EventService;
       yield* svc.publish(treeStart(["web"]));
       yield* svc.publish(taskStart("web"));
-      yield* svc.publish(taskDetail("web", "a deliberately long build detail that must reflow"));
-      yield* Effect.sleep("20 millis");
+      yield* svc.publish(taskDetail("web", detail));
+      const initial = yield* Effect.promise(() => initialPaint.promise).pipe(Effect.timeout("2 seconds"));
+      expect(initial.some((line) => Bun.stringWidth(line) > 40)).toBe(true);
+      resized = true;
+      expect(typeof resize).toBe("function");
       resize?.(40, 12);
-      yield* Effect.sleep("20 millis");
+      const latest = yield* Effect.promise(() => resizedPaint.promise).pipe(Effect.timeout("2 seconds"));
+      expect(latest).not.toEqual(initial);
+      expect(latest.every((line) => Bun.stringWidth(line) <= 40)).toBe(true);
     });
     await Effect.runPromise(
       Effect.scoped(
@@ -1009,14 +1030,6 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
           ),
         ),
       ),
-    );
-
-    const footers = controller.calls.filter((call) => call.kind === "setFooter");
-    expect(typeof resize).toBe("function");
-    expect(footers.at(-1)).not.toEqual(footers.at(-2));
-    const latest = footers.at(-1);
-    expect(latest?.kind === "setFooter" && latest.lines.every((line) => Bun.stringWidth(line) <= 40)).toBe(
-      true,
     );
   });
 

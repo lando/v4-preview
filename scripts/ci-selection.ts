@@ -10,39 +10,28 @@ export type CiPathSelection = CiSelection & { readonly providerChanges: boolean 
 // Job-level policy only. The guide tier includes the complete binary prerequisite closure.
 export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "static-checks-platform": "docs",
-  "static-checks": "docs",
   "docs-build": "docs",
   "schema-snapshot": "guides",
-  "bundled-codegen": "guides",
-  "library-api-tests-runner": "guides",
-  "library-api-tests": "guides",
-  "recipe-tests-runner": "guides",
-  "recipe-tests": "guides",
+  "library-and-recipe-tests": "guides",
   "container-helper": "guides",
   "container-helper-arm64": "broad",
   "build-linux-x64": "guides",
   "runtime-bundle-linux-x64": "guides",
   "runtime-bundle-linux-arm64": "runtime",
   "guide-scenarios-linux-x64-runner": "guides",
-  "guide-scenarios-linux-x64": "guides",
   "guide-e2e-linux-x64-runner": "guides",
-  "guide-e2e-linux-x64": "guides",
   "unit-tests-linux-x64-shard": "runtime",
-  "unit-tests-linux-x64": "runtime",
   "test-isolation-linux-x64": "runtime",
   "process-signal-tests-darwin": "runtime",
   "perf-budget-linux-x64": "runtime",
   "runtime-bundle-win32-x64": "broad",
   "bun-install-isolated-experiment": "broad",
   ...Object.fromEntries(
-    CI_PLATFORMS.flatMap(({ id }) => [
-      ...(id === "linux-x64" ? [] : [`build-${id}`, `guide-scenarios-${id}`]),
-      `provider-integration-${id}`,
-      ...(id === "linux-x64" ? [`provider-integration-${id}-runner`] : []),
-    ]).map((id) => [id, "broad" as const]),
+    CI_PLATFORMS.filter(({ id }) => id !== "linux-x64")
+      .flatMap(({ id }) => [`build-${id}`, `guide-scenarios-${id}`, `provider-integration-${id}`])
+      .map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
-  "provider-integration-linux-x64": "providers",
   "guide-scenarios-windows-x64": "guides",
 };
 
@@ -67,7 +56,7 @@ const affectsProviders = (path: string): boolean =>
   path === "sdk/src/schema/service-probe.ts" ||
   path.startsWith("sdk/src/certificates/") ||
   /^http-client\/src\/(?:tls-peer|live|policy|network-trust|network-request|direct-http)\.ts$/u.test(path) ||
-  /^plugins\/proxy-traefik\/src\/(?:apply-routes|publish-routes|tls|served-tls-proof|route-acceptance|live-route-snapshot|route-reload-state|route-reload-snapshot|proxy|proxy-paths|proxy-types|routing|dashboard|secret-file|global-services\/traefik)\.ts$/u.test(
+  /^plugins\/proxy-traefik\/src\/(?:apply-routes|publish-routes|tls|served-tls-proof|route-acceptance|live-route-snapshot|route-reload-state|route-reload-snapshot|proxy|proxy-paths|proxy-types|routing|dashboard|secret-file|global-services\/traefik(?:-image)?)\.ts$/u.test(
     path,
   ) ||
   /^plugins\/proxy-traefik\/test\/(?:live-traefik-fixture\.ts|router-certificate-fixtures\.json)$/u.test(
@@ -139,7 +128,8 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
     }
     if (
       path.startsWith("docs/public/") ||
-      path.startsWith("docs/src/assets/") ||
+      path.startsWith("docs/src/") ||
+      path.startsWith("docs/test/") ||
       (path.startsWith("docs/") && /\.(md|mdx)$/.test(path))
     )
       continue;
@@ -148,7 +138,7 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   return { profile, broad: false, reason: "changed paths", providerChanges };
 };
 
-export const jobSelected = (tier: CiTier, selection: CiSelection): boolean =>
+export const jobSelected = (tier: CiTier, selection: Pick<CiSelection, "broad" | "profile">): boolean =>
   selection.broad || (tier !== "broad" && PROFILES.indexOf(selection.profile) >= PROFILES.indexOf(tier));
 
 export const jobCondition = (tier: CiTier): string => {

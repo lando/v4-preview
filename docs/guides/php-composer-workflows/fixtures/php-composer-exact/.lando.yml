@@ -1,6 +1,6 @@
 name: php-composer-exact
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
     composer: "2.7.7"

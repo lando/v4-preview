@@ -26,6 +26,7 @@ import {
   ScratchForkSource,
   admitScratchFork,
   checkAdmittedForkRoot,
+  pinScratchForkRoot,
   scratchForkLoadFailure,
 } from "./fork-source.ts";
 
@@ -47,21 +48,27 @@ export const selectScratchForkSource = Effect.fnUntraced(function* (
   const selectRoot = (appRoot: string) =>
     selectLandofileRoot({ appRoot, inputs, omitLocalOverrides, contained: options.full });
   if (source.path === undefined) {
-    const selection = yield* assertReadableRoot(cwd, inputs).pipe(
+    const { appRoot } = yield* assertReadableRoot(cwd, inputs).pipe(
       Effect.andThen(findDiscoveredLandofilePath(cwd, { omitLocalOverrides })),
-      Effect.flatMap(({ appRoot }) => selectRoot(appRoot)),
-      mapFailures((cause) =>
-        cause instanceof LandofileNotFoundError && !(cause instanceof LandofileLayersOmittedError)
+      mapFailures((cause) => {
+        const { remediation } = cause;
+        return cause instanceof LandofileNotFoundError && !(cause instanceof LandofileLayersOmittedError)
           ? new ScratchSourceUnresolvedError({
               message: "Unable to resolve scratch source fork.",
               source: "fork",
               attempts: [],
-              remediation: cause.remediation,
+              remediation,
             })
-          : scratchForkLoadFailure(cwd, cause),
-      ),
+          : scratchForkLoadFailure(cwd, cause);
+      }),
     );
-    return { selection, admitted: undefined };
+    const pinned = options.full ? yield* pinScratchForkRoot(appRoot) : undefined;
+    const selection = yield* selectRoot(pinned?.root ?? appRoot).pipe(
+      mapFailures((cause) => scratchForkLoadFailure(appRoot, cause)),
+    );
+    const verify = pinned?.verify ?? Effect.void;
+    yield* verify;
+    return { selection, admitted: undefined, verify };
   }
 
   const proof =
@@ -96,7 +103,7 @@ export const selectScratchForkSource = Effect.fnUntraced(function* (
     });
   }
   yield* admitted.verify;
-  return { selection, admitted };
+  return { selection, admitted, verify: admitted.verify };
 });
 
 type SelectedRoot = Effect.Success<ReturnType<typeof selectLandofileRoot>>;

@@ -28,7 +28,6 @@ const service = (compose?: Record<string, unknown>): ServicePlan => ({
   name: ServiceName.make("web"),
   type: "test",
   provider: ProviderId.make("docker"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27" },
   environment: {},
   mounts: [],

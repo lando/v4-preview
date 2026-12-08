@@ -119,6 +119,7 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
     claims.set(path, entry);
   };
 
+  let previousFeature = "";
   for (const entry of input.entries) {
     const problems: Array<string> = [];
     if (!KEBAB_FEATURE.test(entry.feature))
@@ -132,6 +133,13 @@ export const validateHomeGuides = (input: ValidateHomeGuidesInput): HomeGuideReg
       );
       continue;
     }
+    if (entry.feature < previousFeature) {
+      add(
+        "registry.feature-order",
+        `Move "${entry.feature}" before "${previousFeature}" in scripts/guides/home-guides.ts; keep rows sorted by feature.`,
+      );
+    }
+    previousFeature = entry.feature;
     if (seenFeatures.has(entry.feature)) {
       add(
         "registry.duplicate-feature",

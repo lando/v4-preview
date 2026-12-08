@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { DateTime, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { execDataFrames, execEofFrame, execSignalFrame } from "../src/exec-control.ts";
 import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { execStream as dispatchExecStream } from "../src/podman/exec.ts";
 import { execStream as plainExecStream } from "../src/podman/exec-transport.ts";
-import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
+import { rememberExecUmask } from "../src/podman/exec-umask.ts";
 
 const ctx = { providerId: "docker", remediation: "Reconnect the provider.", env: {} };
 const service = ServiceName.make("web");
@@ -28,7 +28,6 @@ const plan = {
       name: service,
       type: "node",
       provider,
-      primary: true,
       artifact: { kind: "ref" as const, ref: "node:22" },
       environment: {},
       mounts: [],
@@ -246,10 +245,9 @@ test("a disconnected attach preserves its provider error and confirms the same e
   ]);
 });
 
-test("warm supervision uses exactly the plain transport engine request set", async () => {
+test("supervision uses exactly the warm plain transport engine request set, even cold", async () => {
   const supervised = fixture();
   const plain = fixture();
-  rememberExecUmask(supervised.api, "container", { status: "ok", umask: "0022" });
   rememberExecUmask(plain.api, "container", { status: "ok", umask: "0022" });
   await Effect.runPromise(
     Effect.scoped(
@@ -293,10 +291,8 @@ test("refuses exec before dispatch when the observed container no longer matches
   expect(f.requests.map(({ method }) => method)).toEqual(["GET"]);
 });
 
-test.each([true, false])("supervised umask compensation requires no shell (shell=%s)", async (shell) => {
+test("supervised exec leaves umask compensation to the helper without a probe exec", async () => {
   const f = fixture();
-  rememberExecUmask(f.api, "container", { status: "ok", umask: "0000" });
-  rememberContainerHasShell(f.api, "container", shell);
   await Effect.runPromise(
     Effect.scoped(
       Stream.runDrain(
@@ -318,7 +314,7 @@ test.each([true, false])("supervised umask compensation requires no shell (shell
         "exec-run",
         "--nonce",
         expect.stringMatching(/^[a-f0-9]{32}$/u),
-        "--umask",
+        "--umask-if-zero",
         "0022",
         "--",
         "payload",
@@ -328,50 +324,51 @@ test.each([true, false])("supervised umask compensation requires no shell (shell
   ]);
 });
 
-test.each(["SIGINT", "SIGTERM"])(
-  "cancellation sends %s and joins the same exec before interruption",
-  async (signal) => {
-    const f = fixture();
-    const started = Deferred.makeUnsafe<void>();
-    const cancelled = Deferred.makeUnsafe<void>();
-    const controller = new AbortController();
-    const api: EngineHttpApi = {
-      ...f.api,
-      stream: (request) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            request.onResponseHead?.();
-            yield* Deferred.succeed(started, undefined);
-            if (request.stdin === undefined) throw new TypeError("Missing control input");
-            const stdin = request.stdin;
-            yield* Effect.promise(async () => {
-              for await (const bytes of stdin) {
-                f.input.push(bytes);
-                if (bytes[0] === 2) break;
-              }
-            });
-            yield* Deferred.succeed(cancelled, undefined);
-            return Stream.empty;
-          }),
+test.each([
+  { signal: "SIGINT", output: Stream.empty },
+  { signal: "SIGTERM", output: Stream.empty },
+  { signal: "SIGTERM", output: Stream.make(frame("unfinished").subarray(0, 10)) },
+])("cancellation with $signal joins the same exec before interruption", async ({ signal, output }) => {
+  const f = fixture();
+  const started = Deferred.makeUnsafe<void>();
+  const cancelled = Deferred.makeUnsafe<void>();
+  const controller = new AbortController();
+  const api: EngineHttpApi = {
+    ...f.api,
+    stream: (request) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          request.onResponseHead?.();
+          yield* Deferred.succeed(started, undefined);
+          if (request.stdin === undefined) throw new TypeError("Missing control input");
+          const stdin = request.stdin;
+          yield* Effect.promise(async () => {
+            for await (const bytes of stdin) {
+              f.input.push(bytes);
+              if (bytes[0] === 2) Deferred.doneUnsafe(cancelled, Effect.void);
+            }
+          }).pipe(Effect.forkScoped);
+          yield* Deferred.await(cancelled);
+          return output;
+        }),
+      ).pipe(Stream.scoped),
+  };
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const child = yield* Stream.runDrain(
+        supervisedExecStream(
+          plan,
+          target,
+          { command: ["payload"], signal: controller.signal },
+          { ...f.options, api },
         ),
-    };
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const child = yield* Stream.runDrain(
-          supervisedExecStream(
-            plan,
-            target,
-            { command: ["payload"], signal: controller.signal },
-            { ...f.options, api },
-          ),
-        ).pipe(Effect.forkChild);
-        yield* Deferred.await(started);
-        controller.abort(signal);
-        return yield* Fiber.await(child);
-      }),
-    );
-    expect(Exit.isFailure(result)).toBe(true);
-    expect(await Effect.runPromise(Deferred.isDone(cancelled))).toBe(true);
-    expect(f.input.at(-1)).toEqual(execSignalFrame(controller.signal));
-  },
-);
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      controller.abort(signal);
+      return yield* Fiber.await(child);
+    }),
+  );
+  expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
+  expect(await Effect.runPromise(Deferred.isDone(cancelled))).toBe(true);
+  expect(f.input.at(-1)).toEqual(execSignalFrame(controller.signal));
+});

@@ -37,12 +37,12 @@ test.each([":host", "worker"])(
       stores: [],
       extensions: {},
       metadata,
+      primaryService: ServiceName.make("worker"),
       services: {
         [ServiceName.make("worker")]: {
           name: ServiceName.make("worker"),
           type: "node",
           provider: ProviderId.make("test"),
-          primary: true,
           environment: {},
           mounts: [
             {

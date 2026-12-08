@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
 import { isAbsolute, resolve, win32 } from "node:path";
+import { expandHostHomePath } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   type ComposeVolumeEntry,
@@ -50,9 +50,7 @@ export const isAppRelativeSource = (source: string): boolean =>
   !source.startsWith("~") && !isAbsolute(source) && !win32.isAbsolute(source) && !/^[A-Za-z]:/u.test(source);
 
 export const bindSource = (source: string, appRoot: string): string => {
-  let expanded = source;
-  if (source === "~") expanded = homedir();
-  else if (source.startsWith("~/")) expanded = homedir() + source.slice(1);
+  const expanded = expandHostHomePath(source);
   if (isAbsolute(expanded) || win32.isAbsolute(expanded)) return expanded;
   return /^[A-Za-z]:[\\/]/u.test(appRoot) || appRoot.startsWith("\\\\")
     ? win32.resolve(appRoot, expanded)
@@ -102,6 +100,14 @@ export const classifyMount = (
   const target = plannedContainerDestination(entry.target, context.appRoot, path);
   if (target instanceof LandofileValidationError) return target;
   const type = entry.type ?? "bind";
+  if (type !== "bind" && entry.createHostPath !== undefined) {
+    return mountInputError(
+      context,
+      [[...path, "createHostPath"]],
+      "Mount createHostPath applies only to bind mounts.",
+      "Remove createHostPath or change this mount to a host bind.",
+    );
+  }
   const excludes = "excludes" in entry ? entry.excludes : undefined;
   const includes = "includes" in entry ? entry.includes : undefined;
   if (type !== "bind" && (excludes !== undefined || includes !== undefined))
@@ -141,7 +147,7 @@ export const classifyMount = (
           ...(isAppRelativeSource(entry.source) ? { relativeTo: "app" } : {}),
           readOnly: entry.readOnly ?? false,
           realization: "passthrough",
-          ...("createHostPath" in entry && entry.createHostPath === false ? { createHostPath: false } : {}),
+          ...(entry.createHostPath === false ? { createHostPath: false } : {}),
           ...(excludes === undefined ? {} : { excludes }),
           ...(includes === undefined ? {} : { includes }),
         },

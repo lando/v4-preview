@@ -7,6 +7,36 @@ describe("displaySource", () => {
       "clone https://github.com/org/repo.git failed",
     );
   });
+
+  test("strips credentials when username or password contains quotes, `@`, or `<` (#2997)", () => {
+    expect(displaySource("https://deploy:s3cr'et@files.example.test/recipe.tgz")).toBe(
+      "https://files.example.test/recipe.tgz",
+    );
+    expect(displaySource('https://deploy:s3cr"et@files.example.test/recipe.tgz')).toBe(
+      "https://files.example.test/recipe.tgz",
+    );
+    expect(displaySource("https://deploy:s3cr<et@files.example.test/recipe.tgz")).toBe(
+      "https://files.example.test/recipe.tgz",
+    );
+    expect(displaySource("https://deploy:s3cr<@et@files.example.test/recipe.tgz?sig=a@b#frag")).toBe(
+      "https://files.example.test/recipe.tgz",
+    );
+    expect(
+      displaySource("fatal: unable to access 'https://deploy:s3cr'et@files.example.test/repo.git?x=1': 403"),
+    ).toBe("fatal: unable to access 'https://files.example.test/repo.git': 403");
+    expect(displaySource('fetch "https://deploy:s3cr\'et@files.example.test/recipe.tgz?x=1".')).toBe(
+      'fetch "https://files.example.test/recipe.tgz".',
+    );
+    expect(displaySource("Failed fetching https://deploy:s3cr'et@files.example.test/recipe.tgz.")).toBe(
+      "Failed fetching https://files.example.test/recipe.tgz.",
+    );
+    expect(displaySource("Failed fetching https://deploy:s3cr'et@files.example.test, retry later.")).toBe(
+      "Failed fetching https://files.example.test, retry later.",
+    );
+    expect(displaySource("https://user:pass@files.example.test?next=a/b")).toBe("https://files.example.test");
+    expect(displaySource("http://user:pass@[::1]")).toBe("http://[::1]");
+    expect(displaySource("[see http://user:pass@[::1]?token=s]")).toBe("[see http://[::1]]");
+  });
 });
 
 describe("acquisitionError", () => {

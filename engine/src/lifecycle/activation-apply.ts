@@ -125,8 +125,16 @@ export const applyActivation = Effect.fn("Activation.apply")(
             recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
           );
         }
-        const credentialChanges = yield* credentials?.finish(applied) ?? Effect.succeed([]);
-        return { ...applied, ...(credentialChanges.length === 0 ? {} : { credentialChanges }) };
+        const proof = yield* credentials?.finish(applied) ?? Effect.succeed(undefined);
+        return {
+          ...applied,
+          ...(proof === undefined || proof.credentialChanges.length === 0
+            ? {}
+            : { credentialChanges: proof.credentialChanges }),
+          ...(proof === undefined || proof.credentialUnready.size === 0
+            ? {}
+            : { credentialUnready: proof.credentialUnready }),
+        };
       }),
     ),
 );

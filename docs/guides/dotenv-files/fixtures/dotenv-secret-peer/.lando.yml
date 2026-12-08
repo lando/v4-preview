@@ -1,8 +1,8 @@
 name: dotenv-secret-peer
+primary: web
 services:
   web:
     type: "php:8.4"
-    primary: true
     dotenv:
       values:
         DB_PASSWORD: "{{ services.database.creds.password }}"

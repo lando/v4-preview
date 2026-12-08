@@ -13,7 +13,6 @@ const service: ServicePlan = {
   name: ServiceName.make("app"),
   type: "node",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment: {},
   mounts: [],

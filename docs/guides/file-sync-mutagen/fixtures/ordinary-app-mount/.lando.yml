@@ -1,8 +1,8 @@
 name: file-sync-ordinary-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     appMount:
       target: /app
       accelerate: false

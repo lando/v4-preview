@@ -23,7 +23,7 @@ const lowPortWeb: ServicePlan = {
   user: "www-data",
   endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
 };
-const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), primary: false, endpoints: [] };
+const worker: ServicePlan = { ...web, name: ServiceName.make("worker"), endpoints: [] };
 const lowPortPlan: AppPlan = { ...plan, services: { [web.name]: lowPortWeb, [worker.name]: worker } };
 
 const buildFailure = new ArtifactBuildError({

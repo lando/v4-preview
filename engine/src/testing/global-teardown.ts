@@ -31,7 +31,11 @@ import {
   type ServiceRuntimeInfo,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeTestRouterService,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
@@ -45,12 +49,12 @@ export const globalPlanAt = (root: AbsolutePath, readiness?: HealthcheckPlan): A
   root,
   identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
   provider: ProviderId.make("lando"),
+  primaryService: ServiceName.make("ssh-agent"),
   services: {
     [ServiceName.make("ssh-agent")]: {
       name: ServiceName.make("ssh-agent"),
       type: "lando",
       provider: ProviderId.make("lando"),
-      primary: true,
       artifact: { kind: "ref", ref: "ssh-agent:test" },
       ...(readiness === undefined ? {} : { readiness }),
       environment: {},
@@ -117,7 +121,7 @@ export const globalTeardownHarness = async (
   const routeOwners: AppRouteOwner[] = [];
   let prepared = false;
   const provider = {
-    ...TestRuntimeProvider,
+    ...makeTestRuntimeProvider(),
     ...(input.engineIdentity === undefined ? {} : { engineIdentity: input.engineIdentity }),
     id: "lando",
     appliedPlans: input.appliedPlans ?? Effect.succeed(input.plan === undefined ? [] : [input.plan]),

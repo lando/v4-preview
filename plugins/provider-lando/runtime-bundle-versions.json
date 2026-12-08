@@ -3,25 +3,25 @@
   "runtimeVersion": "0.1.9",
   "bundles": {
     "linux-x64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.9/lando-runtime-linux-x64.tar.gz",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-linux-x64.tar.gz",
       "sha256": "8751ab7c984c40c2b067b76493a0f645ad87787ace8b5c8d906f252a9ed5dc9e",
       "filename": "lando-runtime-linux-x64.tar.gz",
       "sizeBytes": 47393736
     },
     "linux-arm64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.9/lando-runtime-linux-arm64.tar.gz",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-linux-arm64.tar.gz",
       "sha256": "428387f19beb481a30c75b397e4d50c47168200b929ee8c8af40462b49a68430",
       "filename": "lando-runtime-linux-arm64.tar.gz",
       "sizeBytes": 43556103
     },
     "darwin-arm64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.9/lando-runtime-darwin-arm64.tar.gz",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-darwin-arm64.tar.gz",
       "sha256": "6fe632e829e66ed2b1b7a670768ed7810a8b0e9f4a73707dcda09a30556b89ee",
       "filename": "lando-runtime-darwin-arm64.tar.gz",
       "sizeBytes": 30618051
     },
     "win32-x64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.9/lando-runtime-win32-x64.zip",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-win32-x64.zip",
       "sha256": "f401f96ea93cf8d0e643a2a1058cc0c838213416272d5745de00267ba57e5db8",
       "filename": "lando-runtime-win32-x64.zip",
       "sizeBytes": 31154980

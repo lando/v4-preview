@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { pinnedAction } from "../../../scripts/action-pins.ts";
+import { renderPlatformReadinessWorkflow } from "../../../scripts/build-platform-readiness-workflow.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const workflowPath = resolve(repoRoot, ".github/workflows/platform-readiness.yml");
@@ -22,8 +23,6 @@ const LINUX_IDS = ["linux-x64", "linux-arm64"] as const;
 
 const SETUP_FLAGS = "--yes --provider=lando --skip-install-ca --skip-shell-integration --skip-file-sync";
 const DOCTOR = "bun run scripts/platform-readiness-doctor.ts";
-const SCHEDULE_IF =
-  "if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')";
 const readWorkflow = async (): Promise<string> => Bun.file(workflowPath).text();
 
 const findIndentedBlock = (source: string, key: string, indent = 0): string => {
@@ -135,14 +134,8 @@ describe("platform-readiness workflow", () => {
     }
   });
 
-  test("gates every evidence cell to trusted main schedule or workflow_dispatch", async () => {
-    // Given / When
-    const workflow = await readWorkflow();
-
-    // Then
-    for (const id of PLATFORM_IDS) {
-      expect(jobBlock(workflow, id)).toContain(SCHEDULE_IF);
-    }
+  test("ships the workflow emitted by the generator", async () => {
+    expect(await readWorkflow()).toBe(renderPlatformReadinessWorkflow());
   });
 
   test("runs darwin-arm64 on self-hosted lando virt with provider lando", async () => {

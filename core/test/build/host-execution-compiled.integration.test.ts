@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
@@ -11,6 +11,7 @@ import {
   runCaptured,
   runHostShellPty,
 } from "./fixtures/host-execution-process.ts";
+import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 const windows = process.platform === "win32";
@@ -113,7 +114,7 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled host execution"
   }, 60_000);
 
   afterAll(async () => {
-    if (root !== "") await rm(root, { recursive: true, force: true });
+    if (root !== "") await removeAcceptanceRoot(root);
   });
 
   test.each(["host-inspect", "host-link-parent"])(

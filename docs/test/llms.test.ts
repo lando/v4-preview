@@ -20,8 +20,8 @@ import { type SourceLinkInventory, createSourceLinkInventory } from "../src/lib/
 
 const docsRoot = resolve(import.meta.dir, "..");
 const repoRoot = resolve(docsRoot, "..");
-const site = "https://aaronfeledy.github.io";
-const base = "/core4/";
+const site = "https://lando.github.io";
+const base = "/v4-preview/";
 
 const serializeFile = async (file: string, id?: string): Promise<string> =>
   serializeDocsPage(await readFile(file, "utf8"), {
@@ -364,7 +364,7 @@ describe("llms.txt", async () => {
     }
   });
 
-  test("every URL resolves under the /core4/ base path", async () => {
+  test("every URL resolves under the /v4-preview/ base path", async () => {
     const index = renderLlmsIndex(pages, inventory, site);
     const routes = new Set([...inventory.pages.values()].map((id) => routeFor(base, id)));
     const urls = llmsIndexUrls(index);

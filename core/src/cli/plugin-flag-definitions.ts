@@ -1,6 +1,7 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import type { OclifFlagDefinition } from "./compiled-argv";
-import { commandResultFormats, universalFormatFlagDefs } from "./format-flags";
+import { universalFormatFlagDefs } from "./format-flag-metadata";
+import { commandResultFormats } from "./format-flags";
 import { yesFlag } from "./spec/confirmation-flag";
 
 // Code generators import this before the command registry and its generated

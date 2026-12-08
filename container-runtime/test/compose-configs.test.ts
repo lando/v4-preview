@@ -45,7 +45,6 @@ const fixture = async () => {
     name: ServiceName.make("web"),
     type: "web",
     provider: ProviderId.make("podman"),
-    primary: true,
     artifact: { kind: "ref", ref: "alpine:3.21" },
     environment: {},
     mounts: [mount],

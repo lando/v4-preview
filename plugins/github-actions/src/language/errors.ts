@@ -21,7 +21,7 @@ const codes = [
   "source-limit",
   "file-limit",
   "yaml-syntax",
-  "yaml-alias",
+  "yaml-alias-key",
   "yaml-depth",
   "yaml-nodes",
   "yaml-alias-unresolved",
@@ -49,11 +49,13 @@ export const languageError = (code: (typeof codes)[number], source: LanguageSour
     code,
     source: languageSource(source),
     remediation:
-      code === "context-unavailable"
-        ? "Supply this context at its permitted evaluation phase, or preserve the expression as deferred."
-        : code.includes("limit") || code.includes("depth") || code.includes("nodes")
-          ? "Reduce the input size, nesting, or expansion to fit the finite language budgets."
-          : "Correct the GitHub Actions syntax at the source location using the pinned supported language version.",
+      code === "yaml-alias-key"
+        ? "Use a literal YAML mapping key; aliases are supported only in values."
+        : code === "context-unavailable"
+          ? "Supply this context at its permitted evaluation phase, or preserve the expression as deferred."
+          : code.includes("limit") || code.includes("depth") || code.includes("nodes")
+            ? "Reduce the input size, nesting, or expansion to fit the finite language budgets."
+            : "Correct the GitHub Actions syntax at the source location using the pinned supported language version.",
   });
 // A fixed sentinel permits lazy contexts without embedding unavailable values in diagnostics.
 export class UnavailableContext extends Error {

@@ -285,10 +285,7 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
       .map((observation) => String(observation.service)),
   );
   const empty = { ...selectGlobalPlan(prior ?? desired, new Set()), routes: [] };
-  const recordedPlan =
-    prior === undefined
-      ? empty
-      : yield* composeGlobalRecordedPlan(empty, prior, recordedIds, active, disabled);
+  const recordedPlan = yield* composeGlobalRecordedPlan(empty, prior ?? empty, recordedIds, active, disabled);
   yield* composeGlobalRecordedPlan(selectedPlan, recordedPlan, retained, active, disabled);
   const events = yield* Effect.serviceOption(EventService);
   if (Option.isSome(events)) {

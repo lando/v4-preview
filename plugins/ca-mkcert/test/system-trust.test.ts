@@ -18,8 +18,10 @@ const SPAWN_FAILED = new ProcessExecError({
   remediation: "Install it.",
 });
 
+type Answer = number | "spawn-failed" | { readonly stdout: string };
+
 /** A runner that answers each probe with the next exit code, or fails to spawn on `"spawn-failed"`. */
-const fakeRunner = (answers: ReadonlyArray<number | "spawn-failed">) => {
+const fakeRunner = (answers: ReadonlyArray<Answer>) => {
   const calls: Array<{ readonly cmd: string; readonly args: ReadonlyArray<string> }> = [];
   return {
     calls,
@@ -28,6 +30,9 @@ const fakeRunner = (answers: ReadonlyArray<number | "spawn-failed">) => {
         const answer = answers[calls.length];
         calls.push({ cmd: input.cmd, args: [...input.args] });
         if (answer === "spawn-failed") return Effect.fail(SPAWN_FAILED);
+        if (typeof answer === "object") {
+          return Effect.succeed<ProcessResult>({ exitCode: 0, stdout: answer.stdout, stderr: "" });
+        }
         return Effect.succeed<ProcessResult>({ exitCode: answer ?? 0, stdout: "", stderr: "not trusted" });
       },
       stream: () => Stream.die(new Error("unused")),
@@ -106,23 +111,17 @@ describe("fresh system trust store check", () => {
   });
 
   test.each([
-    { answers: [0], state: "trusted", probes: 1 },
-    { answers: [1, 0], state: "trusted", probes: 2 },
-    { answers: [1, 1], state: "untrusted", probes: 2 },
-    { answers: ["spawn-failed"], state: "unknown", probes: 1 },
-  ] as const)(
-    "win32 checks the user then the machine Root store ($answers -> $state)",
-    async ({ answers, state, probes }) => {
-      const sha1 = new X509Certificate(rootA).fingerprint.replaceAll(":", "");
-      const runner = fakeRunner(answers);
-      const status = await inspect("win32", runner);
-      expect(runner.calls).toEqual(
-        [
-          { cmd: "certutil", args: ["-user", "-store", "Root", sha1] },
-          { cmd: "certutil", args: ["-store", "Root", sha1] },
-        ].slice(0, probes),
-      );
-      expect(status).toMatchObject({ id: "system", name: "Windows certificate store", state });
-    },
-  );
+    { answer: { stdout: "CurrentUser\n" }, state: "trusted" },
+    { answer: { stdout: "LocalMachine\n" }, state: "trusted" },
+    { answer: { stdout: "missing\n" }, state: "untrusted" },
+    { answer: "spawn-failed" as const, state: "unknown" },
+  ])("win32 matches the Root store thumbprint ($state)", async ({ answer, state }) => {
+    const sha1 = new X509Certificate(rootA).fingerprint.replaceAll(":", "");
+    const runner = fakeRunner([answer]);
+    const status = await inspect("win32", runner);
+    expect(runner.calls).toEqual([
+      { cmd: "powershell.exe", args: expect.arrayContaining(["-Thumbprint", sha1]) },
+    ]);
+    expect(status).toMatchObject({ id: "system", name: "Windows certificate store", state });
+  });
 });

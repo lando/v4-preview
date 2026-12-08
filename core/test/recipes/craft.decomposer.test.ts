@@ -74,24 +74,24 @@ describe("craft decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
-          port: 80,
           framework: "craft",
-          webroot: "{{ recipe.webroot }}",
           uploadDirs: ["cpresources"],
-          allowOverride: true,
+          webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
+          allowOverride: true,
+          port: 80,
+          depends_on: ["database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
           environment: {
             CRAFT_DB_PASSWORD: "{{ services.database.creds.password }}",
             PRIMARY_SITE_URL: "{{ service.url }}",
           },
           dotenv: { seed: ".env.example.dev", values: craftDotenvValues },
           mounts: [{ source: `./${CRAFT_PHP_INI_PATH}`, target: CRAFT_PHP_INI_TARGET, readOnly: true }],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
-          depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },
       },

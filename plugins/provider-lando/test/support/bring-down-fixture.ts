@@ -34,7 +34,6 @@ export const servicePlan = (name: "node" | "database"): ServicePlan => ({
   name: ServiceName.make(name),
   type: name === "node" ? "node" : "postgres",
   provider: providerId,
-  primary: name === "node",
   artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
   command: name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55432"],
   environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },

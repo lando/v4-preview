@@ -938,6 +938,46 @@ describe("build-guide-scenarios MDX walker", () => {
     }
   });
 
+  test("generated Run and Verify commands receive step env", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-guide-env-"));
+    try {
+      await mkdir(join(root, "docs/guides"), { recursive: true });
+      await Bun.write(
+        join(root, "docs/guides/env.mdx"),
+        [
+          "---",
+          "id: env-guide",
+          "provider: test",
+          "---",
+          "",
+          "<Guide>",
+          '  <Scenario id="router-port" render={false} reason="Step env reaches the command">',
+          '    <Step name="run">',
+          '      <Run command="lando config get router.httpPort --format=json" env={{ LANDO_ROUTER_HTTP_PORT: "not-a-port" }} expectExit={1} />',
+          '      <Verify command="lando config get router.httpPort --format=json" env={{ LANDO_ROUTER_HTTP_PORT: "8123" }} expect={{ stdout: { regex: "\\"value\\":8123" } }} />',
+          "    </Step>",
+          "  </Scenario>",
+          "</Guide>",
+          "",
+        ].join("\n"),
+      );
+
+      await linkNodeModules(root);
+
+      const written = await buildGuideScenarioTests(root);
+      expect(written).toEqual(["test/scenarios/generated/guides/env-guide/router-port.test.ts"]);
+      const proc = Bun.spawnSync({
+        cmd: [process.execPath, "test", join(root, written[0] ?? "")],
+        cwd: repoRoot,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(proc.exitCode, `${proc.stdout.toString()}\n${proc.stderr.toString()}`).toBe(0);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   test("emits a verbatim inline transcript frame for <Inline> with no execution code", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-guide-inline-"));
     try {

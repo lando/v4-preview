@@ -1,9 +1,15 @@
 import { pinnedAction } from "./action-pins.ts";
-// Keep the Bun version and install policy consistent across workflow jobs.
-export const setupBunSteps = `      - name: Setup Bun
-        uses: ${pinnedAction("oven-sh/setup-bun")}
+
+// On Windows the restored executable can land on a different drive than HOME.
+export const setupBunAction = `uses: ${pinnedAction("oven-sh/setup-bun")}
         with:
           bun-version-file: .bun-version
+          no-cache: true`;
+
+export const setupBunStep = `      - name: Setup Bun
+        ${setupBunAction}`;
+
+export const setupBunSteps = `${setupBunStep}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile`;

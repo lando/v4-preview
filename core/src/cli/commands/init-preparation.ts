@@ -98,7 +98,7 @@ const defaultInitPrompter = (
     getInteractionServiceOverride() ??
       makeInteractionService({
         resolveDriver:
-          activeRendererMode === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
+          activeRendererMode() === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
         ...(choicesRunner === undefined ? {} : { choicesRunner }),
       }),
     signal,

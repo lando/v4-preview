@@ -16,6 +16,13 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test("retains an opaque Actions-style extension key and value in ordinary YAML", async () => {
+  const file = join(root, ".lando.yml");
+  await writeFile(file, 'name: literal\n"x-${{ github.sha }}": "${{ github.ref }}"\n');
+  const loaded = await Effect.runPromise(loadLandofileFile(file));
+  expect(loaded.document).toMatchObject({ "x-${{ github.sha }}": "${{ github.ref }}" });
+});
+
 test.each([
   "load('./payload.json')",
   "load('./payload.yml')",
@@ -49,6 +56,27 @@ test("preserves a plain text file-helper result at a string site", async () => {
   const loaded = await Effect.runPromise(loadLandofileFile(file));
   // Then
   expect(loaded.document.services?.[ServiceName.make("web")]?.environment?.FOO).toBe("{{ app.name }}");
+});
+
+test("renders whole numeric expressions in environment list entries as decimal text", async () => {
+  const file = join(root, ".lando.yml");
+  await writeFile(
+    file,
+    [
+      "name: numeric",
+      "services:",
+      "  web:",
+      "    environment:",
+      '      - "RATIO={{ 0.0000001 }}"',
+      '      - "BIG={{ 1000000000000000000000 }}"',
+      "",
+    ].join("\n"),
+  );
+  const loaded = await Effect.runPromise(loadLandofileFile(file));
+  expect(loaded.document.services?.[ServiceName.make("web")]?.environment).toEqual({
+    RATIO: "0.0000001",
+    BIG: "1000000000000000000000",
+  });
 });
 
 test.each(["{{ app.name }}", "{{ env.QA_UNSET }}"])(

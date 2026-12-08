@@ -48,7 +48,7 @@ const makeRunner = (
 };
 
 const makeLifecycleHarness = (input: {
-  readonly mode: "socket-helper" | "occupied-hop";
+  readonly mode: "socket-helper" | "fallback";
   readonly helperInstalled: boolean;
   readonly helperOwner?: string;
 }) => {
@@ -68,6 +68,7 @@ const makeLifecycleHarness = (input: {
       httpsPort: input.mode === "socket-helper" ? 443 : 8443,
       notices: [],
       fingerprint: defaultAcquisitionFingerprint(),
+      ...(input.mode === "fallback" ? { fallbackReasons: { http: "occupied", https: "occupied" } } : {}),
       helperInstalled: input.helperInstalled,
       socketsActive: input.mode === "socket-helper",
       ...(input.mode === "socket-helper" ? { bindHttpPort: 38080, bindHttpsPort: 38443 } : {}),
@@ -133,8 +134,8 @@ describe("socket proxy lifecycle stop", () => {
   });
 
   test("stop leaves sockets running when acquisition is not socket-helper", async () => {
-    // Given: persisted acquisition is occupied-hop even if units exist.
-    const harness = makeLifecycleHarness({ mode: "occupied-hop", helperInstalled: true });
+    // Given: persisted acquisition is fallback even if units exist.
+    const harness = makeLifecycleHarness({ mode: "fallback", helperInstalled: true });
 
     // When: the global proxy stops.
     await Effect.runPromise(harness.service.stop);

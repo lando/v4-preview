@@ -319,7 +319,7 @@ describe("assembleBundle debian components", () => {
     const dir = await mkdtemp(join(tmpdir(), "rb-deb-ok-"));
     try {
       const result = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dir,
@@ -375,7 +375,7 @@ describe("assembleBundle debian components", () => {
     try {
       await expect(
         assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources,
           outDir: badDir,

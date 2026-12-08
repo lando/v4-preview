@@ -142,6 +142,8 @@ export const fixtureApp = (path: string): string | undefined => {
 export const referenceMatches = (literal: string, changed: string, source: string, root: string): boolean => {
   if (!literal || literal.includes("://")) return false;
   const value = norm(literal);
+  // A repository-relative literal naming the path, such as a test reading `engine/package.json`.
+  if (value === changed) return true;
   const candidates = new Set<string>();
   if (value.startsWith("./") || value.startsWith("../")) {
     candidates.add(norm(relative(root, resolve(dirname(source), value))));

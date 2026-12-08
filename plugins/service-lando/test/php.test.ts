@@ -174,7 +174,6 @@ describe("php:8.2 ServiceType", () => {
 
     expect(plan.type).toBe("php:8.2");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
-    expect(plan.primary).toBe(true);
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);

@@ -229,6 +229,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               plan: readinessPlan,
               services: services.map((service) => service.name),
               initial: launch.initial,
+              credentialUnready: launch.applied.credentialUnready,
               ...(signal === undefined ? {} : { signal }),
               ...(landofileRouter === undefined ? {} : { landofileRouter }),
             });

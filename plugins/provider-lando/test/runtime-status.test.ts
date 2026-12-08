@@ -224,7 +224,7 @@ describe("provider-lando runtime status", () => {
       }),
     );
     const result = await Effect.runPromise(
-      Effect.result(provider.readAppEnvironment({ app: AppId.make("stopped-app") }, {})),
+      Effect.result(provider.readAppEnvironment({ app: AppId.make("stopped-app") }, { web: ["API_TOKEN"] })),
     );
     expect(result).toMatchObject({
       _tag: "Failure",

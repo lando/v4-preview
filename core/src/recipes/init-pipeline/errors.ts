@@ -1,3 +1,4 @@
+import { TaggedErrorJson } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 export class RecipeInitBlockedError extends Schema.TaggedError<RecipeInitBlockedError>()(
@@ -15,6 +16,7 @@ export class RecipeInitCommitError extends Schema.TaggedError<RecipeInitCommitEr
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     phase: Schema.String,
     reason: Schema.String,
+    cause: Schema.optionalKey(TaggedErrorJson),
     transactionId: Schema.optionalKey(Schema.String),
     transactionState: Schema.optionalKey(Schema.String),
   },

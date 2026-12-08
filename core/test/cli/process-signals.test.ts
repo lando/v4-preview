@@ -291,6 +291,26 @@ for (const execution of process.platform === "win32"
       15000,
     );
 
+    for (const [mode, readyEvent] of [
+      ["cache-wait", "cache-write-started"],
+      ["cache-drain", "runtime-finalized"],
+    ] as const) {
+      posix(
+        `SIGINT in ${mode} cancels a pending app-plan cache write despite a successful scope Exit`,
+        async () => {
+          await withChild(mode, async (root, child) => {
+            await waitFor(root, readyEvent, child);
+            child.kill("SIGINT");
+            await waitFor(root, "cache-write-canceled", child);
+            await child.exited;
+            expect(child.signalCode).toBe("SIGINT");
+            expect(events(root).find((item) => item.event === "runtime-finalized")?.value).toBe("Success");
+          });
+        },
+        15000,
+      );
+    }
+
     posix(
       "background/nohup ignores survive both process signal adapters",
       async () => {

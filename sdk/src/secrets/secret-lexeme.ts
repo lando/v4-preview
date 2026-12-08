@@ -108,20 +108,46 @@ export interface ClosedValue {
   readonly end: number;
 }
 
+/** An enclosing string quote already open before the current construct. */
+export interface EnclosingQuote {
+  readonly quote: number;
+  readonly run: number;
+}
+
 /** A quoted value read: closed, open (its closer never arrives), or not a quote. */
 type QuoteRead = ClosedValue | { readonly open: true } | undefined;
 
 export const isQuoteCode = (code: number): boolean => code === QUOTE_DOUBLE || code === QUOTE_SINGLE;
 
+/** True when `at` starts an even backslash run right before `"` inside a plain `"` string. */
+const isEvenBackslashCloser = (
+  text: string,
+  at: number,
+  backslashes: number,
+  quote: number,
+  enclosingQuote?: EnclosingQuote,
+): boolean =>
+  enclosingQuote !== undefined &&
+  enclosingQuote.quote === QUOTE_DOUBLE &&
+  enclosingQuote.run === 0 &&
+  quote === QUOTE_DOUBLE &&
+  backslashes > 0 &&
+  backslashes % 2 === 0 &&
+  text.charCodeAt(at + backslashes) === QUOTE_DOUBLE;
+
 /**
  * Read one quoted value at `at`, allowing a backslash run as an escaped opener.
  * A plain double-quoted value honors backslash escapes; an escaped opener and
- * every single-quoted value close at the next quote of their kind.
+ * every single-quoted value close at the next quote of their kind. Inside a
+ * plain double-quoted string, an escaped opener (`\"`) stops before an
+ * unescaped closing `"` so the enclosing JSON string stays parseable.
  */
-export const readQuoted = (text: string, at: number): QuoteRead => {
-  const quoteAt = at + countBackslashes(text, at);
+export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQuote): QuoteRead => {
+  const backslashes = countBackslashes(text, at);
+  const quoteAt = at + backslashes;
   const quote = text.charCodeAt(quoteAt);
   if (!isQuoteCode(quote)) return undefined;
+  if (isEvenBackslashCloser(text, at, backslashes, quote, enclosingQuote)) return undefined;
   const contentStart = quoteAt + 1;
   if (quote === QUOTE_DOUBLE && quoteAt === at) {
     for (let index = contentStart; index < text.length; index += 1) {
@@ -131,6 +157,24 @@ export const readQuoted = (text: string, at: number): QuoteRead => {
         continue;
       }
       if (code === QUOTE_DOUBLE) return { end: index + 1 };
+    }
+    return { open: true };
+  }
+  if (
+    quote === QUOTE_DOUBLE &&
+    backslashes % 2 === 1 &&
+    enclosingQuote !== undefined &&
+    enclosingQuote.quote === QUOTE_DOUBLE &&
+    enclosingQuote.run === 0
+  ) {
+    for (let index = contentStart; index < text.length; index += 1) {
+      if (text.charCodeAt(index) !== QUOTE_DOUBLE) continue;
+      let preceding = 0;
+      while (index - preceding > contentStart && text.charCodeAt(index - 1 - preceding) === BACKSLASH)
+        preceding += 1;
+      // An escaped quote (`\"`) closes the embedded value; an unescaped `"`
+      // closes the enclosing string, so stop before it to preserve JSON syntax.
+      return preceding % 2 === 1 ? { end: index + 1 } : { end: index };
     }
     return { open: true };
   }
@@ -145,6 +189,17 @@ const referenceBodyEnd = (text: string, from: number): number => {
     if (code === 13 || code === 10) return -1;
   }
   return -1;
+};
+
+/**
+ * If an unquoted value stopped right before `"` with an odd run of trailing
+ * backslashes, back up by one so the `\"` escape stays intact in JSON log text.
+ */
+export const trimEscapedQuoteBackslash = (text: string, start: number, end: number): number => {
+  if (end <= start || text.charCodeAt(end) !== QUOTE_DOUBLE) return end;
+  let slashes = 0;
+  while (end - slashes > start && text.charCodeAt(end - 1 - slashes) === BACKSLASH) slashes += 1;
+  return slashes % 2 === 1 ? end - 1 : end;
 };
 
 export const plainValueEnd = (text: string, at: number, isStop: StopCode): number => {
@@ -162,7 +217,7 @@ export const plainValueEnd = (text: string, at: number, isStop: StopCode): numbe
     }
     break;
   }
-  return end;
+  return trimEscapedQuoteBackslash(text, at, end);
 };
 
 /**
@@ -170,8 +225,13 @@ export const plainValueEnd = (text: string, at: number, isStop: StopCode): numbe
  * does not stop on (`password="x"suffix` is one word). An unterminated opener
  * propagates as open.
  */
-export const readQuotedWord = (text: string, at: number, isStop: StopCode): QuoteRead => {
-  const quoted = readQuoted(text, at);
+export const readQuotedWord = (
+  text: string,
+  at: number,
+  isStop: StopCode,
+  enclosingQuote?: EnclosingQuote,
+): QuoteRead => {
+  const quoted = readQuoted(text, at, enclosingQuote);
   if (quoted === undefined || "open" in quoted) return quoted;
   // A masked value inside the suffix is one opaque unit, exactly as in the
   // unquoted reader, so `password="a"left[redacted]right` stays one shell word.
@@ -185,10 +245,17 @@ export const readQuotedWord = (text: string, at: number, isStop: StopCode): Quot
  * secret reference forms are consumed with their whole body and trailing
  * non-stop characters so a closing brace is never stranded outside the match.
  */
-export const readUnquoted = (text: string, at: number, isStop: StopCode): ClosedValue | undefined => {
-  const referenceAt = at + countBackslashes(text, at);
+export const readUnquoted = (
+  text: string,
+  at: number,
+  isStop: StopCode,
+  enclosingQuote?: EnclosingQuote,
+): ClosedValue | undefined => {
+  const backslashes = countBackslashes(text, at);
+  const referenceAt = at + backslashes;
   const code = text.charCodeAt(referenceAt);
-  if (isQuoteCode(code)) return undefined;
+  if (isQuoteCode(code) && !isEvenBackslashCloser(text, at, backslashes, code, enclosingQuote))
+    return undefined;
   if (code === DOLLAR) {
     const doubled = text.charCodeAt(referenceAt + 1) === DOLLAR;
     const braceAt = doubled ? referenceAt + 2 : referenceAt + 1;
@@ -197,12 +264,12 @@ export const readUnquoted = (text: string, at: number, isStop: StopCode): Closed
       if (bodyEnd !== -1) {
         let end = bodyEnd + 1;
         while (end < text.length && !isStop(text.charCodeAt(end))) end += 1;
-        return { end };
+        return { end: trimEscapedQuoteBackslash(text, at, end) };
       }
       if (!doubled) {
         let end = braceAt + 1;
         while (end < text.length && !isStop(text.charCodeAt(end))) end += 1;
-        return { end };
+        return { end: trimEscapedQuoteBackslash(text, at, end) };
       }
     }
   }

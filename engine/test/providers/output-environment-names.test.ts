@@ -17,7 +17,6 @@ const planWith = (environment: Readonly<Record<string, string>>, eligible = fals
       web: {
         name: "web",
         type: "test",
-        primary: true,
         provider: "test",
         environment,
         mounts: [],

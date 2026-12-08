@@ -1,0 +1,23 @@
+name: config-lint-unreachable
+tooling:
+  apps:list:
+    service: ":host"
+    cmd: echo my-apps
+  help:
+    service: ":host"
+    cmd: echo my-help
+  global:
+    service: ":host"
+    cmd: echo my-global
+  db:export:
+    service: ":host"
+    cmd: echo my-export
+  hello:
+    service: ":host"
+    cmd: echo hello
+  greet:
+    service: ":host"
+    cmd: echo greet
+commandAliases:
+  custom:
+    hello: app:greet

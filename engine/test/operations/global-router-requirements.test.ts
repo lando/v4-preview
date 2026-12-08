@@ -174,6 +174,8 @@ test("#2147 globalRestart and globalRebuild revalidate a router whose backing se
   const router: RouterServiceShape = {
     ...TestRouterService,
     id: "custom",
+    prepare: () => Effect.die("Explicit global lifecycle must not prepare router ports."),
+    setup: () => Effect.die("Explicit global lifecycle must not acquire router ports."),
     status: Effect.sync(() => {
       calls.push("status");
       return { state: "running" as const, authorities: [], configuredApps: [] };

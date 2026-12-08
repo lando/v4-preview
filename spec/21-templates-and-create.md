@@ -73,6 +73,17 @@ A bundled id shadows a plugin id, and a plugin id shadows an index name; the sha
 
 **Reviewed index.** `SourceIndex` is one JSON document maintained in a public Lando repository, where a merged pull request is the review, and published as a static file at `DEFAULT_SOURCE_INDEX_URL`. An entry carries `name`, `kind` (`template` or `recipe`), `summary`, a pinned locator (full commit or exact npm version with integrity), and the runnable digest (§23.11). Lando fetches it through `HttpClient`, caches it (`source-index`, §12.1), and uses the cache when offline. `--index-url` and global `sources.indexUrl` override the address. Acquired content that does not match the entry's pin or digest fails with `TemplateSourceError` kind `index-mismatch`. An index entry is not consent. Unreviewed templates are reached by their full locator; the index is not a publishing service.
 
+Version 1 of the index has `schemaVersion: 1` and an ordered `entries` array of at most 512 entries. Names follow the bare-id grammar and are unique across both kinds. Each `summary` is nonblank, single-line, and at most 512 UTF-16 code units. Each `runnableDigest` is 64 lowercase hexadecimal characters. Reviewed publication uses the structured coordinates below. The user-entered locator grammar above also accepts shorthand, SSH, and other source forms.
+
+- Git uses `{ kind: "git", url, commit, subdir? }`. Use a credential-free HTTPS clone URL with a repository path and a full 40-character lowercase hexadecimal commit. The URL carries no query, fragment, or encoded characters.
+- npm uses `{ kind: "npm", name, version, integrity, subdir? }`. Use a registry package name and a canonical exact version. The tarball `integrity` contains `algorithm` (`sha256`, `sha384`, or `sha512`) and the corresponding lowercase hexadecimal `hex` digest.
+
+When present, `subdir` is relative and uses slash-separated segments made of ASCII letters, digits, dots, underscores, and hyphens, with no empty segments or trailing dots. Segments also exclude Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, and `LPT0`–`LPT9`), case-insensitively and with any extension.
+
+The decoder accepts at most 1,048,576 UTF-8 bytes and JSON member names of at most 64 UTF-16 code units. It reports a single diagnostic and rejects unknown fields, duplicate JSON keys, and invalid entries before exposing any lookup results. The transport MUST enforce the same 1,048,576-byte limit while reading the decompressed response body, before converting it to text. It MUST stop reading on overflow even when the response has no content length or advertises a smaller size.
+
+Lookup takes a bare name and distinguishes an invalid name from an absent entry. Consumers use the returned locator coordinates directly and verify the runnable digest after compilation.
+
 Bundled templates are authored under `templates/<id>/`, compiled at codegen into an embedded catalog (§17.2), and ship a `README.mdx` under §19.13. The bundled `drupal` and `drupal-cms` templates MUST generate a project whose `composer.json` sets `config.allow-plugins` entries `dealerdirect/phpcodesniffer-composer-installer` and `phpstan/extension-installer` to `true` before dependencies install, preserving other entries, requires `drupal/coder`, `phpstan/phpstan`, `mglaman/phpstan-drupal`, and `phpstan/extension-installer` as dev dependencies, and writes the default `phpcs.xml.dist` and `phpstan.neon.dist` that §8.8.10 describes, so the recipes' `phpcs`, `phpcbf`, and `phpstan` tasks work on the generated project and agree with CI and editors. They MUST honor the selected fresh-project webroot and testing choices (§8.8.16). `drupal` inherits the plugin approvals from `drupal/recommended-project`. Recipes and tasks MUST NOT change plugin trust in an existing checkout.
 
 ### 23.4 The manifest
@@ -122,7 +133,7 @@ A `files` step (§23.7) writes a file set: a directory in the template, `files/`
 
 **Refused outputs.** A file set MUST NOT write a Landofile basename, a `.lando/scripts/` path, or anything under `.git/`. These fail with `TemplatePolicyError` at planning.
 
-**Merges.** `merges` declares additions to files that may already exist: `{ path, format, set }` for `json`, `yaml`, and `env`, and `{ path, format: text, block }` for a fenced managed block (§10.13) marked with the template and instance. A structured merge adds keys and appends array items that are not present. A merge that would change an existing value is a conflict. YAML merges preserve comments and formatting through source-offset splices (§8.2.1). A merge target that does not exist is created.
+**Merges.** `merges` declares additions to files that may already exist: `{ path, format, set }` for `json`, `yaml`, and `env`, and `{ path, format: text, block }` for a fenced managed block (§10.13) marked with the template and instance. A structured merge adds keys and appends array items that are not present. A merge that would change an existing value is a conflict. YAML merges preserve comments and formatting through source-offset splices (§8.2.1). A merge target that does not exist is created. A merge MAY declare `step`, the id of an explicit `files` step. After inheritance and implicit step insertion, a merge without `step` belongs to the sole files step; zero or multiple files steps make that assignment invalid. A named assignment must resolve to exactly one files step, regardless of its condition. An implicit files step has no id and accepts only unassigned merges. Invalid or ambiguous assignments fail compilation with `TemplateManifestError`.
 
 **Secret files.** A file or merge marked `secret: true` MAY render secret answers. Lando writes it owner-only and refuses it with `TemplatePolicyError` when the path is not git-ignored in the destination.
 
@@ -145,7 +156,26 @@ Recipe support files use the same renderer (§8.8.2).
 | `message` | Emit expression text and record it in the result |
 | `uses` | Run a plugin step kind (§23.14) |
 
-- A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended.
+- A `files` step carries an object with an optional nonempty `directory` string; `files: {}` selects `files/`. A `message` step carries scalar expression text. For example:
+
+  ```yaml
+  steps:
+    - id: base
+      files: {}
+    - id: extras
+      group: project
+      when: answers.extra
+      files:
+        directory: extras
+    - message: 'Welcome {{ answers.name }}'
+  merges:
+    - path: package.json
+      format: json
+      set: { private: true }
+      step: extras
+  ```
+
+- A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended. A merge-only template without a `files/` directory MUST declare an explicit `files: {}` step. It selects the default directory and contributes no files, only its assigned merges. The presence of merges does not itself cause an implicit files step to be inserted.
 - When the template has a Lando part and no `lando` step, one is inserted before the first `command`, `exec`, or `task` step, else appended before trailing `message` steps.
 - An `exec` or `task` step MUST be preceded by an `app:start` command step; a manifest that violates this fails compilation. A `task` step MUST NOT name a task that targets the host.
 - The `command` allowlist is generated from `templateStepAllowed` command metadata (§8.3). The built-in members are `app:start`, `app:stop`, `app:restart`, `app:rebuild`, `app:open`, `app:pull`, `app:agent:skills:install`, and `app:destroy`. Plugin commands opt in through their descriptor (§23.14). Flags and args are explicit; outer input is never forwarded. Plugin installation, setup, global configuration, and `meta:*` commands are never allowed.
@@ -194,7 +224,7 @@ Rules:
 
 ### 23.10 Composition
 
-**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
+**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. The source composition layer consumes `before` and `after` placement metadata before ordinary step compilation. The composed step schemas exclude placement metadata; they do not define the complete authored manifest schema. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
 
 **Applying another template.** A `template` step names a locator, maps its questions through `answers`, and MAY set `path` and `instance`. The nested template's unmapped questions are asked under the step's id. Its steps run inside the parent's run, journal, and rollback.
 
@@ -272,10 +302,10 @@ Telemetry records the source kind (bundled, local, git, npm, archive, plugin, or
 
 | Manifest key | Contract |
 |---|---|
-| `provides.templates` | Template directories shipped as data: `{ id, path, summary }`. No plugin code runs to produce them. |
-| `provides.recipes` | Recipe directories shipped as data under the same rule. This is a source of inert `RecipeSource` trees, not the removed `RecipeDefinition` runtime contribution (§8.8). |
-| `provides.templateSteps` | Step kinds: `{ id, module, summary }` implementing `TemplateStepKind` with an input schema, a pure `plan` that returns the consent description, and `run`. |
-| `provides.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
+| `contributes.templates` | Template directories shipped as data: `{ id, path, summary }`. No plugin code runs to produce them. |
+| `contributes.recipes` | Recipe directories shipped as data under the same rule. This is a source of inert `RecipeSource` trees, not the removed `RecipeDefinition` runtime contribution (§8.8). |
+| `contributes.templateSteps` | Step kinds: `{ id, module, summary }` implementing `TemplateStepKind` with an input schema, a pure `plan` that returns the consent description, and `run`. |
+| `contributes.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
 | command `templateStepAllowed` | A plugin command descriptor MAY opt in to being called from a `command` step. |
 
 Plugin step kinds and commands run as trusted host code, which is the only way a template causes host work. Every implementation MUST pass the template-step contract suite (§13.1). A step kind MUST report what it will do through `plan`, and MUST NOT run anything in `plan`.

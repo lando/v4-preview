@@ -5,7 +5,7 @@ import * as RendererRuntime from "@lando/renderer/runtime";
 import { renderPlain } from "@lando/renderer/runtime";
 import { AbsolutePath, AppPlan, appIdentityKey } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
@@ -208,7 +208,8 @@ describe("provider-free injected-event pipeline", () => {
   test("renders a decorated TTY frame from injected events with TestRuntimeProvider in scope", async () => {
     // TestRuntimeProvider is a pure in-memory provider: no real container
     // runtime, network, or host mutation is reachable from this gate.
-    const available = await Effect.runPromise(TestRuntimeProvider.isAvailable);
+    const provider = makeTestRuntimeProvider();
+    const available = await Effect.runPromise(provider.isAvailable);
     expect(available).toBe(true);
     // A service-less plan is the smallest plan the provider contract admits; applying it
     // changes nothing, and destroying it afterwards leaves no applied state behind.
@@ -218,7 +219,7 @@ describe("provider-free injected-event pipeline", () => {
       name: "visual-qa",
       slug: "visual-qa",
       root: appRoot,
-      provider: TestRuntimeProvider.id,
+      provider: provider.id,
       services: {},
       routes: [],
       stores: [],
@@ -227,12 +228,10 @@ describe("provider-free injected-event pipeline", () => {
       extensions: {},
       metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: `${appRoot}/.lando.yml`, runtime: 4 },
     });
-    const applied = await Effect.runPromise(
-      Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: false })),
-    );
+    const applied = await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
     expect(applied).toEqual({ changed: false, createdVolumes: [] });
     const destroyed = await Effect.runPromise(
-      TestRuntimeProvider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }),
+      provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }),
     );
     expect(destroyed).toEqual({ kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } });
 

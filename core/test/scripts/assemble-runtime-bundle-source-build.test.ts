@@ -120,7 +120,7 @@ describe("Linux Podman source build", () => {
       };
 
       await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources: sourceBuildSources(sourceArchive),
         outDir: dir,
@@ -179,7 +179,7 @@ describe("Linux Podman source build", () => {
       };
 
       await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources: sourceBuildSources(sourceArchive, [sourcePatch]),
         outDir: dir,
@@ -216,7 +216,7 @@ describe("Linux Podman source build", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources: sourceBuildSources(sourceArchive),
           outDir: dir,
@@ -244,7 +244,7 @@ describe("Linux Podman source build", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources: sourceBuildSources(sourceArchive),
           outDir: dir,
@@ -270,7 +270,7 @@ describe("Linux Podman source build", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources: sourceBuildSources(sourceArchive),
           outDir: dir,

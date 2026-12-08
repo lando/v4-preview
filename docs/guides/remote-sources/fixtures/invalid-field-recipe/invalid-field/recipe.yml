@@ -1,0 +1,11 @@
+id: invalid-field
+title: Invalid field
+description: Invalid service property type.
+version: 1.0.0
+config:
+  runtime: 4
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      webroot: false

@@ -11,15 +11,13 @@ export const source = {
   options: { node: nodeOption, redis: redisOption },
   config: {
     runtime: 4,
+    primary: "api",
     services: {
       api: {
         type: "node:{{ recipe.node }}",
-        primary: true,
         port: 3000,
         command: [":node-install-run", "start"],
         environment: {
-          NODE_ENV: "development",
-          PORT: 3000,
           MONGO_URL:
             "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
         },

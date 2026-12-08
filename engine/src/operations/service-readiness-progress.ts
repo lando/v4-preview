@@ -25,6 +25,7 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
   const succeeded = new Set<string>();
   let opened = false;
   let hasRestarting = false;
+  let hasUnhealthy = false;
   let openedAt = 0;
   const readinessChild = (name: string) => ({
     id: startChildTaskId(parentId, name),
@@ -57,13 +58,14 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
     mutex.withPermits(1)(
       Effect.gen(function* () {
         hasRestarting ||= row.state === "restarting";
+        hasUnhealthy ||= row.state === "unhealthy";
         waiting.delete(row.name);
         if (!opened || !visible.has(row.name)) return;
         succeeded.add(row.name);
         yield* publishTaskComplete(events, {
           taskId: startChildTaskId(parentId, row.name),
           summary: `${row.name} (${row.state})`,
-          ...(row.state === "restarting" ? { outcome: "warn" as const } : {}),
+          ...(row.state === "restarting" || row.state === "unhealthy" ? { outcome: "warn" as const } : {}),
         });
       }),
     );
@@ -72,9 +74,12 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         if (!opened) return;
         let failed = 0;
-        let summary = hasRestarting
-          ? `${plan.name} checked; supervised services restarting`
-          : `${plan.name} ready`;
+        const cautions = [
+          ...(hasRestarting ? ["supervised services restarting"] : []),
+          ...(hasUnhealthy ? ["credentials unavailable"] : []),
+        ];
+        let summary =
+          cautions.length > 0 ? `${plan.name} checked; ${cautions.join("; ")}` : `${plan.name} ready`;
         if (Exit.isFailure(exit)) {
           const primary = Cause.findErrorOption(exit.cause);
           const error =

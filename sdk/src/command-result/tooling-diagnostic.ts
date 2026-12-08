@@ -123,6 +123,13 @@ const projectDetails = <A extends RefusalSummary>(
       case "script":
       case "project-file":
         return { ...location, layer: value.layer, file: text(value.file) };
+      case "recipe":
+        return {
+          ...location,
+          layer: value.layer,
+          recipe: text(value.recipe),
+          ...(value.file === undefined ? {} : { file: text(value.file) }),
+        };
       case "env":
         return { ...location, layer: value.layer, variable: text(value.variable) };
       case "host":
@@ -146,6 +153,7 @@ const projectDetails = <A extends RefusalSummary>(
       ...(issue.rule === undefined ? {} : { rule: issue.rule }),
       ...(issue.kind === undefined ? {} : { kind: issue.kind }),
       ...(issue.reason === undefined ? {} : { reason: text(issue.reason) }),
+      ...(issue.line === undefined ? {} : { line: issue.line }),
       ...(issue.suggestion === undefined ? {} : { suggestion: text(issue.suggestion) }),
       ...(issue.related === undefined ? {} : { related: issue.related.map(location) }),
     };

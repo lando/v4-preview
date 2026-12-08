@@ -3,8 +3,10 @@ import {
   type RendererIO as RendererContractIO,
   type RendererNarrationIO,
   narrationIO,
+  streamStyle,
 } from "@lando/sdk/renderer";
-import { hostDisablesColor, isDumbTerminal } from "./color.ts";
+import type { ColorMode } from "@lando/sdk/schema";
+import { envColorMode, isDumbTerminal } from "./color.ts";
 import { guardedWrite, isOutputBlocked, isOutputBroken } from "./native-stdio.ts";
 import { outputDrainWaiters, outputStreams } from "./output-streams.ts";
 
@@ -43,9 +45,13 @@ export interface StdioRendererIOOptions {
   readonly platform?: NodeJS.Platform;
   /** Text-only native TTY translation. Machine writers disable this. */
   readonly terminalNewlines?: boolean;
+  /** The resolved color mode; absent resolves `LANDO_COLOR`, then the host conventions, from `env`. */
+  readonly colorMode?: ColorMode;
 }
 
-const stdioFactories = new WeakMap<RendererNarrationIO, (terminalNewlines: boolean) => RendererIO>();
+type StdioRebuild = Pick<StdioRendererIOOptions, "terminalNewlines" | "colorMode">;
+
+const stdioFactories = new WeakMap<RendererNarrationIO, (rebuild: StdioRebuild) => RendererIO>();
 
 /** Wait for the write callback, not the backpressure Boolean. */
 export const writePromptToStream = (stream: NodeJS.WritableStream, chunk: string): Promise<void> =>
@@ -115,8 +121,27 @@ export function withStdioTerminalNewlines(
   io: RendererNarrationIO,
   terminalNewlines: boolean,
 ): RendererNarrationIO {
-  return stdioFactories.get(io)?.(terminalNewlines) ?? narrationFactories.get(io)?.(terminalNewlines) ?? io;
+  return (
+    stdioFactories.get(io)?.({ terminalNewlines }) ?? narrationFactories.get(io)?.(terminalNewlines) ?? io
+  );
 }
+
+/**
+ * Apply a color mode resolved after the IO was built. Native streams are
+ * rebuilt so derived facts such as styled-pipe columns follow the mode.
+ */
+export const withColorMode = (io: RendererIO, colorMode: ColorMode): RendererIO => {
+  if (io.colorMode === colorMode) return io;
+  return stdioFactories.get(io)?.({ colorMode }) ?? { ...io, colorMode };
+};
+
+// Wider than any real terminal; bounds the padding a hostile `COLUMNS` could request.
+const MAX_PIPE_COLUMNS = 1000;
+
+const pipeColumnsFrom = (value: string | undefined): number | undefined => {
+  if (value === undefined || !/^[1-9]\d{0,5}$/.test(value)) return undefined;
+  return Math.min(Number(value), MAX_PIPE_COLUMNS);
+};
 
 /**
  * A pipe or socket on stdout usually feeds a process that writes to the same
@@ -144,7 +169,21 @@ export const createStdioRendererIO = (
   const platform = options.platform ?? process.platform;
   // Snapshot the color inputs so reconstruction keeps the facts resolved at construction.
   const sourceEnv = options.env ?? process.env;
-  const env = Object.freeze({ NO_COLOR: sourceEnv.NO_COLOR, TERM: sourceEnv.TERM });
+  const env = Object.freeze({
+    NO_COLOR: sourceEnv.NO_COLOR,
+    TERM: sourceEnv.TERM,
+    CLICOLOR_FORCE: sourceEnv.CLICOLOR_FORCE,
+    FORCE_COLOR: sourceEnv.FORCE_COLOR,
+    LANDO_COLOR: sourceEnv.LANDO_COLOR,
+    COLUMNS: sourceEnv.COLUMNS,
+  });
+  const colorMode = options.colorMode ?? envColorMode(env);
+  // A styled pipe has no terminal width; `COLUMNS` supplies one.
+  const pipeColumns = pipeColumnsFrom(env.COLUMNS);
+  const columnsOf = (stream: NodeJS.WriteStream): number | undefined => {
+    if (typeof stream.columns === "number") return stream.columns;
+    return streamStyle(stream.isTTY === true, colorMode).styled ? pipeColumns : undefined;
+  };
   const terminalNewlines = options.terminalNewlines !== false && platform === "win32";
   const stdoutNewlines = terminalNewlineNormalizer(terminalNewlines && stdout.isTTY === true);
   const stderrNewlines = terminalNewlineNormalizer(terminalNewlines && stderr.isTTY === true);
@@ -183,14 +222,14 @@ export const createStdioRendererIO = (
       guardedWrite("stderr", stderr, typeof chunk === "string" ? stderrNewlines(chunk) : chunk),
     writePrompt: (chunk) => writePromptToStream(stderr, stderrNewlines(chunk)).then(() => true as const),
     ...(stdoutFeedsProcess(stdout) || isDumbTerminal(env) ? {} : { externalOutputStream: narrationTerminal }),
-    noColor: hostDisablesColor(env),
+    colorMode,
     isTTY: stderr.isTTY === true,
     stdoutIsTTY: stdout.isTTY === true,
     get stdoutColumns() {
-      return typeof stdout.columns === "number" ? stdout.columns : undefined;
+      return columnsOf(stdout);
     },
     get terminalColumns() {
-      return typeof stderr.columns === "number" ? stderr.columns : undefined;
+      return columnsOf(stderr);
     },
     get terminalRows() {
       return typeof stderr.rows === "number" ? stderr.rows : undefined;
@@ -209,10 +248,17 @@ export const createStdioRendererIO = (
       };
     },
   };
-  const translated = (translate: boolean) =>
-    createStdioRendererIO(stdout, stderr, stdin, { platform, env, terminalNewlines: translate });
-  stdioFactories.set(io, translated);
-  narrationFactories.set(narrationIO(io), (translate) => narrationIO(translated(translate)));
+  const rebuild = (change: StdioRebuild) =>
+    createStdioRendererIO(stdout, stderr, stdin, {
+      platform,
+      env,
+      terminalNewlines: change.terminalNewlines ?? options.terminalNewlines !== false,
+      colorMode: change.colorMode ?? colorMode,
+    });
+  stdioFactories.set(io, rebuild);
+  narrationFactories.set(narrationIO(io), (translate) =>
+    narrationIO(rebuild({ terminalNewlines: translate })),
+  );
   outputStreams.set(io.writeStdout, {
     stream: stdout,
     isBroken: () => isOutputBroken(stdout),

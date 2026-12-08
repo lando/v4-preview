@@ -13,9 +13,10 @@ import { failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-res
 import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/errors";
 import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
-import type { McpAppGenerationsShape } from "./apps";
+import type { McpAppGeneration, McpAppGenerationsShape, McpGenerationCommand } from "./apps";
 import {
   type McpAllowPolicy,
+  type McpOwnershipFacts,
   isMcpEntryAuthorized,
   isMcpIdAuthorizable,
   isMcpToolingAuthorized,
@@ -53,17 +54,30 @@ export interface McpCallSelectionDeps {
   readonly permits: Semaphore.Semaphore;
 }
 
+/** The generation's owner of `toolId`, unless a built-in id or alias or an indexed task holds the id. */
+const pluginOwner = (
+  generation: McpAppGeneration,
+  toolId: string,
+  ownership: McpOwnershipFacts,
+): McpGenerationCommand | undefined => {
+  const owner = generation.commands.get(toolId);
+  return owner !== undefined &&
+    selectMcpOwners([{ kind: "command", spec: { id: toolId }, plugin: owner }], ownership).length === 1
+    ? owner
+    : undefined;
+};
+
 export const selectCallOwner = Effect.fnUntraced(function* (
   session: McpCallSelectionDeps,
   call: McpCallTarget,
 ): Effect.fn.Return<McpToolSelection, McpToolInputError | McpToolNotAllowedError, OperationDiscovery> {
   const { toolId } = call;
   // No owner of a denied or never-allowed id can run, so its app is never built.
-  // A tooling task shadows a same-id command here exactly as it does in tools/list and dispatch.
-  const knownOwner = selectMcpOwners<McpCommandEntry>([
-    session.sessionOwners.get(toolId),
-    session.catalog.toolingOwner(toolId),
-  ])[0];
+  // Owners follow the dispatch precedence for canonical ids, exactly as tools/list does.
+  const knownOwner = selectMcpOwners<McpCommandEntry>(
+    [session.sessionOwners.get(toolId), session.catalog.toolingOwner(toolId)],
+    session.catalog.ownership(),
+  )[0];
   let authorizable: boolean;
   switch (knownOwner?.kind) {
     case "tooling":
@@ -92,13 +106,14 @@ export const selectCallOwner = Effect.fnUntraced(function* (
   }
   const { generation, publication } = leased.value;
   call.published(generation.key, publication);
-  const sessionOwner = selectMcpOwners<McpCommandEntry>([
-    session.sessionOwners.get(toolId),
-    session.catalog.toolingOwner(toolId),
-  ])[0];
+  const ownership = session.catalog.ownership();
+  const sessionOwner = selectMcpOwners<McpCommandEntry>(
+    [session.sessionOwners.get(toolId), session.catalog.toolingOwner(toolId)],
+    ownership,
+  )[0];
   const owner =
     sessionOwner === undefined
-      ? generation.commands.get(toolId)
+      ? pluginOwner(generation, toolId, ownership)
       : { _tag: "Eligible" as const, entry: sessionOwner };
   if (owner === undefined)
     return yield* new McpToolInputError({

@@ -10,6 +10,7 @@ import {
   recordOpenTuiSubstrateFailure,
 } from "./opentui/substrate-availability.ts";
 import { outputJournalFor } from "./renderer-output-journal.ts";
+import { isProvisionalStartupCommand } from "./task-tree-provisional.ts";
 import { type TaskTreeSession, idleSession, shouldFlushSessionOnDispose } from "./task-tree-session.ts";
 import { type SessionSubstrate, commitOpenSession, routeSessionEvent } from "./task-tree-session-consume.ts";
 import { type LiveRegionHandle, makeTaskTreeSubstrateHandler } from "./task-tree-substrate-handler.ts";
@@ -282,6 +283,8 @@ export const layer = (
             session = yield* serialized(commitOpenSession(session, substrate, recordOpenTuiSubstrateFailure));
           }
           if (substrate !== undefined) {
+            if (session.kind === "armed" && isProvisionalStartupCommand(session.commandId))
+              substrate.controller.clearFooter();
             journal.detach(substrate.controller);
             yield* serialized(substrate.transcriptTail.close);
             substrate.dispose();

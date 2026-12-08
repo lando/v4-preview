@@ -41,8 +41,8 @@ test.each([
     const progress = await import(${JSON.stringify(resolve(cliRoot, "command-progress.ts"))});
     let handoff = false;
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: scenario.renderer, activeResultFormat: scenario.format, activeJq: undefined,
-      activeJsonControl: { mode: "off" }, emitJsonListModeIfRequested: () => false,
+      activeRendererMode: () => scenario.renderer, activeResultFormat: () => scenario.format, activeJq: () => undefined,
+      activeJsonControl: () => ({ mode: "off" }), emitJsonListModeIfRequested: () => false,
       resetActiveCommandInvocation: () => {}, setActiveCommandId: () => {},
       runWithProcessAbortSignal: run => run(controller.signal),
       runCompiledCommand: async effect => {
@@ -107,10 +107,10 @@ test.each(["json", "yaml"])(
       attachToolingHostIo: (enabled) => { if (enabled) terminalCalls++; return { tty: false }; },
     }));
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: "plain",
-      activeResultFormat: ${JSON.stringify(format)},
-      activeJq: undefined,
-      activeJsonControl: { mode: "off" },
+      activeRendererMode: () => "plain",
+      activeResultFormat: () => ${JSON.stringify(format)},
+      activeJq: () => undefined,
+      activeJsonControl: () => ({ mode: "off" }),
       emitJsonListModeIfRequested: () => false,
       resetActiveCommandInvocation: () => {},
       setActiveCommandId: () => {},
@@ -197,8 +197,8 @@ test.each([
     const progress = await import(${JSON.stringify(resolve(cliRoot, "command-progress.ts"))});
     let handoff = false;
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: scenario.renderer, activeResultFormat: scenario.format, activeJq: undefined,
-      activeJsonControl: { mode: "off" }, emitJsonListModeIfRequested: () => false,
+      activeRendererMode: () => scenario.renderer, activeResultFormat: () => scenario.format, activeJq: () => undefined,
+      activeJsonControl: () => ({ mode: "off" }), emitJsonListModeIfRequested: () => false,
       resetActiveCommandInvocation: () => {}, setActiveCommandId: () => {},
       runWithProcessAbortSignal: (run) => run(new AbortController().signal),
       runCompiledCommand: async (effect, _runtime, _render, options) => {
@@ -285,10 +285,10 @@ test("keyboard PTY handoff retires event rendering before tooling starts", async
     }));
     const progress = await import(${JSON.stringify(resolve(cliRoot, "command-progress.ts"))});
     mock.module(${JSON.stringify(resolve(cliRoot, "compiled-runtime.ts"))}, () => ({
-      activeRendererMode: "lando",
-      activeResultFormat: "text",
-      activeJq: undefined,
-      activeJsonControl: { mode: "off" },
+      activeRendererMode: () => "lando",
+      activeResultFormat: () => "text",
+      activeJq: () => undefined,
+      activeJsonControl: () => ({ mode: "off" }),
       emitJsonListModeIfRequested: () => false,
       resetActiveCommandInvocation: () => {},
       setActiveCommandId: () => {},

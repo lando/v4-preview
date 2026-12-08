@@ -93,7 +93,7 @@ export async function* streamUpload(
               },
             );
           }
-          input.onResponseHead?.();
+          input.onResponseHead?.(parsed.status);
           chunkedBody = parsed.headers.get("transfer-encoding")?.toLowerCase() === "chunked";
           const lengthHeader = parsed.headers.get("content-length");
           if (lengthHeader !== undefined) {

@@ -149,6 +149,14 @@ export interface ArtifactBuildContextTree {
   readonly digest: string;
 }
 
+/** Verified bytes at host path `source`, copied to image file `path` by a `file` acquisition. */
+export interface ArtifactBuildContextFile {
+  readonly contextName: string;
+  readonly path: string;
+  readonly source: string;
+  readonly sha256: string;
+}
+
 export interface ArtifactBuildRequest {
   readonly app: AppId;
   readonly service: ServiceName;
@@ -162,6 +170,7 @@ export interface ArtifactBuildRequest {
   /** Engine-chosen labels the provider sets on every image the build produces. */
   readonly labels: Readonly<Record<string, string>>;
   readonly contextTrees?: ReadonlyArray<ArtifactBuildContextTree>;
+  readonly contextFiles?: ReadonlyArray<ArtifactBuildContextFile>;
   /**
    * Receives the build's output text in arrival order: unredacted and not aligned to lines. The provider
    * awaits each call before reading further, delivers every call before `buildArtifact` returns, and
@@ -752,7 +761,11 @@ export class RuntimeProvider extends Context.Service<
     readonly importVolume: <E, R>(
       spec: VolumeArchiveImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
-    readonly listVolumes: (filter: VolumeFilter) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
+    /** With `requireComplete`, fail if the engine reports an incomplete inventory. */
+    readonly listVolumes: (
+      filter: VolumeFilter,
+      options?: { readonly requireComplete?: true },
+    ) => Effect.Effect<ReadonlyArray<VolumeInfo>, ProviderError>;
     /** Metadata-only lookup never runs a witness. Omitted presence means the engine could not establish it. */
     readonly locateVolume: (
       ref: VolumeRef,

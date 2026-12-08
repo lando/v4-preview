@@ -3,7 +3,7 @@ import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-s
 import { makePodmanApiClient } from "@lando/provider-podman";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { runProviderContract } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, References } from "effect";
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 
 describe("provider-podman RuntimeProvider contract", () => {
@@ -24,7 +24,9 @@ describe("provider-podman RuntimeProvider contract", () => {
         ),
       );
 
-      await Effect.runPromise(runProviderContract(provider));
+      await Effect.runPromise(
+        runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+      );
     },
     60_000,
   );

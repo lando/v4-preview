@@ -337,10 +337,10 @@ describe("makeLeftoverProxyPortsCheck", () => {
     expect(reports).toEqual([]);
   });
 
-  test("probes occupied-hop ports from the acquisition file without an override", async () => {
-    // Given: persisted occupied-hop 8080/8443 on disk; leftover on 8080 and last-fallback 38080.
+  test("probes fallback ports from the acquisition file without an override", async () => {
+    // Given: persisted fallback 8080/8443 on disk; leftover on 8080 and last-fallback 38080.
     const acquisition = withAcquisitionFile({
-      mode: "occupied-hop",
+      mode: "fallback",
       httpPort: 8080,
       httpsPort: 8443,
     });

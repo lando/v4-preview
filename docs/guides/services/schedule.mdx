@@ -18,10 +18,10 @@ Put `schedule:` under the service whose code and tools the jobs need. Save this 
 
 ```yaml
 name: schedule-demo
+primary: appserver
 services:
   appserver:
     type: "node:22"
-    primary: true
     environment:
       TZ: "America/Chicago"
     schedule:
@@ -33,14 +33,7 @@ services:
         run: ["node", "--version"]
 ```
 
-Each job takes these keys:
-
-| Key | What to write |
-| --- | --- |
-| `name` | A name unique within the service. Start with a letter, then use letters, digits, `_`, or `-`. |
-| `every` | When the job runs. See the forms below. |
-| `run` | The command. A string is a shell script that `sh` runs, so pipes and `$(...)` work and it can span several lines. A list runs as written, with no shell. |
-| `user` | Optional. The container user the job runs as. See [Choose the user](#choose-the-user). |
+See the [schedule job fields](../../reference/schemas/schedule-job.mdx) for the accepted keys. A string `run` is a shell script that `sh` runs, so pipes and `$(...)` work and it can span several lines. A list runs as written, with no shell. To change the container user, see [Choose the user](#choose-the-user).
 
 `every` accepts three forms:
 

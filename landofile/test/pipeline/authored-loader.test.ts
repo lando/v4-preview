@@ -126,7 +126,7 @@ test("one final runtime validation handles three layers and two partial fragment
     {
       ".lando.base.yml": "services:\n  web:\n    build:\n      args:\n        KEEP: lower\n",
       ".lando.yml": "name: once\nincludes:\n  - first.yml\nservices:\n  web:\n    image: nginx\n",
-      ".lando.local.yml": "services:\n  web:\n    primary: true\n",
+      ".lando.local.yml": "primary: web\n",
       "first.yml": "includes:\n  - second.yml\nservices:\n  web:\n    build:\n      target: stage\n",
       "second.yml": "services:\n  web:\n    build:\n      context: ./site\n",
     },
@@ -249,7 +249,7 @@ test("authored composition remains available when final validation fails", async
   // Given
   await withApp(
     {
-      ".lando.yml": "name: inspect\nservices:\n  web:\n    primary: wrong\n",
+      ".lando.yml": "name: inspect\nservices:\n  web:\n    init: wrong\n",
       ".lando.local.yml": "services:\n  web:\n    image: nginx\n",
     },
     async (root) => {
@@ -257,7 +257,7 @@ test("authored composition remains available when final validation fails", async
       const result = await Effect.runPromise(composeLandofileRootLayers(root, inputs(root)));
       // Then
       expect(result.sources).toHaveLength(2);
-      expect(result.merged.value).toMatchObject({ services: { web: { primary: "wrong", image: "nginx" } } });
+      expect(result.merged.value).toMatchObject({ services: { web: { init: "wrong", image: "nginx" } } });
     },
   );
 });

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
-import { AmbiguousConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
+import { resolveConfigDiscovery } from "@lando/paths";
+import { InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { DuplicateYamlKeyError, MinimalYamlError, parseMinimalYaml } from "@lando/paths/yaml-min";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -13,7 +13,9 @@ import {
 import { GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
+import { configFileError } from "../config/config-file-error.ts";
 import { configSourceStack, decodeConfigStack, validateConfigCandidate } from "../config/config-repair.ts";
+import { withConfigRootResolution } from "../config/roots.ts";
 import { getAtPath } from "../config-write/dot-path";
 import type { EditorRunner } from "../config-write/editor.ts";
 import {
@@ -121,15 +123,12 @@ const translateRemediation =
   "`lando config translate` is app-scoped. Use `lando app config translate` inside an app.";
 
 const configReadError = (path: string, cause: unknown): ConfigError => {
-  if (cause instanceof DuplicateYamlKeyError) return new ConfigError(new AmbiguousConfigFile(path, cause));
+  if (cause instanceof Error) return configFileError(new InvalidConfigFile(path, cause));
   return new ConfigError({
-    message: `${cause instanceof MinimalYamlError ? "Invalid YAML in config file" : "Failed to read global config"} ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    message: `Failed to read global config ${path}: ${String(cause)}`,
     path,
     cause,
-    remediation:
-      cause instanceof MinimalYamlError
-        ? "Fix the YAML syntax with `lando config edit` or edit config.yml directly."
-        : `Fix permissions on ${path} or restore it, then retry the config command.`,
+    remediation: `Fix permissions on ${path} or restore it, then retry the config command.`,
   });
 };
 
@@ -309,12 +308,12 @@ const metaConfigEdit = Effect.fnUntraced(function* (
         try: () => parseMinimalYaml(content),
         catch: (cause) =>
           cause instanceof DuplicateYamlKeyError
-            ? new ConfigError(new AmbiguousConfigFile(path, cause))
+            ? configFileError(new InvalidConfigFile(path, cause))
             : new LandofileWriteValidationError({
                 message: `The edited config is not valid YAML: ${cause instanceof Error ? cause.message : String(cause)}`,
                 file: path,
                 issues: [validationIssue([], cause instanceof Error ? cause.message : String(cause))],
-                remediation: "Fix the YAML syntax so it parses, then retry. The file was left unchanged.",
+                remediation: `${cause instanceof MinimalYamlError ? cause.remediation : "Fix the YAML syntax so it parses, then retry."} The file was left unchanged.`,
               }),
       }),
   });
@@ -354,8 +353,15 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ...inputOptions,
     configPath:
       inputOptions.configPath ??
-      makeLandoPaths({ ...inputs.rootOverrides, env: inputs.env, host: inputs.host, sources: inputs.sources })
-        .configFile,
+      (yield* withConfigRootResolution(
+        () =>
+          resolveConfigDiscovery({
+            ...inputs.rootOverrides,
+            env: inputs.env,
+            host: inputs.host,
+            sources: inputs.sources,
+          }).configFile,
+      )),
   };
   const subcommand = options.subcommand ?? "view";
   if (subcommand === "telemetry") {

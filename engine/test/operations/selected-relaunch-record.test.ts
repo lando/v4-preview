@@ -8,7 +8,6 @@ const db: ServicePlan = {
   ...web,
   name: ServiceName.make("db"),
   type: "postgres",
-  primary: false,
   endpoints: [],
 };
 const gone: ServicePlan = { ...db, name: ServiceName.make("gone") };
@@ -52,6 +51,7 @@ test("composes unselected applied routes with the selected service's desired rou
       [routeTo(web, "web.test"), routeTo(db, "db.test"), routeTo(gone, "gone.test")],
       [web, db, gone],
     ),
+    primaryService: db.name,
     fileSyncPolicy: {
       reason: "service-opt-out",
       services: { web: policy("ordinary"), db: policy("ordinary"), gone: policy("ordinary") },
@@ -64,6 +64,7 @@ test("composes unselected applied routes with the selected service's desired rou
       [routeTo(web, "web-new.test"), routeTo(db, "db-new.test"), routeTo(db, "db-extra.test")],
       [web, db],
     ),
+    primaryService: web.name,
     fileSyncPolicy: {
       reason: "service-opt-out",
       services: { web: policy("accelerated"), db: policy("accelerated") },
@@ -90,6 +91,8 @@ test("composes unselected applied routes with the selected service's desired rou
   ]);
   // And db records what was applied, while web and gone keep their applied command and policy.
   expect(record.fileSyncPolicy?.services).toEqual({ db: policy("accelerated") });
+  expect(record.primaryService).toBe(web.name);
+  expect(merged.primaryService).toBe(web.name);
   expect(merged.services[db.name]?.command).toEqual(["node", "built.js"]);
   expect(merged.services[web.name]?.command).toEqual(["node", "old.js"]);
   expect(merged.fileSyncPolicy?.services).toEqual({
@@ -139,7 +142,10 @@ test("keeps an applied route hostname planning now refuses, so a selected start 
 
 test("records the selected services' desired routes when no applied plan exists", () => {
   // Given a selected rebuild of an app that was never started, with an unselected service.
-  const desired = appWith("new.js", [routeTo(web, "web.test"), routeTo(db, "db.test")], [web, db]);
+  const desired = {
+    ...appWith("new.js", [routeTo(web, "web.test"), routeTo(db, "db.test")], [web, db]),
+    primaryService: db.name,
+  };
   const runtime: AppPlan = { ...desired, services: { [web.name]: desired.services[web.name] ?? web } };
 
   // When its record is built without a previous applied plan.
@@ -149,4 +155,5 @@ test("records the selected services' desired routes when no applied plan exists"
   expect(record.routes.map((route) => route.hostname)).toEqual(["web.test"]);
   expect(record.services[web.name]?.routes).toEqual([{ index: 0 }]);
   expect(record.services[db.name]).toBeUndefined();
+  expect(record).not.toHaveProperty("primaryService");
 });

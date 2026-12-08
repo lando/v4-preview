@@ -32,7 +32,7 @@ lando drush --version
 lando drush user:login --no-browser
 ```
 
-The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dist` and `phpstan.neon.dist`, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` check your custom modules and themes and skip Drupal CMS's contrib code. See [Lint PHP](https://aaronfeledy.github.io/core4/guides/recipes/drupal-workflow/#lint-php).
+The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dist` and `phpstan.neon.dist`, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` check your custom modules and themes and skip Drupal CMS's contrib code. See [Lint PHP](https://lando.github.io/v4-preview/guides/recipes/drupal-workflow/#lint-php).
 
 `lando drupal-cms-install` prints the admin username and a generated password when it finishes. Then open the site:
 
@@ -50,7 +50,7 @@ lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output
 
 Each prints `200`. Anything else means Drupal didn't render the page, so check `lando logs -s appserver`.
 
-The generated Drush task uses the current app URL, including its proxy port, for login links. Set `DRUSH_OPTIONS_URI` or pass Drush `--uri` to choose another URL.
+The generated `drush` and `dr` tasks use the current app URL, including its proxy port, for login links. Set `DRUSH_OPTIONS_URI` or `DRUPAL_URI` to choose another URL. For one command, pass `--uri` to Drush or `--url` to `dr`.
 
 Every flag after `lando drush` goes to Drush, including ones Lando also has: `lando drush status --format=json` passes `--format=json` to Drush. Put Lando's own flags before `drush`, as in `lando --format=json drush status`.
 
@@ -81,7 +81,7 @@ lando init --recipe drupal-cms --name=my-drupal-cms-app --yes --answer=php=8.5 -
 
 Run that optional command from the parent directory, then `cd my-drupal-cms-app` before `lando start`.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](/guides/recipes/drupal-cms-workflow/).
 

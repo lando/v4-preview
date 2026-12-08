@@ -55,16 +55,15 @@ describe("eleventy decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "builder",
       services: {
         builder: {
           type: "node:lts",
-          primary: true,
           command: [":node-install-run", "start"],
           port: 8080,
         },
         web: {
           type: "static:nginx",
-          primary: false,
           appMount: { target: "/app" },
           webroot: "_site",
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],

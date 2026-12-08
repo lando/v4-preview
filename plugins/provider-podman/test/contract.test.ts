@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
 import { installSupervisedExecFixture } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import {
   inspectNamedVolumeBinds,
@@ -70,7 +69,6 @@ const servicePlan: ServicePlan = {
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
   environment: {},
@@ -403,7 +401,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -723,7 +720,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -744,6 +740,7 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
   const volumeLabels = new Map<string, Readonly<Record<string, string>>>();
   const calls: EngineHttpRequest[] = [];
   const failStartFor = new Set<string>(hooks.failStartFor ?? []);
+  const refusedStarts = new Set<string>();
   let abortAfterStarts = 0;
   let abortController: AbortController | undefined;
   let successfulStarts = 0;
@@ -756,8 +753,10 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
   const retentionHooks = {
     setFailStartFor: (containerNames: ReadonlyArray<string>) => {
       failStartFor.clear();
+      refusedStarts.clear();
       for (const name of containerNames) failStartFor.add(name);
     },
+    didRefuseStartFor: (name: string) => refusedStarts.has(name),
     setAbortAfterStarts: (count: number, controller?: AbortController) => {
       abortAfterStarts = count;
       abortController = controller;
@@ -858,6 +857,7 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
             decodeURIComponent(request.path.slice("/containers/".length, -"/start".length)),
           );
           if (failStartFor.has(name)) {
+            refusedStarts.add(name);
             return { status: 500, body: `forced start failure for ${name}` };
           }
           if (running.has(name)) {
@@ -934,7 +934,6 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls, running, existing, volumes, containerIds, retentionHooks };
 };
@@ -945,7 +944,6 @@ const dbServicePlan: ServicePlan = {
   name: dbServiceName,
   type: "postgres",
   provider: providerId,
-  primary: false,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
   environment: {},

@@ -29,6 +29,7 @@ export interface AgentRelayWorkerStateOptions {
   readonly privateFileAccess: PrivateFileAccess;
 }
 export interface TerminateAgentRelayWorkerOptions extends AgentRelayWorkerStateOptions {
+  readonly removeDir?: (path: string) => Promise<void>;
   readonly identify?: (
     record: TerminableAgentRelayWorkerRecord,
   ) => Promise<TerminableAgentRelayWorkerIdentity>;
@@ -187,12 +188,24 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
   options: TerminateAgentRelayWorkerOptions,
 ) {
   yield* replaceAgentRelayWorkerClaim(claim, app, options);
+  const dir = dirname(claim.path);
   yield* changeWorkerClaim(
     claim,
     "remove",
     Effect.tryPromise({
-      try: () => rm(dirname(claim.path), { recursive: true, force: true }),
-      catch: stateError,
+      try: () => options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true }),
+      catch: (cause) => {
+        // A purge refusal must not become a best-effort cleanup failure.
+        if (
+          typeof cause === "object" &&
+          cause !== null &&
+          "_tag" in cause &&
+          cause._tag === "UninstallProtectedPathError"
+        ) {
+          throw cause;
+        }
+        return stateError(cause);
+      },
     }),
   ).pipe(mapFailures(stateError));
 });

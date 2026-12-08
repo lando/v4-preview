@@ -54,6 +54,8 @@ If a recorded data volume is missing when you restart a scratch app in place, La
 
 If acquisition fails or you interrupt it, Lando tries to remove anything it created for that scratch. If cleanup fails, Lando reports the scratch id alongside the original failure. An attached scratch is also removed when its session ends; if that cleanup fails, Lando warns with code `LANDO_SCRATCH_CLEANUP_FAILED`, and the warning's `context.scratch` is the scratch id. Either way, check `lando scratch:list` and, if it still lists the scratch, run `lando scratch:destroy <id>` after fixing the reported problem. Use `--keep-on-failure` to skip automatic cleanup and inspect what the failed start created. The start still reports a failure.
 
+If Lando rejects your flags before starting, there's nothing for `--keep-on-failure` to retain. For example, `--exclude` requires a [full fork](./mount-and-share-flags.mdx#control-a-full-fork-copy).
+
 `lando run --from lamp -- composer --version` runs one command in a disposable scratch app. When `--from` is omitted, `lando run` uses the bundled toolbox recipe.
 
 ## Keep a real app instead

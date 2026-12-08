@@ -11,7 +11,19 @@ it.skipIf(binary === undefined)(
   "links and inspects through an explicit real Lando binary with isolated roots",
   async () => {
     if (binary === undefined) return;
-    await using repo = await repository({ "ci.yml": validWorkflow, "bad.yml": "on: [" });
+    await using repo = await repository({
+      "ci.yml": `${validWorkflow.replace("runs-on: ubuntu-latest", "runs-on: &runner ubuntu-latest")}  lint:\n    runs-on: *runner\n    steps:\n      - run: echo lint\n`,
+      "bad.yml": "on: [",
+      "missing.yml": "on: push\nname: *missing\njobs: {}\n",
+      "over-limit.yml": [
+        "name: &name demo",
+        "on: push",
+        "env:",
+        ...Array.from({ length: 1001 }, (_, i) => `  key${i}: *name`),
+        "jobs: {}",
+        "",
+      ].join("\n"),
+    });
     const env = {
       ...process.env,
       LANDO_USER_CONF_ROOT: join(repo.root, "conf"),
@@ -63,7 +75,33 @@ it.skipIf(binary === undefined)(
     expect(inspected.exitCode).toBe(0);
     const result = Schema.decodeUnknownSync(envelope)(JSON.parse(inspected.stdout));
     expect(result.ok).toBe(true);
-    expect(result.result.summary).toEqual({ discovered: 2, inspected: 1, failed: 1, uninspected: 0 });
+    expect(result.result.summary).toEqual({ discovered: 4, inspected: 1, failed: 3, uninspected: 0 });
+    expect(
+      result.result.workflows
+        .find(({ status }) => status === "inspected")
+        ?.jobs.map(({ id, runnerLabels }) => ({ id, runnerLabels })),
+    ).toEqual([
+      { id: "build", runnerLabels: ["ubuntu-latest"] },
+      { id: "lint", runnerLabels: ["ubuntu-latest"] },
+    ]);
+    expect(
+      result.result.workflows
+        .flatMap(({ diagnostics }) => diagnostics)
+        .map(({ code, source }) => ({
+          code,
+          source,
+        })),
+    ).toEqual([
+      { code: "yaml-syntax", source: { workflow: ".github/workflows/bad.yml", line: 1, column: 6 } },
+      {
+        code: "yaml-alias-unresolved",
+        source: { workflow: ".github/workflows/missing.yml", line: 2, column: 7 },
+      },
+      {
+        code: "yaml-expansion-limit",
+        source: { workflow: ".github/workflows/over-limit.yml", line: 1004, column: 12 },
+      },
+    ]);
     expect(inspected.stdout).not.toContain("PRIVATE_SCRIPT");
     const failure = await run(["github-actions:list", "--workflow=../bad.yml", "--format=json"]);
     expect(failure.exitCode).not.toBe(0);

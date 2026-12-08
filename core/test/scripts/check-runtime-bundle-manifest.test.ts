@@ -18,7 +18,7 @@ const PLACEHOLDER_FIXTURE_PATH = resolve(
   "fixtures/runtime-bundle-manifest-placeholder.json",
 );
 
-const EXPECTED_REPOSITORY = "AaronFeledy/core4";
+const EXPECTED_REPOSITORY = "lando/v4-preview";
 
 const validEntry = (host: string, ext = "tar.gz") => ({
   url: `https://github.com/${EXPECTED_REPOSITORY}/releases/download/runtime-v0.1.0/lando-runtime-${host}.${ext}`,
@@ -135,7 +135,7 @@ describe("runtime-bundle manifest offline invariant", () => {
   test("a non-runtime-v tag in the URL is rejected", () => {
     const manifest = validManifest();
     manifest.bundles["linux-x64"].url =
-      "https://github.com/AaronFeledy/core4/releases/download/v0.1.0/lando-runtime-linux-x64.tar.gz";
+      "https://github.com/lando/v4-preview/releases/download/v0.1.0/lando-runtime-linux-x64.tar.gz";
     const result = checkRuntimeBundleManifestInvariant({
       manifest,
       runtimeVersionFile: "0.1.0",
@@ -148,7 +148,7 @@ describe("runtime-bundle manifest offline invariant", () => {
   test("a non-HTTPS URL is rejected", () => {
     const manifest = validManifest();
     manifest.bundles["linux-x64"].url =
-      "http://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.0/lando-runtime-linux-x64.tar.gz";
+      "http://github.com/lando/v4-preview/releases/download/runtime-v0.1.0/lando-runtime-linux-x64.tar.gz";
     const result = checkRuntimeBundleManifestInvariant({
       manifest,
       runtimeVersionFile: "0.1.0",
@@ -185,10 +185,10 @@ describe("runtime-bundle manifest offline invariant", () => {
 
 describe("parseGitHubRepository", () => {
   test("parses SSH and HTTPS remotes", () => {
-    expect(parseGitHubRepository("git@github.com:AaronFeledy/core4.git")).toBe("AaronFeledy/core4");
-    expect(parseGitHubRepository("https://github.com/AaronFeledy/core4.git")).toBe("AaronFeledy/core4");
-    expect(parseGitHubRepository("https://github.com/AaronFeledy/core4")).toBe("AaronFeledy/core4");
-    expect(parseGitHubRepository("git@gitlab.com:AaronFeledy/core4.git")).toBeUndefined();
+    expect(parseGitHubRepository("git@github.com:lando/v4-preview.git")).toBe("lando/v4-preview");
+    expect(parseGitHubRepository("https://github.com/lando/v4-preview.git")).toBe("lando/v4-preview");
+    expect(parseGitHubRepository("https://github.com/lando/v4-preview")).toBe("lando/v4-preview");
+    expect(parseGitHubRepository("git@gitlab.com:lando/v4-preview.git")).toBeUndefined();
   });
 });
 

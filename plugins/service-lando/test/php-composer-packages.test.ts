@@ -4,7 +4,6 @@ import { LandofileShape, PortablePath, ServiceName, type ServicePlan } from "@la
 import type { ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import {
-  PHP_COMPOSER_COMMAND,
   PHP_COMPOSER_PACKAGES_STEP_ID,
   PHP_COMPOSER_STEP_ID,
   PHP_FEATURE_ID,
@@ -189,11 +188,9 @@ describe("composer object form", () => {
 
   test("treats packages: {} as a no-op", async () => {
     const plan = await composePhpPlan({ composer: { version: "2", packages: {} } });
+    const plain = await composePhpPlan({ composer: "2" });
 
-    expect(buildStepsFor(plan).some((step) => step.id === PHP_COMPOSER_PACKAGES_STEP_ID)).toBe(false);
-    expect(buildStepsFor(plan).find((step) => step.id === PHP_COMPOSER_STEP_ID)?.command).toBe(
-      PHP_COMPOSER_COMMAND,
-    );
+    expect(buildStepsFor(plan)).toEqual(buildStepsFor(plain));
   });
 
   test("omits the composer install but still installs packages for a custom image", async () => {
@@ -237,7 +234,7 @@ describe("composer object form", () => {
     const plan = await composePhpPlan({ composer: { version: "2.7.7" } });
 
     expect(buildStepsFor(plan).find((step) => step.id === PHP_COMPOSER_STEP_ID)?.buildKeyInputs).toEqual({
-      composer: PHP_COMPOSER_RELEASES["2.7.7"],
+      composer: { version: "2.7.7", sha256: PHP_COMPOSER_RELEASES["2.7.7"].sha256 },
     });
   });
 

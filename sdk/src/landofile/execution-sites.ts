@@ -1,5 +1,6 @@
 import { SchemaAST as AST, Schema } from "effect";
 import type { ExpressionTemplate } from "../expressions/ast.ts";
+import type { CommandShell } from "../expressions/cause-text.ts";
 import { expressionScopeMembers } from "../expressions/scopes.ts";
 import { PUBLIC_ROUTE_FACTS } from "../schema/environment-value.ts";
 import { ExecutionSite, getExecutionSite } from "../schema/execution-site.ts";
@@ -75,6 +76,25 @@ export const executableExpressionPath = (path: readonly (string | number)[]): bo
   return (
     key === undefined || ["cmd", "cmds", "service", "dir", "user", "env", "vars", "if"].includes(String(key))
   );
+};
+
+/** Which shell, if any, reads a command written at `path`. */
+export const commandShellAt = (path: readonly (string | number)[]): CommandShell | undefined => {
+  const [root, name, field, index, leaf] = path;
+  if (typeof name !== "string") return undefined;
+  if (root === "tooling")
+    return (field === "cmd" && index === undefined) ||
+      (field === "cmds" && typeof index === "number" && (leaf === undefined || leaf === "cmd"))
+      ? "host-or-service"
+      : undefined;
+  if (root === "events" && typeof field === "number")
+    return index === undefined || index === "cmd" || index === "defer" ? "host-or-service" : undefined;
+  if (root !== "services") return undefined;
+  if ((field === "readiness" || field === "healthcheck") && index === "command" && leaf === undefined)
+    return "host-or-service";
+  return (field === "command" || field === "readiness" || field === "healthcheck") && index === undefined
+    ? "service"
+    : undefined;
 };
 
 export const isServiceEnvironmentValuePath = (path: readonly (string | number)[]): boolean =>

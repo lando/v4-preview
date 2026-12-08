@@ -163,7 +163,6 @@ const servicePlan = (): ServicePlan => ({
   name: serviceName,
   type: "php:8.2",
   provider: providerId,
-  primary: true,
   environment: {},
   mounts: [],
   endpoints: [],

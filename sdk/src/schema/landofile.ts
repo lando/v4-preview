@@ -1,8 +1,10 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import validRange from "semver/ranges/valid.js";
+import { numberText } from "../yaml/index.ts";
 
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -110,6 +112,8 @@ export type RouteObjectInput = typeof RouteObjectInput.Type;
 
 export const RouteInput = Schema.Union([Schema.NonEmptyString, RouteObjectInput]).annotate({
   identifier: "RouteInput",
+  description:
+    "Landofile route declaration, written as a nonempty shorthand string or an object specifying a hostname and optionally a scheme, target endpoint, path prefix and filters.",
   expected: "a non-empty route shorthand string or route object",
   message: "Expected a non-empty route shorthand string or route object",
 });
@@ -133,6 +137,9 @@ export const MountInput = Schema.Union([
     }),
     readOnly: Schema.optionalKey(Schema.Boolean).annotate({
       description: "When true, the mount is read-only inside the container.",
+    }),
+    createHostPath: Schema.optionalKey(Schema.Boolean).annotate({
+      description: "Bind mounts only: set to false to require an existing host path.",
     }),
     excludes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
       description:
@@ -266,7 +273,10 @@ const ComposeLabelsInput = Schema.Union([ComposeScalarMapInput, Schema.Array(Sch
           if (!Array.isArray(input)) {
             return Effect.succeed(
               Object.fromEntries(
-                Object.entries(input).map(([key, value]) => [key, value === null ? "" : String(value)]),
+                Object.entries(input).map(([key, value]) => [
+                  key,
+                  value === null ? "" : typeof value === "number" ? numberText(value) : String(value),
+                ]),
               ),
             );
           }
@@ -729,11 +739,6 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'Service type id, optionally versioned (for example "php:8.3" or "mariadb:10.6"). Defaults to "lando".',
     }),
-    primary: Schema.optionalKey(Schema.Boolean).annotate({
-      description:
-        "When true, marks this service as the app primary for tooling, exec, open, and share defaults.",
-    }),
-
     image: Schema.optionalKey(Schema.String).annotate({
       description: "Container image reference used by the service.",
     }),
@@ -952,9 +957,15 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
   [ExtensionRecord],
 );
 
-export const ServiceConfig = Object.assign(ServiceConfigWithExtensions, {
-  fields: ServiceConfigWithExtensions.schema.fields,
-});
+export const ServiceConfig = Object.assign(
+  ServiceConfigWithExtensions.annotate({
+    description:
+      "Configuration of one named Landofile service, including its type, image and build inputs, mounts, endpoints, dependencies and supported extension fields.",
+  }),
+  {
+    fields: ServiceConfigWithExtensions.schema.fields,
+  },
+);
 export type ServiceConfig = typeof ServiceConfig.Type;
 
 export const ServiceConfigInput = ServiceConfig.pipe(Schema.toEncoded).annotate({
@@ -1252,18 +1263,8 @@ const ComposeConfigConfig = Schema.Struct({
   }),
 });
 
-export const CommandAliasesShape = Schema.Struct({
-  enabled: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Whether top-level command aliases are enabled for this app. Defaults to true.",
-  }),
-  disabled: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Top-level alias tokens disabled for this app; canonical command ids remain callable.",
-  }),
-  custom: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
-    description: "App-specific top-level alias tokens mapped to canonical command ids.",
-  }),
-}).annotate({ identifier: "CommandAliasesShape", title: "Command Aliases" });
-export type CommandAliasesShape = typeof CommandAliasesShape.Type;
+const primaryServiceDescription =
+  "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
 
 /**
  * LandofileShape — the authored Landofile shape.
@@ -1308,7 +1309,8 @@ const LandofileShapeBase = Schema.Struct({
       "Installed tooling engine id used to run this app's tasks when a task does not select its own engine.",
   }),
   commandAliases: Schema.optionalKey(CommandAliasesShape).annotate({
-    description: "Per-app top-level command alias remapping and disablement policy.",
+    description:
+      "Per-app top-level command alias remapping and disablement policy, layered over the global commandAliases.",
   }),
   agentEnv: Schema.optionalKey(Schema.Boolean).annotateKey({
     description:
@@ -1352,6 +1354,9 @@ const LandofileShapeBase = Schema.Struct({
   gpgAgent: Schema.optionalKey(GpgAgentConfig).annotate({
     description: "App GPG-agent forwarding policy, overriding global settings per field.",
   }),
+  primary: Schema.optionalKey(ServiceName.annotate({ description: primaryServiceDescription })).annotateKey({
+    description: primaryServiceDescription,
+  }),
   services: Schema.optionalKey(
     propertyNameCheckedRecord(
       Schema.Record(ServiceName, ServiceConfigDecode),
@@ -1385,7 +1390,12 @@ const LandofileShapeBase = Schema.Struct({
 
 export const LandofileShape = LandofileShapeBase.pipe((self) =>
   Schema.StructWithRest(self, [Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown)]),
-).pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }));
+)
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }))
+  .annotate({
+    description:
+      "Resolved Landofile configuration for an application, including its identity, services, networks, storage, tooling and events. This is the canonical runtime configuration shape, not a single authored overlay or an observed application.",
+  });
 export type LandofileShape = typeof LandofileShape.Type;
 
 export const defineLandofile = <T extends import("./landofile-overlay.ts").LandofileOverlayInput>(

@@ -6,6 +6,7 @@ import { loadWorkspacePackages, resolveFile, resolveWorkspaceSpecifier } from ".
 import { scanLiterals } from "./boundary/literals.ts";
 import { readFileAtCommit, resolveMergeBase } from "./git-changes.ts";
 import { scanModuleEdgesFromSource } from "./module-edge-scan.ts";
+import { blindManifestImports, classifyConfigChanges } from "./test-affected-manifest.ts";
 import { modelPreloads } from "./test-affected-preload.ts";
 import {
   SOURCE,
@@ -48,12 +49,16 @@ export const selectAffectedTests = async (options: {
   const root = resolve(options.root ?? ROOT);
   const changed = sorted(new Set(options.changed.map((path) => relativePath(root, path))));
   const eligible = sorted(options.eligible ?? (await collectShardedTestFiles(root)));
-  let broadReason = changed.some((path) => CONFIG.test(path))
-    ? "configuration or workspace mapping changed"
-    : undefined;
+  const packages = await loadWorkspacePackages(root);
+  const config = await classifyConfigChanges({
+    root,
+    paths: changed.filter((path) => CONFIG.test(path)),
+    packages,
+    baseRef: options.baseRef,
+  });
+  let broadReason = config.broadPath ? "configuration or workspace mapping changed" : undefined;
   const files = await sourceFiles(root);
   for (const path of changed) if (SOURCE.test(path)) files.add(resolve(root, path));
-  const packages = await loadWorkspacePackages(root);
   const preloads = await configuredPreloads(root, files, packages);
   const reverse = new Map<string, Set<string>>();
   const fixtureSources = new Map<string, string[]>();
@@ -99,7 +104,10 @@ export const selectAffectedTests = async (options: {
   };
   const scan = (file: string, sourceText: string, prior = false): readonly string[] => {
     const source = parseSource(file, sourceText);
-    const literals = prior ? [] : scanLiterals(source);
+    const blindImports = blindManifestImports(source, (specifier) =>
+      config.exportsOnlyManifests.has(importBase(file, specifier) ?? ""),
+    );
+    const literals = prior ? [] : scanLiterals(source).filter((literal) => !blindImports.has(literal.value));
     if (resourcePaths.length > 0) {
       for (const path of resourcePaths) {
         if (!literals.some((literal) => referenceMatches(literal.value, path, file, root))) continue;
@@ -123,6 +131,12 @@ export const selectAffectedTests = async (options: {
       uncertain.add(`${norm(relative(root, file))}:${line}: computed import/require`);
     for (const edge of scanModuleEdgesFromSource(source)) {
       const specifier = edge.specifier;
+      // An importer of a workspace export whose target changed depends on that manifest.
+      const manifest = config.exportManifests.get(specifier);
+      if (manifest) {
+        addEdge(file, manifest);
+        if (prior) priorEdges.add(`${file}\0${manifest}`);
+      }
       const targetBase = importBase(file, specifier);
       if (!targetBase) {
         if (
@@ -142,6 +156,7 @@ export const selectAffectedTests = async (options: {
         targets.push(target);
       } else if (!SOURCE.test(targetBase) && extname(targetBase) && existsSync(targetBase)) {
         // A data import (JSON, text, TOML) is a leaf: Bun loads it, nothing is scanned.
+        if (blindImports.has(specifier)) continue;
         addEdge(file, targetBase);
         if (prior) priorEdges.add(`${file}\0${targetBase}`);
       } else
@@ -221,9 +236,7 @@ export const selectAffectedTests = async (options: {
     }
   }
   if (broadReason) {
-    const trigger = preloads.error
-      ? "bunfig.toml"
-      : (changed.find((path) => CONFIG.test(path)) ?? "bunfig.toml");
+    const trigger = preloads.error ? "bunfig.toml" : (config.broadPath ?? "bunfig.toml");
     for (const test of eligible) witnesses.set(test, [trigger, test]);
     fixtureTests.clear();
     priorTests.clear();

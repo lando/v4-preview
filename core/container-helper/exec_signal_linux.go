@@ -32,11 +32,11 @@ func execSignalMatches(cmdline []byte, helper string, nonce string) bool {
 		return false
 	}
 	i := 4
-	if string(args[i]) == "--umask" {
+	if string(args[i]) == execUmaskIfZeroFlag {
 		if len(args) < 9 {
 			return false
 		}
-		if _, err := strconv.ParseUint(string(args[i+1]), 8, 9); err != nil || len(args[i+1]) != 4 {
+		if _, ok := parseExecUmask(string(args[i+1])); !ok {
 			return false
 		}
 		i += 2

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index.ts";
 import {
+  readAppCommandCacheForCwdDetailed,
   readFreshAppCommandCacheForCwd,
   writeAppCommandCacheStrict,
 } from "../../src/cache/command-index-writer.ts";
@@ -77,14 +78,14 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
     });
   });
 
-  test("persists a normalized policy on a fresh app command cache", async () => {
+  test("persists the app policy as composed, leaving absent fields absent", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       // Given
       const appRoot = await makeAppRoot(cacheRoot, "alias-app");
       const landofile = {
         name: "alias-app",
         commandAliases: {
-          disabled: ["stop", "stop"],
+          disabled: ["list", "list"],
           custom: { zed: "app:known", hi: "app:known" },
         },
       };
@@ -110,10 +111,10 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       const payload = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: appRoot, cacheRoot }));
 
       // Then
+      // Absent `enabled` must stay absent so a global `enabled: false` still applies beneath it.
       expect(payload?.aliasPolicy).toEqual({
-        enabled: true,
-        disabled: ["stop"],
-        custom: { hi: "app:known", zed: "app:known" },
+        disabled: ["list", "list"],
+        custom: { zed: "app:known", hi: "app:known" },
       });
     });
   });
@@ -149,11 +150,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
 
       // Then
       expect(payload?.generatedAtMs).toBe(41);
-      expect(payload?.aliasPolicy).toEqual({
-        enabled: false,
-        disabled: [],
-        custom: { hi: "app:known" },
-      });
+      expect(payload?.aliasPolicy).toEqual({ enabled: false, custom: { hi: "app:known" } });
     });
   });
 
@@ -173,6 +170,29 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
 
     // Then
     expect(withAliases).not.toBe(withoutAliases);
+  });
+
+  test("a stale index still reports the alias policy it recorded", async () => {
+    await withTempCacheRoot(async (cacheRoot) => {
+      // Given an index written under a policy that remaps version
+      const appRoot = await makeAppRoot(cacheRoot, "stale-alias-app");
+      const commandAliases = { custom: { version: "app:known" } };
+      await Effect.runPromise(
+        writeAppCommandCacheStrict({
+          landofile: { name: "stale-alias-app", commandAliases },
+          entries: [],
+          cwd: appRoot,
+          cacheRoot,
+        }),
+      );
+
+      // When the Landofile changes, so the index goes stale
+      await writeFile(join(appRoot, ".lando.yml"), "name: stale-alias-app\nbroken: [\n");
+      const receipt = await Effect.runPromise(readAppCommandCacheForCwdDetailed({ cwd: appRoot, cacheRoot }));
+
+      // Then routing can still see what the last index did to the alias
+      expect(receipt).toMatchObject({ status: "stale", staleReason: "source", aliasPolicy: commandAliases });
+    });
   });
 
   test("omits alias policy when the Landofile has no commandAliases section", async () => {

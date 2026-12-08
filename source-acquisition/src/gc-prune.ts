@@ -14,7 +14,7 @@ import { type LeaseFile, type Reachability, leasedKeys, leases, reachability } f
 import type { GcEntry, GcLeftover, GcOptions } from "./gc-schema.ts";
 import { type Storage, io, keyId, processIsAlive } from "./storage.ts";
 import { containedPath, realContainedPath } from "./tree.ts";
-import type { SourceStoreOptions } from "./types.ts";
+import type { SourceKey, SourceStoreOptions } from "./types.ts";
 
 interface GcView {
   readonly refs: Reachability;
@@ -22,14 +22,30 @@ interface GcView {
   readonly cutoff: number;
   readonly records: readonly StoredRecord[];
 }
+// Lockfiles pin git commits and npm tarballs (archive entries); a file entry is held only by leases and age.
+const lockfileReachability = (key: SourceKey, refs: Reachability) => {
+  switch (key.kind) {
+    case "git":
+      return { protectedEntry: refs.git.has(key.commit), reachabilityUncertain: refs.incomplete };
+    case "archive":
+      return {
+        protectedEntry: refs.archives.has(key.sha256),
+        reachabilityUncertain: refs.incomplete && (refs.indexed.has(key.sha256) || refs.unknownArchives),
+      };
+    case "file":
+      return { protectedEntry: false, reachabilityUncertain: false };
+    default: {
+      const exhaustive: never = key;
+      return exhaustive;
+    }
+  }
+};
 export const describeEntry = (physical: PhysicalEntry, view: GcView): GcEntry => {
   const { refs, live, cutoff, records } = view;
   const id = keyId(physical.key);
-  const protectedEntry = physical.key.kind === "git" ? refs.git.has(id) : refs.archives.has(id);
+  const { protectedEntry, reachabilityUncertain } = lockfileReachability(physical.key, refs);
   const leased = leasedKeys(live).has(`${physical.key.kind}/${id}`);
-  const uncertain =
-    live.some((lease) => lease.error !== undefined) ||
-    (refs.incomplete && (physical.key.kind === "git" || refs.indexed.has(id) || refs.unknownArchives));
+  const uncertain = live.some((lease) => lease.error !== undefined) || reachabilityUncertain;
   const eligible = !protectedEntry && !leased && !uncertain && (!physical.valid || physical.mtime < cutoff);
   const npm = records.flatMap((row) =>
     row.kind === "npm-index" && row.value.sha256 === id

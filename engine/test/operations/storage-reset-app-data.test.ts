@@ -103,7 +103,6 @@ test.each(["targets", "service"] as const)(
             {
               ...web,
               name,
-              primary: name === web.name,
               mounts: [venvMount],
               dependsOn: [{ service: prepare, condition: "service_completed_successfully", required: true }],
             } satisfies ServicePlan,

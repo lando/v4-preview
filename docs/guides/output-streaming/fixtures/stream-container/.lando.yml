@@ -1,10 +1,10 @@
 name: stream-container-demo
+primary: app
 services:
   app:
     type: compose
     image: alpine:3.20
     command: sleep infinity
-    primary: true
 tooling:
   gen:
     description: Generate three lines without a trailing newline on the last

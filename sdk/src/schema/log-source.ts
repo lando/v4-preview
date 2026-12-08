@@ -18,27 +18,36 @@ export const RESERVED_LOG_SOURCE_ID = "console";
 export const LogSourceId = Schema.String.annotate({
   description:
     "Unique log source id within the service; `console` is reserved for the implicit engine stream and empty ids are rejected.",
-}).pipe(
-  Schema.check(
-    Schema.makeFilter((id) => id.length > 0, {
-      message: "A log source id must not be empty.",
-    }),
-  ),
-  Schema.check(
-    Schema.makeFilter((id) => id !== RESERVED_LOG_SOURCE_ID, {
-      message: "`console` is a reserved log source id and cannot be declared.",
-    }),
-  ),
-  Schema.brand("LogSourceId"),
-);
+})
+  .pipe(
+    Schema.check(
+      Schema.makeFilter((id) => id.length > 0, {
+        message: "A log source id must not be empty.",
+      }),
+    ),
+    Schema.check(
+      Schema.makeFilter((id) => id !== RESERVED_LOG_SOURCE_ID, {
+        message: "`console` is a reserved log source id and cannot be declared.",
+      }),
+    ),
+    Schema.brand("LogSourceId"),
+  )
+  .annotate({
+    description:
+      "Identifier of a declared log source within a service. Empty ids and the reserved console source id are not accepted.",
+  });
 export type LogSourceId = typeof LogSourceId.Type;
 
 /** Render/exit classification of a source's lines (not container provenance). */
-export const LogSourceStream = Schema.Literals(["stdout", "stderr"]);
+export const LogSourceStream = Schema.Literals(["stdout", "stderr"]).annotate({
+  description: "Output classification for a log source: standard output or standard error.",
+});
 export type LogSourceStream = typeof LogSourceStream.Type;
 
 /** Collection strategy: build-time file redirect, runtime file follower, or native pipe alias. */
-export const LogSourceStrategy = Schema.Literals(["redirect", "follow", "console"]);
+export const LogSourceStrategy = Schema.Literals(["redirect", "follow", "console"]).annotate({
+  description: "How a log source is collected: file redirect, file follower, or native console alias.",
+});
 export type LogSourceStrategy = typeof LogSourceStrategy.Type;
 
 /**
@@ -93,7 +102,10 @@ export const LogSource = Schema.Union([
     required: Schema.optionalKey(Schema.Never),
     timestamps: Schema.optionalKey(Schema.Never),
   }),
-]);
+]).annotate({
+  description:
+    "Resolved service log source, either a single in-container file with a collection strategy or a pathless native console alias.",
+});
 export type LogSource = typeof LogSource.Type;
 
 /** The Landofile-facing input shape for a user-declared source. */

@@ -1,11 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { Effect, Result } from "effect";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { makePrivateFileAccessWorker, privateFileAclExecutable } from "../../src/private-file-worker.ts";
-import { makeRecordingWorkerSpawn } from "../private-file-worker.ts";
+import { type WorkerOutcome, makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
 const makeWorker = (spawn: ReturnType<typeof makeRecordingWorkerSpawn>) =>
   makePrivateFileAccessWorker({
@@ -117,7 +117,10 @@ describe("private-file ACL worker lifecycle", () => {
         const outcome = await Promise.race([acquisition, Bun.sleep(1000).then(() => "stalled" as const)]);
         expect(outcome).not.toBe("stalled");
         if (outcome === "stalled") return;
-        expect(Result.isFailure(outcome) && outcome.failure._tag).toBe("StateStoreError");
+        expect(Result.isFailure(outcome) && outcome.failure).toMatchObject({
+          _tag: "StateStoreError",
+          cause: expect.objectContaining({ name: "TimeoutError" }),
+        });
         expect(spawn.requests[0]?.operation).toBe(operation);
         expect(spawn.killCount()).toBe(1);
         expect(await Bun.file(binary).text()).toBe("old");
@@ -130,16 +133,42 @@ describe("private-file ACL worker lifecycle", () => {
     },
   );
 
-  test("default timeout accepts a slow successful ACL response", async () => {
-    const spawn = makeRecordingWorkerSpawn(async () => {
-      await Bun.sleep(2_500);
-      return { kind: "response" as const, ok: true };
+  test("allows slow first responses after spawn and restart, but times out a slow warm request", async () => {
+    const responseDelayMs = 60;
+    let requestStarted = Promise.withResolvers<void>();
+    const spawn = makeRecordingWorkerSpawn(() => {
+      const response = new Promise<WorkerOutcome>((resolve) => {
+        setTimeout(() => resolve({ kind: "response" }), responseDelayMs);
+      });
+      requestStarted.resolve();
+      return response;
     });
-    const worker = makeWorker(spawn);
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      spawn: spawn.spawn,
+      timeoutMs: 15,
+      coldStartTimeoutMs: 1_000,
+    });
+    const advanceToResponse = async (operation: Promise<void>): Promise<void> => {
+      await requestStarted.promise;
+      requestStarted = Promise.withResolvers<void>();
+      jest.advanceTimersByTime(responseDelayMs);
+      return operation;
+    };
+    jest.useFakeTimers();
     try {
-      await worker.enforce("D:\\tmp\\slow.json");
-      expect(spawn.requests).toEqual([{ id: "1", operation: "enforce", path: "D:\\tmp\\slow.json" }]);
+      const first = "D:\\tmp\\first.json";
+      const warm = "D:\\tmp\\warm.json";
+      const restarted = "D:\\tmp\\restart.json";
+      await advanceToResponse(worker.enforce(first));
+      await expect(advanceToResponse(worker.verify(warm))).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(spawn.killCount()).toBe(1);
+      await advanceToResponse(worker.verify(restarted));
+      expect(spawn.spawnCount()).toBe(2);
+      expect(spawn.requests.map(({ path }) => path)).toEqual([first, warm, restarted]);
     } finally {
+      jest.useRealTimers();
       await worker.close();
     }
   });

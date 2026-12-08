@@ -1,5 +1,5 @@
-import { structuralRedaction } from "@lando/sdk/command-result";
-import { JSON_SCHEMA_NAMES, getJsonSchema } from "@lando/sdk/schema";
+import { structuralRedaction, taggedErrorJson } from "@lando/sdk/command-result";
+import { JSON_SCHEMA_NAMES, ValidationIssue, getJsonSchema } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Context, Effect, Predicate, Schema } from "effect";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -19,7 +19,15 @@ export type McpResourceEntry = {
   | { readonly scope: "session"; readonly read: Effect.Effect<unknown, unknown> }
 );
 
+const ResourceErrorData = Schema.Struct({
+  _tag: Schema.String,
+  message: Schema.String,
+  remediation: Schema.String,
+  issues: Schema.optionalKey(Schema.Array(ValidationIssue)),
+});
+
 const resourceError = Effect.fnUntraced(function* (error: unknown, redactor: Redactor) {
+  const issues = taggedErrorJson(error).issues;
   const data = {
     _tag:
       Predicate.hasProperty(error, "_tag") && Predicate.isString(error._tag)
@@ -33,8 +41,14 @@ const resourceError = Effect.fnUntraced(function* (error: unknown, redactor: Red
       Predicate.hasProperty(error, "remediation") && Predicate.isString(error.remediation)
         ? error.remediation
         : "Check the resource and retry.",
+    ...(issues === undefined ? {} : { issues }),
   };
-  const bounded = yield* redactBoundedJsonValue(data, redactor, "MCP resource failure").pipe(Effect.orDie);
+  const bounded = yield* redactBoundedJsonValue(
+    data,
+    redactor,
+    "MCP resource failure",
+    structuralRedaction(ResourceErrorData),
+  ).pipe(Effect.orDie);
   return new McpSchema.InternalError({ message: redactor.redactString(data.message), data: bounded });
 });
 

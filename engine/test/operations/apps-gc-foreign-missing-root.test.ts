@@ -52,7 +52,6 @@ const fixture = async (options: { readonly mixed?: boolean } = {}) => {
         name: ServiceName.make("web"),
         type: "compose",
         provider: providerId,
-        primary: true,
         artifact: { kind: "ref", ref: "nginx:1.26-alpine" },
         environment: {},
         mounts: [],

@@ -26,6 +26,7 @@ Create an empty directory, open a terminal in it, and save this as `.lando.yml`:
 name: ollama-demo
 router:
   enabled: false
+primary: app
 services:
   ollama:
     type: compose
@@ -41,7 +42,6 @@ services:
       retries: 12
   app:
     type: "node:22"
-    primary: true
     endpoints: []
     depends_on:
       ollama:

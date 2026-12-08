@@ -20,27 +20,31 @@ export const ROUTER_LAST_RESORT_HTTPS_PORT = 38443;
 export const RouterPortPair = Schema.Struct({ httpPort: PortNumber, httpsPort: PortNumber });
 export type RouterPortPair = typeof RouterPortPair.Type;
 
-const LAST_FALLBACK: RouterPortPair = {
-  httpPort: ROUTER_LAST_RESORT_HTTP_PORT,
-  httpsPort: ROUTER_LAST_RESORT_HTTPS_PORT,
-};
-const isPortNumber = Schema.is(PortNumber);
+export const RouterFallbackReason = Schema.Literals(["occupied", "permission-denied", "unknown", "retained"]);
+export type RouterFallbackReason = typeof RouterFallbackReason.Type;
 
-export const routerPortPairFromAcquisition = (value: unknown): RouterPortPair => {
-  if (typeof value !== "object" || value === null) return LAST_FALLBACK;
-  const bindHttpPort = "bindHttpPort" in value ? value.bindHttpPort : undefined;
-  const bindHttpsPort = "bindHttpsPort" in value ? value.bindHttpsPort : undefined;
-  if (isPortNumber(bindHttpPort) && isPortNumber(bindHttpsPort)) {
-    return { httpPort: bindHttpPort, httpsPort: bindHttpsPort };
-  }
-  if ("mode" in value && value.mode === "socket-helper") return LAST_FALLBACK;
-  const httpPort = "httpPort" in value ? value.httpPort : undefined;
-  const httpsPort = "httpsPort" in value ? value.httpsPort : undefined;
-  if (isPortNumber(httpPort) && isPortNumber(httpsPort)) {
-    return { httpPort, httpsPort };
-  }
-  return LAST_FALLBACK;
-};
+export const RouterPortMode = Schema.Literals(["direct", "fallback", "needs-helper", "helper"]);
+export type RouterPortMode = typeof RouterPortMode.Type;
+
+export const RouterSchemeSelection = Schema.Struct({
+  port: PortNumber.annotateKey({ description: "Selected externally visible host port." }),
+  preferredPort: PortNumber.annotateKey({ description: "First-choice host port for this scheme." }),
+  fallbackReason: Schema.optionalKey(RouterFallbackReason).annotateKey({
+    description: "Reason the selected port differs from the preferred port; absent when they match.",
+  }),
+  refusedBy: Schema.optionalKey(Schema.Literals(["host", "engine"])).annotateKey({
+    description: "Source of the preferred port refusal, when known.",
+  }),
+});
+export type RouterSchemeSelection = typeof RouterSchemeSelection.Type;
+
+export const RouterPortSelection = Schema.Struct({
+  mode: RouterPortMode.annotateKey({ description: "How the router selected its public ports." }),
+  bindAddress: Schema.String.annotateKey({ description: "Host bind address used for port selection." }),
+  http: RouterSchemeSelection.annotateKey({ description: "Recorded HTTP port selection." }),
+  https: RouterSchemeSelection.annotateKey({ description: "Recorded HTTPS port selection." }),
+});
+export type RouterPortSelection = typeof RouterPortSelection.Type;
 
 // ==== App route ownership (rename-stable key for durable router artifacts)
 
@@ -111,6 +115,9 @@ export const ProxyConfig = Schema.Struct({
   }),
   router: Schema.optionalKey(RouterConfig).annotate({
     description: "Shared host-router bind address and port policy.",
+  }),
+  portHelper: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether installation policy allows the host router's port helper. Defaults to true.",
   }),
   routerPin: Schema.optionalKey(
     Schema.Struct({

@@ -334,7 +334,7 @@ test.each(["always", "never"])(
 );
 
 test.each([
-  ["limits.cpus", "cpus: 1e308"],
+  ["limits.cpus", "cpus: 10000000"],
   ["limits.cpus", 'cpus: "half"'],
   ["limits.pids", 'pids: "9007199254740993"'],
   ["limits.memory", "memory: -1"],

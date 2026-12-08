@@ -17,7 +17,6 @@ const routerServicePlan = (name: string): ServicePlan =>
     name,
     type: "lando",
     provider: "lando",
-    primary: false,
     artifact: { kind: "ref", ref: "router-admission:test" },
     environment: {},
     mounts: [],

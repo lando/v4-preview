@@ -1,8 +1,8 @@
 name: sqlite-on-mysql
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
   database:
     type: "mysql:8.0"
     sqlite:

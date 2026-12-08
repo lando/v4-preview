@@ -23,11 +23,13 @@ export interface PrivateFileAccessOptions {
 
 export class PrivateFileAccessError extends Error {
   readonly path: string;
+  readonly reason: "failed" | "timeout";
 
-  constructor(path: string) {
+  constructor(path: string, cause?: unknown) {
     super(`Failed to verify private file access: ${path}`);
     this.name = "PrivateFileAccessError";
     this.path = path;
+    this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";
   }
 }
 
@@ -95,15 +97,15 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
         enforce: async (path: string) => {
           try {
             await worker.enforce(path);
-          } catch {
-            throw new PrivateFileAccessError(path);
+          } catch (cause) {
+            throw new PrivateFileAccessError(path, cause);
           }
         },
         verify: async (path: string) => {
           try {
             await worker.verify(path);
-          } catch {
-            throw new PrivateFileAccessError(path);
+          } catch (cause) {
+            throw new PrivateFileAccessError(path, cause);
           }
         },
         close: worker.close,

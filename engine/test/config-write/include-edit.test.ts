@@ -33,6 +33,10 @@ test("appends after a commented block list, keeping indentation, CRLF, and final
 
 test.each([
   ["name: demo # root\n", "name: demo # root\nincludes:\n  - .lando/new.yml\n"],
+  [
+    "name: demo\nx-notes: |\n  notes\n  # note\n# outside\n",
+    "name: demo\nx-notes: |\n  notes\n  # note\nincludes:\n  - .lando/new.yml\n# outside\n",
+  ],
   ["includes: [] # list\n", "includes: [.lando/new.yml] # list\n"],
   [
     "includes: [] # list\nservices: !override {} # authored directive\n",

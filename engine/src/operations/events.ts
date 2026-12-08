@@ -105,6 +105,7 @@ const inspectHostContainer = Effect.fnUntraced(function* (
   service: string,
   provider: RuntimeProviderShape,
 ) {
+  if (!Object.hasOwn(plan.services, service)) return "absent" as const;
   return yield* provider.inspect({ app: plan.id, service: ServiceName.make(service), plan }).pipe(
     Effect.map((info) => info.status),
     Effect.catch((error) =>
@@ -121,7 +122,7 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
   context: { readonly redactor: EventRedactor; readonly services?: readonly unknown[] },
 ) {
   const compiled = plan.events?.[event] ?? [];
-  const primary = Object.entries(plan.services).find(([, service]) => service.primary === true)?.[0];
+  const primary = plan.primaryService;
   // A different engine's silence is not evidence that a service is down.
   const provider = yield* Effect.cached(
     Effect.gen(function* () {
@@ -365,6 +366,9 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
           _tag: error._tag,
           message: redactor.redactString(error.message),
           remediation: redactor.redactString(error.remediation),
+          ...(error instanceof LandofileEventStepFailedError && error.issues !== undefined
+            ? { issues: error.issues }
+            : {}),
         };
         const tail = error instanceof LandofileEventStepFailedError ? error.outputTail.trim() : "";
         const warning: LandoCommandWarning = isEventBoundaryError(error)
@@ -383,6 +387,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
               code: "LANDO_EVENT_STEP_FAILED",
               message: [stepFailure.message, ...(tail.length > 0 ? [tail] : [])].join(" "),
               remediation: stepFailure.remediation,
+              ...(stepFailure.issues === undefined ? {} : { issues: stepFailure.issues }),
               context: {
                 app: String(plan.id),
                 event: error.event,

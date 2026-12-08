@@ -63,6 +63,7 @@ test.skipIf(!liveEnabled)(
       const started = await lando(root, ["start", "--format=json"]);
       expect(started.exitCode, started.stdout + started.stderr).toBe(0);
       const seeded = await lando(root, [
+        "--log-level=debug",
         "exec",
         "web",
         "--",
@@ -71,7 +72,10 @@ test.skipIf(!liveEnabled)(
         `printf '%s\\n' '${sentinel}' > /data/sentinel && ${containerEnv}`,
       ]);
       expect(seeded.exitCode, seeded.stdout + seeded.stderr).toBe(0);
-      expect(seeded.stdout.trim()).toBe("CONVERGE_VALUE=before");
+      expect(
+        seeded.stdout.trim(),
+        `CLI stdout bytes: ${Buffer.byteLength(seeded.stdout)}\n${seeded.stderr}`,
+      ).toBe("CONVERGE_VALUE=before");
 
       // When only the authored environment changes and the same app starts again.
       await Bun.write(join(root, ".lando.yml"), landofile("after"));
@@ -80,6 +84,7 @@ test.skipIf(!liveEnabled)(
 
       // Then the actual container has the new value and the original volume contents.
       const observed = await lando(root, [
+        "--log-level=debug",
         "exec",
         "web",
         "--",
@@ -88,7 +93,10 @@ test.skipIf(!liveEnabled)(
         `${containerEnv} && cat /data/sentinel`,
       ]);
       expect(observed.exitCode, observed.stdout + observed.stderr).toBe(0);
-      expect(observed.stdout.trim()).toBe(`CONVERGE_VALUE=after\n${sentinel}`);
+      expect(
+        observed.stdout.trim(),
+        `CLI stdout bytes: ${Buffer.byteLength(observed.stdout)}\n${observed.stderr}`,
+      ).toBe(`CONVERGE_VALUE=after\n${sentinel}`);
     } finally {
       console.log("CONFIG_DRIFT_CLEANUP_PENDING", JSON.stringify({ name, root }));
       const destroyed = await lando(root, ["destroy", "--yes", "--volumes", "--format=json"]);

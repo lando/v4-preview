@@ -10,8 +10,8 @@ export const stripYamlLineComment = (value: string): string => {
       else if (char === quote) quote = undefined;
       continue;
     }
-    if (char === "#" && (index === 0 || /\s/.test(value[index - 1] ?? ""))) return value.slice(0, index);
-    if (char !== undefined && /\s/.test(char)) continue;
+    if (char === "#" && (index === 0 || /[ \t]/.test(value[index - 1] ?? ""))) return value.slice(0, index);
+    if (char === " " || char === "\t") continue;
     if (tokenStart && (char === '"' || char === "'")) {
       quote = char;
       tokenStart = false;

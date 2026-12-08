@@ -99,7 +99,7 @@ describe("resolveLandofileIncludes", () => {
       {
         name: "demo",
         includes: ["./fragment.yml"],
-        services: { [ServiceName.make("api")]: { primary: true } },
+        primary: ServiceName.make("api"),
       },
       appRoot,
       cacheRoot,
@@ -107,14 +107,15 @@ describe("resolveLandofileIncludes", () => {
 
     expect(result.document).toEqual({
       name: "demo",
-      services: { [ServiceName.make("api")]: { type: "node", primary: true } },
+      primary: ServiceName.make("api"),
+      services: { [ServiceName.make("api")]: { type: "node" } },
     });
     expect(await exists(join(appRoot, ".lando.lock.yml"))).toBe(false);
   });
 
   test("materializes typed fragment values from the including load scope", async () => {
     // Given
-    await writeFile(join(appRoot, "fragment.yml"), 'services:\n  api:\n    primary: "{{ recipe.flag }}"\n');
+    await writeFile(join(appRoot, "fragment.yml"), 'services:\n  api:\n    init: "{{ recipe.flag }}"\n');
     // When
     const result = await Effect.runPromise(
       resolveLandofileIncludes({
@@ -124,7 +125,7 @@ describe("resolveLandofileIncludes", () => {
       }),
     );
     // Then
-    expect(result.document.services?.[ServiceName.make("api")]?.primary).toBe(false);
+    expect(result.document.services?.[ServiceName.make("api")]?.init).toBe(false);
   });
 
   test("rejects recipe declarations in fragments rather than exporting bindings", async () => {
@@ -582,16 +583,13 @@ describe("resolveLandofileIncludes", () => {
 
   test("resolves nested fragment includes before merging the parent fragment", async () => {
     await writeFile(join(appRoot, "base.yml"), "services:\n  api:\n    type: node\n", "utf8");
-    await writeFile(
-      join(appRoot, "parent.yml"),
-      "includes:\n  - ./base.yml\nservices:\n  api:\n    primary: true\n",
-      "utf8",
-    );
+    await writeFile(join(appRoot, "parent.yml"), "includes:\n  - ./base.yml\nprimary: api\n", "utf8");
 
     const result = await runResolve({ includes: ["./parent.yml"] }, appRoot, cacheRoot);
 
     expect(result.document).toEqual({
-      services: { [ServiceName.make("api")]: { type: "node", primary: true } },
+      primary: ServiceName.make("api"),
+      services: { [ServiceName.make("api")]: { type: "node" } },
     });
   });
 

@@ -1,22 +1,34 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceConfig } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
-import sshAgentGlobalService, { createSshAgentServiceConfig } from "../../src/global-service.ts";
+import sshAgentGlobalService, { loadSshAgentServiceConfig } from "../../src/global-service.ts";
 
-const decodeConfig = async (platform: NodeJS.Platform = "linux"): Promise<ServiceConfig> => {
-  const value = createSshAgentServiceConfig(makeLandoPaths({ platform }));
-  return Schema.decodeUnknownSync(ServiceConfig)(value);
-};
+let root: string;
+let home: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "lando-ssh-agent-"));
+  home = join(root, "home");
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+const decodeConfig = (platform: NodeJS.Platform = "linux"): Promise<ServiceConfig> =>
+  Effect.runPromise(loadSshAgentServiceConfig(makeLandoPaths({ platform }), home));
 
 const commandText = (config: ServiceConfig): string =>
   typeof config.command === "string" ? config.command : (config.command?.join("\n") ?? "");
 
 describe("ssh-agent global service ServiceConfig", () => {
   test("default export is an Effect producing a valid ServiceConfig", async () => {
-    const config = Schema.decodeUnknownSync(ServiceConfig)(await Effect.runPromise(sshAgentGlobalService));
+    const config = Schema.decodeUnknownSync(Schema.toType(ServiceConfig))(
+      await Effect.runPromise(sshAgentGlobalService),
+    );
     expect(config.api).toBe(4);
     // Compose services apply authored mounts; the socket directory must reach the host.
     expect(config.type).toBe("compose");
@@ -60,7 +72,7 @@ describe("ssh-agent global service ServiceConfig", () => {
     );
   });
 
-  test("mounts host ssh directory and creates socket directory", async () => {
+  test("omits the host key bind without creating a missing home", async () => {
     const config = await decodeConfig();
     expect(config.mounts).toEqual([
       {
@@ -69,14 +81,27 @@ describe("ssh-agent global service ServiceConfig", () => {
         target: "/ssh-auth",
         readOnly: false,
       },
-      {
-        type: "bind",
-        source: "~/.ssh",
-        target: "/root/.ssh",
-        readOnly: true,
-      },
     ]);
+    expect(config.volumes).toBeUndefined();
+    await expect(stat(home)).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  test.each(["linux", "win32"] as const)(
+    "adds a strict read-only bind when keys appear on %s",
+    async (platform) => {
+      const before = await decodeConfig(platform);
+      const source = join(home, ".ssh");
+      await mkdir(source, { recursive: true });
+
+      const regenerated = Schema.encodeSync(ServiceConfig)(await decodeConfig(platform));
+      const after = Schema.decodeUnknownSync(ServiceConfig)(regenerated);
+      expect(after.volumes).toBeUndefined();
+      expect(after.mounts).toEqual([
+        ...(before.mounts ?? []),
+        { type: "bind", source: "~/.ssh", target: "/root/.ssh", readOnly: true, createHostPath: false },
+      ]);
+    },
+  );
 
   test("sets SSH_AUTH_SOCK environment variable to the agent socket", async () => {
     const config = await decodeConfig();
@@ -115,17 +140,14 @@ describe("SSH sidecar host delivery", () => {
       const command = commandText(config);
       expect(config.storage).toEqual(["/run/lando/ssh-agent"]);
       expect(config.environment?.SSH_AUTH_SOCK).toBe("/run/lando/ssh-agent/agent.sock");
-      expect(
-        config.mounts?.find((mount) => typeof mount !== "string" && mount.target === "/root/.ssh"),
-      ).toMatchObject({ source: "~/.ssh", readOnly: true });
       if (platform === "win32") {
-        expect(config.mounts).toHaveLength(1);
+        expect(config.mounts).toHaveLength(0);
         expect(command).not.toContain("/ssh-auth");
         expect(command).toEndWith(
           "exec socat UNIX-LISTEN:/run/lando/ssh-agent/agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock",
         );
       } else {
-        expect(config.mounts).toHaveLength(2);
+        expect(config.mounts).toHaveLength(1);
         expect(command).toContain(
           "(socat UNIX-LISTEN:/run/lando/ssh-agent/agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock &)",
         );
