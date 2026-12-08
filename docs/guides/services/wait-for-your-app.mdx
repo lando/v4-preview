@@ -289,6 +289,8 @@ Dependency init exited with code 7. Service web could not start because dependen
 
 Start, restart, and rebuild normally wait for effective readiness. If it exhausts its attempts, the command fails with `ServiceNotReadyError` and retains the applied app, routes, and volumes. When a restart policy allows recovery, an exit or observed restart can instead produce a warning and a `restarting` result before the probe passes.
 
+If the failed service's startup logs indicate inotify watch-limit exhaustion, Lando suggests `lando doctor --section filesystem-watch` to help diagnose it. See [Check filesystem watches on this host](../subsystems/doctor-walkthrough.mdx#check-filesystem-watches-on-this-host).
+
 When the failing check targets a TCP port, Lando looks at the ports the service is actually listening on and leads the error with what it found:
 
 - **No listener on the expected port.** For example, `no TCP listener observed on 6380; observed ports: 6379` means the daemon came up on a different port. Make it listen on 6380, or set `port: 6379` if that's the port it uses.
