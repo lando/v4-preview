@@ -43,6 +43,13 @@ fetch through host Git, which signs in with them. That needs Git installed, and
 it never prompts. If no stored credentials work, init fails with
 `RecipeSourceError` kind `auth`. Store credentials for the server (on GitHub,
 `gh auth login` followed by `gh auth setup-git`), or use the repository's SSH URL.
+When a source needs host Git and Git isn't installed, init fails with kind
+`missing-executable` instead. Install Git on your host and run init again.
+
+If a branch or tag can't be refreshed because of a temporary network failure,
+init reuses the commit it cached earlier and reports warning
+`LANDO_RECIPE_SOURCE_STALE`. With `--format=json` the warning appears in the
+result's `warnings` list, with the `source`, `ref`, and cached `commit`.
 
 ## tarball
 
@@ -53,8 +60,9 @@ lando init --source=tarball --url=<tarball-url> --checksum=<sha256>
 Downloads a tar/tar.gz archive, verifies it against the 64-hex `--checksum`,
 then reads `recipe.yml` from the extracted root. A `--checksum` that matches
 an archive already in the source store skips the download. `--checksum` is
-optional; without it Lando warns with the computed digest and, when
-interactive, prompts once before continuing. Add `--path` when `recipe.yml` lives in a
+optional; without it Lando warns with `LANDO_RECIPE_CHECKSUM_UNVERIFIED`, whose
+`sha256` context is the computed digest, and, when interactive, prompts once
+before continuing. Pass that digest as `--checksum` on later runs. Add `--path` when `recipe.yml` lives in a
 subdirectory of the archive:
 
 ```sh
