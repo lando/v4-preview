@@ -1,6 +1,5 @@
 import type { RecipeSource, RecipeSourceOption } from "@lando/sdk/schema";
 import { composerOption, webrootOption } from "../source-php.ts";
-import { CRAFT_PHP_INI_PATH, CRAFT_PHP_INI_TARGET } from "./php-config.ts";
 
 /** Craft 5 requires PHP ^8.2, so this enum omits the shared phpOption 8.1 choice. */
 const craftPhpOption = {
@@ -45,7 +44,6 @@ export const source = {
           CRAFT_DB_PASSWORD: "{{ services.database.creds.password }}",
           PRIMARY_SITE_URL: "{{ service.url }}",
         },
-        mounts: [{ source: `./${CRAFT_PHP_INI_PATH}`, target: CRAFT_PHP_INI_TARGET, readOnly: true }],
       },
     },
     tooling: {
@@ -63,7 +61,6 @@ export const source = {
       },
     },
   },
-  files: [{ src: "assets/craft.ini", dest: CRAFT_PHP_INI_PATH }],
   messages: [
     {
       text: "After start, run 'lando create-project craftcms/craft \"^5\"' and answer Craft's setup prompts. Without a terminal, add --no-scripts, then run 'lando craft-install'.",

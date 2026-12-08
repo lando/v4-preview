@@ -11,8 +11,8 @@ limit file; it does not download Craft.
 
 ## Bootstrapping the codebase
 
-The recipe writes a Landofile and `.lando/php/craft.ini` (a 512M PHP memory
-limit). After `lando start`, run `lando create-project craftcms/craft "^5"`
+The recipe writes a Landofile. Lando's stock PHP baseline gives the Craft CLI
+and web requests a 512M memory limit; set `ini:` on `appserver` to change it. After `lando start`, run `lando create-project craftcms/craft "^5"`
 from a terminal. It installs the starter in the app root and runs its Composer
 hooks, which swap in the project's `composer.json`, generate Craft's keys, and
 start Craft's installer. The installer asks for the admin account and site
