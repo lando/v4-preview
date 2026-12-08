@@ -61,6 +61,9 @@ export const makeTestProcessRunner = (): ProcessRunner["Service"] => {
           message: cause instanceof Error ? cause.message : String(cause),
           cmd: options.cmd,
           ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          ...(cause instanceof Error && "errno" in cause && typeof cause.errno === "number"
+            ? { errno: cause.errno }
+            : {}),
           remediation: "Ensure the host command is installed and reachable from PATH.",
           cause,
         }),

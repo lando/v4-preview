@@ -4,10 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { RecipeSourceError } from "@lando/sdk/errors";
-import { SourceAcquisitionError } from "@lando/source-acquisition";
+import { SourceAcquisitionError, type SourceSession } from "@lando/source-acquisition";
 import { makeGitTransport } from "@lando/source-acquisition/git";
 
+import type { InitAppOptions } from "../../src/cli/commands/init-options.ts";
+import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
+import { acquireInitRecipe } from "../../src/recipes/acquire.ts";
 import { resolveGitRecipeSource } from "../../src/recipes/git-source.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
+import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import {
   makeGitRecipeTransport,
   makeRecipeTestStateStore,
@@ -252,4 +257,92 @@ describe("resolveGitRecipeSource", () => {
       );
     });
   });
+});
+
+describe("lando init host Git credential consent", () => {
+  const url = "https://recipes.test/private.git";
+  const challengedTransport = (seen: Array<string | undefined>) => ({
+    fetch: async (input: {
+      readonly dest: string;
+      readonly hostCredentialOrigin?: string;
+    }): Promise<{ readonly commit: string }> => {
+      seen.push(input.hostCredentialOrigin);
+      if (input.hostCredentialOrigin === undefined)
+        throw new SourceAcquisitionError({
+          kind: "auth",
+          source: url,
+          message: "The Git server requires authentication.",
+          remediation: "Authorize host Git credentials.",
+        });
+      await mkdir(input.dest, { recursive: true });
+      await writeFile(join(input.dest, "recipe.yml"), VALID_RECIPE);
+      return { commit: "c".repeat(40) };
+    },
+  });
+  const prompter = (answer: boolean, asked: string[]): InteractionPrompter => ({
+    promptAll: async () => ({}),
+    select: async () => {
+      throw new Error("unexpected select");
+    },
+    confirm: async (spec) => {
+      asked.push(spec.message);
+      return answer;
+    },
+  });
+  const initOptions = (cwd: string, session: SourceSession, extra: Partial<InitAppOptions> = {}) => ({
+    cwd,
+    full: false,
+    source: "git" as const,
+    url,
+    sources: session,
+    recipeTsConsent: recipeTsConsent.refuse("non-interactive"),
+    privateFileAccess: ownerOnlyFileAccess,
+    ...extra,
+  });
+
+  test("asks once in a terminal, then retries with credentials for only the named origin", async () => {
+    await withTempRoot(async (dir) => {
+      const seen: Array<string | undefined> = [];
+      const asked: string[] = [];
+      await withRecipeSources(
+        { root: join(dir, "sources"), git: challengedTransport(seen) },
+        async ({ session }) => {
+          const { resolution } = await acquireInitRecipe(
+            initOptions(dir, session),
+            url,
+            prompter(true, asked),
+          );
+          expect(resolution.source.id).toBe("remote-recipe");
+        },
+      );
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain("https://recipes.test");
+      expect(seen).toEqual([undefined, "https://recipes.test"]);
+    });
+  });
+
+  for (const [label, answer, extra] of [
+    ["declined", false, {}],
+    ["--yes", true, { yes: true }],
+    ["--no-interactive", true, { nonInteractive: true }],
+  ] as const) {
+    test(`${label} names --git-credential-helper without using host credentials`, async () => {
+      await withTempRoot(async (dir) => {
+        const seen: Array<string | undefined> = [];
+        const asked: string[] = [];
+        await withRecipeSources(
+          { root: join(dir, "sources"), git: challengedTransport(seen) },
+          async ({ session }) => {
+            const error = await expectRecipeSourceError(
+              acquireInitRecipe(initOptions(dir, session, extra), url, prompter(answer, asked)),
+              "auth",
+            );
+            expect(error.remediation).toContain("--git-credential-helper");
+          },
+        );
+        expect(seen).toEqual([undefined]);
+        expect(asked).toHaveLength(label === "declined" ? 1 : 0);
+      });
+    });
+  }
 });

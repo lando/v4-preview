@@ -2,7 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { InteractionCancelledError, RecipeSourceError } from "@lando/sdk/errors";
 import { compileRecipeSource } from "@lando/sdk/recipes";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Schema } from "effect";
 import type { InitAppOptions } from "../cli/commands/init";
 import { parseInitSourceFlags } from "../cli/commands/init-source";
 import type { InteractionPrompter } from "../interaction/prompter";
@@ -82,19 +82,47 @@ export const acquireInitRecipe = async (
   switch (flags.source) {
     case "git": {
       const ref = options.ref ?? flags.ref;
-      return parse(
-        await resolveGitRecipeSource({
-          url: flags.url ?? "",
+      const url = flags.url ?? "";
+      const resolveGit = (hostCredentialOrigin: string | undefined) =>
+        resolveGitRecipeSource({
+          url,
           sources: requireSources(),
-          ...(options.hostCredentialOrigin === undefined
-            ? {}
-            : { hostCredentialOrigin: options.hostCredentialOrigin }),
+          ...(hostCredentialOrigin === undefined ? {} : { hostCredentialOrigin }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           ...path,
           ...(ref === undefined ? {} : { ref }),
           ...(onWarn === undefined ? {} : { onWarn }),
-        }),
-      );
+        });
+      const parsedUrl = URL.parse(url);
+      const origin = parsedUrl?.protocol === "https:" ? parsedUrl.origin : undefined;
+      // Only the recipe the user named may use host credentials; its `extends:` parents never do.
+      const resolved = await resolveGit(options.hostCredentialOrigin).catch(async (error: unknown) => {
+        if (
+          origin === undefined ||
+          options.hostCredentialOrigin !== undefined ||
+          !Schema.is(RecipeSourceError)(error) ||
+          error.kind !== "auth"
+        )
+          throw error;
+        const authorized =
+          options.nonInteractive !== true && options.yes !== true && interaction !== undefined
+            ? await interaction.confirm({
+                message: `${origin} requires authentication. Use your host Git credential helper for this recipe?`,
+                name: "git-credential-helper",
+                default: false,
+                mode: "interactive",
+              })
+            : false;
+        if (!authorized)
+          throw new RecipeSourceError({
+            message: error.message,
+            source: error.source,
+            kind: error.kind,
+            remediation: `Pass --git-credential-helper to let host Git use your credential helper for ${origin}, or use the repository's SSH URL.`,
+          });
+        return resolveGit(origin);
+      });
+      return parse(resolved);
     }
     case "tarball": {
       const confirmUnverified =

@@ -67,6 +67,7 @@ test.skipIf(Bun.which("git") === null)(
     const root = await mkdtemp(join(tmpdir(), "lando-bundled-git-"));
     const processes = new Set<Bun.Subprocess>();
     const aliasRequests: string[] = [];
+    const uploadAuthorizations: (string | null)[] = [];
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -78,6 +79,7 @@ test.skipIf(Bun.which("git") === null)(
           target.pathname = url.pathname.replace("/alias.git/", "/remote.git/");
           return Response.redirect(target.href, 302);
         }
+        if (request.method === "POST") uploadAuthorizations.push(request.headers.get("authorization"));
         const body =
           request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
         const p = Bun.spawn(["git", "http-backend"], {
@@ -146,7 +148,6 @@ test.skipIf(Bun.which("git") === null)(
       const tip = await fixtureGit(work, "rev-parse", "HEAD");
       expect(await fixtureGit(work, "ls-tree", "HEAD", "nested")).toContain("commit");
       await fixtureGit(work, "push", "-q", "--mirror", bare);
-      await fixtureGit(bare, "config", "uploadpack.allowReachableSHA1InWant", "true");
       const runner = { ...makeTestProcessRunner(), run: () => Effect.die("host git must not run") };
       const transport = makeGitTransport(runner, { systemCaPems: () => [], http });
       const url = new URL("/remote.git", server.url).href;
@@ -230,6 +231,31 @@ test.skipIf(Bun.which("git") === null)(
       const alias = new URL("alias.git", server.url).href;
       expect(await transport.fetch({ url: alias, dest: redirected })).toEqual({ commit: tip });
       expect(aliasRequests).toEqual(["GET"]);
+      const movedRequests: string[] = [];
+      const moved = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          movedRequests.push(request.method);
+          const target = new URL(request.url.replace("/moved.git/", "/remote.git/"));
+          target.port = String(server.port);
+          return Response.redirect(target.href, 301);
+        },
+      });
+      try {
+        const relocated = join(root, "relocated");
+        const movedUrl = new URL("/moved.git", moved.url);
+        movedUrl.username = "reader";
+        movedUrl.password = "moved-origin-secret";
+        expect(await transport.fetch({ url: movedUrl.href, ref: middle, dest: relocated })).toEqual({
+          commit: middle,
+        });
+        expect(await readFile(join(relocated, "file.txt"), "utf8")).toBe("middle\n");
+        expect(movedRequests).toEqual(["GET"]);
+        expect(uploadAuthorizations.at(-1)).toBeNull();
+      } finally {
+        await moved.stop(true);
+      }
       let uploadStatus: number | undefined;
       const failureFixture: GitHttpClient = (signal, run) =>
         http(signal, (realRequest) =>
@@ -369,8 +395,10 @@ test("aborting an HTTP request never falls back to host Git", async () => {
       return Effect.die("unexpected host Git");
     },
   };
+  const entered = Promise.withResolvers<void>();
   const blocked: GitHttpClient = async (signal, run) =>
     run(async () => {
+      entered.resolve();
       await new Promise<void>((_resolve, reject) =>
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
       );
@@ -378,7 +406,8 @@ test("aborting an HTTP request never falls back to host Git", async () => {
     });
   const transport = makeGitTransport(runner, { systemCaPems: () => [], http: blocked });
   const pending = transport.resolve?.({ url: "https://example.test/r.git", signal: controller.signal });
-  setTimeout(() => controller.abort(new Error("aborted")), 20);
+  await entered.promise;
+  controller.abort(new Error("aborted"));
   await expect(pending).rejects.toThrow("aborted");
   expect(hostCalls).toBe(0);
 });
@@ -399,6 +428,7 @@ test("host Git absence explains its requirement for SSH", async () => {
   };
   const transport = makeGitTransport(runner, { systemCaPems: () => [], http });
   await expect(transport.resolve?.({ url: "git@example.test:repo.git" })).rejects.toMatchObject({
+    kind: "missing-executable",
     message: "Host Git is required for this source but was not found.",
     remediation: "Install Git on the host and ensure it is on PATH, then retry.",
   });
@@ -437,7 +467,7 @@ test("server failure body is never returned in diagnostics or sent to host Git",
   expect(hostCalls).toBe(0);
 });
 
-test("missing host Git after an HTTP authentication challenge is classified as auth", async () => {
+test("missing host Git after an HTTP authentication challenge names Git as the requirement", async () => {
   const { ProcessExecError } = await import("@lando/sdk/errors");
   const runner = {
     ...makeTestProcessRunner(),
@@ -463,7 +493,7 @@ test("missing host Git after an HTTP authentication challenge is classified as a
   await expect(
     transport.resolve?.({ url: "https://example.test/r.git", hostCredentialOrigin: "https://example.test" }),
   ).rejects.toMatchObject({
-    kind: "auth",
+    kind: "missing-executable",
     remediation: "Install Git on the host and ensure it is on PATH, then retry.",
   });
 });
@@ -475,12 +505,12 @@ test("missing bundled HTTP adapter never invokes host Git", async () => {
   });
   const url = "https://example.test/repo.git";
   await expect(transport.resolve?.({ url })).rejects.toMatchObject({
-    kind: "auth",
+    kind: "fetch-failed",
     message: "Lando's bundled Git HTTP client is unavailable.",
   });
   await expect(
     transport.fetch({ url, dest: "unused", hostCredentialOrigin: "https://example.test" }),
-  ).rejects.toMatchObject({ kind: "auth" });
+  ).rejects.toMatchObject({ kind: "fetch-failed" });
 });
 
 test("an unclassified host Git failure after a challenge remains an authentication failure", async () => {

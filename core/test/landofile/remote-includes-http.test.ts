@@ -14,7 +14,7 @@ import { makeGitTransport } from "@lando/source-acquisition/git";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
 import { startGitHttpServer } from "../_support/git-http-server.ts";
-import { createGitRepository, runFixtureGit } from "../_support/git-repository.ts";
+import { createGitRepository } from "../_support/git-repository.ts";
 
 const Lock = Schema.Struct({
   includes: Schema.Array(
@@ -62,9 +62,15 @@ const withRepository = async (
       { kind: "commit", message: "v2", files: { "fragment.yml": SECOND, "extra.yml": SECOND } },
       { kind: "git", args: ["tag", "v2"] },
     ]);
-    await runFixtureGit(repository.bare, ["config", "uploadpack.allowReachableSHA1InWant", "true"]);
     const acquisitions: Array<Parameters<GitTransport["fetch"]>[0]> = [];
-    const transport = makeGitTransport(processRunner, { http: makeSourceGitHttp(), systemCaPems: () => [] });
+    const hostGitForbidden = {
+      ...processRunner,
+      run: () => Effect.die("HTTP includes must not run host Git"),
+    };
+    const transport = makeGitTransport(hostGitForbidden, {
+      http: makeSourceGitHttp(),
+      systemCaPems: () => [],
+    });
     const unused = async (): Promise<never> => {
       throw new Error("Unexpected non-git acquisition");
     };

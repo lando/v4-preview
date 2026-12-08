@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
 import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
-import { isLiteralGitRef } from "./locator.ts";
+import { isHttpGitUrl, isLiteralGitRef } from "./locator.ts";
 import { sourceRecords } from "./records.ts";
 import { type Storage, io } from "./storage.ts";
 import { acquireTransport } from "./transport.ts";
@@ -37,7 +37,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
         : { hostCredentialOrigin: acquisition.hostCredentialOrigin };
     const verify = acquisition.repair === true;
     const eligibleFallback = (error: SourceAcquisitionError) =>
-      error.kind === "fetch-failed" && (!/^https?:\/\//iu.test(locator.url) || error.transient === true);
+      error.kind === "fetch-failed" && (!isHttpGitUrl(locator.url) || error.transient === true);
     if (pinned !== undefined) {
       const snapshot = yield* storage.open(
         { kind: "git", commit: pinned },

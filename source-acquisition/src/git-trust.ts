@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ResolvedNetworkTrust, shouldBypassProxy } from "@lando/sdk/network-trust";
 import { createRedactor } from "@lando/sdk/secrets";
+import { isHttpGitUrl } from "./locator.ts";
 
 export interface GitTransportOptions {
   readonly trust?: ResolvedNetworkTrust | (() => Promise<ResolvedNetworkTrust | undefined>);
@@ -21,7 +22,7 @@ export const withGitTrust = async <A>(
   options: GitTransportOptions,
   use: (projection: GitNetworkProjection) => Promise<A>,
 ): Promise<A> => {
-  if (!/^https?:\/\//iu.test(url)) return use({ args: [], env: {} });
+  if (!isHttpGitUrl(url)) return use({ args: [], env: {} });
   const trust = typeof options.trust === "function" ? await options.trust() : options.trust;
   if (trust === undefined) return use({ args: [], env: {} });
   const system = options.systemCaPems();

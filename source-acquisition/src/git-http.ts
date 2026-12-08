@@ -4,6 +4,7 @@ import { join } from "node:path";
 import * as git from "isomorphic-git";
 import { SourceAcquisitionError, displaySource } from "./errors.ts";
 import { checkoutGit } from "./git-checkout.ts";
+import { gitRefCandidates } from "./locator.ts";
 
 /** Transport supplied by the owning runtime. One operation owns its response scope. */
 export interface GitHttpRequest {
@@ -34,8 +35,17 @@ const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const DISCOVERY_SUFFIX = "/info/refs";
 const UPLOAD_SUFFIX = "/git-upload-pack";
 
+const uploadUrl = (discovery: URL): string => {
+  const upload = new URL(discovery);
+  upload.pathname = upload.pathname.slice(0, -DISCOVERY_SUFFIX.length) + UPLOAD_SUFFIX;
+  upload.search = "";
+  return upload.href;
+};
+
+const CREDENTIAL_HEADERS = new Set(["authorization", "cookie"]);
+
 const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpClient => {
-  let rewrites: { readonly original: string; readonly canonical: string } | undefined;
+  let relocated: { readonly original: string; readonly canonical: string } | undefined;
   return {
     async request(input) {
       signal?.throwIfAborted();
@@ -58,13 +68,21 @@ const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpCli
           at += chunk.byteLength;
         }
       }
-      const requested = new URL(input.url);
-      if (method === "POST" && requested.pathname === rewrites?.original)
-        requested.pathname = rewrites.canonical;
+      let requested = new URL(input.url);
+      let headers = input.headers ?? {};
+      if (method === "POST" && requested.href === relocated?.original) {
+        const canonical = new URL(relocated.canonical);
+        // Like the HTTP client's own redirects, credentials never follow a move to another origin.
+        if (canonical.origin !== requested.origin)
+          headers = Object.fromEntries(
+            Object.entries(headers).filter(([name]) => !CREDENTIAL_HEADERS.has(name.toLowerCase())),
+          );
+        requested = canonical;
+      }
       const response = await request({
         url: requested.href,
         method,
-        headers: input.headers ?? {},
+        headers,
         ...(body === undefined ? {} : { body }),
       });
       if (response.statusCode === 401 || response.statusCode === 403) {
@@ -90,19 +108,16 @@ const clientFor = (request: GitHttpRequestFn, signal?: AbortSignal): git.HttpCli
           ...(TRANSIENT_STATUSES.has(response.statusCode) ? { transient: true } : {}),
         });
       const effective = URL.parse(response.url);
-      // The Git library does not rebase upload-pack after redirected discovery.
+      // The Git library does not rebase upload-pack after redirected discovery. The HTTP
+      // client already refused any hop that downgrades HTTPS.
       if (
         method === "GET" &&
         requested.pathname.endsWith(DISCOVERY_SUFFIX) &&
-        effective?.origin === requested.origin &&
+        effective !== null &&
         effective.search === requested.search &&
         effective.pathname.endsWith(DISCOVERY_SUFFIX)
-      ) {
-        rewrites = {
-          original: requested.pathname.slice(0, -DISCOVERY_SUFFIX.length) + UPLOAD_SUFFIX,
-          canonical: effective.pathname.slice(0, -DISCOVERY_SUFFIX.length) + UPLOAD_SUFFIX,
-        };
-      }
+      )
+        relocated = { original: uploadUrl(requested), canonical: uploadUrl(effective) };
       return {
         ...response,
         body: (async function* () {
@@ -136,12 +151,9 @@ const safeGitFailure = (source: string, cause: unknown): SourceAcquisitionError 
 
 const gitHttpUrl = (source: string) => source.replace(/\/+$/u, "");
 
-const namesFor = (ref: string): readonly string[] =>
-  ref === "HEAD" || ref.startsWith("refs/") ? [ref] : [`refs/tags/${ref}`, `refs/heads/${ref}`];
-
 const findRef = async (http: git.HttpClient, url: string, ref: string) => {
   const refs = await git.listServerRefs({ http, url, peelTags: true });
-  const names = namesFor(ref);
+  const names = gitRefCandidates(ref);
   const matches = refs.filter((entry) => names.includes(entry.ref));
   if (matches.length !== 1) return undefined;
   const found = matches[0];

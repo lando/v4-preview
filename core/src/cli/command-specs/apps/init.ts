@@ -139,7 +139,8 @@ export const initSpec: LandoCommandSpec<typeof InitAppResultSchema.Type> = {
         "Remote recipe source URL (for --source=git/tarball); git accepts @ref (tag, branch, or full commit SHA).",
     }),
     "git-credential-helper": Flags.boolean({
-      description: "Allow host Git credentials only for the explicitly selected HTTPS Git recipe.",
+      description:
+        "Let host Git use your credential helper for the HTTPS --source=git URL without asking; never for its extends: parents.",
       default: false,
     }),
     id: Flags.string({ description: "Recipe id for --source=registry." }),
