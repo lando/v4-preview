@@ -875,11 +875,11 @@ In CI the gate is the `Check guide drift` step of the `guide-scenarios-<platform
 | Input | Where it comes from |
 | --- | --- |
 | Changed paths | The diff from the merge base of the two SHAs to the head SHA. Both sides of a rename count. Commits that landed on the base branch after the pull request branched are not part of it. |
-| Container-command baseline | The checked-out `scripts/guides/container-command-baseline.json` compared with the file at the base SHA itself, not the merge base, so an allowance from an older ancestor cannot excuse a new entry. The totals are compared, so an entry may move with its page when that page is removed; the total never grows. |
-| Home-guide map, guides, and fixtures | The checked-out tree. The SHAs select changed paths only. |
+| Container-command baseline | The checked-out `scripts/guides/container-command-baseline.json` compared with the file at the merge base of the two SHAs. Entries removed on the base branch after the branch point do not count as additions by this pull request. An allowance may move with its page when that page is removed. A different command is a new entry, even if the total entry count stays the same. |
+| Home-guide map, guides, and fixtures | The checked-out tree. The SHAs select changed paths and the historical baseline, not the checked-out content. |
 | Skip | Exactly one `Guide-Coverage-Skip: <reason>` line in the pull request body, with a reason of at least 24 characters. More than one line fails the gate as ambiguous. |
 
-The gate fails closed. If only one SHA variable is set, the gate says so and exits 1. If a SHA is not a commit in the checkout, the two commits share no ancestor, or a git command that lists the changes exits nonzero, the gate prints `GitChangeError` with the failed command and a fix, and exits 1. A failed read of the baseline at the base stops the gate the same way, with `GitChangeError`, the failed command, and a fix. The checkout needs full history (`fetch-depth: 0`). The body lookup is its own shell line, so a failed `gh pr view` fails the step before the gate runs instead of handing it an empty body.
+The gate fails closed. If only one SHA variable is set, the gate says so and exits 1. If a SHA is not a commit in the checkout, the two commits share no ancestor, or a git command that lists the changes exits nonzero, the gate prints `GitChangeError` with the failed command and a fix, and exits 1. A failed read of the baseline at the merge base stops the gate the same way, with `GitChangeError`, the failed command, and a fix. The checkout needs full history (`fetch-depth: 0`). The body lookup is its own shell line, so a failed `gh pr view` fails the step before the gate runs instead of handing it an empty body.
 
 Map diagnostics and baseline growth are printed first and fail the gate even when a valid skip is present. A skip exempts only features whose home guide was not touched. The output and the step summary name the comparison, each touched feature with its paths and guide, the skip reason, and the features the skip exempted.
 
@@ -890,7 +890,7 @@ git fetch origin main
 bun run check:guide-drift
 ```
 
-It compares the merge base of `HEAD` and `origin/main` with the files on disk. That is a net difference: staged and unstaged edits count, untracked files that git does not ignore count, and an edit you staged and then restored on disk does not. The baseline is compared with the tip of the base ref. Choose another base with `--base <ref>` or `GUIDE_DRIFT_BASE_REF`; these select the working-tree comparison, while the two SHA variables are separate and `--base` cannot be combined with them. A base ref that does not resolve fails the gate, so a bare run is never a silent pass. To preview a skip, set `GUIDE_DRIFT_PR_BODY` to the line you plan to put in the pull request body.
+It compares the merge base of `HEAD` and `origin/main` with the files on disk. That is a net difference: staged and unstaged edits count, untracked files that git does not ignore count, and an edit you staged and then restored on disk does not. The baseline uses that same merge base. Choose another base with `--base <ref>` or `GUIDE_DRIFT_BASE_REF`; these select the working-tree comparison, while the two SHA variables are separate and `--base` cannot be combined with them. A base ref that does not resolve fails the gate, so a bare run is never a silent pass. To preview a skip, set `GUIDE_DRIFT_PR_BODY` to the line you plan to put in the pull request body.
 
 ## Guide e2e smoke subset
 
