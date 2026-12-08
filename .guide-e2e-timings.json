@@ -29,6 +29,7 @@
     "test/scenarios/generated/guides/node/package-manager-from-dev-engines.test.ts": 64416,
     "test/scenarios/generated/guides/node/shared-package-cache-across-apps.test.ts": 28414,
     "test/scenarios/generated/guides/node/vite-dev-server.test.ts": 30183,
+    "test/scenarios/generated/guides/php-settings/ini-restart.test.ts": 60000,
     "test/scenarios/generated/guides/php-upload-limits/lemp-upload-limits.test.ts": 150000,
     "test/scenarios/generated/guides/rails-testing/rails-tests.test.ts": 166457,
     "test/scenarios/generated/guides/service-logs/start-failure-tail.test.ts": 5723,

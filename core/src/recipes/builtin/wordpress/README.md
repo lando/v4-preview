@@ -13,7 +13,7 @@ the generated tooling or place the application files in the app yourself.
 - `appserver`: `php:8.4` by default (prompt: `php`), `framework: wordpress`,
   with mysqli and pinned, checksum-verified WP-CLI on stock images,
   with the 512M memory limit and 100 MB upload limit from Lando's stock PHP
-  baseline (`conf.d/10-lando-baseline.ini`); a later drop-in such as `zz-custom.ini` changes them.
+  baseline (`conf.d/10-lando-baseline.ini`); set `ini:` on `appserver` to change them.
 - `database`: `mariadb`.
 - `cache`: `redis` (only when prompt `redis` answers `true`).
 
