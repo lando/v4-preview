@@ -533,7 +533,9 @@ test("waits for the final MongoDB listener before inspecting the root catalog", 
       }
       if (listenerChecks < 2) prematureCatalogReads++;
       const script = options.env?.LANDO_MONGO_EVAL ?? "";
-      return reply(script.includes("ping:1") ? "{ ok: 1 }\n" : "1\n");
+      return reply(
+        script.includes("ping:1") ? "{ ok: 1 }\n" : script.includes("usersInfo") ? "user:1\n" : "1\n",
+      );
     },
     true,
   );

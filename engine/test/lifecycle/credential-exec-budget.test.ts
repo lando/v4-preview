@@ -6,6 +6,7 @@ import { type RuntimeProviderShape, type StateStoreShape, physicalVolumeLockKey 
 import { Effect } from "effect";
 import { activation } from "./activation-credentials-support.ts";
 import { replyStream } from "./database-fake-support.ts";
+import { coldMongoServer, mongoExec } from "./mongodb-fake-support.ts";
 import { mssqlExec } from "./mssql-exec-support.ts";
 import { coldMysqlServer, mysqlExec } from "./mysql-fake-support.ts";
 import { coldPostgresServer, postgresExec } from "./postgres-fake-support.ts";
@@ -187,5 +188,20 @@ test("a cold PostgreSQL start adopts the administrator within its exec budget", 
     "app_user@10.89.0.2",
     "app_user@10.89.0.2",
   ]);
+  expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
+});
+
+test("a cold MongoDB start adopts the administrator within its exec budget", async () => {
+  const fixture = await seededActivation("mongodb");
+  const server = coldMongoServer();
+  const { counted, phases, verifySessions } = countPhases(fixture, mongoExec(server));
+
+  expect(await fixture.run("created", counted, true)).toEqual([]);
+
+  expect(server.writes).toEqual(["createUser lando_admin as app_user"]);
+  expect(phases()).toEqual({ prepare: 6, lock: 3, writes: 2, verify: 3 });
+  // The Lando-owned administrator proves its marker and reads the users; the app user then
+  // authenticates on a connection of its own.
+  expect(verifySessions(server.sessions)).toEqual(["lando_admin", "lando_admin", "app_user"]);
   expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
 });

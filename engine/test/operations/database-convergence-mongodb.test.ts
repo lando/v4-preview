@@ -113,7 +113,7 @@ const catalogHandler = (options: {
       return result({ stdout: "1\n" });
     }
     if (isUserInfo(request)) {
-      return result({ stdout: `${options.usersInfo ?? "1"}\n` });
+      return result({ stdout: `user:${options.usersInfo ?? "1"}\n` });
     }
     if (isPing(request)) {
       return options.appLogin ?? result({ stdout: "{ ok: 1 }\n" });
@@ -269,7 +269,7 @@ describe("mongodb credential adapter delta", () => {
     const adapter = mongodb(
       makeContext({
         handle: (request) => {
-          if (isUserInfo(request)) return result({ stdout: "1\n" });
+          if (isUserInfo(request)) return result({ stdout: "user:1\n" });
           if (isPing(request)) {
             // Unrelated missing-db style noise must not drive user creation.
             return result({
@@ -288,7 +288,7 @@ describe("mongodb credential adapter delta", () => {
   });
 
   test("empty or unexpected usersInfo is a preflight failure and never plans createUser", async () => {
-    for (const usersInfo of ["", "2", "present", "0\nmalformed extra output"]) {
+    for (const usersInfo of ["", "user:2", "present", "1", "user:0\nmalformed extra output"]) {
       const calls: ClientRequest[] = [];
       const adapter = mongodb(
         makeContext({
@@ -338,4 +338,50 @@ describe("mongodb credential adapter delta", () => {
       expect(step.request.env?.MONGO_TARGET_PASSWORD).toBe(CANARY);
     }
   });
+});
+
+describe("mongodb administrator adoption", () => {
+  const admin: AdminCredential = { user: "app", password: "admin-pass" };
+  const managed: AdminCredential = { user: "lando_admin", password: "ManagedSeed1!" };
+
+  test.each([
+    ["absent", "user:1\nreserved:0\n", "observed"],
+    ["present", "user:1\nreserved:1\n", "refused"],
+    ["unreadable", "user:1\n", "refused"],
+  ] as const)(
+    "reads whether the reserved administrator is %s with the desired user",
+    async (_case, stdout, outcome) => {
+      const requests: ClientRequest[] = [];
+      const handle = catalogHandler({});
+      const adapter = mongodb(
+        makeContext({
+          handle: (request) => {
+            requests.push(request);
+            return isUserInfo(request) ? result({ stdout }) : handle(request);
+          },
+        }),
+      );
+
+      const exit = await runExit(adapter.observe(admin, { adopt: managed }));
+
+      expect(requests.filter(isUserInfo).map((request) => request.env?.MONGO_RESERVED_USER)).toEqual([
+        "lando_admin",
+      ]);
+      if (outcome === "observed")
+        expect(exit).toMatchObject({
+          _tag: "Success",
+          value: {
+            kind: "observed",
+            delta: [],
+            adoption: { env: { LANDO_MANAGED_PASSWORD: managed.password } },
+          },
+        });
+      else
+        expect(exit).toMatchObject(
+          Exit.fail(
+            expect.objectContaining({ message: expect.stringContaining("reserved MongoDB administrator") }),
+          ),
+        );
+    },
+  );
 });
