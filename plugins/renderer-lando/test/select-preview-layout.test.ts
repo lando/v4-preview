@@ -79,6 +79,21 @@ describe("resolveSelectPreviewLayout", () => {
     expect(resolved.mode).toBe("stack");
   });
 
+  test("fits a short list above its preview without reserving unused list rows", () => {
+    const input = {
+      cols: 50,
+      rows: 13,
+      hasPreview: true,
+      optionCount: 2,
+      issueRows: 0,
+      searchRows: 0,
+    };
+    expect(layout(input)).toMatchObject({ mode: "stack", listRows: 2, previewRows: 4 });
+    expect(layout({ ...input, rows: 12 }).mode).toBe("hide");
+    expect(layout({ ...input, searchRows: 1 }).mode).toBe("hide");
+    expect(layout({ ...input, issueRows: 1 }).mode).toBe("hide");
+  });
+
   test("hides preview when hasPreview is false at 80x24", () => {
     const resolved = layout({
       cols: 80,
