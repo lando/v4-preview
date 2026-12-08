@@ -4448,7 +4448,7 @@ describe("AppPlannerLayer.layer", () => {
     expect(servicePlan?.healthcheck).not.toHaveProperty("startIntervalSeconds");
   });
 
-  test.each([2, 1e-7])(
+  test.each([2, 0.0015])(
     "retains Lando startIntervalSeconds %p in the plan and emits a native start_interval of the same duration",
     async (startIntervalSeconds) => {
       // Given

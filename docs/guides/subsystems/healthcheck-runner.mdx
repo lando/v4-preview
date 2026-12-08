@@ -19,6 +19,8 @@ Execution metadata `target: service | host` and `user: ContainerUser` survives e
 
 Literal `false` reads back as `false` in `lando app:config`. Disabled objects (`disable: true`, `test: [NONE]`, `kind: none`) retain normalized settings and execution metadata as `kind: none` when any remain; an otherwise empty disabled object becomes `false`. Executable fields are dropped, but malformed commands, retries, or durations still fail validation, and disabling cannot hide unsupported native execution metadata. Conflicting Lando and Compose fields in one source fail validation. Across layers, lint warns and Lando fields take precedence, so an inherited `command:` wins over `disable: true`. Use literal `false` to replace a lower probe and turn it off. Disabled objects merge as ordinary mappings and inherited siblings remain subject to validation.
 
+Native `healthcheck` durations must be 0 or at least 1 ms of whole nanoseconds after rounding, and fit the safe-integer nanosecond range. Lint and planning report any other authored value as `landofile.healthcheck` with reason `duration-out-of-range` at the field the author wrote (`interval` or `intervalSeconds`, and so on), after expressions resolve and Lando-over-Compose precedence applies. A disabled native probe lowers only its start interval, so only `start_interval` or `startIntervalSeconds` is checked there. Container lowering applies the same rule and refuses a contributed probe that planning never saw with `ProviderConfigError` before provider action. Readiness timing has no floor.
+
 ```yaml
 services:
   db:

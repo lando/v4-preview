@@ -3,6 +3,7 @@ import {
   ComposeDurationSecondsField,
   ServiceName,
   type ServicePlan,
+  nativeHealthcheckDurationNs,
   probeTargetError,
 } from "@lando/sdk/schema";
 import { Predicate, Result, Schema } from "effect";
@@ -25,29 +26,29 @@ export const normalizeEntrypoint = (
   return [...entrypoint];
 };
 
-const NANOSECONDS_PER_SECOND = 1_000_000_000;
-const MINIMUM_HEALTHCHECK_DURATION_NS = 1_000_000;
-
 type HealthcheckDurationField = "interval" | "timeout" | "start_period" | "start_interval";
 
 /**
- * Integer nanoseconds for a native healthcheck duration. Container engines take int64
- * nanoseconds and treat 0 as "inherit the image default", so a positive value below 1 ms
- * or one past the safe-integer range is refused rather than sent as 0 or a float.
+ * Integer nanoseconds for a native healthcheck duration. Planning reports authored durations an
+ * engine cannot take; this refuses any that reach lowering anyway, such as plugin-contributed probes.
  */
 const healthcheckDurationNs = (field: HealthcheckDurationField, seconds: number): number => {
-  const nanoseconds = Math.round(seconds * NANOSECONDS_PER_SECOND);
-  if (!Number.isSafeInteger(nanoseconds) || nanoseconds < 0)
-    throw new ContainerPlanError(
-      `Healthcheck ${field} of ${seconds} seconds is outside the range a container engine accepts.`,
-      { field, seconds },
-    );
-  if (seconds > 0 && nanoseconds < MINIMUM_HEALTHCHECK_DURATION_NS)
-    throw new ContainerPlanError(
-      `Healthcheck ${field} of ${seconds} seconds is below the 1 ms container engines accept; use 0 or at least 1ms.`,
-      { field, seconds },
-    );
-  return nanoseconds;
+  const nanoseconds = nativeHealthcheckDurationNs(seconds);
+  if (Result.isSuccess(nanoseconds)) return nanoseconds.success;
+  switch (nanoseconds.failure) {
+    case "out-of-range":
+      throw new ContainerPlanError(
+        `Healthcheck ${field} of ${seconds} seconds is outside the range a container engine accepts.`,
+        { field, seconds },
+      );
+    case "below-minimum":
+      throw new ContainerPlanError(
+        `Healthcheck ${field} of ${seconds} seconds is below the 1 ms container engines accept; use 0 or at least 1ms.`,
+        { field, seconds },
+      );
+    default:
+      return nanoseconds.failure satisfies never;
+  }
 };
 
 /** Native StartInterval nanoseconds from the healthcheck compose extension only. */

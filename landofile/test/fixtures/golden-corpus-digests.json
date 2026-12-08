@@ -340,6 +340,10 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/healthcheck-duration-out-of-range",
+      "digest": "8baa8f4b6f9bbb649b9e85957ecc488ef94c44db788466f7e4849128ebe0fd93"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/key-renamed-dockerfile-inline",
       "invalid": {
         "status": "invalid",
