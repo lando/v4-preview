@@ -16,7 +16,6 @@ import { normalizeRecipeSubpath, resolveRecipeManifest } from "./source-support"
 export interface ResolveGitRecipeSourceOptions {
   readonly url: string;
   readonly ref?: string;
-  readonly hostCredentialOrigin?: string;
   readonly onWarn?: (message: string) => void | Promise<void>;
   readonly path?: string;
   readonly sources: SourceSession;
@@ -67,9 +66,6 @@ export const resolveGitRecipeSource = async (
         ...(options.ref === undefined ? {} : { ref: options.ref }),
       },
       {
-        ...(options.hostCredentialOrigin === undefined
-          ? {}
-          : { hostCredentialOrigin: options.hostCredentialOrigin }),
         ...(options.onWarn === undefined
           ? {}
           : {

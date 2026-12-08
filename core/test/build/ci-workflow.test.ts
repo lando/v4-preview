@@ -788,15 +788,11 @@ describe("ci workflow", () => {
     }
   });
 
-  test("uses the built Linux x64 binary to test Git acquisition without host Git", async () => {
+  test("every platform build tests Git acquisition without host Git on its own binary", async () => {
     const jobs = findIndentedBlock(await readWorkflow(), "jobs");
     for (const platform of CI_PLATFORMS) {
       const job = findIndentedBlock(jobs, `build-${platform.id}`, 2);
       const command = "        run: bun run test:selection compiled-git-sources";
-      if (platform.id !== "linux-x64") {
-        expect(job).not.toContain(command);
-        continue;
-      }
       const step = `      - name: Verify compiled Git sources without host Git
         env:
           LANDO_TEST_COMPILED_CLI: ./dist/${platform.binaryName}

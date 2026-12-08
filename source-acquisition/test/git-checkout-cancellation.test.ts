@@ -78,21 +78,24 @@ test("interrupting a local checkout drains its active batch, stops later batches
           if (signal === undefined) throw new Error("expected cancellation signal");
           signal.addEventListener("abort", () => aborted.resolve(), { once: true });
           await copyMetadata(work, dest);
-          await checkoutGit(dest, commit, signal, {
-            ...fs,
-            writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
-              if (!String(args[0]).endsWith(".txt")) return fs.writeFile(...args);
-              started += 1;
-              const first = started === 1;
-              try {
-                await fs.writeFile(...args);
-                if (first) {
-                  entered.resolve(signal);
-                  await release.promise;
+          await checkoutGit(dest, commit, {
+            signal,
+            filesystem: {
+              ...fs,
+              writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
+                if (!String(args[0]).endsWith(".txt")) return fs.writeFile(...args);
+                started += 1;
+                const first = started === 1;
+                try {
+                  await fs.writeFile(...args);
+                  if (first) {
+                    entered.resolve(signal);
+                    await release.promise;
+                  }
+                } finally {
+                  completed += 1;
                 }
-              } finally {
-                completed += 1;
-              }
+              },
             },
           });
           return { commit };
@@ -149,22 +152,25 @@ test("cancelled checkout waits for a concurrent directory mutation before return
     let completed = false;
     let settled = false;
     let reached = 0;
-    const running = checkoutGit(dest, commit, controller.signal, {
-      ...fs,
-      mkdir: async (filepath) => {
-        const path = normalize(filepath);
-        if (path !== join(dest, "first") && path !== join(dest, "second")) return fs.mkdir(filepath);
-        reached += 1;
-        if (reached === 1) {
-          await release.promise;
+    const running = checkoutGit(dest, commit, {
+      signal: controller.signal,
+      filesystem: {
+        ...fs,
+        mkdir: async (filepath) => {
+          const path = normalize(filepath);
+          if (path !== join(dest, "first") && path !== join(dest, "second")) return fs.mkdir(filepath);
+          reached += 1;
+          if (reached === 1) {
+            await release.promise;
+            const result = await fs.mkdir(filepath);
+            completed = true;
+            return result;
+          }
           const result = await fs.mkdir(filepath);
-          completed = true;
+          controller.abort();
+          entered.resolve();
           return result;
-        }
-        const result = await fs.mkdir(filepath);
-        controller.abort();
-        entered.resolve();
-        return result;
+        },
       },
     }).then(
       () => {

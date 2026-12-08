@@ -27,7 +27,7 @@ const advertisedHead = [
 ].join("");
 
 for (const owner of ["landofile", "recipe"]) {
-  for (const mode of ["public", "blocked", ...(owner === "recipe" ? ["opt-in", "foreign"] : [])]) {
+  for (const mode of ["public", "challenged", "foreign"]) {
     test(`${owner} Git HTTP uses the invocation network policy (${mode})`, async () => {
       const observed: ProcessSpawnOptions[] = [];
       const requests: { readonly url: string; readonly init?: RequestInit }[] = [];
@@ -89,10 +89,8 @@ for (const owner of ["landofile", "recipe"]) {
       if (resolve === undefined) throw new Error("composition must supply git ref resolution");
       const acquisition = resolve({
         url: "https://example.test/repo.git",
-        ...(mode === "opt-in" || mode === "foreign" ? { hostCredentialOrigin: "https://example.test" } : {}),
       });
-      if (mode === "blocked" || mode === "foreign")
-        await expect(acquisition).rejects.toMatchObject({ kind: "auth" });
+      if (mode === "foreign") await expect(acquisition).rejects.toMatchObject({ kind: "auth" });
       else expect(await acquisition).toBe(commit);
       expect(requests.map(({ url }) => url)).toEqual([
         "https://example.test/repo.git/info/refs?service=git-upload-pack",
@@ -100,7 +98,7 @@ for (const owner of ["landofile", "recipe"]) {
       ]);
       expect(requests[0]?.init).toMatchObject({ proxy: { url: proxy } });
       const authenticated = observed.find((entry) => entry.args?.includes(`http.proxy=${proxy}`));
-      if (mode === "opt-in") {
+      if (mode === "challenged") {
         expect(authenticated?.args).toContain("http.followRedirects=false");
       } else {
         expect(observed).toHaveLength(0);
@@ -109,7 +107,7 @@ for (const owner of ["landofile", "recipe"]) {
   }
 }
 
-test("HTTPS Git discovery refuses a redirect to plain HTTP even with host credentials opted in", async () => {
+test("HTTPS Git discovery refuses a redirect to plain HTTP before any credential fallback", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lando-git-redirect-"));
   const cert = join(directory, "cert.pem");
   const key = join(directory, "key.pem");
@@ -179,7 +177,6 @@ test("HTTPS Git discovery refuses a redirect to plain HTTP even with host creden
       if (resolve === undefined) throw new Error("composition must supply Git discovery");
       const error = await resolve({
         url: new URL("repo.git", origin.url).href,
-        hostCredentialOrigin: origin.url.origin,
       }).catch((cause: unknown) => cause);
       expect(error).toMatchObject({ kind: "fetch-failed" });
       expect(error).not.toHaveProperty("transient");

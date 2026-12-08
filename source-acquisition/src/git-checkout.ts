@@ -16,9 +16,14 @@ type CheckoutFilesystem = Pick<
 export const checkoutGit = async (
   dir: string,
   ref: string,
-  signal?: AbortSignal,
-  filesystem: CheckoutFilesystem = fs,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly filesystem?: CheckoutFilesystem;
+    /** The `cache` the fetch used, so checkout reuses its parsed packfile instead of reading it again. */
+    readonly cache?: object;
+  } = {},
 ): Promise<void> => {
+  const { signal, filesystem = fs } = options;
   signal?.throwIfAborted();
   const pending = new Set<Promise<unknown>>();
   let closed = false;
@@ -60,6 +65,7 @@ export const checkoutGit = async (
       force: true,
       nonBlocking: true,
       batchSize: 32,
+      ...(options.cache === undefined ? {} : { cache: options.cache }),
       onProgress: () => {
         if (signal?.aborted) {
           closed = true;

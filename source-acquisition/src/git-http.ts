@@ -199,8 +199,11 @@ export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
         await git.init({ fs, dir: input.dest });
         ownedGit = true;
         await git.addRemote({ fs, dir: input.dest, remote: "origin", url });
+        // One cache for the whole operation: checkout reads the pack fetch already indexed.
+        const cache = {};
         const fetched = await git.fetch({
           fs,
+          cache,
           http,
           dir: input.dest,
           remote: "origin",
@@ -213,7 +216,7 @@ export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
         });
         if (fetched.fetchHead === null) throw new Error("Git remote has no commits");
         const commit = (
-          await git.readCommit({ fs, dir: input.dest, oid: fetched.fetchHead })
+          await git.readCommit({ fs, cache, dir: input.dest, oid: fetched.fetchHead })
         ).oid.toLowerCase();
         if (exact && commit !== ref.toLowerCase())
           throw new SourceAcquisitionError({
@@ -225,7 +228,10 @@ export const makeBundledGitTransport = (httpClient: GitHttpClient) => ({
             actual: commit,
           });
         input.signal?.throwIfAborted();
-        await checkoutGit(input.dest, commit, input.signal);
+        await checkoutGit(input.dest, commit, {
+          cache,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
         await rm(join(input.dest, ".git"), { recursive: true, force: true });
         input.signal?.throwIfAborted();
         return { commit };

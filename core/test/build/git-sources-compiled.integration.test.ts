@@ -5,6 +5,10 @@ import { join, resolve } from "node:path";
 import { MIDDLE, withGitRecipeRepository } from "../_support/git-recipe-http.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
+// Windows spells PATH in any case; drop every spelling so the child sees only the one set here.
+const inheritedWithoutPath = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"),
+);
 test.skipIf(suppliedBinary === undefined)(
   "compiled CLI acquires a non-tip HTTP Git include and recipe without host git",
   async () => {
@@ -29,7 +33,7 @@ includes:
 `,
       );
       const env = {
-        ...process.env,
+        ...inheritedWithoutPath,
         HOME: root,
         PATH: emptyPath,
         LANDO_USER_CACHE_ROOT: join(root, "cache"),
@@ -87,7 +91,7 @@ includes:
 );
 
 test.skipIf(suppliedBinary === undefined)(
-  "compiled CLI rejects an implicit include challenge without invoking host Git",
+  "compiled CLI never sends a plain-HTTP include challenge to host Git",
   async () => {
     if (suppliedBinary === undefined) throw new Error("Missing compiled CLI");
     const root = await mkdtemp(join(tmpdir(), "lando-include-no-helper-"));
@@ -125,7 +129,7 @@ includes:
         cmd: [resolve(suppliedBinary), "app:config", "--format=json"],
         cwd: root,
         env: {
-          ...process.env,
+          ...inheritedWithoutPath,
           HOME: root,
           PATH: bin,
           LANDO_USER_CACHE_ROOT: join(root, "cache"),
@@ -146,6 +150,96 @@ includes:
       expect(stdout + stderr).toContain("LandofileIncludeError");
       expect(requests).toBe(1);
       await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(suppliedBinary === undefined || process.platform === "win32" || Bun.which("openssl") === null)(
+  "compiled CLI retries an HTTPS include challenge through non-interactive host Git",
+  async () => {
+    if (suppliedBinary === undefined) throw new Error("Missing compiled CLI");
+    const root = await mkdtemp(join(tmpdir(), "lando-include-credentials-"));
+    const key = join(root, "key.pem");
+    const cert = join(root, "cert.pem");
+    const generated = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    if (generated.exitCode !== 0) throw new Error(generated.stderr.toString());
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { key: Bun.file(key), cert: Bun.file(cert) },
+      fetch: () => new Response("Authorization required", { status: 401 }),
+    });
+    try {
+      const bin = join(root, "bin");
+      await mkdir(bin);
+      await writeFile(
+        join(bin, "git"),
+        `#!/bin/sh
+env > "${join(root, "git.env")}"
+printf '%s\n' "$@" > "${join(root, "git.args")}"
+exit 5
+`,
+        { mode: 0o700 },
+      );
+      await writeFile(
+        join(root, ".lando.yml"),
+        `name: credential-git-include
+runtime: 4
+includes:
+  - source: ${server.url.origin}/private.git
+    path: fragment.yml
+`,
+      );
+      const proc = Bun.spawn({
+        cmd: [resolve(suppliedBinary), "app:config", "--format=json"],
+        cwd: root,
+        env: {
+          ...inheritedWithoutPath,
+          HOME: root,
+          PATH: bin,
+          LANDO_NETWORK_CA_CERTS: cert,
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+          LANDO_USER_DATA_ROOT: join(root, "data"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+        },
+        timeout: 20_000,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [code, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      expect(code, stdout + stderr).not.toBe(0);
+      expect(stdout + stderr).toContain("LandofileIncludeError");
+      const env = await Bun.file(join(root, "git.env")).text();
+      expect(env).toContain("GIT_TERMINAL_PROMPT=0\n");
+      expect(env).toContain("GCM_INTERACTIVE=never\n");
+      expect(env).toMatch(/^GIT_ASKPASS=$/mu);
+      expect(await Bun.file(join(root, "git.args")).text()).toContain("http.followRedirects=false\n");
     } finally {
       await server.stop(true);
       await rm(root, { recursive: true, force: true });
@@ -175,7 +269,7 @@ test.skipIf(suppliedBinary === undefined)(
         ],
         cwd: root,
         env: {
-          ...process.env,
+          ...inheritedWithoutPath,
           HOME: root,
           PATH: emptyPath,
           LANDO_USER_CACHE_ROOT: join(root, "cache"),

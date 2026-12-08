@@ -14,9 +14,9 @@ const credentialScope = (source: string, message: string) =>
   });
 
 /**
- * Run one authorized HTTPS network command through host Git with credential helpers,
- * pinned to the selected origin: no redirects, verified TLS, and no `insteadOf` rewrite
- * to another origin or protocol.
+ * Run one HTTPS network command through host Git with the user's stored credentials,
+ * pinned to the origin that challenged: no redirects, verified TLS, and no `insteadOf`
+ * rewrite to another origin or protocol.
  */
 export const credentialNetwork = async (
   input: { readonly url: string },
@@ -63,5 +63,20 @@ export const credentialNetwork = async (
     if (redirects !== "false")
       throw credentialScope(input.url, "Host Git could not disable redirects for this source.");
   }
-  return run([...local, ...args], scoped);
+  try {
+    return await run([...local, ...args], scoped);
+  } catch (error) {
+    if (
+      !(error instanceof SourceAcquisitionError) ||
+      (error.kind !== "auth" && error.kind !== "fetch-failed")
+    )
+      throw error;
+    const origin = httpsOrigin(input.url);
+    throw new SourceAcquisitionError({
+      kind: "auth",
+      source: error.source,
+      message: `${origin} requires authentication, and Git found no working stored credentials for it. Git reported: ${error.message}`,
+      remediation: `Store credentials for ${origin} in your Git credential helper (for GitHub, run \`gh auth login\` and \`gh auth setup-git\`), then retry, or use the repository's SSH URL.`,
+    });
+  }
 };

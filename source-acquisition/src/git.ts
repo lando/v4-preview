@@ -1,5 +1,5 @@
 import type { ProcessRunner } from "@lando/sdk/services";
-import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
+import { SourceAcquisitionError, displaySource } from "./errors.ts";
 import { type GitInput, makeHostGitTransport, requireLiteralRef } from "./git-host.ts";
 import type { GitHttpClient, makeBundledGitTransport } from "./git-http.ts";
 import type { GitTransportOptions } from "./git-trust.ts";
@@ -12,18 +12,19 @@ export type { GitTransport } from "./types.ts";
 
 type BundledGitTransport = ReturnType<typeof makeBundledGitTransport>;
 
-/** HTTP(S) through Lando's bundled Git; host Git for everything else and for authorized credentials. */
+/**
+ * HTTP(S) through Lando's bundled Git; host Git for everything else, and for an HTTPS
+ * source whose origin challenges for credentials.
+ */
 export const makeGitTransport = (
   runner: typeof ProcessRunner.Service,
   options: GitTransportOptions & { readonly http?: GitHttpClient } = { systemCaPems: () => [] },
 ): GitTransport => {
   const host = makeHostGitTransport(runner, options);
-  /** A same-origin challenge reaches host Git only for the HTTPS origin the caller authorized. */
   const overHttp = async <A>(
     input: GitInput,
-    hostCredentialOrigin: string | undefined,
     anonymous: (bundled: BundledGitTransport) => Promise<A>,
-    authenticated: (origin: string) => Promise<A>,
+    authenticated: () => Promise<A>,
   ): Promise<A> => {
     if (options.http === undefined)
       throw new SourceAcquisitionError({
@@ -39,47 +40,48 @@ export const makeGitTransport = (
       if (!(error instanceof GitHttpAuthenticationRequired) || input.signal?.aborted) throw error;
     }
     const origin = httpsOrigin(input.url);
-    if (origin === undefined || origin !== hostCredentialOrigin)
+    if (origin === undefined)
       throw new SourceAcquisitionError({
         kind: "auth",
         source: displaySource(input.url),
-        message: "The Git server requires authentication.",
-        remediation:
-          "Lando fetches HTTPS Git sources without your Git credentials. Use the repository's SSH URL so host Git can sign in with your SSH keys.",
+        message: "The Git server requires authentication over plain HTTP.",
+        remediation: "Use the repository's HTTPS or SSH URL so Git can sign in without exposing credentials.",
       });
     try {
-      return await authenticated(origin);
+      return await authenticated();
     } catch (error) {
-      if (input.signal?.aborted) throw error;
-      const failure = acquisitionError("fetch-failed", input.url, error);
-      if (failure.kind !== "fetch-failed") throw failure;
+      if (
+        input.signal?.aborted ||
+        !(error instanceof SourceAcquisitionError) ||
+        error.kind !== "missing-executable"
+      )
+        throw error;
       throw new SourceAcquisitionError({
-        kind: "auth",
-        source: failure.source,
-        message: failure.message,
-        remediation: failure.remediation,
+        kind: "missing-executable",
+        source: error.source,
+        message: `${origin} requires authentication, and Lando needs host Git to use your stored Git credentials.`,
+        remediation:
+          "Install Git on the host and ensure it is on PATH, then retry, or use the repository's SSH URL.",
       });
     }
   };
   return {
-    resolve: async ({ hostCredentialOrigin, ...input }) => {
+    resolve: async (input) => {
       requireLiteralRef(input);
       if (!isHttpGitUrl(input.url)) return host.resolve(input);
       return overHttp(
         input,
-        hostCredentialOrigin,
         (bundled) => bundled.resolve(input),
-        (origin) => host.resolve({ ...input, hostCredentialOrigin: origin }),
+        () => host.resolve({ ...input, credentialHelper: true }),
       );
     },
-    fetch: async ({ hostCredentialOrigin, ...input }) => {
+    fetch: async (input) => {
       requireLiteralRef(input);
       if (!isHttpGitUrl(input.url)) return host.fetch(input);
       return overHttp(
         input,
-        hostCredentialOrigin,
         (bundled) => bundled.fetch(input),
-        (origin) => host.fetch({ ...input, hostCredentialOrigin: origin }),
+        () => host.fetch({ ...input, credentialHelper: true }),
       );
     },
   };

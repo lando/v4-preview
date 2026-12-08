@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
 import { SourceAcquisitionError, acquisitionError, displaySource } from "./errors.ts";
-import { isHttpGitUrl, isLiteralGitRef } from "./locator.ts";
+import { isLiteralGitRef } from "./locator.ts";
 import { sourceRecords } from "./records.ts";
 import { type Storage, io } from "./storage.ts";
 import { acquireTransport } from "./transport.ts";
@@ -31,13 +31,9 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
         }),
       );
     const pinned = /^[a-f\d]{40}$/iu.test(locator.ref ?? "") ? locator.ref?.toLowerCase() : undefined;
-    const credentials =
-      acquisition.hostCredentialOrigin === undefined
-        ? {}
-        : { hostCredentialOrigin: acquisition.hostCredentialOrigin };
     const verify = acquisition.repair === true;
     const eligibleFallback = (error: SourceAcquisitionError) =>
-      error.kind === "fetch-failed" && (!isHttpGitUrl(locator.url) || error.transient === true);
+      error.kind === "fetch-failed" && error.transient === true;
     if (pinned !== undefined) {
       const snapshot = yield* storage.open(
         { kind: "git", commit: pinned },
@@ -65,7 +61,6 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
             resolve({
               url: locator.url,
               ...(locator.ref === undefined ? {} : { ref: locator.ref }),
-              ...credentials,
               signal,
             }),
           );
@@ -92,7 +87,7 @@ export const gitAcquisition = (options: SourceStoreOptions, storage: Storage) =>
       Effect.gen(function* () {
         const tree = containedPath(stage, "tree");
         const result = yield* acquireTransport(locator.url, (signal) =>
-          transport.fetch({ ...locator, ...credentials, dest: tree, signal }),
+          transport.fetch({ ...locator, dest: tree, signal }),
         );
         const commit = result.commit.toLowerCase();
         if (!/^[a-f\d]{40}$/u.test(commit) || (pinned !== undefined && commit !== pinned))

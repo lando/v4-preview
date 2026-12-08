@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { makeHostGitTransport } from "@lando/source-acquisition/git";
-import { initOptionsFromInput } from "../../src/cli/command-specs/apps/init.ts";
 import { FIRST, MIDDLE, TIP, withGitRecipeRepository } from "../_support/git-recipe-http.ts";
 import { makeTestProcessRunner } from "../_support/recipe-source-session.ts";
 
@@ -40,17 +39,4 @@ describe.skipIf(Bun.which("git") === null)("host Git smart HTTP", () => {
       });
     });
   }
-});
-
-test("native init grants the credential helper only to the opted-in HTTPS origin", () => {
-  const flags = { source: "git", url: "https://recipes.test:444/recipe.git@main" };
-  expect(initOptionsFromInput({ flags }).hostCredentialOrigin).toBeUndefined();
-  expect(
-    initOptionsFromInput({ flags: { ...flags, "git-credential-helper": true } }).hostCredentialOrigin,
-  ).toBe("https://recipes.test:444");
-  expect(() =>
-    initOptionsFromInput({
-      flags: { ...flags, url: "http://recipes.test/recipe.git", "git-credential-helper": true },
-    }),
-  ).toThrow("requires an explicit HTTPS Git recipe source");
 });

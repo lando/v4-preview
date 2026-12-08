@@ -10,9 +10,18 @@ import { SourceAcquisitionError, acquisitionError, displaySource } from "./error
 import { type GitRun, credentialNetwork } from "./git-credentials.ts";
 import { type GitTransportOptions, withGitTrust } from "./git-trust.ts";
 import { gitRefCandidates, isLiteralGitRef } from "./locator.ts";
-import type { GitTransport } from "./types.ts";
 
 export type GitInput = { readonly url: string; readonly ref?: string; readonly signal?: AbortSignal };
+
+/** Lets one run of host Git use the user's stored credentials for an HTTPS origin that challenged. */
+type CredentialHelper = { readonly credentialHelper?: true };
+
+export interface HostGitTransport {
+  readonly resolve: (input: GitInput & CredentialHelper) => Promise<string | undefined>;
+  readonly fetch: (
+    input: GitInput & CredentialHelper & { readonly dest: string },
+  ) => Promise<{ readonly commit: string }>;
+}
 
 export const requireLiteralRef = (input: GitInput): void => {
   if (input.ref !== undefined && !isLiteralGitRef(input.ref))
@@ -54,13 +63,13 @@ const gitProtocol = (url: string): "http" | "https" | "ssh" | "git" | "file" | u
 };
 
 /**
- * Host Git for SSH, scp-style, and local sources, and for HTTPS sources whose caller
- * authorized host credential helpers. HTTP(S) requests use resolved Lando network trust.
+ * Host Git for SSH, scp-style, and local sources, and for HTTPS sources that need the
+ * user's stored credentials. HTTP(S) requests use resolved Lando network trust.
  */
 export const makeHostGitTransport = (
   runner: typeof ProcessRunner.Service,
   transportOptions: GitTransportOptions = { systemCaPems: () => [] },
-): Required<GitTransport> => {
+): HostGitTransport => {
   // One resolution per transport: ls-remote and fetch for the same acquisition share it.
   let trust: Promise<ResolvedNetworkTrust | undefined> | undefined;
   const resolveTrust = transportOptions.trust;
@@ -102,6 +111,8 @@ export const makeHostGitTransport = (
               GIT_TERMINAL_PROMPT: "0",
               GIT_ASKPASS: "",
               SSH_ASKPASS: "",
+              // Git Credential Manager may only return stored credentials, never open a sign-in window.
+              GCM_INTERACTIVE: "never",
               GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
               ...projection?.env,
             },
@@ -142,7 +153,7 @@ export const makeHostGitTransport = (
       const patterns = names.flatMap((name) => [name, `${name}^{}`]);
       const args = ["ls-remote", "--", input.url, ...patterns];
       const output = await withGitTrust(input.url, options, async (projection) => {
-        if (input.hostCredentialOrigin === undefined) return run(args, projection);
+        if (input.credentialHelper !== true) return run(args, projection);
         const temp = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
         try {
           // Scope config discovery to this operation, not the caller's current project.
@@ -168,8 +179,8 @@ export const makeHostGitTransport = (
       const { url, ref, dest } = input;
       const gitdir = join(dest, ".git");
       const location =
-        input.hostCredentialOrigin === undefined ? ["-C", dest] : ["--git-dir", gitdir, "--work-tree", dest];
-      if (input.hostCredentialOrigin === undefined) await run(["init", "-q", "--template=", dest]);
+        input.credentialHelper !== true ? ["-C", dest] : ["--git-dir", gitdir, "--work-tree", dest];
+      if (input.credentialHelper !== true) await run(["init", "-q", "--template=", dest]);
       else {
         await mkdir(dest, { recursive: true });
         await run([...location, "init", "-q", "--template="]);
@@ -177,7 +188,7 @@ export const makeHostGitTransport = (
       const local = [...location, "-c", `core.hooksPath=${join(gitdir, "lando-no-hooks")}`];
       const args = ["fetch", "-q", "--depth", "1", "--no-tags", "--", url, ref ?? "HEAD"];
       await withGitTrust(url, options, (projection) =>
-        input.hostCredentialOrigin === undefined
+        input.credentialHelper !== true
           ? run([...local, ...args], projection)
           : credentialNetwork(input, run, local, args, projection),
       );

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { SourceAcquisitionError } from "../src/errors.ts";
-import { type GitTransport, makeHostGitTransport } from "../src/git.ts";
+import { makeHostGitTransport } from "../src/git.ts";
 import {
   disposeTestSourceStore,
   makeTestProcessRunner,
@@ -242,36 +242,24 @@ describe("SourceSession git acquisition", () => {
     );
   });
 
-  test("stale fallback never reuses a commit cached for a different URL and ref", async () => {
+  test.each([
+    ["ssh: connect to host example.test port 22: Connection timed out", [FULL_SHA]],
+    ["ssh: Could not resolve hostname example.test: Temporary failure in name resolution", [FULL_SHA]],
+    ["ERROR: Repository not found.\nfatal: Could not read from remote repository.", []],
+  ])("an SSH fetch failure %j falls back only when temporary", async (stderr, expected) => {
     const git = makeFakeGitTransport();
-    git.setRef("branch#main", FULL_SHA, { "first.txt": "first\n" });
-    const primed = { url: "https://example.test/recipe.git", ref: "branch#main" };
-    const other = { url: "https://example.test/recipe.git#branch", ref: "main" };
-    const transient = () =>
-      new SourceAcquisitionError({
-        kind: "fetch-failed",
-        transient: true,
-        source: "https://example.test/recipe.git",
-        message: "Network down",
-        remediation: "Check network and retry.",
-      });
+    const locator = { url: "git@example.test:team/repo.git", ref: "main" };
+    git.setRef(locator.ref, FULL_SHA, { "cached.txt": "ok" });
     const stale: string[] = [];
-
     await withTestSources({ git: git.transport }, ({ session }) =>
       Effect.gen(function* () {
-        yield* session.acquireGit(primed);
-        git.nextError = transient();
+        yield* session.acquireGit(locator);
+        git.nextError = new Error(stderr);
         const result = yield* Effect.result(
-          session.acquireGit(other, { onStaleFallback: (commit) => void stale.push(commit) }),
+          session.acquireGit(locator, { onStaleFallback: (commit) => void stale.push(commit) }),
         );
-        expect(result).toMatchObject({ _tag: "Failure", failure: { kind: "fetch-failed" } });
-        expect(stale).toEqual([]);
-        git.nextError = transient();
-        const reopened = yield* session.acquireGit(primed, {
-          onStaleFallback: (commit) => void stale.push(commit),
-        });
-        expect(reopened.key).toEqual({ kind: "git", commit: FULL_SHA });
-        expect(stale).toEqual([FULL_SHA]);
+        expect(result._tag).toBe(expected.length === 0 ? "Failure" : "Success");
+        expect(stale).toEqual(expected);
       }),
     );
   });
@@ -338,37 +326,6 @@ describe("SourceSession git acquisition", () => {
           }),
         );
         expect(result).toMatchObject({ _tag: "Failure", failure: { kind: "integrity-mismatch" } });
-      }),
-    );
-  });
-
-  test("host credential admission stays with one explicit acquisition", async () => {
-    const seen: Array<[string, string | undefined]> = [];
-    const transport: GitTransport = {
-      resolve: async ({ hostCredentialOrigin }) => {
-        seen.push(["resolve", hostCredentialOrigin]);
-        return undefined;
-      },
-      fetch: async ({ dest, ref, hostCredentialOrigin }) => {
-        seen.push(["fetch", hostCredentialOrigin]);
-        await mkdir(dest, { recursive: true });
-        return { commit: ref === "b".repeat(40) ? ref : FULL_SHA };
-      },
-    };
-    const origin = "https://example.test";
-    const url = `${origin}/private.git`;
-    await withTestSources({ git: transport }, ({ session }) =>
-      Effect.gen(function* () {
-        yield* session.acquireGit({ url, ref: "main" }, { hostCredentialOrigin: origin });
-        yield* session.acquireGit({ url, ref: "main" });
-        yield* session.materializeGit({ url, commit: "b".repeat(40) });
-        expect(seen).toEqual([
-          ["resolve", origin],
-          ["fetch", origin],
-          ["resolve", undefined],
-          ["fetch", undefined],
-          ["fetch", undefined],
-        ]);
       }),
     );
   });

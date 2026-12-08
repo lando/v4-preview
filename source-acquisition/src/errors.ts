@@ -127,6 +127,9 @@ export const displaySource = (source: string): string =>
 
 const GIT_AUTH_SIGNATURE =
   /Authentication failed|could not read (?:Username|Password)|Permission denied \(publickey|terminal prompts disabled|HTTP Basic: Access denied|returned error: (?:401|403)\b/iu;
+// Network conditions a later attempt can outlive; anything else from host Git is not retried.
+const GIT_TRANSIENT_SIGNATURE =
+  /Connection timed out|Operation timed out|Connection refused|Network is unreachable|No route to host|Connection reset by peer|Temporary failure in name resolution/iu;
 
 const causeKind = (cause: unknown): string | undefined =>
   typeof cause === "object" && cause !== null && "kind" in cause && typeof cause.kind === "string"
@@ -172,12 +175,14 @@ export const acquisitionError = (
     phase = transportKind === "download-failed" ? "download" : "metadata";
   } else if (kind === "fetch-failed" && GIT_AUTH_SIGNATURE.test(message.replace(URL_SPAN, "")))
     mappedKind = "auth";
+  const transient = mappedKind === "fetch-failed" && GIT_TRANSIENT_SIGNATURE.test(message);
 
   return new SourceAcquisitionError({
     kind: mappedKind,
     source: displaySource(source),
     message: strippedMessage,
     remediation: displaySource(remediation),
+    ...(transient ? { transient: true } : {}),
     ...(phase === undefined ? {} : { phase }),
   });
 };

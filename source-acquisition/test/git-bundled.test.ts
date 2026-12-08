@@ -200,7 +200,6 @@ test.skipIf(Bun.which("git") === null)(
       expect(
         await fallback.fetch({
           url: authorizedUrl,
-          hostCredentialOrigin: new URL(authorizedUrl).origin,
           ref: middle,
           dest: fallbackDest,
         }),
@@ -315,7 +314,7 @@ const fakeStatus =
       body: (async function* () {})(),
     }));
 
-test("host Git requires an explicit matching HTTPS origin and an HTTP auth challenge", async () => {
+test("an HTTPS challenge from the source's origin retries once through host Git with stored credentials", async () => {
   const url = "https://example.test/r.git";
   const calls: (readonly string[])[] = [];
   const commit = "a".repeat(40);
@@ -336,15 +335,11 @@ test("host Git requires an explicit matching HTTPS origin and an HTTP auth chall
   };
   for (const status of [401, 403]) {
     const transport = makeGitTransport(runner, { systemCaPems: () => [], http: fakeStatus(status) });
-    await expect(transport.resolve?.({ url })).rejects.toMatchObject({ kind: "auth" });
-    await expect(
-      transport.resolve?.({ url, hostCredentialOrigin: "https://wrong.test" }),
-    ).rejects.toMatchObject({ kind: "auth" });
-    await expect(
-      transport.resolve?.({ url: "http://example.test/r.git", hostCredentialOrigin: "http://example.test" }),
-    ).rejects.toMatchObject({ kind: "auth" });
+    await expect(transport.resolve?.({ url: "http://example.test/r.git" })).rejects.toMatchObject({
+      kind: "auth",
+    });
     expect(calls).toEqual([]);
-    expect(await transport.resolve?.({ url, hostCredentialOrigin: "https://example.test" })).toBe(commit);
+    expect(await transport.resolve?.({ url })).toBe(commit);
     expect(calls).toHaveLength(4);
     expect(calls[1]).toContain("--get-url");
     expect(calls[2]).toContain("--get-urlmatch");
@@ -354,9 +349,7 @@ test("host Git requires an explicit matching HTTPS origin and an HTTP auth chall
     calls.length = 0;
   }
   const unavailable = makeGitTransport(runner, { systemCaPems: () => [], http: fakeStatus(500) });
-  await expect(
-    unavailable.resolve?.({ url, hostCredentialOrigin: "https://example.test" }),
-  ).rejects.toThrow();
+  await expect(unavailable.resolve?.({ url })).rejects.toThrow();
   expect(calls).toEqual([]);
 });
 
@@ -372,12 +365,7 @@ test.each(["http://example.test/r.git", "https://wrong.test/r.git", "ssh://examp
       },
     };
     const transport = makeGitTransport(runner, { systemCaPems: () => [], http: fakeStatus(401) });
-    await expect(
-      transport.resolve?.({
-        url: "https://example.test/r.git",
-        hostCredentialOrigin: "https://example.test",
-      }),
-    ).rejects.toMatchObject({
+    await expect(transport.resolve?.({ url: "https://example.test/r.git" })).rejects.toMatchObject({
       kind: "auth",
       message: "Host Git rewrites this source to a different origin or protocol.",
     });
@@ -490,11 +478,10 @@ test("missing host Git after an HTTP authentication challenge names Git as the r
       body: (async function* () {})(),
     }));
   const transport = makeGitTransport(runner, { systemCaPems: () => [], http: denied });
-  await expect(
-    transport.resolve?.({ url: "https://example.test/r.git", hostCredentialOrigin: "https://example.test" }),
-  ).rejects.toMatchObject({
+  await expect(transport.resolve?.({ url: "https://example.test/r.git" })).rejects.toMatchObject({
     kind: "missing-executable",
-    remediation: "Install Git on the host and ensure it is on PATH, then retry.",
+    message:
+      "https://example.test requires authentication, and Lando needs host Git to use your stored Git credentials.",
   });
 });
 
@@ -508,12 +495,10 @@ test("missing bundled HTTP adapter never invokes host Git", async () => {
     kind: "fetch-failed",
     message: "Lando's bundled Git HTTP client is unavailable.",
   });
-  await expect(
-    transport.fetch({ url, dest: "unused", hostCredentialOrigin: "https://example.test" }),
-  ).rejects.toMatchObject({ kind: "fetch-failed" });
+  await expect(transport.fetch({ url, dest: "unused" })).rejects.toMatchObject({ kind: "fetch-failed" });
 });
 
-test("an unclassified host Git failure after a challenge remains an authentication failure", async () => {
+test("a host Git failure after a challenge says which credentials to store", async () => {
   const url = "https://example.test/repo.git";
   const transport = makeGitTransport(
     {
@@ -528,13 +513,15 @@ test("an unclassified host Git failure after a challenge remains an authenticati
     },
     { systemCaPems: () => [], http: fakeStatus(401) },
   );
-  await expect(
-    transport.resolve?.({ url, hostCredentialOrigin: "https://example.test" }),
-  ).rejects.toMatchObject({ kind: "auth", message: "repository not found" });
+  await expect(transport.resolve?.({ url })).rejects.toMatchObject({
+    kind: "auth",
+    message: expect.stringContaining("Git reported: repository not found"),
+    remediation: expect.stringContaining("Store credentials for https://example.test"),
+  });
 });
 
 test.skipIf(Bun.which("git") === null)(
-  "authorized host Git overrides URL-specific proxy, CA and redirect config",
+  "credentialed host Git overrides URL-specific proxy, CA and redirect config",
   async () => {
     const source = "https://example.test/repo.git";
     const effective = "https://example.test/mapped.git";
@@ -594,14 +581,12 @@ test.skipIf(Bun.which("git") === null)(
       systemCaPems: () => [],
       trust: { proxy: { https: "http://trusted.test", noProxy: [] }, caPems: ["test-ca"], trustHost: false },
     });
-    expect(await transport.resolve?.({ url: source, hostCredentialOrigin: "https://example.test" })).toBe(
-      commit,
-    );
+    expect(await transport.resolve?.({ url: source })).toBe(commit);
   },
 );
 
 test.skipIf(Bun.which("git") === null || Bun.which("openssl") === null)(
-  "authorized host Git verifies TLS even when GIT_SSL_NO_VERIFY is inherited",
+  "credentialed host Git verifies TLS even when GIT_SSL_NO_VERIFY is inherited",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-git-tls-"));
     const key = join(dir, "key.pem");
@@ -653,9 +638,7 @@ test.skipIf(Bun.which("git") === null || Bun.which("openssl") === null)(
         systemCaPems: () => [],
         http: fakeStatus(401),
       });
-      await expect(
-        transport.resolve?.({ url, hostCredentialOrigin: new URL(url).origin }),
-      ).rejects.toMatchObject({ kind: "auth" });
+      await expect(transport.resolve?.({ url })).rejects.toMatchObject({ kind: "auth" });
       expect(requests).toBe(0);
     } finally {
       for (const [name, value] of Object.entries(inherited)) {
