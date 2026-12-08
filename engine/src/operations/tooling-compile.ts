@@ -34,7 +34,7 @@ import {
   type ToolingEngineResult,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { Effect, Option, Schema, type Scope } from "effect";
+import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -115,9 +115,34 @@ export const stepInvocation = (
 
 export interface CompiledTooling {
   readonly normalized: NormalizedToolingTask;
+  /**
+   * Service a bare `pre-`/`post-` bracket step inherits, forced only when such a step runs.
+   * Undefined keeps the primary-service default.
+   */
+  readonly bracketService: Result.Result<string | undefined, ToolingInputError>;
   readonly invocations: ReadonlyArray<CompiledToolingInvocation>;
   readonly redactionTokens: readonly string[];
 }
+
+const bracketServiceFor = (
+  normalized: NormalizedToolingTask,
+  values: AdmittedToolingInput["values"],
+): Result.Result<string | undefined, ToolingInputError> => {
+  const ref = normalized.service;
+  if (ref === undefined) return Result.succeed(undefined);
+  switch (ref.kind) {
+    case "host":
+      return Result.succeed(undefined);
+    case "service":
+      return Result.succeed(ref.name);
+    case "flag":
+      return Object.hasOwn(values.flags, ref.flag)
+        ? resolveServiceRef(ref, values, normalized)
+        : Result.succeed(undefined);
+    default:
+      return ref satisfies never;
+  }
+};
 
 export interface CompileToolingInput extends Omit<InvocationOptions, "args"> {
   readonly admitted: AdmittedToolingInput;
@@ -210,7 +235,12 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
       yield* validateHostShellSteps(input.name, invocation.hostSteps ?? [], admitted.redactionTokens);
     }
   }
-  return { normalized, invocations, redactionTokens: admitted.redactionTokens };
+  return {
+    normalized,
+    bracketService: bracketServiceFor(normalized, values),
+    invocations,
+    redactionTokens: admitted.redactionTokens,
+  };
 });
 
 export type ToolingExecutionError =

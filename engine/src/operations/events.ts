@@ -4,7 +4,11 @@ import {
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
+import {
+  LandofileEventStepFailedError,
+  ToolingCompileError,
+  type ToolingInputError,
+} from "@lando/sdk/errors";
 import { MessageInfoEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type {
@@ -27,7 +31,7 @@ import {
   ShellRunner,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, type Result } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -179,9 +183,12 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   plan: AppPlan,
   event: LandofileEventName,
   payload?: ExpressionContext["event"],
-  requestSignal?: AbortSignal,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+  } = {},
 ): Effect.fn.Return<void, EventRuntimeError> {
-  const signal = requestSignal ?? (yield* EventInvocationSignal);
+  const signal = options.signal ?? (yield* EventInvocationSignal);
   const redactionOption = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
   const inspectRedactor = Option.isSome(redactionOption)
@@ -319,6 +326,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
         makeEventStepRunners({
           plan,
           event,
+          ...(options.defaultService === undefined ? {} : { defaultService: options.defaultService }),
           ...(signal === undefined ? {} : { signal }),
           events: eventsOption.value,
           privateFileAccess: privateFileAccess.value,

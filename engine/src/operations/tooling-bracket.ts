@@ -10,6 +10,7 @@ import { Effect } from "effect";
 import type { EventRuntimeError } from "../tooling/event-errors.ts";
 import { runAppEvent } from "./events.ts";
 import {
+  type CompiledTooling,
   type ExecuteToolingInput,
   type ToolingExecutionError,
   executeToolingInvocations,
@@ -21,6 +22,7 @@ const bracket = (lookupKey: string, position: "pre" | "post"): LandofileEventNam
 export interface BracketedInvocationsInput<E = never> extends ExecuteToolingInput<E> {
   /** Effective-tooling key the `pre-`/`post-` bracket names derive from. */
   readonly lookupKey: string;
+  readonly bracketService: CompiledTooling["bracketService"];
   readonly signal?: AbortSignal;
 }
 
@@ -39,9 +41,13 @@ export const runBracketedInvocations = Effect.fnUntraced(function* <E = never>(
   ToolingExecutionError | EventRuntimeError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver
 > {
-  yield* runAppEvent(input.plan, bracket(input.lookupKey, "pre"), undefined, input.signal);
+  const eventOptions = {
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
+    defaultService: input.bracketService,
+  };
+  yield* runAppEvent(input.plan, bracket(input.lookupKey, "pre"), undefined, eventOptions);
   const result = yield* executeToolingInvocations(input);
   if (result.exitCode === 0)
-    yield* runAppEvent(input.plan, bracket(input.lookupKey, "post"), undefined, input.signal);
+    yield* runAppEvent(input.plan, bracket(input.lookupKey, "post"), undefined, eventOptions);
   return result;
 });

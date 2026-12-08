@@ -777,6 +777,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "task-events",
+    guide: "docs/guides/events/task-events.mdx",
+    sources: ["engine/src/operations/tooling-bracket.ts"],
+  },
+  {
     feature: "unindexed-alias-routing",
     guide: "docs/guides/cli/cache-refresh.mdx",
     sources: [

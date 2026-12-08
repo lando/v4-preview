@@ -53,7 +53,7 @@ const EventStepTail = {
 const EventCmdFields = {
   service: Schema.optionalKey(Schema.String).annotateKey({
     description:
-      "Service that runs this cmd step, or :host for the host Bun Shell. Omitted uses the app primary service.",
+      "Service that runs this cmd step, or :host for the host Bun Shell. Omitted uses the bracketed task's resolved container service, if any, otherwise the app primary service.",
   }),
   dir: Schema.optionalKey(PortablePath).annotateKey({
     description: "Working directory for this cmd step inside the target service or on the host.",

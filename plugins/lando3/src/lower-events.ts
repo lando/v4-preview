@@ -3,8 +3,8 @@
  *
  * Lando 4 validates event names against its lifecycle and the app's
  * effective tooling, so an event Lando 3 would never have fired is dropped
- * rather than emitted. Every step names its service: a bare Lando 3 command
- * ran in the bracketed task's service, or for lifecycle events in the app's
+ * rather than emitted. Bracket steps inherit the task's service when possible;
+ * otherwise bare Lando 3 commands explicitly name the app's
  * default service (first primary API-4 service, first API-3 service, first
  * Compose service, then `appserver`).
  */
@@ -90,7 +90,8 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         "Review the event's commands and their order.",
       );
     }
-    const fallback = (bracketed ? input.tasks.get(tool)?.service : undefined) ?? appDefault;
+    const taskService = bracketed ? input.tasks.get(tool)?.service : undefined;
+    const inheritsTaskService = bracketed && (taskService !== undefined || input.inheritedTools.has(tool));
     const lowered: Record<string, unknown>[] = [];
     steps.forEach((step: unknown, index) => {
       const stepPath = [...path, index];
@@ -131,11 +132,15 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
         }
         return;
       }
-      lowered.push({ cmd, service: fallback });
+      if (inheritsTaskService) {
+        lowered.push({ cmd });
+        return;
+      }
+      lowered.push({ cmd, service: appDefault });
       report(
         "generated",
         stepPath,
-        `Lando 3 ran this command in ${fallback}; the step now names that service.`,
+        `Lando 3 ran this command in ${appDefault}; the step now names that service.`,
         "Review the service this step runs in.",
       );
     });

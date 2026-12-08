@@ -388,7 +388,7 @@ describe("events", () => {
         { cmd: "{{ load('scripts/paperback.sh') | text }}", service: "node" },
         { cmd: "drush cr", service: "appserver" },
       ],
-      "post-db-import": [{ cmd: "drush updb", service: "node" }],
+      "post-db-import": [{ cmd: "drush updb" }],
       "post-restart": [{ cmd: "drush cr", service: "appserver" }],
     });
     expect(summary(result)).toEqual([
@@ -397,7 +397,6 @@ describe("events", () => {
       "generated events.pre-start.0",
       "rewritten events.pre-start.1.node",
       "rewritten events.post-db-import",
-      "generated events.post-db-import.0",
       "rewritten events.post-restart",
     ]);
   });
@@ -410,12 +409,11 @@ describe("events", () => {
     // Then
     const events = section(result, "events");
     expect(events).toEqual({
-      "pre-a": [{ cmd: "lando b", service: "appserver" }],
-      "post-b": [{ cmd: "lando a", service: "appserver" }],
+      "pre-a": [{ cmd: "lando b" }],
+      "post-b": [{ cmd: "lando a" }],
     });
     const steps = isPlainRecord(events) ? Object.values(events).flat() : [];
-    for (const step of steps)
-      expect(Object.keys(isPlainRecord(step) ? step : {}).sort()).toEqual(["cmd", "service"]);
+    for (const step of steps) expect(Object.keys(isPlainRecord(step) ? step : {}).sort()).toEqual(["cmd"]);
   });
 
   test("drops events Lando 4 would reject", async () => {
@@ -447,12 +445,12 @@ describe("events", () => {
     expect(section(result, "events")).toEqual({ "pre-start": [{ cmd: "echo", service: expected }] });
   });
 
-  test("uses a dynamic task's flag default for its bracket events", async () => {
+  test("preserves dynamic service selection for bracket events", async () => {
     // Given / When
     const result = await translate(
       "tooling:\n  who: {cmd: whoami, service: ':s', options: {s: {default: node}}}\nevents:\n  pre-who: [date]\n",
     );
     // Then
-    expect(section(result, "events")).toEqual({ "pre-who": [{ cmd: "date", service: "node" }] });
+    expect(section(result, "events")).toEqual({ "pre-who": [{ cmd: "date" }] });
   });
 });

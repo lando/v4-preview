@@ -2000,6 +2000,10 @@
       "digest": "68d0d388aac4224777dcbaa0bb8877537944562b0206e87d03f2499a221569e0"
     },
     {
+      "fixture": "docs/guides/task-events/fixtures/flag-selected-brackets",
+      "digest": "84f37d33922e0c38c4b2d6be5b922729f3ec463f914d9c1301c143f2eb8908fa"
+    },
+    {
       "fixture": "docs/guides/task-events/fixtures/post-build-fails",
       "digest": "444a86077ff3ab5a4b5169e1f9113e11267ee69e52924ea383566f4e19e463fd"
     },

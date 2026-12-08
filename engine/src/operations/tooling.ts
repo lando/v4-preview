@@ -256,6 +256,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
         plan,
         tool: options.name,
         lookupKey: toolingLookupKey,
+        bracketService: compiled.bracketService,
         invocations,
         requiresProvider: usesContainer,
         ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),
