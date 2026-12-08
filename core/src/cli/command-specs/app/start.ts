@@ -27,7 +27,6 @@ export const startOptionsFromInput = (input: unknown): NonNullable<Parameters<ty
 export const startSpec = {
   resultSchema: StartAppResult,
   id: "app:start",
-  recipePostInitAllowed: true,
   helpGroup: "common",
   mcpAllowed: true,
   summary: "Start the current Lando app.",

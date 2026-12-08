@@ -107,9 +107,8 @@ export const source = {
       },
     },
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' from the extension root. The first start builds the Drupal site around your extension, which takes a few minutes.",
     },
   ],

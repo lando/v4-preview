@@ -381,7 +381,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "scratch-activation",
     guide: "docs/guides/scratch/scratch-from-recipe.mdx",
-    sources: ["engine/src/scratch-app/acquisition.ts", "engine/src/scratch-app/startup.ts"],
+    sources: [
+      "core/src/runtime/scratch-init-port.ts",
+      "engine/src/scratch-app/acquisition.ts",
+      "engine/src/scratch-app/startup.ts",
+    ],
   },
   {
     feature: "scratch-fork",

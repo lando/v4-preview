@@ -70,10 +70,9 @@ export const source = {
     ...drupalSiteTestingVariants,
     { when: "{{ options.testing }}", config: scaffold(true) },
   ],
-  files: [{ src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH, template: false }],
-  postInit: [
+  files: [{ src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH }],
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' to scaffold Drupal CMS, then install with 'lando drupal-cms-install'.",
     },
   ],

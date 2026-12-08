@@ -256,7 +256,6 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           nonInteractive: true,
           answers,
           userDataRoot: join(dir, "lando-data"),
-          postInitIO: { out: () => {}, err: () => {} },
         });
         expect(result.appName, `[${recipeId}] initApp.appName`).toBe(answersEntry.name);
 

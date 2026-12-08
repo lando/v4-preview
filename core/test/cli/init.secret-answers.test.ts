@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecipePromptValidationError } from "@lando/sdk/errors";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
 const marker = "RAW_SECRET_CANARY_d894";
-const writeRecipe = async (root: string, disposition: "init-only" | "secret-store") => {
+const writeRecipe = async (root: string) => {
   const recipe = join(root, "secret-example");
   await mkdir(recipe);
   await Bun.write(
@@ -21,72 +22,65 @@ options:
     type:
       kind: secret
     disposition:
-      kind: ${disposition}
-${disposition === "init-only" ? "      sink:\n        kind: stdin" : "      field: services.web.environment.TOKEN"}
+      kind: secret-store
+      field: services.web.environment.TOKEN
 config:
   services:
     web:
       image: alpine:3.21
-${disposition === "init-only" ? "postInit:\n  - type: bun\n    verb: install\n    stdin:\n      prompt: token\n" : ""}`,
+`,
   );
   return recipe;
 };
-const cases = [
-  { disposition: "init-only", value: marker },
-  { disposition: "init-only", value: "${secret:EXISTING}" },
-  { disposition: "secret-store", value: marker },
-  { disposition: "secret-store", value: "prefix ${secret:EXISTING}" },
-] as const;
+const cases = [marker, "prefix ${secret:EXISTING}"];
 
 for (const transport of ["inline", "file"] as const) {
-  test.each([...cases])(
-    `rejects $disposition secret input from ${transport} before prompting ($value)`,
-    async ({ disposition, value }) => {
-      // Given
-      const root = await mkdtemp(join(tmpdir(), "lando-secret-answers-"));
-      let promptCalls = 0;
-      try {
-        const recipe = await writeRecipe(root, disposition);
-        const answersFile = join(root, "answers.json");
-        if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
-        // When
-        const result = prepareInitApp({
-          cwd: root,
-          recipe,
-          name: "secret-example",
-          destination: join(root, "output"),
-          full: false,
-          ...(transport === "file" ? { answersFile } : { answers: { token: value } }),
-          privateFileAccess: ownerOnlyFileAccess,
-          interaction: {
-            promptAll: async () => {
-              promptCalls += 1;
-              return { name: "secret-example", token: value };
-            },
-            confirm: async () => true,
-            select: async () => {
-              throw new Error("Unexpected recipe selection");
-            },
+  test.each(cases)(`rejects raw secret input from ${transport} before prompting (%s)`, async (value) => {
+    // Given
+    const root = await mkdtemp(join(tmpdir(), "lando-secret-answers-"));
+    let promptCalls = 0;
+    try {
+      const recipe = await writeRecipe(root);
+      const answersFile = join(root, "answers.json");
+      if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
+      // When
+      const result = prepareInitApp({
+        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+        cwd: root,
+        recipe,
+        name: "secret-example",
+        destination: join(root, "output"),
+        full: false,
+        ...(transport === "file" ? { answersFile } : { answers: { token: value } }),
+        privateFileAccess: ownerOnlyFileAccess,
+        interaction: {
+          promptAll: async () => {
+            promptCalls += 1;
+            return { name: "secret-example", token: value };
           },
-        });
-        // Then
-        const error = await result.then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-        expect(error).toBeInstanceOf(RecipePromptValidationError);
-        expect(error).toMatchObject({
-          _tag: "RecipePromptValidationError",
-          promptName: "token",
-          promptType: "secret",
-        });
-        expect(JSON.stringify(error)).not.toContain(value);
-        expect(promptCalls).toBe(0);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-  );
+          confirm: async () => true,
+          select: async () => {
+            throw new Error("Unexpected recipe selection");
+          },
+        },
+      });
+      // Then
+      const error = await result.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(error).toBeInstanceOf(RecipePromptValidationError);
+      expect(error).toMatchObject({
+        _tag: "RecipePromptValidationError",
+        promptName: "token",
+        promptType: "secret",
+      });
+      expect(JSON.stringify(error)).not.toContain(value);
+      expect(promptCalls).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 }
 
 test.each(["inline", "file", "interactive"])(
@@ -94,13 +88,14 @@ test.each(["inline", "file", "interactive"])(
   async (transport) => {
     // Given
     const root = await mkdtemp(join(tmpdir(), "lando-approved-secret-"));
-    const value = transport === "interactive" ? marker : "${secret:EXISTING}";
+    const value = "${secret:EXISTING}";
     try {
-      const recipe = await writeRecipe(root, transport === "interactive" ? "init-only" : "secret-store");
+      const recipe = await writeRecipe(root);
       const answersFile = join(root, "answers.json");
       if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
       // When
       const result = await prepareInitApp({
+        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
         cwd: root,
         recipe,
         name: "secret-example",
@@ -126,11 +121,42 @@ test.each(["inline", "file", "interactive"])(
       });
       // Then
       expect(result.prepared.status).toBe("ready");
+      expect(result.prepared).not.toHaveProperty("secretAnswers");
       expect(result.publicAnswers).toEqual({ name: "secret-example" });
-      expect(result.prepared.preview.landofile).not.toContain(marker);
-      if (transport !== "interactive") expect(result.prepared.preview.landofile).toContain(value);
+      expect(result.prepared.preview.landofile).toContain(value);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   },
 );
+
+test("rejects raw input returned by an interactive host without exposing it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-interactive-secret-"));
+  try {
+    const recipe = await writeRecipe(root);
+    const error = await prepareInitApp({
+      recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+      cwd: root,
+      recipe,
+      name: "secret-example",
+      destination: join(root, "output"),
+      full: false,
+      privateFileAccess: ownerOnlyFileAccess,
+      interaction: {
+        promptAll: async () => ({ name: "secret-example", token: marker }),
+        confirm: async () => true,
+        select: async () => {
+          throw new Error("Unexpected recipe selection");
+        },
+      },
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(error).toBeInstanceOf(RecipePromptValidationError);
+    expect(JSON.stringify(error)).not.toContain(marker);
+    expect(await Bun.file(join(root, "output", ".lando.yml")).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

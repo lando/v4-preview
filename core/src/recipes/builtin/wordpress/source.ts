@@ -84,7 +84,5 @@ export const source = {
       config: { services: { appserver: { depends_on: ["cache"] }, cache: { type: "redis" } } },
     },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring WordPress up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring WordPress up." }],
 } as const satisfies RecipeSource;

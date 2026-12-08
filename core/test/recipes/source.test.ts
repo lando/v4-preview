@@ -15,6 +15,9 @@ const { source: nodePostgresRecipeSource, manifestYaml: nodePostgresRecipeYaml }
   bundledRecipe("node-postgres");
 
 import { resolveRecipeRef } from "../../src/recipes/source.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
+
+const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-recipe-source-")));
@@ -25,7 +28,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runResolve = async (ref: string, cwd: string) => Effect.runPromiseExit(resolveRecipeRef(ref, { cwd }));
+const runResolve = async (ref: string, cwd: string) =>
+  Effect.runPromiseExit(resolveRecipeRef(ref, { cwd, recipeTsConsent: refuseRecipeTs }));
 
 const expectFailure = <E>(exit: Exit.Exit<unknown, E>): E => {
   expect(Exit.isFailure(exit)).toBe(true);

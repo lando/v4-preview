@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppPlan, type ProviderCapabilities, ProviderId } from "@lando/core/schema";
@@ -15,7 +15,6 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import * as ScratchResourceScannerLayer from "@lando/engine/scratch-app/scanner";
 import * as ScratchAppServiceLayer from "@lando/engine/scratch-app/service";
-import { ScratchInitAppPort } from "@lando/engine/scratch-app/service";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -24,6 +23,7 @@ import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
+import { InteractionService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
@@ -90,7 +90,7 @@ const capabilities: ProviderCapabilities = {
 };
 
 const withTempEnv = async <T>(
-  run: (roots: { readonly dataRoot: string; readonly cacheRoot: string }) => Promise<T>,
+  run: (roots: { readonly dataRoot: string; readonly cacheRoot: string; readonly cwd: string }) => Promise<T>,
 ): Promise<T> => {
   const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-recipe-cache-")));
   const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-recipe-data-")));
@@ -105,7 +105,7 @@ const withTempEnv = async <T>(
     process.env.LANDO_USER_CACHE_ROOT = cacheRoot;
     process.env.LANDO_USER_DATA_ROOT = dataRoot;
     process.env.LANDO_USER_CONF_ROOT = confRoot;
-    return await run({ dataRoot, cacheRoot });
+    return await run({ dataRoot, cacheRoot, cwd });
   } finally {
     process.chdir(previousCwd);
     if (previousCacheRoot === undefined) delete process.env.LANDO_USER_CACHE_ROOT;
@@ -124,7 +124,7 @@ const withTempEnv = async <T>(
 const die = (operation: string) =>
   Effect.die(new Error(`scratch recipe test provider should not call ${operation}`));
 
-const makeScratchRecipeLayer = (appliedPlans: AppPlan[], runPostInitCalls?: boolean[]) => {
+const makeScratchRecipeLayer = (appliedPlans: AppPlan[], layerInteraction?: TestInteraction) => {
   const provider: RuntimeProviderShape = RuntimeProvider.of({
     ...TestRuntimeProvider,
     id: String(providerId),
@@ -168,35 +168,9 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[], runPostInitCalls?: bool
     Layer.provide(Layer.mergeAll(pluginRegistryLive, AppCacheService.layer, LandoConfigService.layer)),
   );
   const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(provider);
-  const initPortLive =
-    runPostInitCalls === undefined
-      ? ScratchInitAppPortLayer.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer),
-          ),
-        )
-      : Layer.succeed(
-          ScratchInitAppPort,
-          ScratchInitAppPort.of({
-            initApp: async (input) => {
-              runPostInitCalls.push(input.runPostInit);
-              await writeFile(
-                join(input.destination, ".lando.yml"),
-                [
-                  `name: ${input.name}`,
-                  "runtime: 4",
-                  "provider: lando",
-                  "primary: app",
-                  "services:",
-                  "  app:",
-                  "    image: node:20-alpine",
-                  "    home: false",
-                  "",
-                ].join("\n"),
-              );
-            },
-          }),
-        );
+  const initPortLive = ScratchInitAppPortLayer.layer.pipe(
+    Layer.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer)),
+  );
   const scratchDeps = Layer.mergeAll(
     stateStoreLayer,
     admissionLayer,
@@ -228,7 +202,15 @@ const makeScratchRecipeLayer = (appliedPlans: AppPlan[], runPostInitCalls?: bool
   return Layer.mergeAll(
     scratchDeps,
     ScratchAppServiceLayer.layerWith(landofileRuntimeInputs).pipe(Layer.provide(scratchDeps)),
-  ).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        PrivateFileAccessService.layer,
+        BunProcessRunner.layer,
+        layerInteraction === undefined ? Layer.empty : Layer.succeed(InteractionService, layerInteraction),
+      ),
+    ),
+  );
 };
 
 const fileExists = async (path: string): Promise<boolean> => {
@@ -240,25 +222,6 @@ const fileExists = async (path: string): Promise<boolean> => {
 };
 
 describe("ScratchAppServiceLayer.layer recipe acquire", () => {
-  test("forwards --run-post-init to recipe initialization", async () => {
-    await withTempEnv(async () => {
-      const calls: boolean[] = [];
-      await Effect.runPromise(
-        Effect.flatMap(ScratchAppService, (service) =>
-          Effect.scoped(
-            service.acquire({
-              source: { kind: "recipe", ref: "empty" },
-              detached: true,
-              runPostInit: true,
-            }),
-          ),
-        ).pipe(Effect.provide(makeScratchRecipeLayer([], calls))),
-      );
-
-      expect(calls).toEqual([true]);
-    });
-  });
-
   test("renders a bundled recipe into the scratch root and plans under a fresh identity", async () => {
     await withTempEnv(async () => {
       const appliedPlans: AppPlan[] = [];
@@ -390,6 +353,193 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
       expect((await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin")).toEqual(
         [],
       );
+    });
+  });
+});
+
+const toolsConfig = {
+  runtime: 4,
+  services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } },
+};
+
+const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") => {
+  await mkdir(join(cwd, id));
+  const metadata = { id, title: id, description: `Local ${id} recipe.`, version: "1.0.0" };
+  await writeFile(
+    join(cwd, id, `recipe.${format}`),
+    format === "ts"
+      ? `export default ${JSON.stringify({ ...metadata, config: toolsConfig })};\n`
+      : [
+          ...Object.entries(metadata).map(([key, value]) => `${key}: ${value}`),
+          "config:",
+          "  runtime: 4",
+          "  services:",
+          "    tools:",
+          "      type: lando",
+          "      image: busybox:1.37",
+          "      command: sleep infinity",
+          "",
+        ].join("\n"),
+  );
+};
+
+type TestInteraction = typeof InteractionService.Service;
+
+// A terminal that records each question and answers it; `interactive: false` refuses to prompt.
+const terminal = (options: {
+  readonly interactive: boolean;
+  readonly answer: boolean;
+  readonly asked?: string[];
+}) =>
+  InteractionService.of({
+    id: "test",
+    isInteractive: Effect.succeed(options.interactive),
+    prompt: () => Effect.die("unexpected prompt"),
+    promptAll: () => Effect.die("unexpected promptAll"),
+    confirm: (spec) =>
+      Effect.sync(() => {
+        options.asked?.push(spec.message);
+        return options.answer;
+      }),
+    select: () => Effect.die("unexpected select"),
+    secret: () => Effect.die("unexpected secret"),
+  });
+
+const acquireLocal = (input: {
+  readonly ref: string;
+  readonly recipeTsConsent?: "granted" | "ask";
+  readonly nonInteractive?: boolean;
+  /** The acquiring fiber's interaction service. */
+  readonly interaction?: TestInteraction;
+  /** A service visible only while the scratch layers are built. */
+  readonly layerInteraction?: TestInteraction;
+}) => {
+  const appliedPlans: AppPlan[] = [];
+  const acquire = Effect.flatMap(ScratchAppService, (service) =>
+    Effect.scoped(
+      service.acquire({
+        source: { kind: "recipe", ref: input.ref },
+        detached: true,
+        nonInteractive: input.nonInteractive ?? true,
+        ...(input.recipeTsConsent === undefined ? {} : { recipeTsConsent: input.recipeTsConsent }),
+      }),
+    ),
+  );
+  return (
+    input.interaction === undefined
+      ? acquire
+      : acquire.pipe(Effect.provideService(InteractionService, input.interaction))
+  ).pipe(
+    Effect.provide(makeScratchRecipeLayer(appliedPlans, input.layerInteraction)),
+    Effect.result,
+    Effect.map((outcome) => ({ outcome, appliedPlans })),
+  );
+};
+
+describe("ScratchAppServiceLayer.layer local recipe acquire", () => {
+  test("resolves a relative local recipe against the invocation directory", async () => {
+    await withTempEnv(async ({ cwd }) => {
+      await writeLocalRecipe(cwd, "tool-runner", "yml");
+      const { outcome, appliedPlans } = await Effect.runPromise(acquireLocal({ ref: "./tool-runner" }));
+      expect(outcome._tag).toBe("Success");
+      const appliedPlan = appliedPlans.at(0);
+      if (appliedPlan === undefined) throw new Error("scratch recipe acquire did not apply a plan");
+      expect(await readFile(join(appliedPlan.root, ".lando.yml"), "utf8")).toContain("image: busybox:1.37");
+    });
+  });
+
+  test("refuses a caller without authority as caller-not-authorized without asking anyone", async () => {
+    await withTempEnv(async ({ cwd, dataRoot }) => {
+      // Given an MCP tool or Landofile event step: no authority, yet an interactive service in reach
+      await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+      const asked: string[] = [];
+      // When
+      const { outcome } = await Effect.runPromise(
+        acquireLocal({
+          ref: "./tool-runner-ts",
+          nonInteractive: false,
+          interaction: terminal({ interactive: true, answer: true, asked }),
+        }),
+      );
+      // Then
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ScratchAppError",
+          cause: { _tag: "RecipeTrustRequiredError", reason: "caller-not-authorized" },
+        },
+      });
+      expect(asked).toEqual([]);
+      expect((await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin")).toEqual(
+        [],
+      );
+    });
+  });
+
+  test.each([
+    ["--no-interactive", { recipeTsConsent: "ask", nonInteractive: true }, "non-interactive"],
+    [
+      "a calling fiber that cannot prompt, even when the layer was built beside a terminal",
+      {
+        recipeTsConsent: "ask",
+        nonInteractive: false,
+        interaction: terminal({ interactive: false, answer: true }),
+        layerInteraction: terminal({ interactive: true, answer: true }),
+      },
+      "non-interactive",
+    ],
+    [
+      "a declined confirmation",
+      {
+        recipeTsConsent: "ask",
+        nonInteractive: false,
+        interaction: terminal({ interactive: true, answer: false }),
+      },
+      "declined",
+    ],
+  ] as const)(
+    "refuses a local recipe.ts after %s, with the trust remediation",
+    async (_case, options, reason) => {
+      await withTempEnv(async ({ cwd, dataRoot }) => {
+        await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+        const { outcome } = await Effect.runPromise(acquireLocal({ ref: "./tool-runner-ts", ...options }));
+        expect(outcome._tag).toBe("Failure");
+        if (outcome._tag === "Failure") {
+          expect(outcome.failure).toMatchObject({
+            _tag: "ScratchAppError",
+            operation: "materialize",
+            cause: { _tag: "RecipeTrustRequiredError", reason },
+          });
+          expect(outcome.failure.remediation).toContain("--trust");
+          expect(outcome.failure.remediation).not.toContain("--answer");
+        }
+        expect(
+          (await readdir(join(dataRoot, "scratch"))).filter((entry) => entry !== "registry.bin"),
+        ).toEqual([]);
+      });
+    },
+  );
+
+  test.each([
+    ["an explicit grant", { recipeTsConsent: "granted" }],
+    [
+      "an accepted confirmation in the calling fiber",
+      {
+        recipeTsConsent: "ask",
+        nonInteractive: false,
+        interaction: terminal({ interactive: true, answer: true }),
+      },
+    ],
+  ] as const)("materializes a local recipe.ts after %s", async (_case, options) => {
+    await withTempEnv(async ({ cwd }) => {
+      await writeLocalRecipe(cwd, "tool-runner-ts", "ts");
+      const { outcome, appliedPlans } = await Effect.runPromise(
+        acquireLocal({ ref: "./tool-runner-ts", ...options }),
+      );
+      expect(outcome._tag).toBe("Success");
+      const appliedPlan = appliedPlans.at(0);
+      if (appliedPlan === undefined) throw new Error("scratch recipe acquire did not apply a plan");
+      expect(await readFile(join(appliedPlan.root, ".lando.yml"), "utf8")).toContain("image: busybox:1.37");
     });
   });
 });

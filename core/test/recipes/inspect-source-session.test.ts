@@ -11,7 +11,10 @@ import {
 import { Effect } from "effect";
 import { recipesDescribe, recipesValidate } from "../../src/cli/commands/recipes.ts";
 import { parseRecipe } from "../../src/recipes/manifest/service.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 import { startGitHttpServer } from "../_support/git-http-server.ts";
+
+const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 
 const yaml = (id: string, extra = "") =>
   `id: ${id}\ntitle: ${id}\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n${extra}`;
@@ -52,9 +55,9 @@ test.each(["describe", "validate", "parse"] as const)("%s leases remote parents"
     const operation = Effect.gen(function* () {
       switch (mode) {
         case "describe":
-          return (yield* recipesDescribe(child, { cwd: root })).id;
+          return (yield* recipesDescribe(child, { cwd: root, recipeTsConsent: refuseRecipeTs })).id;
         case "validate":
-          return (yield* recipesValidate(child, { cwd: root })).id;
+          return (yield* recipesValidate(child, { cwd: root, recipeTsConsent: refuseRecipeTs })).id;
         case "parse":
           return (yield* parseRecipe(join(child, "recipe.yml"), content)).id;
         default: {

@@ -221,6 +221,7 @@ describe("native argv parser seam", () => {
       answersFile: "answers.json",
       yes: true,
       nonInteractive: false,
+      trust: false,
     });
   });
 
@@ -322,6 +323,7 @@ describe("native argv parser seam", () => {
       isolate: "cwd",
       cwdMountTarget: "/srv/site",
       shareGlobalStorage: true,
+      recipeTsConsent: "ask",
     });
   });
 

@@ -1,7 +1,12 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { projectGuidePresentation, propsOf as staticPropsOf } from "@lando/core/docs/guide-compiler";
+import {
+  SERIALIZED_FIXTURE_FILES,
+  isSerializedElement,
+  projectGuidePresentation,
+  propsOf as staticPropsOf,
+} from "@lando/core/docs/guide-compiler";
 
 import { GuideId } from "@lando/sdk/docs/components";
 import { Schema } from "effect";
@@ -43,7 +48,6 @@ export class LlmsSerializeError extends Error {
 }
 
 const KNOWN_COMPONENTS = new Set(Object.keys(guideComponentVocabulary));
-const DROPPED = new Set(["Hidden", "Skip", "Cleanup", "Inspect", "Fetch"]);
 const UNWRAPPED = new Set(["Guide", "Scenario", "Step", "Tabs"]);
 
 const FRONTMATTER = /^\uFEFF?---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/;
@@ -67,8 +71,6 @@ const propsOf = (node: JsxElement, file: string): Map<string, PropValue> => {
 };
 const text = (value: PropValue): string | undefined =>
   typeof value === "string" || typeof value === "number" ? String(value) : undefined;
-const isFalse = (value: PropValue): boolean => value === false;
-
 const at = (node: Nodes, file: string): string =>
   node.position === undefined ? file : `${file}:${node.position.start.line}`;
 
@@ -105,7 +107,7 @@ const fixtureNodes = (name: string, options: SerializeOptions, node: Nodes): Roo
     const directory = containedPath(root, resolve(root, name));
     if (!existsSync(directory)) continue;
     const nodes: RootContent[] = [];
-    for (const candidate of [".lando.yml", "recipe.yml", ".lando.ts", ".lando.stop", "package.json"]) {
+    for (const candidate of SERIALIZED_FIXTURE_FILES) {
       const path = containedPath(root, resolve(directory, candidate));
       if (!existsSync(path)) continue;
       nodes.push(
@@ -172,7 +174,7 @@ const replaceComponent = (node: JsxElement, options: SerializeOptions, source: s
     throw new LlmsSerializeError(`Unknown MDX component <${name}> in ${at(node, options.file)}`);
   }
   const props = propsOf(node, options.file);
-  if (isFalse(props.get("render")) || DROPPED.has(name)) return [];
+  if (!isSerializedElement(name, props.get("render"))) return [];
   if (/^[a-z]/.test(name)) {
     if (["br", "hr"].includes(name)) return [{ type: "html", value: `<${name}>` } satisfies Html];
     if (!["div", "span", "section", "article", "details", "summary", "p", "kbd", "sup", "sub"].includes(name))

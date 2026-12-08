@@ -174,7 +174,6 @@ describe("drupal-cms decomposition", () => {
     expect(manifest.files).toContainEqual({
       src: "assets/drupal-cms.ini",
       dest: DRUPAL_CMS_PHP_INI_PATH,
-      template: false,
     });
 
     for (const options of [defaults, alternatives]) {
@@ -297,11 +296,9 @@ describe("drupal-cms decomposition", () => {
     }
   });
 
-  test("publishes the PHP ini asset with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH, template: false },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes the PHP ini asset with declared files and messages", () => {
+    expect(manifest.files).toEqual([{ src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH }]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual(drupalCmsSnapshot.assets);
   });
 
