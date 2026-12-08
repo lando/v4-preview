@@ -7,10 +7,10 @@ import { loadLandofileLayers } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError, PluginLoadError } from "@lando/sdk/errors";
 import { PluginManifest, PluginName, type ProviderCapabilities } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry, type ServiceType, StateStore } from "@lando/sdk/services";
+import { PathsService, PluginRegistry, type ServiceType, StateStore } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
 import * as AppCacheService from "../../src/cache/service.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
@@ -235,9 +235,7 @@ test("lint and the planner report one identical known event set for the same app
     );
     const landofile = await Effect.runPromise(loadLayered(appRoot));
     const planExit = await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
-        Effect.provide(plannerLayer),
-      ),
+      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
 
     // Then
@@ -273,9 +271,7 @@ test("planning aggregates two unknown events and a hostname issue in one error",
     const landofile = await Effect.runPromise(loadLayered(appRoot));
     // When
     const exit = await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
-        Effect.provide(plannerLayer),
-      ),
+      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
     // Then
     const error = validationErrorFrom(exit);

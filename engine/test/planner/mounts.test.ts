@@ -12,8 +12,8 @@ import {
   plannedFileSyncSessions,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
@@ -52,14 +52,12 @@ const plan = async (
       ),
     );
     return await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(document, root), {
-          ...TestRuntimeProvider.capabilities,
-          bindMountPerformance: accelerated ? "slow" : "native",
-          fileSyncTargets: "prepared-volume",
-          ...(keepId ? { projectUserMapping: "userns-keep-id", artifactBuild: true } : {}),
-        }),
-      ).pipe(Effect.provide(layer)),
+      planWithCapabilities(literalTestLandofile(document, root), {
+        ...TestRuntimeProvider.capabilities,
+        bindMountPerformance: accelerated ? "slow" : "native",
+        fileSyncTargets: "prepared-volume",
+        ...(keepId ? { projectUserMapping: "userns-keep-id", artifactBuild: true } : {}),
+      }).pipe(Effect.provide(layer)),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

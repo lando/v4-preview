@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize } from "node:v8";
 import { type ProviderCapabilities, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceFeatureDefinition } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceFeatureDefinition } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
@@ -34,7 +34,7 @@ const document = (type: string, init?: boolean) => ({
 });
 const plan = (input: unknown, caps: ProviderCapabilities = capabilities, root = process.cwd()) =>
   compileTestLandofile(input, root).pipe(
-    Effect.flatMap((compiled) => Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, caps))),
+    Effect.flatMap((compiled) => planWithCapabilities(compiled, caps)),
     Effect.provide(
       AppPlannerLayer.layer.pipe(
         Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, AppCacheService.layer, pathsServiceLayer())),
@@ -98,9 +98,7 @@ test.each([true, false])("retains service-feature init %s through the full plann
   // When
   const result = await Effect.runPromise(
     compileTestLandofile(document("node")).pipe(
-      Effect.flatMap((compiled) =>
-        Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, capabilities)),
-      ),
+      Effect.flatMap((compiled) => planWithCapabilities(compiled, capabilities)),
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.mergeAll(registry, pathsServiceLayer()))),
       ),

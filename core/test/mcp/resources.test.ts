@@ -8,7 +8,6 @@ import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { AbsolutePath, COMMAND_WARNING_CODES, ProviderId } from "@lando/sdk/schema";
 import {
-  AppPlanner,
   LandofileService,
   PrivilegeService,
   RuntimeProvider,
@@ -18,6 +17,7 @@ import {
   makeTestPrivilegeService,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
 } from "@lando/sdk/test";
 import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
@@ -91,9 +91,8 @@ const withResourceSession = async <A, E>(
             const runtime = yield* Layer.build(runtimeLayer);
             if (withApp) {
               yield* Effect.gen(function* () {
-                const planner = yield* AppPlanner;
                 const landofile = yield* (yield* LandofileService).discover;
-                const plan = yield* planner.plan(landofile, provider.capabilities);
+                const plan = yield* planWithCapabilities(landofile, provider.capabilities);
                 yield* baseProvider.apply(plan, { reconcile: true });
               }).pipe(Effect.provide(Layer.succeedContext(runtime)));
             }

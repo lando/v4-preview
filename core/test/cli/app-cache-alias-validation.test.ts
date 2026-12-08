@@ -165,7 +165,7 @@ const withRefreshFixture = async <T>(
       await mkdir(join(path, ".."), { recursive: true });
       await writeFile(path, "# ---\n# desc: Script task\n# ---\necho script\n");
     }
-    const refresh = refreshAppCache({ capabilities: "declared", cwd: root, cacheRoot }).pipe(
+    const refresh = refreshAppCache({ capabilities: "declared-first", cwd: root, cacheRoot }).pipe(
       Effect.provide(layer),
     );
     return await run({

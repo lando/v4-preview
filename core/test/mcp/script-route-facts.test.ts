@@ -19,7 +19,12 @@ import { makeNestedExecute } from "@lando/mcp/execute";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import { createRedactor } from "@lando/sdk/secrets";
-import { TestRouterService, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { Context, Effect, Layer } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
@@ -130,7 +135,9 @@ test("an MCP tool call for another app resolves that app's script route fact", a
               Context.get(context, LandofileService),
               AbsolutePath.make(called),
             );
-            applied = yield* planner.plan(landofile, yield* registryService.capabilities);
+            applied = yield* planWithCapabilities(landofile, yield* registryService.capabilities).pipe(
+              Effect.provideService(AppPlanner, planner),
+            );
             const redactor = createRedactor("secrets");
             const deps: McpDispatchDeps = {
               registry: new Map([[entry.spec.id, entry]]),

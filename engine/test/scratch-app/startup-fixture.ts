@@ -197,7 +197,7 @@ const makeFixture = async (
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile, _capabilities, options) =>
+        plan: (landofile, options) =>
           (options?.kind === "scratch" ? (planScratch ?? Effect.void) : Effect.void).pipe(
             Effect.as({
               ...source,

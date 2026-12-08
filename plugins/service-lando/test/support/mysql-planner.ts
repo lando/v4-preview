@@ -2,7 +2,8 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import type { LandofileShape } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
+import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { services } from "../../src/index.ts";
 import { compileTestLandofile } from "./compiled-landofile.ts";
@@ -46,11 +47,9 @@ const registryLayer = Layer.merge(services, PluginRegistryLayer.layer);
 
 export const planMysqlApp = (servicesInput: NonNullable<LandofileShape["services"]>) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(
-        compileTestLandofile({ name: "mysql-versions", runtime: 4, services: servicesInput }),
-        providerCapabilities,
-      ),
+    planWithCapabilities(
+      compileTestLandofile({ name: "mysql-versions", runtime: 4, services: servicesInput }),
+      providerCapabilities,
     ).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),

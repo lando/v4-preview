@@ -9,7 +9,8 @@ import {
   ServiceName,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
+import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { services } from "../src/index.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
@@ -53,11 +54,9 @@ const registryLayer = Layer.merge(services, PluginRegistryLayer.layer);
 
 const planFor = (landofile: LandofileShape, provider: "lando" | "docker") =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(
-        compileTestLandofile({ ...landofile, provider: ProviderId.make(provider) }),
-        providerLandoCapabilities,
-      ),
+    planWithCapabilities(
+      compileTestLandofile({ ...landofile, provider: ProviderId.make(provider) }),
+      providerLandoCapabilities,
     ).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),

@@ -15,7 +15,8 @@ import {
   ServiceName,
 } from "@lando/sdk/schema";
 import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { globalServices, services } from "../src/index.ts";
 import { tcpProbe } from "../src/services/_tcp-probe.ts";
@@ -69,9 +70,7 @@ const registryLayer = Layer.mergeAll(services, PluginRegistryLayer.layer, BunFil
 
 const plan = (landofile: LandofileShape) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (appPlanner) =>
-      appPlanner.plan(compileTestLandofile(landofile), providerCapabilities),
-    ).pipe(
+    planWithCapabilities(compileTestLandofile(landofile), providerCapabilities).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),
@@ -336,13 +335,12 @@ describe("@lando/service-lando registration", () => {
               service,
               appName: "tooling-app",
               appRoot: "/srv/apps/tooling-app",
-              provider: ProviderId.make("lando"),
               metadata: {
                 resolvedAt: "2026-05-18T08:00:00Z",
                 source: "@lando/service-lando/test/registration",
                 runtime: 4,
               },
-              capabilities: providerCapabilities,
+              placement: { provider: ProviderId.make("lando"), capabilities: providerCapabilities },
             }),
           ),
         ).pipe(Effect.provide(registryLayer)),

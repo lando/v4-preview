@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { LandoEvent } from "@lando/sdk/events";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, EventService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Result, Schema, Scope } from "effect";
 import "../../src/runtime/bundled-plugins";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
@@ -63,7 +63,7 @@ const acquireIn = (apps: McpAppGenerations, directory: string) =>
   withAppDiscovery(directory, apps.acquire(directory));
 
 const plan = (generation: McpAppGenerationRecord, app: FixtureApp, type: string) =>
-  Context.get(generation.context, AppPlanner).plan(
+  planWithCapabilities(
     LoadScopedLandofile.make({
       stage: "load-scoped",
       document: Schema.decodeUnknownSync(LandofileShape)({
@@ -75,7 +75,7 @@ const plan = (generation: McpAppGenerationRecord, app: FixtureApp, type: string)
       context: { appRoot: AbsolutePath.make(app.root), env: {} },
     }),
     TestRuntimeProvider.capabilities,
-  );
+  ).pipe(Effect.provideService(AppPlanner, Context.get(generation.context, AppPlanner)));
 
 test("each app's generation plans with that app's plugins, and the session app keeps its own", async () => {
   // Given two apps whose app-local plugins contribute different service types

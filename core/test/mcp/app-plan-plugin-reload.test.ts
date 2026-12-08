@@ -11,7 +11,7 @@ import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, CacheService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, Effect, Layer, Queue, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -21,7 +21,7 @@ import { makeLandoGenerationRuntime } from "../../src/runtime/layer";
 import { fixtureRoot, writeFixtureApp } from "./app-fixture";
 
 const planIn = (context: Context.Context<unknown>, root: string) =>
-  Context.get(context, AppPlanner).plan(
+  planWithCapabilities(
     LoadScopedLandofile.make({
       stage: "load-scoped",
       document: Schema.decodeUnknownSync(LandofileShape)({
@@ -33,7 +33,7 @@ const planIn = (context: Context.Context<unknown>, root: string) =>
       context: { appRoot: AbsolutePath.make(root), env: {} },
     }),
     TestRuntimeProvider.capabilities,
-  );
+  ).pipe(Effect.provideService(AppPlanner, Context.get(context, AppPlanner)));
 
 test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan never rewrites the cache", async () => {
   const parent = await fixtureRoot("plan-reload");

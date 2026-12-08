@@ -358,9 +358,9 @@ const makeScratchForkLayer = (
     AppPlanner,
     Effect.map(AppPlanner, (planner) =>
       AppPlanner.of({
-        plan: (landofile, capabilities, planOptions) =>
+        plan: (landofile, planOptions) =>
           planner
-            .plan(landofile, capabilities, planOptions)
+            .plan(landofile, planOptions)
             .pipe(
               Effect.map((plan) =>
                 options.requiredGlobalServices === undefined
@@ -812,11 +812,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         Effect.gen(function* () {
           const landofileService = yield* LandofileService;
           const planner = yield* AppPlanner;
-          const registry = yield* RuntimeProviderRegistry;
           const service = yield* ScratchAppService;
           const landofile = yield* withDiscoveryCwd(dir, landofileService.discover);
-          const sourceCapabilities = yield* registry.capabilities;
-          const sourcePlan = yield* planner.plan(landofile, sourceCapabilities);
+          const sourcePlan = yield* planner.plan(landofile);
           const sourceSnapshot = JSON.stringify(sourcePlan);
           const handle = yield* Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true }));
           return { handle, sourcePlan, sourceSnapshot };

@@ -20,7 +20,10 @@ test("reviewed reset reopens the selected file and observational prune preview s
         yield* atApp(
           f,
           Effect.gen(function* () {
-            const target = { ...(yield* resolveDesiredAppTarget), source: { kind: "file", name } as const };
+            const target = {
+              ...(yield* resolveDesiredAppTarget("live")),
+              source: { kind: "file", name } as const,
+            };
             const handle = yield* resolveApp({ landofile: AbsolutePath.make(file) });
             yield* handle.start();
             const request = { services: [ServiceName.make("db")], scope: { kind: "service" } } as const;
