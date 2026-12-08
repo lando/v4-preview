@@ -37,7 +37,7 @@ Any of these fails the page. Rewrite that item. Do not ship.
 - Throat-clearing: "In this guide we will", "In this document we will", "It's important to note", "Let's explore"
 - Marketing adjectives: robust, seamless, leverage, comprehensive, utilize, empower, unlock, cutting-edge, "Simply just easily"
 - Machine-voice filler: delve, journey, landscape, tapestry, "not just X but Y", "Whether you're"
-- A link to another guide that is not a relative `.mdx` path. Write `./php-security-updates.mdx` or `../config/offline-dev.mdx`, which the docs build rewrites to the real route. A directory-style link such as `../laravel-workflow/` is not rewritten and only resolves when it happens to match the page URL
+- A link from a docs guide to another published guide or recipe page that is not a relative `.mdx` source path. Write `./php-security-updates.mdx`, `../config/offline-dev.mdx`, or `../../../recipes/lemp/README.mdx`. The docs build uses its page inventory to publish these links at the real route. A tracked repository folder links to GitHub source, not to a documentation page. See `docs/contributing/guide-authoring.md#link-to-a-guide-or-recipe` for the link contract
 - First-person-plural lecture ("we will now")
 - Invented CLI output, `...`, "output omitted", or empty `<Inspect output />` sold as a transcript
 - Harness placeholders shown as captured output: `expected exit 0`, `event "…" observed`, `command output`

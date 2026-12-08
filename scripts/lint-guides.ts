@@ -3,6 +3,8 @@ import { readdir } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { Result } from "effect";
 import type { Root } from "mdast";
+import { DOCS_BASE, DOCS_SITE } from "../docs/src/lib/repository.ts";
+import { type SourceLinkInventory, createSourceLinkInventory } from "../docs/src/lib/source-links.ts";
 import { decodeGuideFrontmatterEither } from "../sdk/src/docs/components/index.ts";
 import type { GuidePlatform } from "../sdk/src/docs/guide-frontmatter.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
@@ -23,6 +25,7 @@ import {
 } from "./guides/fixture-lint.ts";
 import { type FixtureSnippet, lintFixtureSnippets } from "./guides/fixture-snippet-lint.ts";
 import { lintInstallCoverage } from "./guides/install-lint.ts";
+import { lintGuideLinks } from "./guides/link-lint.ts";
 import {
   type GuideLintDiagnostic,
   diagnostic,
@@ -46,6 +49,7 @@ export interface GuideLintResult {
 }
 export interface GuideLintContentOptions {
   readonly fixtures?: ReadonlyArray<GuideFixtureInventoryEntry>;
+  readonly sourceLinks?: SourceLinkInventory;
 }
 export interface GuideLintOptions {
   readonly guideRoot?: string;
@@ -94,7 +98,10 @@ const lintParsed = (
     lintYamlFences(sourcePath, root, diagnostics);
     const fixtureLint = lintFixtures(sourcePath, root, { frontmatter, fixtures: options.fixtures ?? [] });
     diagnostics.push(...fixtureLint.diagnostics);
-    if (diagnostics.length === 0) {
+    const canParseGuide = diagnostics.length === 0;
+    if (options.sourceLinks !== undefined)
+      diagnostics.push(...lintGuideLinks(sourcePath, root, options.sourceLinks));
+    if (canParseGuide) {
       const guide = parseGuideRoot(sourcePath, root);
       diagnostics.push(...lintE2eDestroyVolumes(guide));
       return { diagnostics, guide, snippets: fixtureLint.snippets };
@@ -172,6 +179,7 @@ export const lintGuides = async (
   const diagnostics: GuideLintDiagnostic[] = [];
   const documents: CoverageLintDocument[] = [];
   const unchecked = new Set<string>();
+  const sourceLinks = await createSourceLinkInventory(root, DOCS_BASE, DOCS_SITE);
   for (const sourcePath of await discoverLintFiles(root, options.guideRoot)) {
     const content = await Bun.file(resolve(root, sourcePath)).text();
     let mdx: Root;
@@ -188,7 +196,7 @@ export const lintGuides = async (
       typeof frontmatter.id === "string"
         ? await buildFixtureInventory(root, frontmatter.id, options.guideRoot)
         : [];
-    const result = lintParsed(sourcePath, mdx, { fixtures });
+    const result = lintParsed(sourcePath, mdx, { fixtures, sourceLinks });
     documents.push({
       sourcePath,
       root: mdx,

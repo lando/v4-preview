@@ -4,10 +4,15 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { VFile } from "vfile";
+import {
+  sourceLinkContractCases,
+  sourceLinkInventoryFixture,
+} from "../../test/fixtures/docs-source-links.ts";
 
 import {
   type SourceLinkInventory,
   createSourceLinkInventory,
+  describeSourceLink,
   docsPageId,
   publishSchemaAssets,
   resolveSourceLink,
@@ -39,6 +44,19 @@ afterEach(async () => {
 });
 
 describe("source links", () => {
+  test.each(sourceLinkContractCases)("shared contract: $name", (example) => {
+    const inventory = {
+      ...sourceLinkInventoryFixture,
+      base: example.base ?? sourceLinkInventoryFixture.base,
+      site: example.site ?? sourceLinkInventoryFixture.site,
+    };
+    const source = resolve(inventory.repoRoot, "docs/guides/services/example.mdx");
+    expect(resolveSourceLink(example.url, source, inventory)).toBe(example.rendered);
+    const tree = fromMarkdown(`[Target](${example.url})`);
+    remarkSourceLinks(inventory)(tree, new VFile({ path: source }));
+    expect(tree.children[0]).toMatchObject({ children: [{ type: "link", url: example.rendered }] });
+  });
+
   test("resolves source paths rather than browser directories and preserves suffixes", () => {
     // Given a root document and nested guide, when links render, then source-relative destinations retain their query and anchor.
     expect(from("./guides/library/embedding-runtime.mdx?view=all#supply-global-config")).toBe(
@@ -95,6 +113,28 @@ describe("source links", () => {
     expect(resolveSourceLink("./embedding.md", resolve(root, "../outside.md"), inventory)).toBe(
       "./embedding.md",
     );
+  });
+
+  test("preserves malformed and external URLs normalized by the browser parser", () => {
+    const source = resolve(sourceLinkInventoryFixture.repoRoot, "docs/guides/services/example.mdx");
+    for (const url of [
+      " http://[",
+      "\t//[",
+      "http\n://[",
+      " https://elsewhere.test/v4-preview/guides/services/php/",
+      "\thttps://elsewhere.test/v4-preview/guides/services/php/",
+      "http\n://elsewhere.test/v4-preview/guides/services/php/",
+    ]) {
+      expect(describeSourceLink(url, source, sourceLinkInventoryFixture)).toEqual({ kind: "other", url });
+      expect(resolveSourceLink(url, source, sourceLinkInventoryFixture)).toBe(url);
+      const tree = fromMarkdown("[Target](./placeholder)");
+      const paragraph = tree.children[0];
+      if (paragraph?.type !== "paragraph" || paragraph.children[0]?.type !== "link")
+        throw new Error("Expected a link fixture");
+      paragraph.children[0].url = url;
+      remarkSourceLinks(sourceLinkInventoryFixture)(tree, new VFile({ path: source }));
+      expect(paragraph.children[0].url).toBe(url);
+    }
   });
 
   test("uses Astro-compatible default IDs and authored slugs", () => {

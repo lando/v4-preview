@@ -789,6 +789,7 @@ describe("lint:guides", () => {
   test("lintGuides discovers fixture inventory and reports invalid .lando.local.yml", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lint-guides-yaml-lg-"));
     try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
       const guideRoot = "guides";
       const fixtureDir = join(dir, guideRoot, "probe", "fixtures", "app");
       await mkdir(fixtureDir, { recursive: true });
@@ -834,6 +835,7 @@ describe("lint:guides", () => {
   test("reports a printed fixture with no file the docs serializer prints until it has one", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lint-guides-serialized-fixture-"));
     try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
       const guideRoot = "guides";
       const fixtures = join(dir, guideRoot, "probe", "fixtures");
       await mkdir(join(fixtures, "app"), { recursive: true });
@@ -887,6 +889,7 @@ describe("lint:guides", () => {
   test("reports a local file that shadows a shared fixture the way the docs serializer resolves it", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lint-guides-shadowed-fixture-"));
     try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
       const guideRoot = "guides";
       await mkdir(join(dir, guideRoot, "fixtures", "app"), { recursive: true });
       await writeFile(join(dir, guideRoot, "fixtures", "app", ".lando.stop"), "");
