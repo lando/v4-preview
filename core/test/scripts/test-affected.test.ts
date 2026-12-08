@@ -10,6 +10,7 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
+import { formatSourceOwnershipReport } from "../../../scripts/test-affected-report.ts";
 import {
   affectedRunOutcome,
   affectedTestCommand,
@@ -805,6 +806,65 @@ test("a covered source, a guide page, and a fixture each select their guide", as
   expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/app/.lando.yml"])).toEqual(["demo"]);
 });
 
+test("source ownership includes unit-selected unmapped paths and explicit owners", async () => {
+  const root = await guideRepository();
+  await put(root, "pkg/src/shared.ts", "export const value = 1;\n");
+  await put(root, "pkg/test/shared.test.ts", 'import "../src/shared";\n');
+  const unit = await selectAffectedTests({
+    root,
+    changed: ["pkg/src/shared.ts", "pkg/src/covered.ts"],
+    eligible: ["pkg/test/covered.test.ts", "pkg/test/shared.test.ts"],
+  });
+  expect(unit.selected).toEqual(["pkg/test/covered.test.ts", "pkg/test/shared.test.ts"]);
+  expect(unit.unmatched).toEqual([]);
+  const selection = await selectAffectedGuides({ root, changed: unit.changed, entries: demoEntries });
+  expect(selection.sourceOwnership).toEqual([
+    { path: "pkg/src/covered.ts", owners: [{ feature: "demo", guide: "docs/guides/demo.mdx" }] },
+    { path: "pkg/src/shared.ts", owners: [] },
+  ]);
+  expect(selection.guides.map(({ guideId }) => guideId)).toEqual(["demo"]);
+  expect(selection.selectedPaths).toEqual(["pkg/src/covered.ts"]);
+  expect(formatSourceOwnershipReport(selection)).toBe(
+    "[test-affected] source ownership (advisory): mapped=1 unmapped=1\n" +
+      "  pkg/src/covered.ts -> demo: docs/guides/demo.mdx\n" +
+      "  pkg/src/shared.ts -> no explicit home-guide source owner",
+  );
+});
+
+test("source ownership retains both rename names and an unmapped deletion", async () => {
+  const root = await guideRepository();
+  await git(root, "mv", "pkg/src/covered.ts", "pkg/src/covered-new.ts");
+  await rm(resolve(root, "pkg/src/uncovered.ts"));
+  const changed = await discoverChanges(root, { kind: "working-tree", baseRef: "HEAD" });
+  const selection = await selectAffectedGuides({
+    root,
+    changed: changed.paths,
+    entries: [{ feature: "demo", guide: "docs/guides/demo.mdx", sources: ["pkg/src/covered*.ts"] }],
+  });
+  expect(selection.diagnostics).toEqual([]);
+  expect(selection.sourceOwnership).toEqual([
+    { path: "pkg/src/covered-new.ts", owners: [{ feature: "demo", guide: "docs/guides/demo.mdx" }] },
+    { path: "pkg/src/covered.ts", owners: [{ feature: "demo", guide: "docs/guides/demo.mdx" }] },
+    { path: "pkg/src/uncovered.ts", owners: [] },
+  ]);
+});
+
+test("source ownership preserves exact-path deletion validation before and after staging", async () => {
+  const root = await guideRepository();
+  await rm(resolve(root, "pkg/src/covered.ts"));
+  const options = { root, changed: ["pkg/src/covered.ts"], entries: demoEntries };
+  const unstaged = await selectAffectedGuides(options);
+  expect(unstaged.sourceOwnership[0]?.owners).toEqual([{ feature: "demo", guide: "docs/guides/demo.mdx" }]);
+  await git(root, "add", "-A");
+  const staged = await selectAffectedGuides(options);
+  expect(staged.diagnostics.map(({ code }) => code)).toContain("registry.unmatched-source");
+  expect(staged.sourceOwnership).toEqual([]);
+  expect(staged.guides).toEqual([]);
+  expect(formatSourceOwnershipReport(staged)).toBe(
+    "[test-affected] source ownership (advisory): unavailable (see home-guide diagnostics)",
+  );
+});
+
 test("a shared fixture selects all discovered consumers, including unmapped guides and recipe READMEs", async () => {
   const root = await guideRepository();
   const consumer = (id: string) =>
@@ -823,6 +883,7 @@ test("a shared fixture selects all discovered consumers, including unmapped guid
   expect(selection.diagnostics).toEqual([]);
   expect(selection.guides.map((guide) => guide.guideId)).toEqual(["demo", "unmapped", "recipe-example"]);
   expect(selection.selectedPaths).toEqual([changed]);
+  expect(selection.sourceOwnership).toEqual([{ path: changed, owners: [] }]);
 
   await put(root, "docs/guides/demo/fixtures/shared/local.txt", "local fixture\n");
   expect(await guideIdsFor(root, [changed])).toEqual(["unmapped", "recipe-example"]);

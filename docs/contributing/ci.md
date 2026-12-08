@@ -245,6 +245,8 @@ bun run test:affected
 
 The listing shows why each test or guide was selected and flags unmatched paths and uncertain imports. With no matches, it prints `selected=0` and `guides=0`. Add `--run` to execute the selection. A run that executes nothing, with no unit file and no guide variant, exits nonzero and prints the e2e command. A run that executes units or guide variants exits zero even when some selected variants could not run, and it never starts a `dev:guides` pass that would execute nothing. A partial run always ends with a `not run:` line naming every variant that did not run, and the e2e command when admission is missing.
 
+The listing also adds an advisory source-ownership section to stdout. For each changed path it reports the explicit feature and home guide from the already-loaded home-guide map, or `no explicit home-guide source owner`, even when the path selects unit tests. An unmapped path does not by itself establish a missing test or require a mapping. Guide and fixture selection reasons remain separate. Invalid-map diagnostics still fail selection; the advisory does not change selection or exit-code rules.
+
 By default, the selector compares the files on disk with the merge base of your branch and `origin/main`, including untracked files Git doesn't ignore. If Git fails, the selector prints the failed command and a fix. Use `--base <ref>` to compare against another base or repeat `--file <path>` to inspect specific repository paths:
 
 ```bash
