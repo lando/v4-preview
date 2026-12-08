@@ -41,8 +41,9 @@ const setupElevationTerminal = [
 const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
 const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
 // CI runs `core/test/live` in two matrix cells. This half ends with the poweroff suite, so the
-// second half starts from a powered-off runtime as it did in one cell. The files keep the order the Ubuntu runner's directory walk gave them,
-// because some suites still depend on file order (#2231). New files join the second half.
+// second half starts from a powered-off runtime as it did in one cell. The files keep the order
+// the Ubuntu runner's directory walk gave them, because some suites still depend on file order
+// (#2231). New files join the second half.
 const coreLiveFirstHalf = [
   "core/test/live/start-scanner-live.integration.test.ts",
   "core/test/live/convergence-cli.test.ts",
