@@ -6,8 +6,8 @@ import {
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
 import { ContainerPlanError } from "./container-plan-error.ts";
-import { preparedBindSource } from "./file-mode-mounts.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
+import { preparedBindSource, preparedInlineSource } from "./private-file-mounts.ts";
 
 export const mountSuffix = (readOnly: boolean): string => (readOnly ? ":ro" : "");
 
@@ -78,6 +78,15 @@ export const containerMountIntent = (plan: AppPlan, service: ServicePlan) => {
         break;
       case "tmpfs":
         tmpfs[mount.target] = [mount.readOnly ? "ro" : undefined, mount.options].filter(Boolean).join(",");
+        break;
+      case "inline":
+        mounts.push({
+          Type: "bind",
+          Source: preparedInlineSource(mount),
+          Target: mount.target,
+          ReadOnly: true,
+          BindOptions: { CreateMountpoint: false },
+        });
         break;
       default:
         mount satisfies never;

@@ -37,6 +37,7 @@ import {
   agentSocketCapabilityErrors,
   assertRouteNetworkingSupported,
   assertServiceInitSupported,
+  mountResourceIntent,
   publicationCapabilityError,
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
@@ -178,13 +179,12 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     }))
       record(error, error.feature === "lando.gpg-agent" ? ["gpgAgent", "forward"] : ["sshAgent"]);
     const pullPolicy = servicePullPolicy(config);
+    const mountIntent = mountResourceIntent(mounts);
     for (const error of serviceResourceCapabilityErrors(provider, capabilities, {
       name,
-      bindMounts:
-        (seed.resolution.base === "lando" && config.appMount !== false) ||
-        mounts.some((mount) => mount.type === "bind"),
+      bindMounts: (seed.resolution.base === "lando" && config.appMount !== false) || mountIntent.bindMounts,
       artifactBuild: config.build !== undefined && isComposeBuild(config.build),
-      persistentStorage: mounts.some((mount) => mount.type === "volume"),
+      persistentStorage: mountIntent.persistentStorage,
       ...(pullPolicy === undefined ? {} : { pullPolicy }),
     }))
       record(error);

@@ -48,6 +48,55 @@ const lifetime = (type: ObservedMount["type"]): ServiceInfoMount["lifetime"] => 
   }
 };
 
+// A private copy (a file-mode bind or an inline file) is bound from a
+// content-addressed path, so neither its logical source nor its content appears.
+const plannedMount = (
+  plan: AppPlan,
+  service: ServicePlan,
+  mount: ServicePlan["mounts"][number],
+): Omit<PlannedMount, "provenance"> => {
+  switch (mount.type) {
+    case "bind": {
+      const fact: ObservedMount = {
+        type: "bind",
+        target: mount.target,
+        readOnly: mount.readOnly,
+        source: mount.source,
+      };
+      const realized: ObservedMount =
+        mount.realization === "accelerated" && mount.mountKey !== undefined
+          ? {
+              ...fact,
+              type: "volume",
+              source: fileSyncVolumeName(plan.name, String(service.name), mount.mountKey),
+            }
+          : mount.fileMode !== undefined
+            ? { type: "bind", target: mount.target, readOnly: mount.readOnly }
+            : fact;
+      return { fact, realized, lifetime: "retained" };
+    }
+    case "volume": {
+      const fact: ObservedMount = {
+        type: "volume",
+        target: mount.target,
+        readOnly: mount.readOnly,
+        source: mount.store,
+      };
+      return { fact, realized: fact, lifetime: "retained" };
+    }
+    case "tmpfs": {
+      const fact: ObservedMount = { type: "tmpfs", target: mount.target, readOnly: mount.readOnly };
+      return { fact, realized: fact, lifetime: "container" };
+    }
+    case "inline": {
+      const fact: ObservedMount = { type: "bind", target: mount.target, readOnly: mount.readOnly };
+      return { fact, realized: fact, lifetime: "retained" };
+    }
+    default:
+      return mount satisfies never;
+  }
+};
+
 export const projectServiceMounts = (
   plan: AppPlan,
   service: ServicePlan,
@@ -91,32 +140,7 @@ export const projectServiceMounts = (
   for (const mount of service.mounts) {
     if (mount.origin === "integration" || (mount.origin === undefined && internalTargets.has(mount.target)))
       continue;
-    const fact: ObservedMount = {
-      type: mount.type,
-      target: mount.target,
-      readOnly: mount.readOnly,
-      ...(mount.type === "bind"
-        ? { source: mount.source }
-        : mount.type === "volume"
-          ? { source: mount.store }
-          : {}),
-    };
-    planned.push({
-      fact,
-      provenance: mount.origin,
-      lifetime: mount.type === "tmpfs" ? "container" : "retained",
-      realized:
-        mount.type === "bind" && mount.realization === "accelerated" && mount.mountKey !== undefined
-          ? {
-              ...fact,
-              type: "volume",
-              source: fileSyncVolumeName(plan.name, String(service.name), mount.mountKey),
-            }
-          : mount.type === "bind" && mount.fileMode !== undefined
-            ? // The container binds a private content-addressed copy, so the logical source never matches.
-              { type: "bind", target: mount.target, readOnly: mount.readOnly }
-            : fact,
-    });
+    planned.push({ ...plannedMount(plan, service, mount), provenance: mount.origin });
   }
   const observed = observation?.status === "present" ? observation.mounts : [];
   const matched = new Set<ObservedMount>();

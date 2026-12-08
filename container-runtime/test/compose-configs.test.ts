@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,9 +14,9 @@ import {
 } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "../src/create-fingerprint.ts";
-import { prepareFileModeMounts } from "../src/file-mode-mounts.ts";
 import { bindMountStrings, commonContainerLabels, containerHostConfigFragment } from "../src/plan.ts";
 import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
+import { preparePrivateFileMounts } from "../src/private-file-mounts.ts";
 
 const ctx = { providerId: "podman", remediation: "Retry.", env: {} };
 
@@ -69,7 +69,7 @@ const fixture = async () => {
     metadata,
   };
   const prepare = (mode = 0o440) =>
-    prepareFileModeMounts(
+    preparePrivateFileMounts(
       {
         ...plan,
         services: {
@@ -174,6 +174,20 @@ describe("planned config binds", () => {
     expect(f.fingerprint(second)).not.toBe(f.fingerprint(first));
   });
 
+  test("republishes a private copy whose bytes changed after publication", async () => {
+    // Given
+    await using f = await fixture();
+    const copy = f.copy(await Effect.runPromise(f.prepare()));
+    await chmod(copy, 0o640);
+    await writeFile(copy, "tampered\n");
+    // When
+    const prepared = await Effect.runPromise(f.prepare());
+    // Then
+    expect(f.copy(prepared)).toBe(copy);
+    expect(await Bun.file(copy).text()).toBe("memory_limit=512M\n");
+    expect((await stat(copy)).mode & 0o7777).toBe(0o440);
+  });
+
   test("renders prepared copies as strict read-only binds", async () => {
     // Given
     await using f = await fixture();
@@ -224,7 +238,7 @@ describe("planned config binds", () => {
     await using f = await fixture();
     const first = await Effect.runPromise(f.prepare());
     // When
-    const second = await Effect.runPromise(prepareFileModeMounts(f.plan, ctx, join(f.root, "other-data")));
+    const second = await Effect.runPromise(preparePrivateFileMounts(f.plan, ctx, join(f.root, "other-data")));
     // Then
     expect(f.copy(second)).not.toBe(f.copy(first));
     expect(f.fingerprint(second)).toBe(f.fingerprint(first));

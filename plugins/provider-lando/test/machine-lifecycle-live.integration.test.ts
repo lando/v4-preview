@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { homedir } from "node:os";
+import { runInlineMount } from "@lando/container-runtime/testing/inline-mount";
 import { type NativeInitTransport, runNativeInit } from "@lando/container-runtime/testing/native-init";
 import {
   type PodmanMachineRunner,
@@ -135,6 +137,9 @@ const runLifecycle = (
           expect(nativeInit.outcome).toBe("passed");
           expect(nativeInit.cleanup).toBe("completed");
         });
+        if (transport.kind !== "api")
+          throw new MachineNativeInitTransportError("refusing command transport for inline mounts");
+        yield* Effect.promise(() => runInlineMount({ transport, sharedDirectory: homedir() }));
 
         yield* runner.stop;
         yield* runner.inspect.pipe(

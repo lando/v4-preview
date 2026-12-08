@@ -21,6 +21,7 @@ import {
   type AppPlan,
   AppPlan as AppPlanSchema,
   type LandofileShape,
+  type MountPlan,
   type NetworkingPlan,
   type ProviderCapabilities,
   type RouterConfig,
@@ -393,6 +394,22 @@ const summaryFromEntry = (entry: ScratchRegistryEntry): ScratchSummary => ({
   status: lifetimeStatus(entry),
 });
 
+// An inline file is a read-only bind of a private copy: no host source, no content.
+const mountPointKind = (mount: MountPlan): Pick<ScratchMountPoint, "kind"> & { readonly source?: string } => {
+  switch (mount.type) {
+    case "bind":
+      return { kind: mount.role === "app" ? "app" : "bind", source: mount.source };
+    case "volume":
+      return { kind: "volume", source: mount.store };
+    case "tmpfs":
+      return { kind: "tmpfs" };
+    case "inline":
+      return { kind: "bind" };
+    default:
+      return mount satisfies never;
+  }
+};
+
 const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
   const points: ScratchMountPoint[] = [];
   for (const [name, service] of Object.entries(plan.services)) {
@@ -401,13 +418,8 @@ const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
       points.push({
         service: name,
         target: String(mount.target),
-        ...(mount.type === "bind"
-          ? { source: mount.source }
-          : mount.type === "volume"
-            ? { source: mount.store }
-            : {}),
-        kind: mount.type === "bind" && mount.role === "app" ? "app" : mount.type,
         readOnly: mount.readOnly,
+        ...mountPointKind(mount),
       });
     }
   }

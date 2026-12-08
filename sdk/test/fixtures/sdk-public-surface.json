@@ -1728,6 +1728,7 @@
       "InfoAppHostProxy",
       "InfoAppResult",
       "InfoAppliedStateIssue",
+      "InlineMountPlan",
       "InlineProps",
       "InspectProps",
       "InstallationRouterConfig",
@@ -2369,6 +2370,7 @@
       "createSecretRedactor",
       "encodeUriComponent",
       "findOpenSecretConstruct",
+      "inlineMountContentMask",
       "isPublicDefaultCredential",
       "isRedactionTokenBoundaryUnit",
       "isSecretEnvName",
@@ -2463,6 +2465,7 @@
       "physicalVolumeLockKey",
       "requireObservedExit"
     ],
+    "./settings": ["INI_KEY_PATTERN", "phpIniDialect", "renderSettings"],
     "./task-progress": [
       "CurrentTaskDetail",
       "makeTaskTree",

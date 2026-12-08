@@ -26,6 +26,7 @@ import type {
   EnvironmentValue,
   HealthcheckPlan,
   HostAliasPlan,
+  InlineMountPlan,
   ListenerAuthority,
   MountPlan,
   PortablePath,
@@ -45,7 +46,8 @@ import type { ServiceTypeHostFacts } from "./plugins.ts";
  */
 export type ServiceMountIntent =
   | Omit<BindMountPlan, "realization" | "role" | "mountKey" | "origin">
-  | Omit<TmpfsMountPlan, "origin">;
+  | Omit<TmpfsMountPlan, "origin">
+  | Omit<InlineMountPlan, "origin">;
 
 /**
  * The app-source mount a feature declares, stripped of the `realization`
