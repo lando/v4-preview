@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { compareArtifactSets } from "../../../scripts/check-schema-compatibility.ts";
 import type { JsonSchema, SchemaPolarity } from "../../../scripts/schema-compatibility/model.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
+import { draftedChanges } from "./fixtures/exception-drafts.ts";
 
 const surface = "schema:Mode";
 const store = "applied-state";
@@ -23,8 +23,8 @@ test.each([
       baseStoreVersions: { [store]: 1 },
     };
     const unreviewed = compareArtifactSets(before(polarity), after(polarity), { ...policy, exceptions: [] });
-    const [entry] = suggestCompatibilityExceptions(unreviewed, [], policy);
-    if (entry === undefined) throw new Error("Expected a review suggestion for the public contract.");
+    const [entry] = draftedChanges(unreviewed, policy);
+    if (entry === undefined) throw new Error("Expected a drafted change for the public contract.");
     const review = { ...entry, justification: "Consumers can ignore the new mode." };
 
     expect(unreviewed).toEqual([expect.objectContaining({ verdict, accepted: false })]);
@@ -67,8 +67,9 @@ test.each([
   (_label, baseStoreVersions, storeVersions, accepted) => {
     const policy = { persistedStoresBySurface, baseStoreVersions, storeVersions };
     const unreviewed = compareArtifactSets(before("input"), after("input"), { ...policy, exceptions: [] });
-    const [entry] = suggestCompatibilityExceptions(unreviewed, [], policy);
-    if (entry === undefined) throw new Error("Expected a suggestion when the version check is inconclusive.");
+    const [entry] = draftedChanges(unreviewed, policy);
+    if (entry === undefined)
+      throw new Error("Expected a drafted change when the version check is inconclusive.");
     const reviewed = compareArtifactSets(before("input"), after("input"), {
       ...policy,
       exceptions: [

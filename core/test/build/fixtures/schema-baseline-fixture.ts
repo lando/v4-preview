@@ -148,7 +148,7 @@ export const callExport = async (
 };
 
 export const regenerate = (request: RegenerationRequest): Promise<unknown> =>
-  callExport(BASELINE_MODULE_PATH, "regenerateBaseSchemaArtifacts", [request]);
+  callExport(BASELINE_MODULE_PATH, "loadBaseline", [request]);
 
 export const unavailableFamilies = (result: unknown): ReadonlyArray<SchemaArtifactFamily> => {
   const value = field(result, "unavailableFamilies");

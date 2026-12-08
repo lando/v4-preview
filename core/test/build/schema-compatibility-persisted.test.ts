@@ -6,7 +6,7 @@ import {
   acceptCompatibilityExceptions,
   classifySchemaChange,
 } from "../../../scripts/schema-compatibility/classifier.ts";
-import { parseCompatibilityExceptions } from "../../../scripts/schema-compatibility/exceptions.ts";
+import { parseExceptionFile } from "../../../scripts/schema-compatibility/exceptions.ts";
 import { finding } from "../../../scripts/schema-compatibility/fingerprint.ts";
 import {
   type CompatibilityException,
@@ -20,8 +20,8 @@ import {
   readPersistedStoreVersions,
 } from "../../../scripts/schema-compatibility/persisted.ts";
 import { loadBasePersistedStoreVersions } from "../../../scripts/schema-compatibility/store-versions.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
 import { loadWorkingSchemaArtifacts } from "../../../scripts/schema-compatibility-artifacts.ts";
+import { draftedChanges } from "./fixtures/exception-drafts.ts";
 
 const storeVersions = { "applied-state": 4, "tunnel-registry": 2 } as const;
 const persistedStoresBySurface = new Map([["schema:HostAliasPlan", new Set(["applied-state"] as const)]]);
@@ -30,6 +30,15 @@ const narrowedHostname = (verdict: "breaking" | "unknown") =>
     before: { type: "string" },
     after: { type: "string", pattern: "^[a-z]+$" },
   });
+/** Round-trips one exception through the on-disk file format. */
+const parsedException = ({ justification, ...change }: CompatibilityException): CompatibilityException => {
+  const [parsed] = parseExceptionFile(
+    JSON.stringify({ justification, changes: [change] }),
+    "fixture.json",
+  ).changes;
+  if (parsed === undefined) throw new Error("expected one parsed change");
+  return { ...parsed, justification };
+};
 const exception = {
   fingerprint: narrowedHostname("unknown").fingerprint,
   changeKind: "keyword-changed",
@@ -165,7 +174,7 @@ test("parses persisted migration metadata without dropping it", () => {
     ...exception,
     persistedState: { store: "applied-state", version: 4 },
   } satisfies CompatibilityException;
-  expect(parseCompatibilityExceptions(JSON.stringify([entry]), "fixture")).toEqual([entry]);
+  expect(parsedException(entry)).toEqual(entry);
 });
 
 test.each([
@@ -174,7 +183,13 @@ test.each([
   { store: "applied-state", version: "4" },
 ])("rejects malformed migration metadata: %j", (persistedState) => {
   expect(() =>
-    parseCompatibilityExceptions(JSON.stringify([{ ...exception, persistedState }]), "fixture"),
+    parseExceptionFile(
+      JSON.stringify({
+        justification: exception.justification,
+        changes: [{ ...exception, justification: undefined, persistedState }],
+      }),
+      "fixture.json",
+    ),
   ).toThrow();
 });
 
@@ -248,19 +263,18 @@ test.each([false, true])("requires migrations for every store sharing a surface:
     persistedStoresBySurface: new Map([[surface, new Set(["applied-state", "tunnel-registry"] as const)]]),
   });
   expect(result[0]?.accepted).toBe(complete);
-  expect(parseCompatibilityExceptions(JSON.stringify([entry]), "fixture")).toEqual([entry]);
+  expect(parsedException(entry)).toEqual(entry);
 });
 
-test("suggests persisted metadata for every store a merged entry reaches", () => {
-  // Given a reviewed applied-state entry and the same change on a tunnel-registry surface.
-  const existing: CompatibilityException = {
-    ...exception,
-    persistedState: { store: "applied-state", version: 4 },
-  };
-  const located = { ...narrowedHostname("unknown"), surface: "schema:TunnelTarget" };
+test("drafts persisted metadata for every store a change's locations reach", () => {
+  // Given the same unreviewed change on an applied-state surface and a tunnel-registry surface.
+  const located = [
+    { ...narrowedHostname("unknown"), surface: "schema:HostAliasPlan" },
+    { ...narrowedHostname("unknown"), surface: "schema:TunnelTarget" },
+  ];
 
-  // When the gate suggests the merged entry.
-  const [suggestion] = suggestCompatibilityExceptions([located], [existing], {
+  // When the fixer drafts the change.
+  const [drafted] = draftedChanges(located, {
     storeVersions,
     persistedStoresBySurface: new Map<string, ReadonlySet<PersistedStoreId>>([
       ["schema:HostAliasPlan", new Set(["applied-state"])],
@@ -269,7 +283,7 @@ test("suggests persisted metadata for every store a merged entry reaches", () =>
   });
 
   // Then its persistedState covers both stores at their current versions.
-  expect(suggestion?.persistedState).toEqual([
+  expect(drafted?.persistedState).toEqual([
     { store: "applied-state", version: 4 },
     { store: "tunnel-registry", version: 2 },
   ]);

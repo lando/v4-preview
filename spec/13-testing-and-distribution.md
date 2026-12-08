@@ -150,7 +150,7 @@ The schema snapshot is the complete generated set: public SDK JSON Schemas and i
 
 `check:schema-compatibility` MUST compare head artifacts with artifacts regenerated from the configured base ref in an isolated checkout using that ref's own source and lockfile. A failed baseline materialization fails closed; a base predating a generator is reported as an explicit skipped family. CI MAY cache a verified base regeneration but MUST fall back to regeneration on a miss.
 
-Changes are classified as `compatible`, `breaking`, or `unknown` using explicit input/output polarity. Unaccepted `breaking` and `unknown` changes fail. Exceptions MUST name an exact surface, change kind, JSON path, and justification; wildcards and whole-schema exceptions are forbidden.
+Changes are classified as `compatible`, `breaking`, or `unknown` using explicit input/output polarity. Unaccepted `breaking` and `unknown` changes fail. Exceptions MUST name an exact surface, change kind, JSON path, and justification; wildcards and whole-schema exceptions are forbidden. An approval is an exact change at an exact location and accepts only changes made in the same diff; a location already approved at the base accepts nothing, even when its file also holds new approvals.
 
 The schema coverage gate checks the canonical plan import graph and follows Effect Schema links from the actual applied-state, desired-cache, registered durable bucket, and named extension codecs. It MUST detect authored-input markers across transforms and recursive schemas. Applied-state compatibility follows `AppliedAppPlan` in both revisions, not changes confined to desired event hooks.
 

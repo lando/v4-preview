@@ -29,11 +29,11 @@ const acceptPersistedWidening = (
 };
 
 /** The reviewed exception for this exact change at this surface path, if any. */
-export const findCompatibilityException = (
-  exceptions: ReadonlyArray<CompatibilityException>,
+export const findCompatibilityException = <Exception extends CompatibilityException>(
+  exceptions: ReadonlyArray<Exception>,
   surface: string,
   entry: CompatibilityFinding,
-): CompatibilityException | undefined =>
+): Exception | undefined =>
   exceptions.find(
     (candidate) =>
       candidate.fingerprint === entry.fingerprint &&
@@ -82,7 +82,7 @@ export const acceptCompatibilityExceptions = (
     const refs = "store" in declared ? [declared] : declared;
     // One entry may span surfaces; a ref is relevant when any listed surface persists that store.
     const coveredStores = new Set(
-      exception.locations.flatMap((location) => [
+      (exception.coverage ?? exception.locations).flatMap((location) => [
         ...(options.persistedStoresBySurface?.get(location.surface) ?? []),
       ]),
     );
