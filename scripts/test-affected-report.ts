@@ -34,10 +34,7 @@ export const printGuides = (plan: AffectedGuideRunPlan): void => {
 const SCHEMA_CONTRACT_DIRECTORIES = ["sdk/src/schema/", "scripts/schema-compatibility/"] as const;
 const SCHEMA_CONTRACT_FILES = ["sdk/compatibility-exceptions.json"] as const;
 
-/**
- * CI runs its schema jobs outside the unit shards, so the affected unit
- * selection alone can miss the reviewed x-* proofs. Name the preset instead.
- */
+/** A schema change selects most of the suite; name the preset that batches the schema proofs. */
 export const schemaContractsHint = (changed: readonly string[]): string | undefined =>
   changed.some(
     (path) =>

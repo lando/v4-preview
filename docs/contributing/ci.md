@@ -346,7 +346,7 @@ bun run codegen
 
 After codegen, `bun run test:selection schema-snapshot-artifacts` checks the generated schemas, indexes, manifest fixture, reference output, Git visibility, and regeneration stability once in the `schema-snapshot` job, outside the unit shards. Run it after `bun run codegen` to reproduce that step locally. The job then checks the committed fixture at `sdk/test/fixtures/bundled-plugin-manifests.json` with path-scoped `git status --porcelain` and runs `bun run check:schema-compatibility`. The checkout needs full Git history (`fetch-depth: 0`) because the compatibility checker resolves the base ref.
 
-A schema change also reaches repository tests that the unit shards do not own: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions.json`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
+A schema change also reaches tests outside the SDK package: the closed `x-*` extension proofs under `core/test/build/`, the schema snapshot, and the compatibility suites. A run of the SDK's own tests misses them, and `bun run test:affected` selects most of the suite for a schema change. After any edit under `sdk/src/schema/`, `sdk/compatibility-exceptions.json`, or `scripts/schema-compatibility/`, run the `schema-contracts` contributor preset, which batches those files and skips integration suites:
 
 ```bash
 bun run codegen
