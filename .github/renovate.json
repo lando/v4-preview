@@ -42,7 +42,7 @@
       "enabled": false
     },
     {
-      "description": "A Bun upgrade also moves the runtime-bundle builder image, and the pinned Bun license, so .bun-version, constraints.bun, engines.bun, and Bun's types wait together for approval on the Dependency Dashboard.",
+      "description": "A Bun upgrade also moves the runtime-bundle builder image and the pinned Bun license, so .bun-version, constraints.bun, engines.bun, and Bun's types wait together for approval on the Dependency Dashboard.",
       "matchPackageNames": ["bun", "@types/bun"],
       "groupName": "Bun runtime",
       "dependencyDashboardApproval": true

@@ -27,9 +27,12 @@ In a fresh checkout or a new `git worktree`, run one command from its root:
 bun run bootstrap
 ```
 
-It installs dependencies, runs `bun run codegen`, builds the SDK, and restores the
-container helper from a per-user cache when any checkout on this machine already
-built it for the same sources. It ends with a short report, or a JSON one with
+It first checks the running Bun: below the `engines.bun` floor it stops and names
+the install command for the pinned version, and a version other than the pin gets a
+warning because CI and release builds use the pin. It then installs dependencies,
+runs `bun run codegen`, builds the SDK, and restores the container helper from a
+per-user cache when any checkout on this machine already built it for the same
+sources. It ends with a short report, or a JSON one with
 `--json`. A `Ready` line means `bun run typecheck`, `bun test`, and
 `cd core && bun run build` will work. When no cached helper matches, it exits
 nonzero and names the next command, `bun run bootstrap --build-helper`, which
