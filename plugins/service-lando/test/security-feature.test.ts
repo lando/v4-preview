@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { composeService } from "@lando/engine/services/feature";
 
 import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
@@ -172,8 +175,7 @@ describe("lando.security feature", () => {
       {
         id: "lando.security:trust-store",
         phase: "build",
-        command:
-          "set -e; mkdir -p /etc/lando/certs; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-*.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi; cat /usr/local/share/ca-certificates/lando-*.crt > /etc/lando/certs/ca-bundle.pem",
+        command: expect.any(String),
         user: "root",
         buildKeyInputs: { caDigests: [DIGEST_A, DIGEST_B] },
         caFiles: [
@@ -271,5 +273,173 @@ describe("lando.security feature", () => {
     });
 
     expect(caEnvironment(before)).toEqual(caEnvironment(after));
+  });
+});
+
+const pem = (label: string): string =>
+  `-----BEGIN CERTIFICATE-----\n${Buffer.from(label).toString("base64")}\n-----END CERTIFICATE-----\n`;
+
+const CERTIFICATE_BLOCK = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\n/gu;
+
+/** The certificates a bundle holds, in a stable order, so equality also proves each appears once. */
+const certificatesIn = (bundle: string): ReadonlyArray<string> =>
+  [...(bundle.replaceAll("\r\n", "\n").match(CERTIFICATE_BLOCK) ?? [])].sort();
+
+const PUBLIC_ROOTS = [pem("public-root-1"), pem("public-root-2")];
+const LANDO_CA_BUNDLE = "/etc/lando/certs/ca-bundle.pem";
+
+interface TrustStoreImage {
+  /** Files the image ships, keyed by their path in the image. */
+  readonly files: Readonly<Record<string, string>>;
+  /** Symbolic links the image ships, keyed by their path in the image, to targets inside the image. */
+  readonly links?: Readonly<Record<string, string>>;
+  /** Trust-store tools on the image's PATH, as shell bodies that see the image root as $IMAGE_ROOT. */
+  readonly tools: Readonly<Record<string, string>>;
+}
+
+/** Appends every local CA file to the system bundle, as the Debian and Alpine tool does. */
+const DEBIAN_UPDATE_CA_CERTIFICATES =
+  'for ca in "$IMAGE_ROOT"/usr/local/share/ca-certificates/*.crt; do cat "$ca"; echo; done >> "$IMAGE_ROOT/etc/ssl/certs/ca-certificates.crt"';
+
+/** Re-encodes every anchor with LF line endings under a label comment, as p11-kit does. */
+const FEDORA_UPDATE_CA_TRUST =
+  '[ "$1" = extract ] || exit 2; for ca in "$IMAGE_ROOT"/etc/pki/ca-trust/source/anchors/*.crt; do echo "# injected"; awk \'{sub(/\\r$/,"");print}\' "$ca"; done >> "$IMAGE_ROOT/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"';
+
+/**
+ * Runs the planned trust-store build step the way an image build does: each CA is already at its
+ * planned image path, and the step runs with only the image's own tools. The image is a temp
+ * directory, so the step's absolute image paths are re-rooted under it.
+ */
+const runTrustStoreStep = async (image: TrustStoreImage, cas: ReadonlyArray<string>) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-trust-store-"));
+  try {
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    for (const tool of ["awk", "cat", "cp", "mkdir"]) {
+      const host = Bun.which(tool);
+      if (host === null) throw new Error(`${tool} is required to run the trust-store step`);
+      await symlink(host, join(bin, tool));
+    }
+    for (const [name, body] of Object.entries(image.tools)) {
+      await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
+      await chmod(join(bin, name), 0o755);
+    }
+    const sources = new Map(cas.map((ca, index) => [`/host/ca-${index}.pem`, ca]));
+    const plan = await composeSecurityPlan({
+      injectCa: true,
+      cas: [...sources.keys()].map((path, index) => ({ path, digest: String(index).repeat(64) })),
+    });
+    const files = new Map(Object.entries(image.files));
+    for (const mount of plan.mounts) {
+      const ca = mount.type === "bind" ? sources.get(mount.source) : undefined;
+      if (ca !== undefined) files.set(String(mount.target), ca);
+    }
+    for (const [path, content] of files) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), content);
+    }
+    for (const [path, target] of Object.entries(image.links ?? {})) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await symlink(join(root, target), join(root, path));
+    }
+    const step = buildStepsFor(plan).find((candidate) => candidate.id === "lando.security:trust-store");
+    if (typeof step?.command !== "string") throw new Error("expected a shell trust-store step");
+    const child = Bun.spawn(
+      ["/bin/sh", "-c", step.command.replaceAll(/(?<![\w.-])\/(etc|usr)\//gu, `${root}/$1/`)],
+      { env: { PATH: bin, IMAGE_ROOT: root }, stdout: "pipe", stderr: "pipe" },
+    );
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    const bundle = await readFile(join(root, LANDO_CA_BUNDLE), "utf8").catch(() => undefined);
+    return { exitCode, stderr, certificates: bundle === undefined ? undefined : certificatesIn(bundle) };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+describe.skipIf(process.platform === "win32")("lando.security trust-store build step", () => {
+  test("publishes the image's public roots with each injected CA once on a Debian or Alpine image", async () => {
+    // Given: one CA file without a trailing newline and one file carrying two CAs.
+    const corporate = pem("corporate-root").trimEnd();
+    const team = `${pem("team-root")}${pem("team-issuing")}`;
+
+    // When
+    const result = await runTrustStoreStep(
+      {
+        files: { "/etc/ssl/certs/ca-certificates.crt": PUBLIC_ROOTS.join("") },
+        tools: { "update-ca-certificates": DEBIAN_UPDATE_CA_CERTIFICATES },
+      },
+      [corporate, team],
+    );
+
+    // Then
+    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(result.certificates).toEqual(certificatesIn([...PUBLIC_ROOTS, `${corporate}\n`, team].join("")));
+  });
+
+  test("publishes the image's public roots with each injected CA once on a Fedora-family image", async () => {
+    // Given: a CA file checked out with CRLF line endings, which the image tool re-encodes.
+    const corporate = pem("corporate-root");
+
+    // When
+    const result = await runTrustStoreStep(
+      {
+        files: { "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem": PUBLIC_ROOTS.join("") },
+        tools: { "update-ca-trust": FEDORA_UPDATE_CA_TRUST },
+      },
+      [corporate.replaceAll("\n", "\r\n")],
+    );
+
+    // Then
+    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(result.certificates).toEqual(certificatesIn([...PUBLIC_ROOTS, corporate].join("")));
+  });
+
+  test("keeps an injected CA the image tool left out of the system bundle", async () => {
+    // Given: a tool that reads its anchors from a directory Lando does not populate.
+    const corporate = pem("corporate-root");
+
+    // When
+    const result = await runTrustStoreStep(
+      {
+        files: { "/etc/ssl/ca-bundle.pem": PUBLIC_ROOTS.join("") },
+        tools: { "update-ca-certificates": ":" },
+      },
+      [corporate],
+    );
+
+    // Then
+    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(result.certificates).toEqual(certificatesIn([...PUBLIC_ROOTS, corporate].join("")));
+  });
+
+  test("publishes the injected CAs alone on an image with no public roots", async () => {
+    // Given: an image whose trust-store tool succeeds but which ships no system bundle.
+    const corporate = pem("corporate-root");
+    const team = `${pem("team-root")}${pem("team-issuing")}`;
+
+    // When
+    const result = await runTrustStoreStep({ files: {}, tools: { "update-ca-certificates": ":" } }, [
+      corporate,
+      team,
+    ]);
+
+    // Then
+    expect(result.exitCode).toBe(0);
+    expect(result.certificates).toEqual(certificatesIn([corporate, team].join("")));
+  });
+
+  test("fails instead of dropping public roots it cannot read", async () => {
+    // Given: the system bundle path is present but its target is missing.
+    const result = await runTrustStoreStep(
+      {
+        files: {},
+        links: { "/etc/ssl/certs/ca-certificates.crt": "/etc/ssl/certs/missing.pem" },
+        tools: { "update-ca-certificates": ":" },
+      },
+      [pem("corporate-root")],
+    );
+
+    // Then
+    expect(result.exitCode).not.toBe(0);
   });
 });

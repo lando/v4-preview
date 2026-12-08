@@ -8,8 +8,27 @@ export const LANDO_SECURITY_FEATURE_PRIORITY = 1100;
 const CA_BUNDLE_PATH = "/etc/lando/certs/ca-bundle.pem" as const;
 const CA_DIRECTORY_PATH = "/etc/lando/certs" as const;
 const CA_TRUST_INPUT_DIRECTORY = "/usr/local/share/ca-certificates" as const;
-const TRUST_STORE_COMMAND =
-  "set -e; mkdir -p /etc/lando/certs; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-*.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi; cat /usr/local/share/ca-certificates/lando-*.crt > /etc/lando/certs/ca-bundle.pem";
+const INJECTED_CA_FILES = `${CA_TRUST_INPUT_DIRECTORY}/lando-*.crt` as const;
+/** The consolidated bundle each distribution's trust-store tool maintains. */
+const SYSTEM_CA_BUNDLES = [
+  "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Alpine, Arch
+  "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
+  "/etc/ssl/ca-bundle.pem", // openSUSE
+] as const;
+// Prints each certificate once: the trust-store tool usually copies the injected CAs into the system bundle.
+const UNIQUE_CERTIFICATES_AWK =
+  '{sub(/\\r$/,"")} /-----BEGIN CERTIFICATE-----/{n=0;k="";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}';
+// SSL_CERT_FILE and REQUESTS_CA_BUNDLE replace a tool's default roots, so the bundle they name carries
+// the image's public roots as well as the injected CAs. An image with no system bundle has no public
+// roots to keep; a system bundle that is present but unreadable fails the build instead.
+const TRUST_STORE_COMMAND = [
+  "set -e",
+  `mkdir -p ${CA_DIRECTORY_PATH}`,
+  `if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp ${INJECTED_CA_FILES} /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi`,
+  `roots=; for bundle in ${SYSTEM_CA_BUNDLES.join(" ")}; do if [ -e "$bundle" ] || [ -L "$bundle" ]; then roots=$bundle; break; fi; done`,
+  `if [ -z "$roots" ]; then echo 'No system CA bundle found; ${CA_BUNDLE_PATH} holds only the injected CAs.' >&2; fi`,
+  `awk '${UNIQUE_CERTIFICATES_AWK}' \${roots:+"$roots"} ${INJECTED_CA_FILES} > ${CA_BUNDLE_PATH}`,
+].join("; ");
 
 const CaDescriptor = Schema.Struct({
   path: Schema.String,
@@ -30,7 +49,6 @@ const LandoSecurityFeatureConfigSchema = Schema.Struct({
   injectCa: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => true))),
   injectProxy: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => false))),
   cas: Schema.Array(CaDescriptor).pipe(Schema.withDecodingDefaultKey(Effect.sync(() => []))),
-  bundlePath: Schema.optionalKey(Schema.String),
   proxy: Schema.optionalKey(ProxyConfig),
 });
 type LandoSecurityFeatureConfig = typeof LandoSecurityFeatureConfigSchema.Type;
@@ -43,14 +61,6 @@ const applyCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureC
       type: "bind",
       source: ca.path,
       target: PortablePath.make(`${CA_TRUST_INPUT_DIRECTORY}/lando-${ca.digest}.crt`),
-      readOnly: true,
-    });
-  }
-  if (config.bundlePath !== undefined) {
-    ctx.addMount({
-      type: "bind",
-      source: config.bundlePath,
-      target: PortablePath.make(CA_BUNDLE_PATH),
       readOnly: true,
     });
   }

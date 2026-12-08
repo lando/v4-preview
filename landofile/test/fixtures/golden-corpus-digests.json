@@ -526,6 +526,10 @@
       }
     },
     {
+      "fixture": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
+      "digest": "54223ac7c648915dfc833b3bff23ff97763a4c435c76bd7d694fa393b830ed37"
+    },
+    {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
       "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
     },

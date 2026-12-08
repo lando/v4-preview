@@ -1,0 +1,8 @@
+name: corporate-ca-trust
+services:
+  appserver:
+    type: python:3.12
+    routes: []
+    security:
+      ca:
+        - ./certs/corporate-root.pem

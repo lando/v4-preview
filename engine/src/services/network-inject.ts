@@ -17,7 +17,6 @@ interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
   readonly injectProxy: boolean;
   readonly cas: ReadonlyArray<{ readonly path: string; readonly digest: string }>;
-  readonly bundlePath?: string;
   readonly proxy?: NetworkTrustPlan["proxy"];
 }
 
@@ -218,16 +217,6 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
         ),
       );
   }
-  const bundleDigest = sha256Hex(cas.map((ca) => ca.digest).join(""));
-  const bundlePath = join(cacheDirectory, `ca-bundle-${bundleDigest}.pem`);
-  const bundle = cas.map((ca) => (ca.pem.endsWith("\n") ? ca.pem : `${ca.pem}\n`)).join("");
-  yield* input.fileSystem
-    .writeAtomic(bundlePath, bundle)
-    .pipe(
-      mapFailures((cause) =>
-        validationError(input, `could not write its app-cache CA bundle: ${cause.message}`),
-      ),
-    );
 
   return {
     id: SECURITY_FEATURE_ID,
@@ -235,7 +224,6 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
       injectCa: cas.length > 0,
       injectProxy: resolved.injectProxy,
       cas: cas.map(({ path, digest }) => ({ path, digest })),
-      bundlePath,
       ...(resolved.injectProxy ? { proxy: resolved.proxy } : {}),
     },
   };
