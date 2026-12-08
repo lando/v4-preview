@@ -34,6 +34,7 @@ import {
   EventService,
   FileSystem,
   GlobalAppService,
+  InteractionService,
   ManagedFileTransactionGuard,
   PathsService,
   ProcessRunner,
@@ -106,18 +107,25 @@ import { applyScratchStartup } from "./startup.ts";
 export { isUnsafeScratchId, scratchProjectRoot } from "./identity.ts";
 
 export interface ScratchInitAppInput {
+  /** The invocation's working directory; a relative local recipe ref resolves against it. */
   readonly cwd: string;
   readonly destination: string;
   readonly full: boolean;
   readonly recipe: string;
   readonly name: string;
-  readonly runPostInit: boolean;
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
+  readonly recipeTsConsent?: ScratchAcquireInput["recipeTsConsent"];
+  /**
+   * The acquiring fiber's interaction service. Consent for a local recipe.ts is asked through it,
+   * never through a service the port captured earlier, so a non-interactive caller stays silent.
+   */
+  readonly interaction?: Context.Service.Shape<typeof InteractionService>;
 }
 
 export interface ScratchInitAppPortShape {
+  /** Rejects with a ScratchAppError when it already explains the failure, e.g. a refused recipe.ts. */
   readonly initApp: (input: ScratchInitAppInput) => Promise<unknown>;
 }
 
@@ -252,6 +260,7 @@ const mapInitError = (
   input: ScratchAcquireInput,
   cause: unknown,
 ): ScratchSourceUnresolvedError | ScratchAppError => {
+  if (cause instanceof ScratchAppError) return cause;
   const tag = causeTag(cause);
   if (tag !== undefined && RECIPE_RESOLUTION_ERROR_TAGS.has(tag)) {
     return scratchSourceUnresolvedError(input);
@@ -795,18 +804,20 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
+        const interaction = yield* Effect.serviceOption(InteractionService);
         yield* Effect.tryPromise({
           try: () =>
             initAppPort.initApp({
-              cwd: scratchPaths.instanceRoot,
+              cwd: hostCwd,
               destination: scratchPaths.root,
               full: false,
               recipe: ref,
               name: scratchId,
-              runPostInit: input.runPostInit === true,
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),
+              ...(input.recipeTsConsent === undefined ? {} : { recipeTsConsent: input.recipeTsConsent }),
+              ...(Option.isSome(interaction) ? { interaction: interaction.value } : {}),
             }),
           catch: (cause) => mapInitError(input, cause),
         });

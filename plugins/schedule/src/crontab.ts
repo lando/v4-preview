@@ -17,8 +17,10 @@ const EVERY_PREFIX = /^@every\s+/u;
 export const everyToSupercronicSchedule = (every: string): string | undefined => {
   const trimmed = every.trim();
   const ms = parseEveryDurationMs(trimmed);
-  // A malformed @every is not a schedule the scheduler understands either.
-  if (ms === undefined) return EVERY_PREFIX.test(trimmed) ? undefined : trimmed;
+  // A malformed @every is not a schedule the scheduler understands either. Cron
+  // fields are rejoined with single spaces, so an authored separator never
+  // reaches the crontab line.
+  if (ms === undefined) return EVERY_PREFIX.test(trimmed) ? undefined : trimmed.split(/\s+/u).join(" ");
   if (!isMappableEveryDurationMs(ms)) return undefined;
   const seconds = ms / 1000;
   if (seconds < 60) return seconds === 1 ? "* * * * * * *" : `*/${seconds} * * * * * *`;

@@ -26,7 +26,5 @@ export const source = {
     },
     tooling: { composer: composerTool, "create-project": createProjectTool, php: phpTool },
   },
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." }],
 } as const satisfies RecipeSource;

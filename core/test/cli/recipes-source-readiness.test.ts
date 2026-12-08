@@ -106,9 +106,12 @@ let calls = 0;
 export default defineRecipe(() => ({ id: "small", title: "Small", description: "Factory", version: "1.0.0", config: { runtime: 4, services: { app: { type: "lando", image: "alpine:" + ++calls } } } }));`,
   );
   // When
-  const validation = await run(["meta", "recipes", "validate", f.source], f.root);
-  const description = await run(["meta", "recipes", "describe", f.source], f.root);
-  const initialized = await run(["init", `--recipe=${f.source}`, "--name=from-ts", "--yes"], f.root);
+  const validation = await run(["meta", "recipes", "validate", f.source, "--trust"], f.root);
+  const description = await run(["meta", "recipes", "describe", f.source, "--trust"], f.root);
+  const initialized = await run(
+    ["init", `--recipe=${f.source}`, "--name=from-ts", "--yes", "--trust"],
+    f.root,
+  );
   // Then
   expect(validation.envelope).toMatchObject({ ok: true });
   expect(description.code).toBe(0);

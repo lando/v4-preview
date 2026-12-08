@@ -7,7 +7,7 @@ import { execDataFrames, execEofFrame, execSignalFrame } from "../src/exec-contr
 import { supervisedExecStream } from "../src/exec-supervision.ts";
 import { execStream as dispatchExecStream } from "../src/podman/exec.ts";
 import { execStream as plainExecStream } from "../src/podman/exec-transport.ts";
-import { rememberContainerHasShell, rememberExecUmask } from "../src/podman/exec-umask.ts";
+import { rememberExecUmask } from "../src/podman/exec-umask.ts";
 
 const ctx = { providerId: "docker", remediation: "Reconnect the provider.", env: {} };
 const service = ServiceName.make("web");
@@ -245,10 +245,9 @@ test("a disconnected attach preserves its provider error and confirms the same e
   ]);
 });
 
-test("warm supervision uses exactly the plain transport engine request set", async () => {
+test("supervision uses exactly the warm plain transport engine request set, even cold", async () => {
   const supervised = fixture();
   const plain = fixture();
-  rememberExecUmask(supervised.api, "container", { status: "ok", umask: "0022" });
   rememberExecUmask(plain.api, "container", { status: "ok", umask: "0022" });
   await Effect.runPromise(
     Effect.scoped(
@@ -292,10 +291,8 @@ test("refuses exec before dispatch when the observed container no longer matches
   expect(f.requests.map(({ method }) => method)).toEqual(["GET"]);
 });
 
-test.each([true, false])("supervised umask compensation requires no shell (shell=%s)", async (shell) => {
+test("supervised exec leaves umask compensation to the helper without a probe exec", async () => {
   const f = fixture();
-  rememberExecUmask(f.api, "container", { status: "ok", umask: "0000" });
-  rememberContainerHasShell(f.api, "container", shell);
   await Effect.runPromise(
     Effect.scoped(
       Stream.runDrain(
@@ -317,7 +314,7 @@ test.each([true, false])("supervised umask compensation requires no shell (shell
         "exec-run",
         "--nonce",
         expect.stringMatching(/^[a-f0-9]{32}$/u),
-        "--umask",
+        "--umask-if-zero",
         "0022",
         "--",
         "payload",

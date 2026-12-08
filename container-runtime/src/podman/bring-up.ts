@@ -205,6 +205,7 @@ type StartFailure = {
  */
 interface StartResult {
   readonly changed: boolean;
+  readonly gateBlocked?: true;
   readonly startedIdentity?: string;
   readonly dependencyUnavailable?: { readonly reason: DependencyUnavailableReason };
   readonly continuationFailure?: {
@@ -1156,7 +1157,8 @@ const startService = Effect.fnUntraced(function* (
   service: ServicePlan,
   beforeStart: {
     readonly inspected: InspectResult | undefined;
-    readonly continueDependencies: Effect.Effect<StartResult["continuationFailure"], ProviderError>;
+    /** Gates and continues dependencies before an actual start; a result means do not start. */
+    readonly continueDependencies: Effect.Effect<StartResult | undefined, ProviderError>;
   },
 ): Effect.fn.Return<StartResult, BringUpError> {
   const name = containerName(plan, service);
@@ -1203,7 +1205,7 @@ const startService = Effect.fnUntraced(function* (
   if (!inspected.running || replacing) {
     const continuation = yield* Effect.exit(beforeStart.continueDependencies);
     if (Exit.isFailure(continuation)) return { changed: false, continuationCause: continuation.cause };
-    if (continuation.value !== undefined) return { changed: false, continuationFailure: continuation.value };
+    if (continuation.value !== undefined) return continuation.value;
   }
   yield* publish(
     deps,
@@ -1853,17 +1855,19 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
             ? error.message
             : "Readiness attempt infrastructure failure.",
       ),
-    startService: Effect.fnUntraced(function* (service, greenDependencies) {
+    startService: Effect.fnUntraced(function* (service, admit) {
       if (options.signal?.aborted === true) {
         return yield* Effect.interrupt;
       }
       const started = yield* startService(deps, plan, plan.services[service.name] ?? service, {
         inspected: inspectedConsumers.get(service.name),
         continueDependencies: interruptOnAbort(
-          Effect.gen(function* () {
+          Effect.gen(function* (): Effect.fn.Return<StartResult | undefined, ProviderError> {
+            const admission = yield* admit;
+            if (admission._tag === "Blocked") return { changed: false, gateBlocked: true };
             const continuation = options.continueHealthyDependency;
             if (continuation === undefined) return undefined;
-            for (const edge of greenDependencies) {
+            for (const edge of admission.greenDependencies) {
               const containerId = startedIds.get(edge.service);
               if (containerId === undefined) {
                 if (!edge.required) continue;
@@ -1881,7 +1885,8 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                 containerId,
                 createdVolumes,
               });
-              if (error !== undefined && edge.required) return { dependency: edge.service, error };
+              if (error !== undefined && edge.required)
+                return { changed: false, continuationFailure: { dependency: edge.service, error } };
             }
           }),
           options.signal,
@@ -1890,6 +1895,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         Effect.catch((error) => (options.signal?.aborted === true ? Effect.interrupt : Effect.fail(error))),
       );
       if (started.startedIdentity !== undefined) startedIds.set(service.name, started.startedIdentity);
+      if (started.gateBlocked === true) return { changed: started.changed, gateBlocked: true };
       if (started.continuationCause !== undefined)
         return { changed: started.changed, continuationCause: started.continuationCause };
       if (started.continuationFailure !== undefined)

@@ -24,38 +24,26 @@ export { RecipeSourceCompileError } from "./recipe-source-error.ts";
 export { RECIPE_SOURCE_VARIANT_BUDGET } from "./recipe-source-layers.ts";
 export type CompiledRecipeManifest = RecipeManifest & { readonly snapshot: RecipeSnapshot };
 
-const secretIssue = (source: RecipeSource, error: RecipeSecretDispositionError): RecipeCompileIssue => {
+const secretIssue = (error: RecipeSecretDispositionError): RecipeCompileIssue => {
   const issue = (path: readonly (string | number)[], message: string) =>
     recipeIssue("secret-invalid", path, message);
-  const option = source.options?.[error.promptName];
-  if (option?.type?.kind !== "secret") {
-    for (const [index, action] of (source.postInit ?? []).entries()) {
-      if (action.type !== "command" && action.type !== "bun") continue;
-      if (action.stdin?.prompt === error.promptName)
-        return issue(["postInit", index, "stdin", "prompt"], error.message);
-      for (const [key, name] of Object.entries(action.secretEnv ?? {}))
-        if (name === error.promptName) return issue(["postInit", index, "secretEnv", key], error.message);
-    }
-  }
   const path = ["options", error.promptName, "disposition"];
   switch (error.reason) {
     case "missing":
       return issue(path, "Secret option requires a disposition.");
     case "multiple":
-      return issue(path, "Secret option has conflicting dispositions or action bindings.");
+      return issue(path, "Secret option has conflicting dispositions.");
     case "default-value":
       return issue(["options", error.promptName, "default"], "Secret option cannot have a default.");
-    case "sink-unresolved":
-      return issue(path, "Secret disposition does not resolve to a matching sink.");
-    case "sink-ambiguous":
-      return issue(path, "Secret disposition matches more than one action sink.");
+    case "blank-field":
+      return issue([...path, "field"], "Secret-store field must not be blank.");
     default:
       return error.reason satisfies never;
   }
 };
 
 const conditionIssues = (source: RecipeSource): RecipeCompileIssue[] =>
-  (["files", "postInit"] as const).flatMap((collection) =>
+  (["files", "messages"] as const).flatMap((collection) =>
     (source[collection] ?? []).flatMap((entry, index) => {
       if ("drop" in entry || entry.when === undefined) return [];
       const condition = compileSourceCondition(source, entry.when, [collection, index, "when"]);
@@ -170,9 +158,7 @@ export const compileRecipeSource = (
     ...options.issues,
     ...conditionIssues(source),
     ...assetIssues(source, evidence.success.assets),
-    ...(secrets !== undefined && Result.isFailure(secrets)
-      ? secrets.failure.map((error) => secretIssue(source, error))
-      : []),
+    ...(secrets !== undefined && Result.isFailure(secrets) ? secrets.failure.map(secretIssue) : []),
   ];
   if (Result.isFailure(expression))
     return Result.fail(recipeCompileError(source, [...expression.failure, ...independent]));
@@ -189,7 +175,6 @@ export const compileRecipeSource = (
             dest: asset.dest,
             digest: asset.digest,
             ...(file.mode === undefined ? {} : { mode: file.mode }),
-            ...(file.template === undefined ? {} : { template: file.template }),
           };
     })
     .sort((left, right) => (left.dest < right.dest ? -1 : left.dest > right.dest ? 1 : 0));

@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { landofileSourceDigest, sameSourceDigest } from "@lando/landofile/source-file";
 import {
   evaluateVersionConstraints,
   isVersionConstraintEntryArray,
   isVersionConstraintSkipped,
 } from "@lando/landofile/version-constraint";
-import { sha256Hex } from "@lando/sdk/digest";
 import {
   CacheError,
   type LandofileFormConflictError,
@@ -94,7 +94,10 @@ const readDetailed = async (
       if (isMissingFile(cause)) return stale("referenced-file");
       throw cause;
     }
-    if (referenced.byteLength !== file.size || sha256Hex(referenced) !== file.sha256)
+    if (
+      referenced.byteLength !== file.size ||
+      !sameSourceDigest(landofileSourceDigest(referenced), file.sha256)
+    )
       return stale("referenced-file");
   }
   if (!(await commandScriptsFresh(appRoot, payload.sourceScripts, options.includeScriptInventory)))

@@ -183,7 +183,6 @@ test("info propagates desired planning defects despite an applied realization", 
 for (const stage of ["target verification", "service inspection", "applied policy read"] as const) {
   test(`info still fails when ${stage} fails`, async () => {
     // Given an applied realization whose verification or observation fails.
-    let reads = 0;
     const failure = new ProviderUnavailableError({
       providerId: "lando",
       operation: stage,
@@ -192,10 +191,8 @@ for (const stage of ["target verification", "service inspection", "applied polic
     });
     const harness = makeHarness({
       appliedPlans: [applied],
-      resolveAppliedPlan: () => {
-        reads += 1;
-        return stage === "applied policy read" && reads > 1 ? Effect.fail(failure) : Effect.succeed(applied);
-      },
+      resolveAppliedPlan: () => Effect.succeed(applied),
+      ...(stage === "applied policy read" ? { readAppliedPlanStrict: () => Effect.fail(failure) } : {}),
       ...(stage === "service inspection" ? { inspect: () => Effect.fail(failure) } : {}),
     });
     try {

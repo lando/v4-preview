@@ -1,4 +1,5 @@
 import { IsolateMode } from "@lando/sdk/schema";
+import { recipeTrustFlag } from "../../../commands/recipe-ts-authorization";
 import {
   type ScratchStartResult,
   ScratchStartResultSchema,
@@ -36,6 +37,7 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
     }),
     answers: Flags.string({ description: "Path to a JSON answers file." }),
     yes: yesFlag("Accept every recipe prompt's default without asking."),
+    trust: recipeTrustFlag(),
     interactive: Flags.boolean({
       description: "Force interactive prompting even when stdin or stderr is not a terminal.",
       default: false,
@@ -71,10 +73,6 @@ export const appsScratchStartSpec: LandoCommandSpec<ScratchStartResult> = {
     "keep-on-failure": Flags.boolean({
       default: false,
       description: "Keep the scratch root and registry entry when startup fails.",
-    }),
-    "run-post-init": Flags.boolean({
-      default: false,
-      description: "Run recipe post-init hooks after materialization.",
     }),
     "no-local-overrides": Flags.boolean({
       default: false,

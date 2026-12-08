@@ -149,6 +149,20 @@ lando dr updatedb
 lando dr cache:rebuild
 ```
 
+If you initialized with `--answer=cron=true`, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. Change the job's `run` in `.lando.yml` to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`. The job calls `dr` directly rather than through `lando dr`, so pass the site URL the recipe sets for it with `--url`:
+
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: drupal-cron
+        every: "@hourly"
+        run: 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'
+        user: www-data
+```
+
+Drupal core marks `dr` as experimental, so its commands and options can still change between core releases.
+
 ## Lint PHP
 
 The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it:
@@ -172,7 +186,13 @@ On a project without these files, such as an existing site you set up with `land
 
 ## Run Drupal cron on a schedule
 
-Add a `schedule:` job to `appserver` in `.lando.yml`, keeping the generated keys, then run `lando restart`:
+To enable hourly cron when you initialize a new app, add `--answer=cron=true` to the init command:
+
+```sh
+lando init --recipe drupal --name=drupal-demo --yes --answer=cron=true
+```
+
+The recipe adds this job to `appserver` in `.lando.yml`:
 
 ```yaml
 services:
@@ -180,11 +200,11 @@ services:
     schedule:
       - name: drupal-cron
         every: "@hourly"
-        run: "cd /app && vendor/bin/drush cron"
+        run: "cd /app && exec vendor/bin/drush cron"
         user: www-data
 ```
 
-The job uses the project-local Drush and runs as `www-data`, the user the site's PHP runs as, so files cron writes stay writable by the site. `lando schedule:run drupal-cron` runs it once right away, in the sidecar that runs the timed job. See [Run scheduled jobs](../services/schedule.mdx).
+Scheduled cron is off by default. The job uses project-local Drush from the app root and runs as `www-data`, the user the site's PHP runs as. The recipe sets `DRUSH_OPTIONS_URI` to the published site URL so Drush generates the correct absolute URLs. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval, so page requests normally don't trigger another run. After installing the site, `lando schedule:run drupal-cron` runs it once right away. See [Run scheduled jobs](../services/schedule.mdx).
 
 ## Import, export, and snapshot the database
 
@@ -405,10 +425,15 @@ lando exec appserver -- php -v
   </Scenario>
   <Scenario id="drush-15" layer="e2e" timeout={1800000} render={false} reason="A project that moves to Drush 15 runs Drush commands through lando dr with the app URL">
     <Step name="install-with-drush-13">
-      <Run command="lando init --recipe drupal --name=drupal-drush15 --yes" />
+      <Run command="lando init --recipe drupal --name=drupal-drush15 --yes --answer=cron=true" />
       <Run command="lando start" />
       <Run command="lando drush site:install minimal --db-url=mysql://lando:lando@database/drupal-drush15 -y" />
     </Step>
+    <Hidden reason="The cron option's job runs Drupal cron as www-data on an installed site">
+      <Step name="run-cron">
+        <Verify command="lando schedule:run drupal-cron" />
+      </Step>
+    </Hidden>
     <Step name="require-drush-15">
       <Run command="lando composer config minimum-stability RC" />
       <Run command="lando composer require drupal/core-recommended:11.5.0-rc1 drush/drush:15.x-dev#4805bf71e3a2f1d48851c5a215285fdc366329ce@dev --with-all-dependencies --no-interaction" />
@@ -419,6 +444,8 @@ lando exec appserver -- php -v
       <Verify command="lando dr --url=https://pinned.example user:login" expect={{ stdout: { regex: "^https://pinned\\.example/user/reset/" } }} />
       <Run command="lando dr updatedb" />
       <Run command="lando dr cache:rebuild" />
+      <Run command="lando dr cron" />
+      <Verify command={`lando exec --user www-data appserver -- sh -c 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'`} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

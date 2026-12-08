@@ -117,8 +117,6 @@ export const recipeMigratability = (
     manifest.snapshot.identity.manifestVersion !== manifest.version
   )
     return { status: "nonmigratable", reason: "identity-mismatch" };
-  if (manifest.prompts?.some((prompt) => prompt.choicesFrom !== undefined))
-    return { status: "nonmigratable", reason: "unsupported-option-type" };
   const snapshot = manifest.snapshot;
   if (
     Object.entries(snapshot.defaults).some(([name, value]) => {

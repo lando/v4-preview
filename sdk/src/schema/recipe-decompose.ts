@@ -19,8 +19,7 @@ const authoringFragment = (description: string): AuthoringFragmentSchema =>
 
 /**
  * Everything a decomposer is allowed to see. Options are already merged and
- * nonsecret; secret answers appear only as an approved store reference or a
- * named init-only sink, never as bytes.
+ * nonsecret; secret answers appear only as approved stored-secret references, never as bytes.
  */
 export const RecipeDecomposeInput = Schema.Struct({
   producer: RecipeProducer.annotate({ description: "Versioned identity of the recipe being decomposed." }),
@@ -28,7 +27,7 @@ export const RecipeDecomposeInput = Schema.Struct({
     description: "Already-merged persistable nonsecret option values.",
   }),
   secrets: Schema.Record(Schema.String, ConfigTranslateSecretReference).annotate({
-    description: "Approved secret references or named init-only sinks, keyed by prompt name.",
+    description: "Approved stored-secret references, keyed by prompt name.",
   }),
   services: Schema.optionalKey(
     RecipeServiceMap.annotate({

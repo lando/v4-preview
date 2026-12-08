@@ -41,7 +41,7 @@ See the [schedule job fields](../../reference/schemas/schedule-job.mdx) for the 
 - A named schedule: `@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, or `@annually`.
 - `@every <duration>` with a whole number of seconds and a step that lines up with the clock: seconds or minutes that divide 60, or hours that divide 24. `@every 30s`, `@every 5m`, and `@every 6h` are valid. `@every 24h` means daily at midnight.
 
-Quote `every` values. A bare `@` or `*` at the start of a YAML value isn't a plain string.
+Quote `every` values. A bare `@` or `*` at the start of a YAML value isn't a plain string. Write `every` on one line: separate the fields with spaces, and Lando passes them to the scheduler with single spaces between them.
 
 A job can be several shell lines. Write `run` as a YAML block and Lando runs the lines as one script:
 
@@ -320,6 +320,18 @@ Lando checks `schedule:` whenever it loads the Landofile. An `@every` value that
   </Scenario>
 
 For every seven minutes within each hour, write `every: "*/7 * * * *"`. Two jobs with the same name on one service fail the same way. `lando app:config:lint` reports these errors without starting anything.
+
+An `every` that holds a line break, a tab, or another control character fails the same way, with a message that asks for the schedule on one line.
+
+  <Scenario id="rejected-line-break" render={false} reason="A newline in every is rejected at the cadence path before any crontab exists">
+    <Step name="scaffold">
+      <UseFixture name="schedule-multiline-every" />
+    </Step>
+    <Step name="list-rejected">
+      <Run command="lando schedule:list --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "on one line" }} />
+    </Step>
+  </Scenario>
 
 Lando also has the scheduler check the finished job table while it builds the sidecar's image. A table the scheduler would reject fails that build on `lando start` or `lando restart`, not later in the running sidecar.
 

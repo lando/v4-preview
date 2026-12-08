@@ -35,9 +35,11 @@ export const resolveAppPlacement = Effect.fn("AppPlacement.resolve")(function* (
 ) {
   const root = AbsolutePath.make(yield* canonicalMissingAppRoot(app.root));
   const registry = yield* RuntimeProviderRegistry;
+  // The global root realizes only the global app, so its placement reads no other app's record.
   const discovered = yield* registry.appliedPlansFor(root, {
     ...(providerId === undefined ? {} : { providerId }),
     ...(observe ? { observe: true } : {}),
+    ...(app.kind === "global" ? { appId: AppId.make(app.id) } : {}),
   });
   const plans = discovered.filter(
     (plan) =>

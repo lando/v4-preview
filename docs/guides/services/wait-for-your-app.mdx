@@ -170,7 +170,7 @@ lando start
 
 The config should retain `target: service` and `user: "1000:1000"`. A successful readiness check means the HTTP request succeeded under that identity, not merely that an identity comparison passed. The user must be valid for the image: accepted forms are a username, numeric UID, or either followed by `:group` or `:GID`. This selects the probe's identity, not the main service process's user. Omitting `target` also means `service`.
 
-Lando waits for readiness during start, restart, rebuild, `service_healthy` dependency gates, and app-build gates. Selecting a probe user does not enable or disable native health monitoring. Any explicit `user` under `healthcheck`, even the service's usual user, fails before action with `HealthcheckTargetUnsupportedError`. Move that probe to `readiness`; keep a separate native healthcheck if you want periodic monitoring.
+Lando waits for readiness during start, restart, rebuild, `service_healthy` dependency gates, and app-build gates. A `service_healthy` gate holds back only a service that is about to start; when `lando start` finds that service already running and unchanged, it skips the gate and lets the readiness check after start prove both services. Selecting a probe user does not enable or disable native health monitoring. Any explicit `user` under `healthcheck`, even the service's usual user, fails before action with `HealthcheckTargetUnsupportedError`. Move that probe to `readiness`; keep a separate native healthcheck if you want periodic monitoring.
 
 ## Wait for a file on the host
 
@@ -391,10 +391,10 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify errorTag="HealthcheckTargetUnsupportedError" />
     </Step>
   </Scenario>
-  <Scenario id="reject-native-start-interval" render={false} reason="The guide test provider never declares a native start interval, so planning refuses it on every host and names the readiness cadence">
+  <Scenario id="reject-native-start-interval" render={false} reason="Start plans with the live provider, and the guide test provider offers no native start interval, so start refuses it before changing anything and names the readiness cadence">
     <Step name="reject-native-start-interval-plan">
       <UseFixture name="native-start-interval" />
-      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Run command="lando start --format=json" expectExit={1} />
       <Verify errorTag="CapabilityError" expect={{ regex: "readiness\\.startIntervalSeconds" }} />
     </Step>
   </Scenario>

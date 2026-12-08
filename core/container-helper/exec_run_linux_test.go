@@ -19,7 +19,7 @@ func TestExecRunProcess(t *testing.T) {
 	if os.Getenv("LANDO_TEST_EXEC_RUN") != "1" {
 		return
 	}
-	syscall.Umask(0)
+	execTestInheritUmask()
 	for i, arg := range os.Args {
 		if arg == "--" {
 			scan := execDescendants

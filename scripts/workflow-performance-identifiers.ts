@@ -1,6 +1,7 @@
 export const WORKFLOW_PERFORMANCE_LANE_IDS = [
   "cold-first-start",
   "warm-stop-start",
+  "noop-start",
   "unchanged-rebuild",
   "mysql-import",
   "mysql-snapshot-restore",

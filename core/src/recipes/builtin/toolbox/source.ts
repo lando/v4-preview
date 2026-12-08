@@ -13,9 +13,8 @@ export const source = {
     primary: "toolbox",
     services: { toolbox: { type: "lando", image: TOOLBOX_IMAGE, command: "sleep infinity" } },
   },
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run `lando start` to boot the toolbox service, or run one-shot tools against it.",
     },
   ],

@@ -44,6 +44,16 @@ export const containerHelperDelivery = (helper: ContainerHelperArtifact) => {
   };
 };
 
+/** Whether inspected mounts hold the read-only helper directory bind from `containerHelperDelivery`. */
+export const hasContainerHelperMount = (
+  mounts: ReadonlyArray<{ readonly Source?: string; readonly Destination: string; readonly RW?: boolean }>,
+  delivery: { readonly source: string; readonly target: string },
+): boolean =>
+  mounts.some(
+    (mount) =>
+      mount.Destination === delivery.target && mount.Source === delivery.source && mount.RW === false,
+  );
+
 export type ContainerHelperArch = "x64" | "arm64";
 
 export const CONTAINER_HELPER_ARCHES: ReadonlyArray<ContainerHelperArch> = ["x64", "arm64"];
