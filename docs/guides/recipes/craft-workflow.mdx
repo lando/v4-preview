@@ -6,7 +6,7 @@ tags: [beta, docs, recipes, craft, lamp, php, mariadb]
 
 # Run a Craft CMS site
 
-The `craft` recipe sets up Apache PHP and MariaDB for Craft CMS 5 and adds two commands: `lando craft` for the Craft CLI and `lando craft-install` for the first install. Run these commands from your host terminal.
+The `craft` recipe sets up Apache PHP and MariaDB for Craft CMS 5 and adds two commands: `lando craft` for the Craft CLI and `lando craft-install` to install Craft without prompts. Run these commands from your host terminal.
 
 ## Create the app
 
@@ -26,29 +26,28 @@ lando exec appserver -- printenv PRIMARY_SITE_URL
 
 ## Install Craft
 
+Run this from a terminal:
+
+{/* lando-lint: not-e2e Craft's installer prompts need a terminal; the install-path e2e runs the prompt-free install below */}
+
 ```sh
-lando create-project craftcms/craft "^5" --no-scripts
-lando exec appserver -- mv composer.json.default composer.json
+lando create-project craftcms/craft "^5"
 ```
 
-`lando create-project` installs the project in the app root without overwriting `.lando.yml`. `--no-scripts` skips Craft's Composer hooks, which would swap `composer.json` and start Craft's interactive installer. The `mv` does the swap yourself. It runs inside `appserver`, so it works the same on every platform. Leave `.env` as it is: Lando keeps the database settings in it.
+`lando create-project` puts the Craft starter in the app root without overwriting `.lando.yml`, installs `vendor/` in place, and runs the starter's Composer hooks. They swap in the project's `composer.json`, generate Craft's application ID and security key, and start Craft's installer, which asks for:
+
+| Prompt | Answer |
+| --- | --- |
+| `Username` | Press Enter to keep `admin`, or type another name |
+| `Email` | The admin account's email |
+| `Password`, `Confirm` | The admin password, typed twice and not echoed |
+| `Site name` | Your site's name, for example `Craft Demo` |
+| `Site URL` | Press Enter to keep the URL Lando publishes for `appserver` |
+| `Site language` | Press Enter to keep `en` |
 
 `vendor/` lands in your project directory, so your editor reads the same packages PHP does.
 
-Generate an admin password, then install. Run this from a POSIX shell (WSL on Windows) with `openssl` on your path. The password stays out of shell history, but it's on the command line, so process lists can see it while the install runs.
-
-```sh
-CRAFT_ADMIN_PASSWORD="$(openssl rand -base64 18)"
-printf 'Save this Craft admin password: %s\n' "$CRAFT_ADMIN_PASSWORD"
-lando craft-install \
-  --email=admin@example.com \
-  --username=admin \
-  --password="$CRAFT_ADMIN_PASSWORD" \
-  --site-name="Craft Demo"
-unset CRAFT_ADMIN_PASSWORD
-```
-
-Pass the email, username, password, and site name you want. `lando craft-install` runs `php craft install --interactive=0` with `--site-url` set to the URL Lando publishes for `appserver`, followed by the options you give it. The recipe supplies everything else Craft needs, so there is no `craft setup/db-creds` step and no `.env` to write by hand:
+The installer doesn't ask for database settings. The recipe supplies them, so there is no `craft setup/db-creds` step and no `.env` to write by hand:
 
 | Setting | Value |
 | --- | --- |
@@ -62,6 +61,24 @@ Lando writes the host, port, database, user, and Craft's development defaults in
 
 On Linux, the default `lando` provider, rootless `podman`, and rootful `podman` or `docker` run `lando craft`, `lando composer`, and `lando exec` as `www-data`, the account Apache uses to serve Craft, and make that account's writes belong to your host user. `.env`, `storage/`, and the project config Craft writes stay yours and writable by the site. Other providers and platforms keep their own command and ownership defaults, which [Who owns your app files](../services/file-ownership.mdx) covers.
 
+### Install without prompts
+
+Craft's installer needs a terminal. In a script or CI job it stops with `Invalid options`, so skip the starter's hooks and give `lando craft-install` every answer instead. Run this from a POSIX shell (WSL on Windows) with `openssl` on your path. The password stays out of shell history, but it's on the command line, so process lists can see it while the install runs.
+
+```sh
+lando create-project craftcms/craft "^5" --no-scripts
+CRAFT_ADMIN_PASSWORD="$(openssl rand -base64 18)"
+printf 'Save this Craft admin password: %s\n' "$CRAFT_ADMIN_PASSWORD"
+lando craft-install \
+  --email=admin@example.com \
+  --username=admin \
+  --password="$CRAFT_ADMIN_PASSWORD" \
+  --site-name="Craft Demo"
+unset CRAFT_ADMIN_PASSWORD
+```
+
+`lando craft-install` runs `php craft install --interactive=0` with `--site-url` set to the URL Lando publishes for `appserver`, followed by your options, so it never prompts, even in a terminal. It generates Craft's keys too. `--no-scripts` leaves the starter's `composer.json.default` beside `composer.json`. The two differ only in scripts Composer runs when it creates a project, and Composer reads only `composer.json`.
+
 ## Check the tools and the site
 
 ```sh
@@ -71,7 +88,7 @@ lando mariadb -e 'SELECT username, email FROM users;'
 
 `lando craft help` prints `Welcome to Craft CMS version` with the installed 5.x version, then lists the CLI commands. Craft has no `--help` or `--version` flag, so use `lando craft help <command>` for one command's options. The query's output includes `admin`.
 
-Open the HTTPS URL `lando info` prints. A fresh install serves "Welcome to Craft CMS". Add `/admin` to the URL for the control panel and sign in as `admin` with the password you saved.
+Open the HTTPS URL `lando info` prints. A fresh install serves "Welcome to Craft CMS". Add `/admin` to the URL for the control panel and sign in with the admin username and password you chose.
 
 ## Add a plugin
 
@@ -144,7 +161,6 @@ The recipe's init writes the Craft tooling, the dotenv block, and the site URL v
     </Step>
     <Step name="install">
       <Run command={`lando create-project craftcms/craft "^5" --no-scripts`} />
-      <Run command="lando exec appserver -- mv composer.json.default composer.json" />
       <Run command="lando craft-install --email=admin@example.com --username=admin --password=Aa1-craft-e2e-only --site-name=Craft" />
     </Step>
     <Hidden reason="The recipe keeps its dotenv block and the database password stays in the container environment, so no setup/db-creds step is needed, and Craft adds its own keys and URL below the block">

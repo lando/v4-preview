@@ -886,6 +886,7 @@ Recipes run nothing. The `postInit` key with its `gitInit`, `command`, and `bun`
 | `symfony` | Symfony, PHP, PostgreSQL or MariaDB, Redis |
 | `backdrop` | Backdrop on `lamp`; appserver `uploadDirs: [files]` |
 | `joomla` | Joomla on `lamp`; appserver `uploadDirs: [images]` |
+| `craft` | Craft CMS 5 on `lamp`, PHP 8.2 or newer, webroot `web`; database settings kept in `.env` through `dotenv` with `CRAFT_DB_PASSWORD` a runtime binding and `PRIMARY_SITE_URL` the URL published for `appserver`; a 512M PHP memory limit drop-in; `craft` and prompt-free `craft-install` tasks; appserver `uploadDirs: [cpresources]` |
 | `mean` | Node, MongoDB, optional Redis; starts the scaffolded server via `[:node-install-run, start]` |
 | `lamp` | Apache, PHP, MariaDB |
 | `lemp` | nginx, PHP-FPM, MariaDB |
@@ -899,7 +900,7 @@ Generated Drupal and Drupal CMS projects require `drupal/coder`, `phpstan/phpsta
 
 Bundled recipes are authored as `RecipeSource` values, compiled at codegen through the same source compiler as external recipes into inert generated manifests and a cold catalog, and ship `README.mdx` under `recipes/<id>/`. Generated artifacts contain no callable logic and no handwritten snapshot, digest, or fragment twins. The set MAY grow in a minor release; removal requires a major version and `DeprecationNotice` (§18). Generated Landofiles MUST be YAML.
 
-The catalog also ships `node-api`, `node-postgres`, `node-ts`, `astro`, `sveltekit`, `nextjs`, `django`, `fastapi`, `jekyll`, `hugo`, `eleventy`, and `empty`, for 26 bundled recipes in total. Hoster recipes require a `RemoteSource` implementation (§10.12); Lando 3 compatibility shims remain out of scope. The bundled `rails` recipe includes `rails` and `bundle` tooling, gives every prompt a non-interactive default, and requires an executable README under `recipes/rails/`.
+The catalog also ships `node-api`, `node-postgres`, `node-ts`, `astro`, `sveltekit`, `nextjs`, `django`, `fastapi`, `jekyll`, `hugo`, `eleventy`, and `empty`, for 27 bundled recipes in total. Hoster recipes require a `RemoteSource` implementation (§10.12); Lando 3 compatibility shims remain out of scope. The bundled `rails` recipe includes `rails` and `bundle` tooling, gives every prompt a non-interactive default, and requires an executable README under `recipes/rails/`.
 
 The bundled `django` recipe MUST use the stock Python dependency environment shared automatically by `web` and the optional Celery `worker`, without authored venv mounts. It declares `lando pip` to run `python -m pip` on `web`. The worker declares `endpoints: []`, `restart: unless-stopped`, and `celery -A config worker --loglevel=info`, so the worker has no route. Command supervision (§6.2.1) reaches Celery even though it runs behind `sh -c`, without relying on the shell to forward the signal, so the command needs no `exec`. The bundled `fastapi` recipe MUST leave its entrypoint and dependency environment to stock Python (§6.12.1). Neither recipe runs commands at init; both inherit `requirements.txt` preparation when their consumers start (§6.5.1), not on an unchanged warm start.
 

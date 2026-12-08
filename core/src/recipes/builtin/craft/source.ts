@@ -67,7 +67,7 @@ export const source = {
   postInit: [
     {
       type: "message",
-      text: "After start, create Craft 5 with 'lando create-project craftcms/craft \"^5\" --no-scripts', rename composer.json.default to composer.json, then run 'lando craft-install'.",
+      text: "After start, run 'lando create-project craftcms/craft \"^5\"' and answer Craft's setup prompts. Without a terminal, add --no-scripts, then run 'lando craft-install'.",
     },
   ],
 } as const satisfies RecipeSource;

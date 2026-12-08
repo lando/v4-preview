@@ -20,13 +20,13 @@ lando info
 
 The generated `.lando/php/craft.ini` sets a 512M PHP memory limit for the Craft CLI and web requests. Edit that file to change the limit.
 
-After start, create Craft 5. `--no-scripts` skips the starter's Composer hooks, which would start its interactive installer:
+After start, create Craft 5 from a terminal. `lando create-project` installs the starter in the app root and runs its Composer hooks, which start Craft's installer. Answer its prompts for the admin account and site name. Press Enter at `Site URL` to keep the URL Lando publishes:
 
 ```sh
-lando create-project craftcms/craft "^5" --no-scripts
+lando create-project craftcms/craft "^5"
 ```
 
-Rename `composer.json.default` to `composer.json` in the app root. Then run `lando craft-install` and pass email, username, password, and site name. Lando writes database settings and development defaults into `.env`. `CRAFT_DB_PASSWORD` stays in the `appserver` environment. `PRIMARY_SITE_URL` is the URL Lando publishes for that service.
+Lando writes database settings and development defaults into `.env`. `CRAFT_DB_PASSWORD` stays in the `appserver` environment. `PRIMARY_SITE_URL` is the URL Lando publishes for that service. To install without prompts, follow [Run a Craft CMS site](https://lando.github.io/v4-preview/guides/recipes/craft-workflow/#install-without-prompts).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:

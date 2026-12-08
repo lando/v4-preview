@@ -12,15 +12,17 @@ limit file; it does not download Craft.
 ## Bootstrapping the codebase
 
 The recipe writes a Landofile and `.lando/php/craft.ini` (a 512M PHP memory
-limit). After `lando start`, create Craft 5 with
-`lando create-project craftcms/craft "^5" --no-scripts`, rename
-`composer.json.default` to `composer.json`, then install with
-`lando craft-install`.
+limit). After `lando start`, run `lando create-project craftcms/craft "^5"`
+from a terminal. It installs the starter in the app root and runs its Composer
+hooks, which swap in the project's `composer.json`, generate Craft's keys, and
+start Craft's installer. The installer asks for the admin account and site
+name and offers the URL Lando publishes as the site URL.
 
-`--no-scripts` skips the starter's Composer hooks, which would swap
-`composer.json` and run an interactive installer. Rename the default
-composer file yourself so those hooks do not overwrite Lando's dotenv
-block.
+Craft's installer needs a terminal. In a script, pass `--no-scripts` to
+`lando create-project` and install with `lando craft-install`, which takes
+every answer as an option. `--no-scripts` leaves the starter's
+`composer.json.default` beside `composer.json`; the two differ only in the
+scripts Composer runs when it creates a project.
 
 ## Generated services
 
@@ -41,7 +43,7 @@ block of `.env`, plus development defaults (`CRAFT_DEV_MODE`,
 ## Generated tooling
 
 - `lando craft …` - the Craft CLI inside the appserver service, through `:php-local`, from any directory in the app.
-- `lando craft-install …` - `craft install --site-url=<site URL> --interactive=0` inside the appserver service. Pass email, username, password, and site name.
+- `lando craft-install …` - `craft install --site-url=<site URL> --interactive=0` inside the appserver service, so it never prompts. Pass email, username, password, and site name.
 - `lando composer …` - Composer.
-- `lando create-project <package> [<version>]` - Stage a Composer project outside the app root, promote it into `/app` without overwriting `.lando.yml`, then install `vendor` in place (inherited from `lamp`). Add `--no-scripts` to skip the project's Composer hooks.
+- `lando create-project <package> [<version>]` - Stage a Composer project outside the app root, promote it into `/app` without overwriting `.lando.yml`, install `vendor` in place, and run the project's Composer hooks (inherited from `lamp`). Add `--no-scripts` to skip those hooks.
 - `lando php …` - PHP CLI inside the appserver service.
