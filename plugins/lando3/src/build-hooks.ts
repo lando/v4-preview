@@ -7,24 +7,31 @@ import {
   emptyPatch,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
-import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import {
+  droppedServiceKey,
+  needsReviewServiceKey,
+  rewrittenServiceKey,
+  unsupportedServiceKey,
+} from "./service-diagnostics.ts";
 
 export interface BuildHookOptions {
   readonly meUser?: string;
-  readonly hasComposeBuild?: boolean;
 }
 
 type HookStep = { readonly run: string; readonly user?: string };
 
-const PHASES = [
-  ["build_as_root_internal", "artifact", true],
-  ["build_as_root", "artifact", true],
-  ["build_internal", "artifact", false],
-  ["build", "artifact", false],
-  ["run_as_root_internal", "app", true],
-  ["run_as_root", "app", true],
-  ["run_internal", "app", false],
-  ["run", "app", false],
+// Lando 3 ran every build hook before the service started and every run hook
+// after it, each project-mounted; the order is root before user, internal
+// before authored.
+const HOOKS = [
+  ["build_as_root_internal", true],
+  ["build_as_root", true],
+  ["build_internal", false],
+  ["build", false],
+  ["run_as_root_internal", true],
+  ["run_as_root", true],
+  ["run_internal", false],
+  ["run", false],
 ] as const;
 
 export const lowerBuildHooks = (
@@ -62,11 +69,14 @@ export const lowerBuildHooks = (
 
   const build = service.build;
   const api4Build = hasPlainObjectPrototype(build) && !("tag" in build) ? build : undefined;
-  for (const [phase, target, root] of PHASES) {
-    if (phase === "build" && api4Build !== undefined) {
+  let preStartSteps = false;
+  for (const [hook, root] of HOOKS) {
+    if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
     } else {
-      steps[target].push(...lowerCommands(service[phase], [phase], root ? "root" : meUser));
+      const lowered = lowerCommands(service[hook], [hook], root ? "root" : meUser);
+      preStartSteps ||= hook.startsWith("build") && lowered.length > 0;
+      steps.app.push(...lowered);
     }
   }
   if (api4Build !== undefined) {
@@ -86,34 +96,27 @@ export const lowerBuildHooks = (
   }
 
   const hasSteps = steps.artifact.length > 0 || steps.app.length > 0;
-  if (hasSteps) {
-    const image = service.image;
-    const hasApi4ImageBuild =
-      service.api === 4 &&
-      hasPlainObjectPrototype(image) &&
-      (typeof image.imagefile === "string" || typeof image.dockerfile === "string");
-    if (options.hasComposeBuild === true || hasApi4ImageBuild) {
-      blocked = true;
-      diagnostics.push(
-        unsupportedServiceKey({
-          ctx,
-          relative: ["build"],
-          message: "Lando artifact/app hooks cannot share a build block with Compose build intent.",
-          remediation:
-            "Build the Dockerfile/imagefile separately, reference that image with image:, and keep the artifact/app hooks in build. Lando 4 has no same-service build block for both families.",
-        }),
-      );
-    } else {
-      diagnostics.push(
-        rewrittenServiceKey({
-          ctx,
-          relative: ["build"],
-          message:
-            "Build and run phases collapsed into ordered artifact and app steps: root before user, internal before authored commands.",
-          remediation: "Review the ordered steps and their users before building the app.",
-        }),
-      );
-    }
+  if (preStartSteps) {
+    diagnostics.push(
+      needsReviewServiceKey({
+        ctx,
+        relative: ["build"],
+        message:
+          "Build and run hooks became ordered build.app steps that run with the project mounted: root before user, internal before authored commands. Lando 3 ran build and build_as_root hooks before the service started; build.app steps run after its command starts.",
+        remediation:
+          "Check that the service keeps running without the work of its build hooks, or move that work into its command.",
+      }),
+    );
+  } else if (hasSteps) {
+    diagnostics.push(
+      rewrittenServiceKey({
+        ctx,
+        relative: ["build"],
+        message:
+          "Build and run phases collapsed into ordered artifact and app steps: root before user, internal before authored commands.",
+        remediation: "Review the ordered steps and their users before building the app.",
+      }),
+    );
   }
   if (!hasSteps && diagnostics.length === 0) return emptyPatch;
   return {

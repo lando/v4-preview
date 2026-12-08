@@ -217,12 +217,6 @@
         {
           "sourceId": "core/examples/build/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "appserver", "build"],
-          "message": "Lando artifact/app hooks cannot share a build block with Compose build intent."
-        },
-        {
-          "sourceId": "core/examples/build/.lando.yml",
-          "kind": "unsupported",
           "keyPath": ["services", "appserver", "build", 1],
           "message": "Build and run hooks must be plain command strings; tagged references are not read."
         }
@@ -468,22 +462,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 12],
           "message": "The build source cannot be converted safely: Remote contexts and host SSH forwarding are not allowed."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "core/examples/lando-v4",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "core/examples/lando-v4/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "web-1", "build"],
-          "message": "Lando artifact/app hooks cannot share a build block with Compose build intent."
         }
       ]
     },
