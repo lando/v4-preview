@@ -128,6 +128,7 @@ export const testCapabilities: ProviderCapabilities = {
   multiServiceApply: true,
   serviceExec: true,
   serviceInit: true,
+  parkedServices: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",

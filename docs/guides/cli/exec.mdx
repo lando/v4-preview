@@ -8,7 +8,7 @@ tags: [docs, cli, exec]
 
 # Run commands inside a service
 
-`lando exec` runs a one-off command inside a running service. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
+`lando exec` runs a one-off command inside a running service. If the service's own command won't let it start, [park it](../services/park-a-service.mdx) with `lando start -s <service> --park` and run the command there. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
 
 Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the [primary service](../landofile/your-landofile.mdx#choose-the-default-service). If your app has no primary service, name one. Replace `appserver`, `db`, the user, and the working directory with values from your app.
 

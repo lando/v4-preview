@@ -6,7 +6,7 @@ import { Schema } from "effect";
  */
 export class ServiceLoweringError extends Schema.TaggedError<ServiceLoweringError>()("ServiceLoweringError", {
   service: Schema.String,
-  fragment: Schema.Literals(["healthcheck", "mounts", "compose", "supervision"]),
+  fragment: Schema.Literals(["healthcheck", "mounts", "compose", "supervision", "parking"]),
   field: Schema.String,
   message: Schema.String,
   remediation: Schema.String,

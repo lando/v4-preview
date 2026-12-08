@@ -15,6 +15,7 @@ import {
   indicatesWatchLimitExhaustion,
   redactedLogTail,
 } from "@lando/container-runtime/log-tail";
+import { parkRefusal, parkSuggestion } from "@lando/container-runtime/parking";
 import { isSupervisedService } from "@lando/container-runtime/supervision";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { type DatabaseClientCheckState, classifyDatabaseClientResult } from "@lando/sdk/database-creds";
@@ -199,6 +200,14 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
   const diagnostic =
     listener !== undefined && service !== undefined ? listenerDiagnostic(listener, service) : undefined;
   const action = diagnostic?.action ?? (diagnose ? listenerAuthorityAction(service) : undefined);
+  // A user service whose own command exits can still be entered parked, unless parking it is refused.
+  const parkable =
+    commands.retry === "lando start" &&
+    evidence.reason === "not-running" &&
+    service !== undefined &&
+    service.parked !== true &&
+    parkRefusal(target.plan, service) === undefined;
+  const parkRemediation = parkable ? ` ${parkSuggestion(name)}` : "";
   const healthcheckRemediation =
     diagnose && diagnostic === undefined
       ? " Check the readiness command; readiness: false disables startup readiness."
@@ -216,7 +225,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
           )
         : evidence.reason === "inspect-failed"
           ? "Run `lando doctor` to diagnose and restore the provider, then retry start."
-          : `${action === undefined ? "" : `${redactor.redactString(action)}\n`}${diagnostic?.authority === undefined ? "" : `${redactor.redactString(diagnostic.authority)}\n`}Run \`${commands.logs}\` to diagnose the service and fix it.${commands.retry === undefined || credentials.length > 0 ? "" : ` Then retry \`${commands.retry}\`.`}${healthcheckRemediation}${credentials}${watchRemediation}`,
+          : `${action === undefined ? "" : `${redactor.redactString(action)}\n`}${diagnostic?.authority === undefined ? "" : `${redactor.redactString(diagnostic.authority)}\n`}Run \`${commands.logs}\` to diagnose the service and fix it.${commands.retry === undefined || credentials.length > 0 ? "" : ` Then retry \`${commands.retry}\`.`}${parkRemediation}${healthcheckRemediation}${credentials}${watchRemediation}`,
     ...(listener === undefined ? {} : { listener }),
     ...(dataVersion === undefined ? {} : { dataVersion: dataVersion.finding }),
     ...(evidence.runtime?.exitCode === undefined ? {} : { exitCode: evidence.runtime.exitCode }),

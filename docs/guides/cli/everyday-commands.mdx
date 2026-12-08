@@ -93,6 +93,8 @@ The `stopped:` and `destroyed:` lines repeat how the runtime said each container
 
 The app's pre-start and post-start hooks still run. Lando skips a hook step that directly targets an unselected service it verifies is not running. Tooling tasks and Lando commands still run as authored.
 
+Add `--park` to start the services you name [parked](../services/park-a-service.mdx): their containers come up with Lando's holding process in place of their own command, so you can `lando exec` or `lando ssh` into a service whose command can't run yet. Their prerequisites start normally, and the next `lando start` runs each service's own command. `--park` needs at least one `-s`, and Lando refuses to park a database.
+
 Selected start prepares accelerated mounts for services that had no sync session. If a selected service's existing accelerated mounts changed or were removed, run bare `lando start` so Lando can reconcile them safely.
 
 With `--format=json`, `result.servicesStarted` lists the services in the start, and `result.servicesStayedDown` lists only unselected services verified absent, exited, created but not started, dead, or paused. Lando omits the field when none qualify. Follow [Start one service](../tutorial/app-lifecycle.mdx#start-one-service) for an example.

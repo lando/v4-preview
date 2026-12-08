@@ -55,6 +55,7 @@ import {
 } from "./x-extension-tooling-shorthand-proof.ts";
 import { evolveHistoricalToolingVars } from "./x-extension-tooling-vars-proof.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 
 const landofileWithUser = (user: JsonValue) => ({
   properties: {
@@ -220,23 +221,25 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalIni(
-    evolveHistoricalEnvironmentName(
-      evolveHistoricalScheduleOverlap(
-        evolveHistoricalPrimary(
-          evolveHistoricalMountCreateHostPath(
-            evolveHistoricalPackageCache(
-              evolveHistoricalDotenv(
-                evolveHistoricalRouteMembers(
-                  evolveSchemaParity(
-                    evolveHistoricalExtraArgs(
-                      evolveHistoricalRouteText(
-                        evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const expected = evolveHistoricalWhenStopped(
+    evolveHistoricalIni(
+      evolveHistoricalEnvironmentName(
+        evolveHistoricalScheduleOverlap(
+          evolveHistoricalPrimary(
+            evolveHistoricalMountCreateHostPath(
+              evolveHistoricalPackageCache(
+                evolveHistoricalDotenv(
+                  evolveHistoricalRouteMembers(
+                    evolveSchemaParity(
+                      evolveHistoricalExtraArgs(
+                        evolveHistoricalRouteText(
+                          evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                        ),
                       ),
+                      "bare",
                     ),
                     "bare",
                   ),
-                  "bare",
                 ),
               ),
             ),

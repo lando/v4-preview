@@ -9,9 +9,9 @@ import {
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
-import { serviceSupervisionIdentity } from "./command-supervision.ts";
+import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
-import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
+import { containerHealthcheck } from "./create-values.ts";
 import {
   AGENT_SESSION_LABEL,
   GPG_AGENT_OVERLAY_LABEL,
@@ -20,6 +20,7 @@ import {
   SSH_AGENT_OVERLAY_LABEL,
   containerIntegrationLabels,
 } from "./labels.ts";
+import { PARKED_HEALTHCHECK } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
@@ -103,14 +104,11 @@ export const createConfigFingerprint = (
   labels: Readonly<Record<string, string>>,
 ): Result.Result<string, ServiceLoweringError> =>
   Result.gen(function* () {
-    const supervision = yield* serviceSupervisionIdentity(service);
+    const process = yield* serviceProcessIntent(service, "prepared");
     // Canonical intent, not one dialect's request body, so every provider fingerprints the same knobs.
-    // A supervised service's stop tuple below owns the two stop knobs, so their authored spelling
-    // cannot cause drift; an unsupervised service keeps the preserved-knob identity it always had.
-    const knobs = yield* composeKnobIdentity(
-      service,
-      supervision === undefined ? [] : ["stop_signal", "stop_grace_period"],
-    );
+    // Knobs the process contract owns cannot cause drift through their authored spelling; an
+    // unsupervised service keeps the preserved-knob identity it always had.
+    const knobs = yield* composeKnobIdentity(service, processOwnedKnobs(process));
     const integrationLabels = containerIntegrationLabels(service.environment, {}, service.extensions);
     const sshAgentActive = integrationLabels[SSH_AGENT_OVERLAY_LABEL] === "true";
     const gpgAgentActive = integrationLabels[GPG_AGENT_OVERLAY_LABEL] === "true";
@@ -128,11 +126,9 @@ export const createConfigFingerprint = (
     const projection = {
       artifactProvenance: createArtifactIdentity(service),
       artifact: artifactIdentity(service.artifact),
-      command: normalizeCommand(service.command),
-      entrypoint: normalizeEntrypoint(service.entrypoint),
-      // Supervision changes the create request's entrypoint and stop contract;
+      // Supervision and parking change the create request's entrypoint and stop contract;
       // the inspected image entrypoint and helper digest stay out of identity.
-      supervision,
+      ...serviceProcessIdentity(process),
       init: service.init,
       user: service.user === "" ? undefined : service.user,
       // The mapping is part of what was created; a plan that gains, loses, or
@@ -209,7 +205,10 @@ export const createConfigFingerprint = (
             key !== GPG_AGENT_OVERLAY_LABEL,
         ),
       ),
-      healthcheck: yield* containerHealthcheck(service.healthcheck, plan, service),
+      healthcheck:
+        process.entrypoint.source === "parked"
+          ? PARKED_HEALTHCHECK
+          : yield* containerHealthcheck(service.healthcheck, plan, service),
       readiness:
         service.readiness === undefined
           ? undefined

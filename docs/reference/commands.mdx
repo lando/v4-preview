@@ -606,6 +606,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
 
 ## `lando app:stop`

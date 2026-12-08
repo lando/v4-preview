@@ -327,6 +327,8 @@ lando start
 
 An exhausted readiness probe stays fatal even if the service has a restart policy. To skip the readiness gate and keep process supervision, set `readiness: false`.
 
+When the service's own command exits during start, for example because it needs dependencies you haven't installed yet, the remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
+
 ## Inspect configuration without claiming readiness
 
 Run `lando info --format=json` for a running app. Each service entry in the result separates `health` from `readiness`. Native `health` reports provider-observed `healthy`, `starting`, or `unhealthy`; explicitly disabled native health is `not-monitored`, and missing evidence is `unknown`, not a failure. When nothing schedules native checks, health is `unknown` too, whatever the runtime last recorded; the provider's `capabilities.serviceHealth` is then `none`. Docker Engine and the Podman machine Lando manages on macOS and Windows run native checks themselves. Your own Podman runs them through systemd timers, so the `podman` provider reports `native` only when that Podman manages cgroups through systemd. The default `lando` provider on Linux runs them inside its Podman service from Lando runtime 0.1.9, with no manual trigger and no systemd timers. With an older runtime nothing runs them there, so native health stays `unknown`. `lando doctor` reports which runtime you have as `managed-runtime-current`, and warns with the step that updates it when this Lando build installs a newer one.

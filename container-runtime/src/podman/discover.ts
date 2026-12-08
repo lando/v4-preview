@@ -8,7 +8,7 @@ import { engineApiFailure, missingApi, parseEngineJson } from "../engine-errors.
 import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "../labels.ts";
 import { serviceContainerOwnershipProblem } from "../native-ownership.ts";
 import { redactResponseDetails, redactorFor, withApiReason } from "../redact.ts";
-import { runObservationFromListState } from "../run-observation.ts";
+import { parkedRunObservation, runObservationFromListState } from "../run-observation.ts";
 
 const Containers = Schema.Array(
   Schema.Struct({
@@ -87,7 +87,7 @@ export const discoverLabeledContainers = Effect.fn("RuntimeProvider.discover")(f
         service: ServiceName.make(service),
         containerId: container.Id,
         ...(nativeName ? { nativeName } : {}),
-        ...runObservationFromListState(container.State),
+        ...parkedRunObservation(runObservationFromListState(container.State), labels),
         publications: { status: "unknown" },
         labels,
       },

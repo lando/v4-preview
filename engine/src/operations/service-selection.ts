@@ -98,8 +98,15 @@ export const selectRebuildPlan = (
 ): Effect.Effect<AppPlan, ServiceNotFoundError> =>
   validateRequested(plan, requested).pipe(Effect.map((unique) => rebuildPlanForServices(plan, unique)));
 
-/** The ordinary rebuild closure, given service names already validated against this plan. */
-export const rebuildPlanForServices = (plan: AppPlan, unique: ReadonlyArray<ServiceName>): AppPlan => {
+/**
+ * The ordinary rebuild closure, given service names already validated against this plan. A parked
+ * service brings its prerequisites but not its companions.
+ */
+export const rebuildPlanForServices = (
+  plan: AppPlan,
+  unique: ReadonlyArray<ServiceName>,
+  parked: ReadonlySet<string> = new Set(),
+): AppPlan => {
   if (unique.length === 0) return plan;
   const indices = new Map<string, Graph.NodeIndex>();
   const graph = Graph.directed<string, void>((mutable) => {
@@ -128,7 +135,7 @@ export const rebuildPlanForServices = (plan: AppPlan, unique: ReadonlyArray<Serv
     const index = indices.get(name);
     if (index === undefined || closure.has(index)) continue;
     closure.add(index);
-    queue.push(...(companions.get(name) ?? []));
+    if (!parked.has(name)) queue.push(...(companions.get(name) ?? []));
     const service = plan.services[name];
     if (service !== undefined) queue.push(...service.dependsOn.map((entry) => entry.service));
   }

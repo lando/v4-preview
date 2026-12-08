@@ -1,5 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
-import { isIdleRunStatus } from "@lando/sdk/schema";
+import { MessageInfoEvent } from "@lando/sdk/events";
+import { type LandoCommandWarning, isIdleRunStatus } from "@lando/sdk/schema";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -16,8 +17,9 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect } from "effect";
+import { Context, DateTime, Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { observeServices } from "./service-observation.ts";
 import { type StartAppError, startAppForTarget } from "./start.ts";
 import type { ContainerStepPreparation, PrepareContainerStep } from "./tooling-compile.ts";
@@ -50,23 +52,52 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
   const activation = Context.makeUnsafe<Context.Service.Identifier<(typeof activationServices)[number]>>(
     context.mapUnsafe,
   );
-  return Effect.fnUntraced(function* (provider, service) {
-    const idle: ContainerStepPreparation = { refreshed: false, started: [], inconclusive: false };
-    const observed = yield* observeServices(Effect.succeed(provider), target.plan, [service]);
-    const status = observed.get(String(service))?.status;
+  return Effect.fnUntraced(function* (provider, service, whenStopped) {
+    const idle: ContainerStepPreparation = { refreshed: false, started: [], parked: [], inconclusive: false };
+    const observed = (yield* observeServices(Effect.succeed(provider), target.plan, [service])).get(
+      String(service),
+    );
     if (signal?.aborted) return yield* Effect.interrupt;
-    if (status === undefined) return { ...idle, inconclusive: true };
-    if (!isIdleRunStatus(status)) return idle;
+    if (observed === undefined) return { ...idle, inconclusive: true };
+    if (!isIdleRunStatus(observed.status)) {
+      // A running service is used as it is; a parked one lacks what a `start` step expects.
+      if (observed.parked === true && whenStopped === "start")
+        yield* publishCommandWarnings([
+          {
+            code: "LANDO_SERVICE_PARKED",
+            message: `Service ${service} is parked, so its own process is not running.`,
+            remediation: "Run `lando start` to run the service's own process.",
+            context: { service: String(service) },
+          } satisfies LandoCommandWarning,
+        ]);
+      return idle;
+    }
+    const park = whenStopped === "park";
     const started = yield* startAppForTarget(
-      { services: [service], ...(signal === undefined ? {} : { signal }) },
+      {
+        services: [service],
+        ...(park ? { park } : {}),
+        ...(signal === undefined ? {} : { signal }),
+      },
       target,
       undefined,
       { pendingStartPolicy: "same-scope" },
-    ).pipe(Effect.provide(activation));
+    );
+    const parked = started.servicesStarted.flatMap((entry) => (entry.parked === true ? [entry.name] : []));
+    const events = yield* EventService;
+    for (const name of parked) {
+      yield* events.publish(
+        MessageInfoEvent.make({
+          body: `Started ${name} parked: its own process is not running. Run \`lando start\` to run it.`,
+          timestamp: DateTime.nowUnsafe(),
+        }),
+      );
+    }
     return {
       refreshed: true,
       started: started.servicesStarted.map((startedService) => startedService.name),
+      parked,
       inconclusive: false,
     };
-  });
+  }, Effect.provide(activation));
 });

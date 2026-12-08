@@ -69,7 +69,13 @@ lando ssh --service db
 ```
 
 Tooling aliases declared under `tooling:` run inside their target service.
-`lando npm install`, `lando psql`, and so on.
+`lando npm install`, `lando psql`, and so on. If that service is stopped, the
+command starts it first. A task that declares `whenStopped: park`, such as the
+Node service's `lando npm`, starts it [parked](../services/park-a-service.mdx)
+instead, so it works before the service's own `command` can.
+
+If a service's `command` keeps it from starting, `lando start -s app --park`
+starts its container without that command so you can work inside it.
 
 ## Start one service
 
@@ -373,7 +379,7 @@ After a stop request, a [supervised command](../services/stop-cleanly.mdx#read-t
 
 Stop an app that is already stopped and Lando reports `unchanged: app-lifecycle-demo - already stopped: app, db`. With `--format=json`, `result.outcome` is `unchanged` and `result.containers` lists what happened to each container: `action` is `stopped`, `already-stopped`, or `absent` when the service had no container, with the service name and the `containerId` it acted on.
 
-A stopped container runs nothing, so `lando exec`, `lando ssh`, tooling commands, and database commands fail with `Service app is not running.` and tell you to run `lando start`. `lando info` still lists each stopped service with status `stopped`, and `lando logs` still shows what the containers printed before they stopped.
+A stopped container runs nothing, so `lando exec`, `lando ssh`, and database commands fail with `Service app is not running.` and tell you to run `lando start`. A tooling command starts the service it runs in first; see [Work inside the app](#work-inside-the-app). `lando info` still lists each stopped service with status `stopped`, and `lando logs` still shows what the containers printed before they stopped.
 
 `lando stop --format=json` and `lando destroy -y --format=json` carry the same facts under `result.shutdownObservations`. Each entry names the `appId`, `providerId`, and `service`, the exact `containerId` when it was known, and a `status`: `exited` with an optional integer `exitCode`, or `unknown` with a `reason` of `container-absent`, `state-unavailable`, `not-exited`, or `inspect-failed`. A missing `exitCode` means the runtime did not report one; it is never read as `0`. `oomKilled` appears only when the runtime reported it. The field is omitted entirely when the provider supplied no observations.
 

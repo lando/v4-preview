@@ -12,6 +12,8 @@ const argvText = (argv: ReadonlyArray<string>): string =>
 const durationText = ({ seconds, nanoseconds }: Duration): string => `${seconds}s (${nanoseconds}ns)`;
 
 const entrypointText = (config: Described): string => {
+  if (config.entrypointSource === "parked")
+    return `lando-park holds the container (${argvText(config.entrypoint ?? [])})`;
   const supervision = config.supervision;
   if (supervision !== undefined) {
     const wrapped =
@@ -21,6 +23,18 @@ const entrypointText = (config: Described): string => {
     return `${supervision.helper} wraps ${wrapped}`;
   }
   return config.entrypoint === undefined ? "image default" : argvText(config.entrypoint);
+};
+
+const commandText = (config: Described): string => {
+  switch (config.commandSource) {
+    case "parked":
+      return "none (parked)";
+    case "plan":
+    case "image":
+      return config.command === undefined ? "image default" : argvText(config.command);
+    default:
+      return config.commandSource satisfies never;
+  }
 };
 
 const healthcheckText = (healthcheck: Described["healthcheck"]): string => {
@@ -53,7 +67,7 @@ const describedFields = (config: Described): SummaryField[] => [
   { label: "create", value: `desired, ${config.engineApi} API` },
   { label: "image", value: config.image.kind === "ref" ? config.image.ref : "built by lando start" },
   { label: "entrypoint", value: entrypointText(config) },
-  { label: "command", value: config.command === undefined ? "image default" : argvText(config.command) },
+  { label: "command", value: commandText(config) },
   ...(config.supervision === undefined
     ? []
     : [{ label: "supervisor", value: argvText(config.entrypoint ?? []) }]),

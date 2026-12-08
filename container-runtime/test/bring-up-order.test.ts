@@ -11,6 +11,7 @@ import {
 import { Cause, DateTime, Effect, Exit, Fiber, Option, Result, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
+import { PARKED_LABEL } from "../src/labels.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture, supervisedExecFixtureOptions } from "./support/exec-supervision.ts";
 import { bringUp, commonContainerLabels, withServiceStartLogTail } from "./support/service-creation.ts";
@@ -299,7 +300,7 @@ const makePodmanApi = (
       return supervisedRequest(input);
     },
   });
-  return { api, requests, ids, running, failedStartNames, execCommands };
+  return { api, requests, ids, running, failedStartNames, execCommands, inspectLabels };
 };
 
 /** True when bring-up started `containerName`, by planned name or by its native id. */
@@ -825,35 +826,51 @@ test("a slow inspect after a completed wait still opens the completion gate", as
   expect(requestStarted(fake.requests, "lando-bring-up-order-app--web", fake.ids)).toBe(true);
 });
 
-test("apply retains a supervised worker that exits before the immediate running check", async () => {
-  const worker = { ...servicePlan(dbName), extensions: { compose: { restart: "unless-stopped" } } };
-  const plan = { ...planWithDependency(dependentNames.web, true), services: { [dbName]: worker } };
-  const fake = makePodmanApi(0);
-  const request = fake.api.request;
-  if (request === undefined) throw new TypeError("Expected request transport");
-  let started = false;
-  const api: PodmanApiClient = {
-    ...fake.api,
-    request: (input) =>
-      request(input).pipe(
-        Effect.map((response) => {
-          if (input.path.endsWith("/start")) started = true;
-          if (!(started && input.path.endsWith("/json") && response.status === 200)) return response;
-          const original = JSON.parse(response.body) as Record<string, unknown>;
-          return {
-            ...response,
-            body: JSON.stringify({
-              ...original,
-              State: { Running: false, Status: "exited", ExitCode: 7 },
-            }),
-          };
-        }),
-      ),
-  };
-  const result = await Effect.runPromise(bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }));
-  expect(result.changed).toBe(true);
-  expect(fake.requests.some((path) => path.endsWith("/stop"))).toBe(false);
-});
+test.each([
+  { parked: false, state: { Running: false, Status: "exited", ExitCode: 7 }, accepted: true },
+  { parked: true, state: { Running: false, Status: "exited", ExitCode: 7 }, accepted: false },
+  { parked: false, state: { Running: false, Status: "restarting", Restarting: true }, accepted: true },
+  { parked: true, state: { Running: false, Status: "restarting", Restarting: true }, accepted: false },
+])(
+  "apply accepts a worker it finds $state.Status as restarting only when it is not parked (parked=$parked)",
+  async ({ parked, state, accepted }) => {
+    const worker = {
+      ...servicePlan(dbName),
+      extensions: { compose: { restart: "unless-stopped" } },
+      ...(parked ? { parked: true as const } : {}),
+    };
+    const plan = { ...planWithDependency(dependentNames.web, true), services: { [dbName]: worker } };
+    const fake = makePodmanApi(0);
+    const request = fake.api.request;
+    if (request === undefined) throw new TypeError("Expected request transport");
+    let started = false;
+    const api: PodmanApiClient = {
+      ...fake.api,
+      request: (input) =>
+        request(input).pipe(
+          Effect.map((response) => {
+            if (input.path.endsWith("/start")) started = true;
+            if (!(started && input.path.endsWith("/json") && response.status === 200)) return response;
+            const original = JSON.parse(response.body) as Record<string, unknown>;
+            return {
+              ...response,
+              body: JSON.stringify({
+                ...original,
+                State: state,
+              }),
+            };
+          }),
+        ),
+    };
+    const result = await Effect.runPromise(
+      Effect.result(bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) })),
+    );
+    expect(Result.isSuccess(result)).toBe(accepted);
+    if (Result.isFailure(result))
+      expect(result.failure).toMatchObject({ _tag: "ServiceStartError", service: dbName });
+    expect(fake.requests.some((path) => path.endsWith("/stop"))).toBe(false);
+  },
+);
 
 test("retains a pre-existing stopped container when a required gate fails", async () => {
   // Given
@@ -1547,6 +1564,72 @@ test.each([
     expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
   },
 );
+
+test.each(["service_healthy", "service_started"] as const)(
+  "a running but parked unselected dependency blocks a normal consumer on a required %s edge",
+  async (condition) => {
+    // Given: db's container is up, but it was created to hold, not to run its own process.
+    const { full, selected } = unselectedDependencyCase(condition, true);
+    const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
+    fake.inspectLabels.set(unselectedDb, { ...fake.inspectLabels.get(unselectedDb), [PARKED_LABEL]: "true" });
+    const dbId = fake.ids.get(unselectedDb);
+
+    // When
+    const error = await Effect.runPromise(
+      Effect.flip(
+        bringUp(selected, {
+          api: fake.api,
+          ctx,
+          ...supervisedExecFixtureOptions(fake.api),
+          completionPlan: full,
+        }),
+      ),
+    );
+
+    // Then: the stopped-dependency refusal, worded for a parked dependency, and db stays as it was.
+    expect(error).toMatchObject({
+      _tag: "ServiceStartError",
+      service: "web",
+      details: { dependencyStopped: { service: "db", parked: true } },
+    });
+    expect(error.message).toContain("Dependency db is parked");
+    expect(error.remediation).toContain("`lando start -s db`");
+    expect(fake.execCommands).toEqual([]);
+    expect(requestStarted(fake.requests, selectedWeb, fake.ids)).toBe(false);
+    expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+  },
+);
+
+test("a parked consumer may wait on a parked unselected dependency", async () => {
+  // Given
+  const { full, selected } = unselectedDependencyCase("service_started", true);
+  const parkedSelected: AppPlan = {
+    ...selected,
+    services: Object.fromEntries(
+      Object.entries(selected.services).map(([name, service]) => [
+        name,
+        { ...service, parked: true as const },
+      ]),
+    ),
+  };
+  const fake = makePodmanApi(0, [unselectedDb], [], [unselectedDb]);
+  fake.inspectLabels.set(unselectedDb, { ...fake.inspectLabels.get(unselectedDb), [PARKED_LABEL]: "true" });
+  const dbId = fake.ids.get(unselectedDb);
+
+  // When
+  await Effect.runPromise(
+    bringUp(parkedSelected, {
+      api: fake.api,
+      ctx,
+      ...supervisedExecFixtureOptions(fake.api),
+      completionPlan: full,
+    }),
+  );
+
+  // Then
+  expect(requestStarted(fake.requests, selectedWeb, fake.ids)).toBe(true);
+  expect(lifecycleRequests(fake.requests, unselectedDb, dbId)).toEqual([]);
+});
 
 test("a stopped unselected dependency on a scratch app prescribes the scratch retry, not lando start", async () => {
   // Given

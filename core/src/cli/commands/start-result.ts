@@ -96,8 +96,9 @@ const serviceNoun = (count: number): string => (count === 1 ? "service" : "servi
 export const startOutcome = (
   result: Pick<StartAppResult, "app" | "servicesStarted">,
 ): Pick<SummaryDocument, "tone" | "subtitle" | "nextCommands" | "footer"> => {
-  const ready = result.servicesStarted.filter((service) =>
-    ["running", "healthy", "ready"].includes(service.state),
+  const parked = result.servicesStarted.filter((service) => service.parked === true).length;
+  const ready = result.servicesStarted.filter(
+    (service) => service.parked !== true && ["running", "healthy", "ready"].includes(service.state),
   ).length;
   const completed = result.servicesStarted.filter((service) => service.state === "completed").length;
   const remaining = result.servicesStarted.filter(
@@ -114,10 +115,15 @@ export const startOutcome = (
             ...(remaining.length === 0 ? [] : ["warn" as const]),
           ]),
     subtitle:
-      remaining.length === 0 ? `${result.app} is ready` : `${result.app} has services that are not ready`,
+      remaining.length > 0
+        ? `${result.app} has services that are not ready`
+        : parked > 0
+          ? `${result.app} has parked services`
+          : `${result.app} is ready`,
     nextCommands: ["info", "logs", "exec"],
     footer: [
       `${ready} ${serviceNoun(ready)} ready`,
+      ...(parked === 0 ? [] : [`${parked} parked`]),
       ...(completed === 0 ? [] : [`${completed} completed`]),
       ...Array.from(stateCounts, ([state, count]) => `${count} ${state}`),
     ].join("; "),
@@ -150,10 +156,13 @@ export const buildStartSummary = (
     return {
       label: service.name,
       tone: startStatusTone(service.state),
-      value: service.state,
+      value: service.parked === true ? `${service.state}, parked` : service.state,
       ...(app.length === 0 ? {} : { fields: [{ label: "App Network", value: app }] }),
     };
   });
+  const parkedNames = result.servicesStarted.flatMap((service) =>
+    service.parked === true ? [service.name] : [],
+  );
   return {
     title: action === "rebuild" ? "Rebuilt" : "Started",
     ...startOutcome(result),
@@ -181,6 +190,17 @@ export const buildStartSummary = (
         rows,
         ...(rows.length === 0 ? { notes: ["No services were started."] } : {}),
       },
+      ...(parkedNames.length === 0
+        ? []
+        : [
+            {
+              title: "Parked",
+              rows: parkedNames.map((name) => ({ label: name })),
+              notes: [
+                `Lando's holding process runs in place of ${parkedNames.length === 1 ? "this service's own command" : "these services' own commands"}. Run \`lando start\` to run ${parkedNames.length === 1 ? "it" : "them"}.`,
+              ],
+            },
+          ]),
       ...(result.servicesStayedDown === undefined || result.servicesStayedDown.length === 0
         ? []
         : [
@@ -201,16 +221,25 @@ export const expectedCheckMessages = (checks: readonly CheckResult[] = []): stri
 
 const renderPlainStartAppResult = (result: StartAppResult): string => {
   const services = serviceRowsText(result.servicesStarted);
-  const ready = result.servicesStarted.every((service) =>
-    ["running", "healthy", "ready", "completed"].includes(service.state),
-  );
+  const parked = result.servicesStarted.flatMap((service) => (service.parked === true ? [service.name] : []));
+  const ready =
+    parked.length === 0 &&
+    result.servicesStarted.every((service) =>
+      ["running", "healthy", "ready", "completed"].includes(service.state),
+    );
   const started = lifecycleLine(ready ? "ready" : "started", result.app, services);
   const stayedDown = result.servicesStayedDown;
   const summary =
     stayedDown === undefined || stayedDown.length === 0
       ? started
       : `${started}; stayed down: ${stayedDown.join(", ")}`;
-  return [summary, ...expectedCheckMessages(result.checks)].join("\n");
+  const parkedNote =
+    parked.length === 0
+      ? []
+      : [
+          `Parked: ${parked.join(", ")}. Lando's holding process runs in place of ${parked.length === 1 ? "the service's own command" : "their own commands"}; run \`lando start\` to run ${parked.length === 1 ? "it" : "them"}.`,
+        ];
+  return [summary, ...parkedNote, ...expectedCheckMessages(result.checks)].join("\n");
 };
 
 export const renderStartAppResult = (result: StartAppResult, ctx?: RenderContext): string => {

@@ -554,6 +554,15 @@ export const COMMAND_WARNING_CODES = {
     context: shutdownIdentity,
     owner: "@lando/core",
   },
+  LANDO_SERVICE_PARKED: {
+    summary:
+      "A tooling step ran in a parked service, whose container holds Lando's process instead of the service's own.",
+    remediation: "Run `lando start` to run the service's own process.",
+    context: {
+      service: "Parked service the step ran in.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_RESTARTING: {
     summary: "A supervised service is restarting during its readiness check.",
     remediation: "Inspect the service logs using the command in the notice.",

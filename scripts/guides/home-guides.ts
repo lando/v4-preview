@@ -339,6 +339,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "parked-services",
+    guide: "docs/guides/services/park-a-service.mdx",
+    sources: [
+      "engine/src/operations/parked-start.ts",
+      "engine/src/operations/tooling-selected-start.ts",
+      "container-runtime/src/parking.ts",
+      "core/container-helper/park_linux.go",
+    ],
+  },
+  {
     feature: "php-settings",
     guide: "docs/guides/services/php-settings.mdx",
     sources: [

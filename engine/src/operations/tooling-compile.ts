@@ -21,6 +21,7 @@ import {
   SecretRef,
   type ServiceName,
   type ToolingTaskShape,
+  type ToolingWhenStopped,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -75,11 +76,16 @@ interface InvocationOptions {
   readonly signal?: AbortSignal;
 }
 
+/** A step's invocation plus what preparation does when its container is not running; engines never see it. */
+export interface CompiledToolingInvocation extends ToolingInvocation {
+  readonly whenStopped: ToolingWhenStopped;
+}
+
 export const stepInvocation = (
   tool: string,
   step: NormalizedToolingStep & { readonly resolvedService?: string },
   options: InvocationOptions,
-): ToolingInvocation => {
+): CompiledToolingInvocation => {
   const args = options.args ?? [];
   const cwd = step.dir ?? options.cwd;
   const user = options.user ?? step.user;
@@ -103,12 +109,13 @@ export const stepInvocation = (
         ? { kind: "shell", source: step.cmd, argv: args }
         : { kind: "argv", argv: [...step.argv, ...args] },
     ],
+    whenStopped: step.whenStopped,
   };
 };
 
 export interface CompiledTooling {
   readonly normalized: NormalizedToolingTask;
-  readonly invocations: ReadonlyArray<ToolingInvocation>;
+  readonly invocations: ReadonlyArray<CompiledToolingInvocation>;
   readonly redactionTokens: readonly string[];
 }
 
@@ -147,7 +154,7 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
   const { values, argv } = admitted;
   const invocations = yield* Effect.forEach(
     normalized.steps,
-    (step, index): Effect.Effect<ToolingInvocation, ToolingInputError | ToolingCompileError> =>
+    (step, index): Effect.Effect<CompiledToolingInvocation, ToolingInputError | ToolingCompileError> =>
       Effect.gen(function* () {
         const service = yield* Effect.fromResult(resolveServiceRef(step.service, values, normalized));
         const loweredArgv =
@@ -213,16 +220,21 @@ export type ToolingExecutionError =
   | ToolingExecError
   | ProviderError;
 
-/** What one body step did before exec. `started` names services that step's selected start brought up. */
+/**
+ * What one body step did before exec. `started` names services that step's selected start brought
+ * up; `parked` names those of them it started parked.
+ */
 export interface ContainerStepPreparation {
   readonly refreshed: boolean;
   readonly started: ReadonlyArray<string>;
+  readonly parked: ReadonlyArray<string>;
   readonly inconclusive: boolean;
 }
 
 export type PrepareContainerStep<E> = (
   provider: RuntimeProviderShape,
   service: ServiceName,
+  whenStopped: ToolingWhenStopped,
 ) => Effect.Effect<ContainerStepPreparation, E>;
 
 /** Exec details from a provider that refused because the container is idle. Other failures keep their own remediation. */
@@ -236,7 +248,7 @@ export interface ExecuteToolingInput<E = never> {
   readonly provider?: import("@lando/sdk/services").RuntimeProvider["Service"];
   readonly plan: AppPlan;
   readonly tool: string;
-  readonly invocations: ReadonlyArray<ToolingInvocation>;
+  readonly invocations: ReadonlyArray<CompiledToolingInvocation>;
   /** Whether any normalized step targets a container, so the provider is selected once. */
   readonly requiresProvider: boolean;
   /** Explicit substring tokens (tooling inputs, caller overrides). Plan authorization is applied here. */
@@ -281,9 +293,10 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     stderr: "",
   };
   const started: string[] = [];
+  const parked: string[] = [];
   const primary = input.plan.primaryService;
   const compared = new Set<string>();
-  for (const typedInvocation of input.invocations) {
+  for (const { whenStopped, ...typedInvocation } of input.invocations) {
     let invocation = {
       ...typedInvocation,
       ...(typedInvocation.env === undefined
@@ -300,11 +313,14 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
       const target = findService(input.plan.services);
       prepared =
         input.prepareContainerStep !== undefined && target !== undefined
-          ? yield* input.prepareContainerStep(provider, target.name)
+          ? yield* input.prepareContainerStep(provider, target.name, whenStopped)
           : undefined;
       if (prepared?.refreshed) appliedPlan = yield* readAppliedPlan;
       for (const name of prepared?.started ?? []) {
         if (!started.includes(name)) started.push(name);
+      }
+      for (const name of prepared?.parked ?? []) {
+        if (!parked.includes(name)) parked.push(name);
       }
       const service = findService(appliedPlan?.services ?? {});
       if (
@@ -381,5 +397,10 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
     if (result.exitCode !== 0) break;
   }
   const [firstStarted, ...moreStarted] = started;
-  return firstStarted === undefined ? combined : { ...combined, started: [firstStarted, ...moreStarted] };
+  const [firstParked, ...moreParked] = parked;
+  return {
+    ...combined,
+    ...(firstStarted === undefined ? {} : { started: [firstStarted, ...moreStarted] }),
+    ...(firstParked === undefined ? {} : { parked: [firstParked, ...moreParked] }),
+  };
 }, Effect.scoped);

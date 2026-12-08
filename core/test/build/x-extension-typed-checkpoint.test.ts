@@ -43,6 +43,7 @@ import { evolveHistoricalSwarmReservations } from "./x-extension-swarm-reservati
 import { evolveHistoricalTimestamps } from "./x-extension-timestamps-proof.ts";
 import { typedBytes, typedCapture, typedCaptured } from "./x-extension-typed-checkpoint.ts";
 import { evolveHistoricalUploadDirs } from "./x-extension-upload-dirs-proof.ts";
+import { evolveHistoricalWhenStopped } from "./x-extension-when-stopped-proof.ts";
 import { TYPED_EXPRESSION_PATTERN, wireObject } from "./x-extension-wire-proof.ts";
 
 const historicalExpected = evolveHistoricalConsolePort(
@@ -204,14 +205,16 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalIni(
-      evolveHistoricalEnvironmentName(
-        evolveHistoricalScheduleOverlap(
-          evolveHistoricalPrimary(
-            evolveHistoricalMountCreateHostPath(
-              evolveHistoricalPackageCache(
-                evolveHistoricalDotenv(
-                  evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalWhenStopped(
+      evolveHistoricalIni(
+        evolveHistoricalEnvironmentName(
+          evolveHistoricalScheduleOverlap(
+            evolveHistoricalPrimary(
+              evolveHistoricalMountCreateHostPath(
+                evolveHistoricalPackageCache(
+                  evolveHistoricalDotenv(
+                    evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+                  ),
                 ),
               ),
             ),

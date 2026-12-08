@@ -4,6 +4,7 @@ import { dataRootLabels } from "./data-root-labels.ts";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
+  PARKED_LABEL,
   SERVICE_LABEL,
   containerIntegrationLabels,
   scratchLabelsForPlan,
@@ -25,9 +26,12 @@ const authoredLabels = (service: ServicePlan): Record<string, string> => {
     typeof compose === "object" && compose !== null && !Array.isArray(compose) && "labels" in compose
       ? compose.labels
       : undefined;
+  // Only Lando marks a container parked; an authored marker would misreport an ordinary one.
   return typeof labels === "object" && labels !== null && !Array.isArray(labels)
     ? Object.fromEntries(
-        Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        Object.entries(labels).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string" && entry[0] !== PARKED_LABEL,
+        ),
       )
     : {};
 };
@@ -43,6 +47,7 @@ export const serviceCreateLabels = (
     [APP_ROOT_LABEL]: plan.root,
     [SERVICE_LABEL]: service.name,
     ...scratchLabelsForPlan(plan),
+    ...(service.parked === true ? { [PARKED_LABEL]: "true" } : {}),
     ...extra,
     ...dataRootLabels(plan.identity?.dataRoot),
   };

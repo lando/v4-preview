@@ -57,7 +57,7 @@ import {
   standaloneSecretsRedactor,
   withApiReason,
 } from "@lando/container-runtime/redact";
-import { runObservationFromListState } from "@lando/container-runtime/run-observation";
+import { parkedRunObservation, runObservationFromListState } from "@lando/container-runtime/run-observation";
 import { mapFailures } from "@lando/sdk/command-result";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderCapabilityError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
@@ -716,7 +716,7 @@ const makeRuntimeProviderWithContext = (
                       : { appRoot: AbsolutePath.make(container.labels[APP_ROOT_LABEL]) }),
                     service: ServiceName.make(serviceName),
                     providerId: ProviderId.make(PROVIDER_ID),
-                    ...runObservationFromListState(container.state),
+                    ...parkedRunObservation(runObservationFromListState(container.state), container.labels),
                     containerId: container.id,
                     nativeName: container.name,
                     labels: container.labels,

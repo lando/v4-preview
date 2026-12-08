@@ -7,12 +7,13 @@ import {
   type ServiceRunStatus,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
-import { ShellRunner } from "@lando/sdk/services";
+import { type ServiceRuntimeInfo, ShellRunner } from "@lando/sdk/services";
 import { Effect, Layer, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
+import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
@@ -44,8 +45,11 @@ const fixture = (
   status: ServiceRunStatus | "inspect-failed",
   startFailure?: ServiceStartError,
   execDetails?: { readonly containerState: "absent" | "created" | "exited" | "dead" },
+  initiallyParked: ReadonlyArray<ServiceName> = [],
 ) => {
   const observed = new Map<ServiceName, ServiceRunStatus>();
+  const parked = new Set<ServiceName>(initiallyParked);
+  const appliedPlans: AppPlan[] = [];
   if (status !== "inspect-failed" && status !== "absent") observed.set(appserver, status);
   const applied: string[][] = [];
   const executed: Array<{ readonly service: string; readonly user?: string }> = [];
@@ -78,22 +82,29 @@ const fixture = (
                 message: "No container exists yet.",
               }),
             )
-          : Effect.succeed({
+          : Effect.succeed<ServiceRuntimeInfo>({
               app,
               service,
               providerId: appPlan.provider,
-              status: current,
               publications: { status: "unknown" },
+              ...(current === "running"
+                ? { status: current, ...(parked.has(service) ? { parked: true as const } : {}) }
+                : { status: current }),
             });
       }),
     onApply: (selected, options) =>
       Effect.sync(() => {
         applied.push(Object.keys(selected.services).sort());
+        appliedPlans.push(selected);
       }).pipe(
         Effect.andThen(
           startFailure === undefined
             ? Effect.sync(() => {
-                for (const { name } of Object.values(selected.services)) observed.set(name, "running");
+                for (const { name, parked: held } of Object.values(selected.services)) {
+                  observed.set(name, "running");
+                  if (held === true) parked.add(name);
+                  else parked.delete(name);
+                }
                 record = options?.recordedPlan ?? selected;
               })
             : Effect.fail(startFailure),
@@ -121,7 +132,7 @@ const fixture = (
     BunProcessRunner.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(fixture.layer)),
   );
-  return { applied, executed, observed, layer };
+  return { applied, appliedPlans, executed, observed, layer, events: fixture.events };
 };
 
 const run = (f: ReturnType<typeof fixture>, task: ToolingTaskShape = body, events?: LandofileEvents) =>
@@ -279,4 +290,85 @@ test("a same-scope-only start refuses a pending whole-app attempt without resumi
     },
   });
   expect(harness.calls).toEqual([]);
+});
+
+const parkedWarnings = (f: ReturnType<typeof fixture>) =>
+  f.events.flatMap((event) =>
+    event._tag === "message.warn" && event.body.includes("is parked") ? [event.body] : [],
+  );
+
+test("a whenStopped: park step parks only its idle target and starts its prerequisites normally", async () => {
+  const f = fixture("exited");
+  const result = await run(f, { ...body, whenStopped: "park" });
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { exitCode: 0, started: ["cache", "appserver"], parked: ["appserver"] },
+  });
+  const [selected] = f.appliedPlans;
+  expect(selected?.services[appserver]?.parked).toBe(true);
+  expect(selected?.services[cache]?.parked).toBeUndefined();
+  expect(f.executed).toEqual([{ service: "appserver", user: "app-user" }]);
+  expect(parkedWarnings(f)).toEqual([]);
+});
+
+test("a step's whenStopped overrides its task's", async () => {
+  const f = fixture("exited");
+  const result = await run(f, {
+    service: appserver,
+    whenStopped: "park",
+    cmds: [{ cmd: "install", whenStopped: "start" }],
+  });
+  expect(result).toMatchObject({ _tag: "Success", success: { started: ["cache", "appserver"] } });
+  if (result._tag === "Success") expect(result.success.parked).toBeUndefined();
+  expect(f.appliedPlans[0]?.services[appserver]?.parked).toBeUndefined();
+});
+
+test("a whenStopped: start step runs in a parked target as it is and warns that its process is not running", async () => {
+  const f = fixture("running", undefined, undefined, [appserver]);
+  const result = await run(f);
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+  if (result._tag === "Success") expect(result.success.started).toBeUndefined();
+  expect(f.applied).toEqual([]);
+  expect(parkedWarnings(f)).toEqual(["Service appserver is parked, so its own process is not running."]);
+});
+
+test("a whenStopped: park step runs in a parked target without starting or warning", async () => {
+  const f = fixture("running", undefined, undefined, [appserver]);
+  const result = await run(f, { ...body, whenStopped: "park" });
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+  expect(f.applied).toEqual([]);
+  expect(parkedWarnings(f)).toEqual([]);
+});
+
+/** A service type's task reaches tooling only through the effective tooling recorded on the plan. */
+const runContributed = (f: ReturnType<typeof fixture>, task: ToolingTaskShape) =>
+  Effect.runPromise(
+    compileTestLandofile({ name: appPlan.name }, appPlan.root).pipe(
+      Effect.flatMap((landofile) => {
+        const plan = attachEffectiveTooling(appPlan, { install: task });
+        return runTooling({ name: "install" }, { plan, root: plan.root, app, landofile });
+      }),
+      Effect.provide(f.layer),
+      Effect.result,
+    ),
+  );
+
+test("a service type's whenStopped: park task parks its idle target", async () => {
+  const f = fixture("exited");
+  const result = await runContributed(f, { ...body, whenStopped: "park" });
+  expect(result).toMatchObject({
+    _tag: "Success",
+    success: { started: ["cache", "appserver"], parked: ["appserver"] },
+  });
+  expect(f.appliedPlans[0]?.services[appserver]?.parked).toBe(true);
+});
+
+test("a service type's step-level whenStopped overrides its task's", async () => {
+  const f = fixture("exited");
+  const result = await runContributed(f, {
+    service: appserver,
+    whenStopped: "start",
+    cmds: [{ cmd: "install", whenStopped: "park" }],
+  });
+  expect(result).toMatchObject({ _tag: "Success", success: { parked: ["appserver"] } });
 });

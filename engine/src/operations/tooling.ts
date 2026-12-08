@@ -272,6 +272,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
             compiled.redactionTokens.length === 0 ? result.stderr : inputRedactor.redactString(result.stderr),
         }),
     ...(result.started === undefined ? {} : { started: result.started }),
+    ...(result.parked === undefined ? {} : { parked: result.parked }),
     redactionTokens,
   };
 });

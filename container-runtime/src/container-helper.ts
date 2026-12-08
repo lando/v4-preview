@@ -123,6 +123,11 @@ export const CONTAINER_HELPER_SCHEDULER = "lando-scheduler";
 
 export const CONTAINER_HELPER_SCHEDULER_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_SCHEDULER);
 
+// A parked container's holder; like `service-run`, a role link only a helper that knows `park` publishes.
+export const CONTAINER_HELPER_PARK = "lando-park";
+
+export const CONTAINER_HELPER_PARK_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_PARK);
+
 export const containerHelperCommandShim = (name: string): string =>
   `#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${containerHelperCommandEngine(name)} "$@"\n`;
 
@@ -134,6 +139,13 @@ export const containerHelperCommandMounts = (helper: ContainerHelperArtifact) =>
     source: containerHelperCommandMount(helper, name),
     target: `/usr/local/bin/${name}`,
   }));
+
+/** Whether apply has bound the helper directory into the service, so its role links can run. */
+export const hasContainerHelperBind = (mounts: ReadonlyArray<MountPlan>): boolean =>
+  mounts.some(
+    (mount) =>
+      mount.type === "bind" && mount.origin === "integration" && mount.target === CONTAINER_HELPER_TARGET,
+  );
 
 /**
  * The mount strictly above a Lando file bind such as `/usr/local/bin/<name>` or the

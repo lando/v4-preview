@@ -14,6 +14,7 @@ import { physicalPublications } from "./physical-publications.ts";
 import { serviceCreateLabels } from "./service-create-labels.ts";
 import {
   type CreatePublication,
+  type CreateStop,
   type ServiceCreateLowering,
   lowerServiceCreate,
 } from "./service-create-lowering.ts";
@@ -168,6 +169,21 @@ export const containerCreateBodyFragment = (
     createBody(plan, service, lowered, options),
   );
 
+/** The request's stop fields: the realized stop knobs again, or the stop Lando sets in their place. */
+const stopFields = (stop: CreateStop): Record<string, unknown> => {
+  switch (stop.enforcedBy) {
+    case "lando-service-run":
+      return { StopSignal: stop.stop.signal.name, StopTimeout: stop.stop.timeoutSeconds };
+    case "engine":
+      return {
+        ...(stop.signal === undefined ? {} : { StopSignal: stop.signal }),
+        ...(stop.gracePeriodSeconds === undefined ? {} : { StopTimeout: stop.gracePeriodSeconds }),
+      };
+    default:
+      return stop satisfies never;
+  }
+};
+
 export interface ServiceCreateRequest {
   readonly path: EngineHttpRequest["path"];
   readonly body: Record<string, unknown>;
@@ -194,14 +210,7 @@ export const buildServiceCreateRequest = (
       },
     }),
     (fragment) => {
-      const { stop } = lowered;
-      const body = {
-        ...fragment,
-        ...lowered.knobs.topLevel,
-        ...(stop.enforcedBy === "lando-service-run"
-          ? { StopSignal: stop.stop.signal.name, StopTimeout: stop.stop.timeoutSeconds }
-          : {}),
-      };
+      const body = { ...fragment, ...lowered.knobs.topLevel, ...stopFields(lowered.stop) };
       const searchParams = new URLSearchParams({ name: materials.name, ...lowered.knobs.query });
       const minimumApiVersions: ReadonlyArray<DockerFeatureApiVersion> = [
         ...(lowered.networks.gatewayPriority ? (["1.48"] as const) : []),

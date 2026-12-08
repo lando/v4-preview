@@ -62,16 +62,17 @@ export const ServiceCreateDescription = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("ref"), ref: Schema.String }),
     Schema.Struct({ kind: Schema.Literal("build") }),
   ]).annotate({ description: "Image reference, or `build` when `lando start` builds it first." }),
-  entrypointSource: Schema.Literals(["plan", "image", "supervised"]).annotate({
+  entrypointSource: Schema.Literals(["plan", "image", "supervised", "parked"]).annotate({
     description:
-      "Who sets the entrypoint: the plan, the image (the request sets none), or Lando's `lando-service-run` supervisor wrapping the planned or image entrypoint.",
+      "Who sets the entrypoint: the plan, the image (the request sets none), Lando's `lando-service-run` supervisor wrapping the planned or image entrypoint, or Lando's `lando-park` holder running in place of the service's own process.",
   }),
   entrypoint: Schema.optionalKey(Argv).annotate({
     description:
       "Entrypoint argv as lowered. For a supervised service it ends with the wrapped planned entrypoint, or with `--` when the image's entrypoint is appended at start.",
   }),
-  commandSource: Schema.Literals(["plan", "image"]).annotate({
-    description: "Whether the plan sets the command or the image's CMD applies.",
+  commandSource: Schema.Literals(["plan", "image", "parked"]).annotate({
+    description:
+      "Whether the plan sets the command, the image's CMD applies, or a parked service's holder runs with no command.",
   }),
   command: Schema.optionalKey(Argv).annotate({ description: "Command argv as lowered." }),
   supervision: Schema.optionalKey(

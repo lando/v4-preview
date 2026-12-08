@@ -77,7 +77,7 @@ import {
 import { validateDockerfileUser } from "../image-build-user.ts";
 import { type ImageConfig, inspectImageConfig } from "../image-config.ts";
 import { isProducedArtifact, producedImageMissing } from "../image-ensure.ts";
-import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
+import { PARKED_LABEL, PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "../labels.ts";
 import { listenerAuthorityAction, listenerDiagnostic } from "../listener-diagnostic.ts";
 import { observeTcpListener } from "../listener-observation.ts";
 import { SERVICE_LOG_TAIL_REPORT, redactedLogTail } from "../log-tail.ts";
@@ -89,6 +89,7 @@ import {
   verifiedNativeId,
 } from "../native-ownership.ts";
 import { NativeVolumeSchema } from "../native-volume-identity.ts";
+import { parkRefusal, parkSuggestion } from "../parking.ts";
 import {
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
@@ -178,6 +179,15 @@ const applyRemediationFor = (plan: AppPlan): string =>
     : isScratchPlan(plan)
       ? SCRATCH_APPLY_REMEDIATION
       : APPLY_REMEDIATION;
+
+/** A user app's service whose own command exited can still be entered parked, if it can be parked. */
+const exitedOnStartRemediation = (deps: BringUpDeps, plan: AppPlan, service: ServicePlan): string =>
+  plan.id === "global" ||
+  isScratchPlan(plan) ||
+  service.parked === true ||
+  parkRefusal(deps.options.completionPlan ?? plan, service) !== undefined
+    ? deps.remediation
+    : `Run \`lando logs -s ${service.name}\` to see why its command exited. ${parkSuggestion(service.name)} Then run \`lando start\` once it is fixed.`;
 
 const unscheduledDependencyRemediation = (plan: AppPlan, dependency: string): string =>
   plan.id === "global"
@@ -1419,6 +1429,7 @@ const startService = Effect.fnUntraced(function* (
         service,
         operation: "bringUp.start",
         message: `provider-${deps.options.ctx.providerId} container did not reach running state.`,
+        remediation: exitedOnStartRemediation(deps, plan, service),
       }),
     );
   }
@@ -1893,7 +1904,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       );
       // The exit watch and host probe follow this incarnation, as they do a started one.
       startedIds.set(service.name, nativeId);
-      return { _tag: "Running", service };
+      return inspected.labels?.[PARKED_LABEL] === "true" ? { _tag: "Parked" } : { _tag: "Running", service };
     }),
     checkHostProbeGreen: Effect.fnUntraced(function* (service): Effect.fn.Return<
       HostProbeObservation,
@@ -2108,7 +2119,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           exit === undefined
             ? unavailable === undefined
               ? stopped
-                ? `Dependency ${blocked.dependency} is not running, and this operation does not start it. `
+                ? blocked.dependencyParked === true
+                  ? `Dependency ${blocked.dependency} is parked, so its own process is not running, and this operation does not start it. `
+                  : `Dependency ${blocked.dependency} is not running, and this operation does not start it. `
                 : ""
               : `Dependency ${blocked.dependency} was ${unavailable.reason}. `
             : `Dependency ${blocked.dependency} ${exit.status === "dead" ? "is dead" : "exited"}${exit.exitCode === undefined ? "" : ` with code ${exit.exitCode}`}. `;
@@ -2126,7 +2139,13 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
                   },
                 }
               : stopped
-                ? { dependencyStopped: { service: blocked.dependency, gate: blocked.unmetGate } }
+                ? {
+                    dependencyStopped: {
+                      service: blocked.dependency,
+                      gate: blocked.unmetGate,
+                      ...(blocked.dependencyParked === true ? { parked: true } : {}),
+                    },
+                  }
                 : blocked.lastError === undefined
                   ? undefined
                   : { readinessFailure: blocked.lastError };

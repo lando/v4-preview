@@ -109,6 +109,10 @@ const ServicePlanFields = {
     description:
       "Native container init for direct-child signal forwarding and orphan reaping; absence retains provider defaults.",
   }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "Lando's holding process runs in place of the service's entrypoint and command for this activation; set only by activation, never by a Landofile.",
+  }),
   environment: Environment,
   user: Schema.optionalKey(Schema.String),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({

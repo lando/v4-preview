@@ -3,7 +3,7 @@ import {
   failureOutcomeFromCause,
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
-import { ServiceNotFoundError, ServiceStorageResetError } from "@lando/sdk/errors";
+import { ServiceNotFoundError, ServiceParkError, ServiceStorageResetError } from "@lando/sdk/errors";
 import type { AppPlan } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Context, Effect, Exit, Option, Ref } from "effect";
@@ -40,6 +40,8 @@ export type IncompleteStartVerb = "start" | "restart" | "rebuild" | "storage:res
 export interface IncompleteStartCommand {
   readonly verb: IncompleteStartVerb;
   readonly services?: readonly string[];
+  /** A start that parks `services`, repeated as `--park` in rerun advice. */
+  readonly park?: boolean;
   /** A reset's container paths, repeated as shell-quoted `--path` arguments in rerun advice. */
   readonly paths?: readonly string[];
 }
@@ -56,12 +58,13 @@ const rerunCommand = (command: IncompleteStartCommand): string =>
     `lando ${command.verb}`,
     ...(command.services ?? []).map((service) => `-s ${shellArg(service)}`),
     ...(command.paths ?? []).map((path) => `--path ${shellArg(path)}`),
+    ...(command.park === true ? ["--park"] : []),
   ].join(" ");
 
 /**
  * Nothing changed, so the error's own remedy is the advice. The rerun hint is added only when that
- * remedy names no other Lando command and the refusal did not come from a storage reset, whose every
- * reason is pre-mutation and whose own remedy says what to fix.
+ * remedy names no other Lando command and the refusal did not come from a storage reset or a parked
+ * start, whose every reason is pre-mutation and whose own remedy says what to fix.
  */
 const permittedRerun = (command: IncompleteStartCommand, failure: unknown): string | undefined => {
   const rerun = rerunCommand(command);
@@ -70,8 +73,9 @@ const permittedRerun = (command: IncompleteStartCommand, failure: unknown): stri
     ([, named]) => named !== undefined && named !== rerun,
   );
   const invalidSelection = failure instanceof ServiceNotFoundError && failure.operation === "selectServices";
-  const resetRefusal = failure instanceof ServiceStorageResetError;
-  return hasOtherCommand || invalidSelection || resetRefusal ? undefined : rerun;
+  const preMutationRefusal =
+    failure instanceof ServiceStorageResetError || failure instanceof ServiceParkError;
+  return hasOtherCommand || invalidSelection || preMutationRefusal ? undefined : rerun;
 };
 
 const unchangedNotice = (command: IncompleteStartCommand, failure: unknown): string => {

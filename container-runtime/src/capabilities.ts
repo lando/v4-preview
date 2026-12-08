@@ -183,6 +183,7 @@ export const buildProviderCapabilities = (
     multiServiceApply: true,
     serviceExec: true,
     serviceInit: true,
+    parkedServices: true,
     serviceLogs: true,
     serviceLogSources: true,
     serviceHealth: constants.serviceHealth,

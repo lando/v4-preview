@@ -991,12 +991,8 @@
       }
     },
     {
-      "fixture": "docs/guides/jekyll-workflow/fixtures/park-builder",
-      "digest": "e3865d9d94bd35596147c95e1634edc7ff0cc7dd0933c7592df9381e4701a3d6"
-    },
-    {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "d3019035a74d2d67e2bd5a41888bfebcb2568f3acbcbf3d827a833001393debc"
+      "digest": "fa948239492e630f53c64aa916a52d77fe93b2cc19e100a45f061bc6c9a5c937"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
@@ -1299,7 +1295,7 @@
     },
     {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
-      "digest": "5e42e2ecd4ebefeeb17dc586330347c3983d9b6e14f610448e6b87a253e229b9"
+      "digest": "56bdce3cfc94de38ec7add482f5333ac3ef539b203bac33fde599f591700324e"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-child",
@@ -1400,6 +1396,14 @@
     {
       "fixture": "docs/guides/output-streaming/fixtures/stream-container",
       "digest": "9185bfe3f0ad6878eed4924a4157fe63bca16fa652f941560b83d8bf328931e9"
+    },
+    {
+      "fixture": "docs/guides/park-a-service/fixtures/park-demo",
+      "digest": "826c5a22da3cecbb2624bb4f8e3dce01e9fe724e29be77326f9e9efc61f120f6"
+    },
+    {
+      "fixture": "docs/guides/park-a-service/fixtures/park-dependent",
+      "digest": "caf99e385dfaaef0f081f610251a78fc4e52f86019dfe8c6f43784e0cc1b0ccb"
     },
     {
       "fixture": "docs/guides/php-build-failures/fixtures/failing-app-step",

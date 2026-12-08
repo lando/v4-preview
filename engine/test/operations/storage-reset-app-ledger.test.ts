@@ -296,7 +296,12 @@ test.each(["readiness", "post-start", "creation receipt"] as const)(
             Effect.map((row) => {
               if (stage !== "readiness" || !applying || row.service !== db || row.status !== "running")
                 return row;
-              const { health: _health, healthCheckedAt: _healthCheckedAt, ...observed } = row;
+              const {
+                health: _health,
+                healthCheckedAt: _healthCheckedAt,
+                parked: _parked,
+                ...observed
+              } = row;
               return { ...observed, status: "exited" as const, exitCode: 17 };
             }),
           ),

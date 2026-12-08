@@ -78,6 +78,10 @@ export const StartedService = Schema.Struct({
   container: Schema.optionalKey(ServiceContainerChange).annotate({
     description: "What apply did to this service's container; absent when the provider does not report it.",
   }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The container runs Lando's holding process in place of the service's own; a start that does not park the service runs its own process again.",
+  }),
   ...addressFields,
 });
 export type StartedService = typeof StartedService.Type;
@@ -161,6 +165,10 @@ export const ServiceInfo = Schema.Struct({
   provider: Schema.String,
   primary: Schema.Boolean,
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
+  parked: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The provider reports the container running Lando's holding process in place of the service's own; `lando start` runs the service's own process again.",
+  }),
   removedFromLandofile: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The Landofile no longer defines this service; the next whole-app `lando start` removes its container if still present.",

@@ -124,6 +124,8 @@ const jsonDetailsNote = (hasLogSources: boolean, hasStorage: boolean): string =>
   return `Run \`lando info --format=json\` for ${detailList.format(details)}.`;
 };
 
+const PARKED_NOTE = "own process not running; `lando start` runs it";
+
 export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): SummaryDocument => {
   const hostProxy = result.hostProxy;
   const projectFiles = fileSyncSection(result.fileSync);
@@ -132,8 +134,9 @@ export const buildInfoSummary = (result: InfoAppResult, showOpenHint = true): Su
     return {
       label: service.service,
       tone: service.health?.state === "unhealthy" ? "warn" : infoStatusTone(service.status),
-      value: service.status,
+      value: service.parked === true ? `${service.status}, parked` : service.status,
       fields: [
+        ...(service.parked === true ? [{ label: "parked", value: PARKED_NOTE }] : []),
         { label: "type", value: service.type },
         { label: "provider", value: service.provider },
         ...planMetadataFields(service),
@@ -269,6 +272,8 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
     });
     const credsRows =
       service.creds === undefined ? [] : [`${service.service}\tcreds\t${credsText(service.creds)}`];
+    const parkedRows =
+      service.parked === true ? [`${escapeDiagnosticText(service.service)}\tparked\t${PARKED_NOTE}`] : [];
     const homeRows = homeFields(service).map(
       (field) => `${escapeDiagnosticText(service.service)}\t${field.label}\t${field.value}`,
     );
@@ -284,6 +289,7 @@ const renderPlainInfoAppResult = (result: InfoAppResult): string => {
     const urlRows = service.url === undefined ? [] : [`${service.service}\turl\t${service.url}`];
     return [
       base,
+      ...parkedRows,
       ...plainRoutePatternRows(service),
       ...urlRows,
       ...metadataRows,

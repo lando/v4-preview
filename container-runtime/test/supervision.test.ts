@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { restartVerdict } from "../src/supervision.ts";
+import { isSupervisedService, restartVerdict } from "../src/supervision.ts";
 
 test.each([
   ["planned", undefined, "exited", undefined, "not-expected"],
@@ -30,3 +30,12 @@ test.each([
     expect(restartVerdict(input)).toBe(expected);
   },
 );
+
+test("a parked service has no planned restart policy, whatever its authored one", () => {
+  const service = { parked: true as const, extensions: { compose: { restart: "unless-stopped" } } };
+  expect(isSupervisedService(service)).toBe(false);
+  for (const state of ["exited", "dead", "restarting"] as const)
+    expect(restartVerdict({ source: "planned", service, state, exitCode: 7 })).toBe("not-expected");
+  const { parked: _parked, ...normal } = service;
+  expect(isSupervisedService(normal)).toBe(true);
+});

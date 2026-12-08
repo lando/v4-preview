@@ -5,11 +5,16 @@ import type {
   ServicePlan,
 } from "@lando/sdk/schema";
 import { Option, Result, Schema } from "effect";
-import { type ServiceProcessIntent, supervisedEntrypoint } from "./command-supervision.ts";
+import {
+  type ProcessEntrypoint,
+  type ServiceProcessIntent,
+  supervisedEntrypoint,
+} from "./command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "./container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "./create-fingerprint.ts";
 import type { ContainerHealthcheck } from "./create-values.ts";
 import type { LifecycleDialect } from "./dialect.ts";
+import { PARKED_ENTRYPOINT } from "./parking.ts";
 import type { PodmanComposeKnobRealization } from "./podman/compose-knobs.ts";
 import { type ServiceCreateLowering, lowerServiceCreate } from "./service-create-lowering.ts";
 
@@ -26,8 +31,10 @@ const healthcheckView = (
   lowered: ContainerHealthcheck | undefined,
 ): Description["healthcheck"] => {
   const planned = service.healthcheck;
-  if (lowered === undefined || planned === undefined) return { source: "image" };
-  if (lowered.Test[0] === "NONE" || planned.kind === "none") return { source: "disabled" };
+  if (lowered === undefined) return { source: "image" };
+  // A parked holder disables the native healthcheck whether or not the plan declares one.
+  if (lowered.Test[0] === "NONE" || planned === undefined || planned.kind === "none")
+    return { source: "disabled" };
   return {
     source: "plan",
     kind: planned.kind,
@@ -136,6 +143,22 @@ const processView = (
           wraps: entrypoint.wraps.source,
         },
       };
+    case "parked":
+      return { entrypointSource: "parked", entrypoint: [...PARKED_ENTRYPOINT], commandSource: "parked" };
+    default:
+      return entrypoint satisfies never;
+  }
+};
+
+/** Whether the process runs from the helper directory apply binds into the container. */
+const runsFromHelper = (entrypoint: ProcessEntrypoint): boolean => {
+  switch (entrypoint.source) {
+    case "image":
+    case "plan":
+      return false;
+    case "supervised":
+    case "parked":
+      return true;
     default:
       return entrypoint satisfies never;
   }
@@ -154,13 +177,12 @@ const describeLowered = (
     bindAddress: publication.bindAddress,
     hostPort: publication.hostPort ?? ("assigned-at-start" as const),
   }));
-  const supervised = lowered.process.entrypoint.source === "supervised";
   const completedAtStart: ReadonlyArray<Completion | false> = [
     service.artifact?.kind === "build" && "image-build",
     process.supervision?.wraps === "image" && "image-entrypoint",
     user.source === "image" && user.readAtStart && "image-user",
     lowered.environment.some(({ kind }) => kind !== "literal") && "environment-values",
-    supervised && "helper-bind",
+    runsFromHelper(lowered.process.entrypoint) && "helper-bind",
     ports.some(({ hostPort }) => hostPort === "assigned-at-start") && "assigned-host-ports",
     service.mounts.some(
       (mount) => mount.type === "inline" || (mount.type === "bind" && mount.fileMode !== undefined),
