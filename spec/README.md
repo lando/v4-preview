@@ -93,7 +93,7 @@ If you are looking for a public surface or policy:
 | Container create-config identity and ordinary apply recreate | 05 | §5.3.2 |
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v17 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flags, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v18 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Provider extensions and error family, including `AppliedStateVersionError` and `ServiceStartError.publishRefusal` | 05 | §5.6 + §5.7 |
@@ -135,7 +135,7 @@ If you are looking for a public surface or policy:
 | Canonical service-type catalog and credentials | 06 | §6.12 |
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
-| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, security baseline, and Mailpit sender diagnostics | 06 | §6.12.5 |
+| PHP resolved runtime policy, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key, and Mailpit sender diagnostics | 06 | §6.12.5 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |
 | MinIO console ports and effective Mailpit/MailHog secondary listeners | 06 | §6.12.1 |
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |

@@ -1,0 +1,453 @@
+{
+  "justification": "Unreleased. MountPlan gains an inline member, a read-only file whose content the plan carries, so every surface that embeds a ServicePlan (app plans, applied plans, lifecycle event plans, dataset contexts) widens by one union arm. Existing bind, volume and tmpfs members are unchanged; only service features produce inline mounts, and authored Landofile mounts still reject them. Applied-state v18 reads v17 records unchanged, and redacted projections replace inline content with its byte length.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a070c9ba354804f7b0f65ee89ec3f7e91bbddeb96758f8dd1683fe35482699c1",
+      "changeKind": "union-widened",
+      "locations": [
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:MountPlan",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[2].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 18
+        }
+      ]
+    }
+  ]
+}

@@ -60,6 +60,7 @@ import {
   resolveProjectUser,
 } from "./project-user.ts";
 import {
+  mountResourceIntent,
   publicationCapabilityError,
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
@@ -440,8 +441,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
 
     for (const error of serviceResourceCapabilityErrors(input.provider, input.providerCapabilities, {
       name,
-      bindMounts: withArtifact.mounts.some((mount) => mount.type === "bind"),
-      persistentStorage: withArtifact.mounts.some((mount) => mount.type === "volume"),
+      ...mountResourceIntent(withArtifact.mounts),
     }))
       yield* Effect.fail(error);
     const servicePlanWithHome = realizeServiceMounts(

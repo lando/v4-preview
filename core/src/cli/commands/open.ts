@@ -16,11 +16,12 @@ import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
 import type { AppPlan, AppRef, StartedService } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import {
-  AppPlanner,
+  type AppPlanner,
   EventService,
   LandofileService,
   type RouterService,
   RuntimeProviderRegistry,
+  planUserApp,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Exit, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -189,16 +190,11 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
 
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
 
   const resolved = target ?? (yield* resolveAppliedStateTarget);
   const plan = yield* observedAppPlan(
     resolved?.plan ??
-      (yield* Effect.gen(function* () {
-        const landofile = yield* loadUserLandofile(landofileService);
-        const capabilities = yield* registry.capabilities;
-        return yield* planner.plan(landofile, capabilities);
-      })),
+      (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) => planUserApp(landofile))),
   );
 
   const provider = yield* registry.select(plan);

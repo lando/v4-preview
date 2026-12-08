@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. ServiceFeatureValidationResult.handledServiceFields admits ini, so a service feature can claim the new ServiceConfig.ini settings map. Output widening of a claim list; existing claims are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:596c9c3f1c96d337bd9bfcf252f595d3021ebcb9b8254532cc17c05f5ddc5fc0",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "schema:ServiceFeatureValidationResult",
+          "path": "$.handledServiceFields.items"
+        }
+      ]
+    }
+  ]
+}

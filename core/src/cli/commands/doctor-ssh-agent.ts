@@ -21,6 +21,7 @@ import {
   type ProcessRunner,
   RuntimeProviderRegistry,
   type SshService,
+  userAppCapabilities,
 } from "@lando/sdk/services";
 import { type Context, Effect, Option, Result } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -66,7 +67,14 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   const capabilities =
     input.capabilities ??
     (Option.isSome(registry)
-      ? yield* registry.value.capabilities.pipe(Effect.catch(() => Effect.succeed(undefined)))
+      ? yield* (
+          landofile === undefined
+            ? registry.value.capabilities
+            : userAppCapabilities(landofile).pipe(
+                Effect.map((selected) => selected.capabilities),
+                Effect.provideService(RuntimeProviderRegistry, registry.value),
+              )
+        ).pipe(Effect.catch(() => Effect.succeed(undefined)))
       : undefined);
   let delivery: Details["delivery"] = capabilities?.agentSocket?.delivery ?? "none";
   let runtimeVolume: string | undefined;

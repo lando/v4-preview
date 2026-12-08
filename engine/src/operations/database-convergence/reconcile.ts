@@ -2,7 +2,7 @@ import { classifyCredentialLiterals, planCredentialClassification } from "@lando
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { mysqlFamilyToolShellWord, systemDatabaseRefusal } from "@lando/sdk/database-creds";
-import { SqlCredentialApplyError } from "@lando/sdk/errors";
+import { SqlCredentialApplyError, type SqlCredentialFailureKind } from "@lando/sdk/errors";
 import type { AppPlan, DatabaseConnection, EnvironmentValue, ServicePlan } from "@lando/sdk/schema";
 import {
   type DatabaseCredentialConvergenceRequest,
@@ -33,6 +33,26 @@ import { type ActivatedDatabaseTarget, observeTarget, targetError } from "./targ
 import type { AdapterContext, CredentialStep } from "./types.ts";
 
 const adapters = { postgres, mysql: mysqlFamily, mariadb: mysqlFamily, mongodb, mssql };
+
+/** Advice for a database that did not answer, or was still starting, before the credential work gave up. */
+export const databaseNotReadyRemediation =
+  "The database did not accept connections in time. Check the database service's logs and health.";
+
+/** Remediation for a failure before any database write may have been dispatched. */
+const remediationBeforeWrite = (kind: SqlCredentialFailureKind | undefined): string => {
+  switch (kind) {
+    case "transient":
+      return databaseNotReadyRemediation;
+    case "credential-reference":
+      return "Check the database service's `creds` references: each must resolve, for example from its secret store, to a non-empty value without control characters.";
+    case "credential-config":
+      return "Correct the database service's `creds`: set every member the database needs, and use a login and database name the database can represent.";
+    case "volume-lock":
+      return "Another Lando operation may be holding the database volume. Wait for other Lando commands on this app to finish.";
+    case undefined:
+      return "Check database authentication and administrator privileges.";
+  }
+};
 const changed = (delta: readonly CredentialStep[]) =>
   credentialMembers.filter((member) => delta.some((step) => step.members.includes(member)));
 
@@ -121,6 +141,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       phase,
       message,
       ...snapshot,
+      ...(kind === undefined ? {} : { kind }),
       ...(kind === "transient" && phase === "preflight" && snapshot.mutation === "none"
         ? { retryable: true }
         : {}),
@@ -128,7 +149,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       remediation:
         snapshot.mutation !== "none"
           ? "Preview the database state before retrying; do not reset the volume."
-          : "Check database authentication and administrator privileges before retrying.",
+          : remediationBeforeWrite(kind),
     });
   };
   const resolve = Effect.fnUntraced(function* (value: typeof creds.rootPassword, required: boolean) {
@@ -136,7 +157,11 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     const result = yield* settleOrdinaryFailure(
       session
         .resolveEnvironment({ value })
-        .pipe(mapFailures(() => failure("A database credential could not be resolved."))),
+        .pipe(
+          mapFailures(() =>
+            failure("A database credential could not be resolved.", undefined, "credential-reference"),
+          ),
+        ),
     );
     if (
       Result.isSuccess(result) &&
@@ -146,11 +171,17 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       yield* registerCredential(value, result.success.value);
       return result.success.value;
     }
-    if (required) return yield* failure("A desired credential could not be resolved or represented safely.");
+    if (required)
+      return yield* failure(
+        "A desired credential could not be resolved or represented safely.",
+        undefined,
+        "credential-reference",
+      );
     return undefined;
   });
   const password = yield* resolve(creds.password, true);
-  if (password === undefined) return yield* failure("The desired password is absent.");
+  if (password === undefined)
+    return yield* failure("The desired password is absent.", undefined, "credential-config");
   const rootPassword = yield* resolve(creds.rootPassword, true);
   const oldPassword = yield* resolve(old.password, false);
   const oldRoot = yield* resolve(old.rootPassword, false);
@@ -331,10 +362,14 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
             ? yield* managedAccess.prove(admin)
             : (yield* adapter.admin(admin)) === "accepted";
         if (!authenticated || !Equal.equals(yield* adapter.delta(admin), delta)) return yield* stale;
+        const confirmedAdoption =
+          adoption !== undefined && managedAccess !== undefined && managed !== undefined
+            ? yield* managedAccess.adoption(admin, managed)
+            : undefined;
+        if (!Equal.equals(adoption, confirmedAdoption)) return yield* stale;
+        // Everything above only reads; the first write below ends the preflight.
         phase = "apply";
-        if (adoption !== undefined && managedAccess !== undefined && managed !== undefined) {
-          const confirmedAdoption = yield* managedAccess.adoption(admin, managed);
-          if (!Equal.equals(adoption, confirmedAdoption)) return yield* stale;
+        if (confirmedAdoption !== undefined && managedAccess !== undefined && managed !== undefined) {
           yield* sameObservation();
           const result = yield* evidence.run(run(confirmedAdoption));
           if (result.exitCode !== 0 || !(yield* managedAccess.prove(managed))) {
@@ -379,7 +414,9 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       }),
     ).pipe(
       mapFailures((error) =>
-        error._tag === "StateStoreError" ? failure("Could not lock the database volume.") : error,
+        error._tag === "StateStoreError"
+          ? failure("Could not lock the database volume.", undefined, "volume-lock")
+          : error,
       ),
     );
   });

@@ -4,11 +4,6 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import {
-  CRAFT_PHP_INI,
-  CRAFT_PHP_INI_PATH,
-  CRAFT_PHP_INI_TARGET,
-} from "../../src/recipes/builtin/craft/php-config.ts";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
 
@@ -91,7 +86,6 @@ describe("craft decomposition", () => {
             PRIMARY_SITE_URL: "{{ service.url }}",
           },
           dotenv: { seed: ".env.example.dev", values: craftDotenvValues },
-          mounts: [{ source: `./${CRAFT_PHP_INI_PATH}`, target: CRAFT_PHP_INI_TARGET, readOnly: true }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -195,25 +189,6 @@ describe("craft decomposition", () => {
     });
   });
 
-  test("includes an editable PHP memory limit asset and mount", () => {
-    expect(CRAFT_PHP_INI).toBe("memory_limit = 512M\n");
-    expect(CRAFT_PHP_INI_TARGET < "/usr/local/etc/php/conf.d/zz-custom.ini").toBe(true);
-    expect(manifest.files).toContainEqual({
-      src: "assets/craft.ini",
-      dest: CRAFT_PHP_INI_PATH,
-    });
-    const authoring = authoringOf(defaults) as {
-      services: {
-        appserver: { mounts: ReadonlyArray<{ source: string; target: string; readOnly: boolean }> };
-      };
-    };
-    expect(authoring.services.appserver.mounts).toContainEqual({
-      source: `./${CRAFT_PHP_INI_PATH}`,
-      target: CRAFT_PHP_INI_TARGET,
-      readOnly: true,
-    });
-  });
-
   test.each([
     { options: { ...defaults, php: 83 }, path: "options.php" },
     { options: { ...defaults, php: "8.1" }, path: "options.php" },
@@ -235,8 +210,8 @@ describe("craft decomposition", () => {
     }
   });
 
-  test("publishes the PHP ini asset with declared files and messages", () => {
-    expect(manifest.files).toEqual([{ src: "assets/craft.ini", dest: CRAFT_PHP_INI_PATH }]);
+  test("publishes declared messages and no auxiliary files", () => {
+    expect(manifest.files ?? []).toEqual([]);
     expect(manifest.messages).toHaveLength(2);
     expect(manifest.snapshot?.assets).toEqual(craftSnapshot.assets);
   });

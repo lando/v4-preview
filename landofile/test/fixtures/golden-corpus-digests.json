@@ -1478,6 +1478,21 @@
       "digest": "27fd3145b19886abc463f9f6ab2c842262a0e679bae6f5eefabe703e973a07a8"
     },
     {
+      "fixture": "docs/guides/php-settings/fixtures/nested-ini",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini-build",
+      "digest": "9ba0e617d20f16f5c078c6cb1f5942a46c3fcce1990318dcee16f94b928ba841"
+    },
+    {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini",
+      "digest": "a9202755f3e4d2fe8ac8231b0330fed45966c112c7aabcbc1c930a56f39fa16b"
+    },
+    {
       "fixture": "docs/guides/php-version-matrix/fixtures/php-81",
       "digest": "2e4033b02a8ec949b10a90bb8df60decb8c021911d1bf1e5a8fe80ec6a03e9f9"
     },
@@ -2367,9 +2382,9 @@
         "digest": "60703b62deb60584757dd423b60c7ca8d39da5f0350e6a3fc1621c1ae19f0705"
       },
       "after": {
-        "digest": "f6891378083ccbdc6f5c5ff383bc0d80343ce63a6ab04cb138c2bca1db424a5a"
+        "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
       },
-      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level."
+      "reason": "The PHP images now compile bcmath, so the MageOS guide fixture no longer installs it in its artifact build step. The fixture also gained a schedule: job on appserver that runs Magento cron every minute as www-data, replacing the guide's host-terminal cron loop. The encoded document drops bcmath from that one install command and adds that one schedule entry. Composer now declares wrapper: true and describes its customized superuser environment and working directory (#2401). The fixture also gained a magento-install wrapper task whose base URL arguments read services.appserver.url (#2542). The authored primary now names the service at the top level. The fixture now sets its 2G memory limit with ini: on appserver instead of mounting a php.ini drop-in, so the encoded document drops that one mounts entry and adds ini.memory_limit."
     },
     "docs/guides/migrating-recipes/fixtures/bare-recipe": {
       "before": {

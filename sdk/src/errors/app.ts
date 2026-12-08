@@ -94,7 +94,15 @@ export class AppLockTimeoutError extends Schema.TaggedError<AppLockTimeoutError>
 
 export class AppResolveError extends Schema.TaggedError<AppResolveError>()("AppResolveError", {
   message: Schema.String,
-  reason: Schema.Literals(["ambiguous", "mismatch", "missing-root", "unknown-id", "not-found"]),
+  reason: Schema.Literals([
+    "ambiguous",
+    "mismatch",
+    "missing-root",
+    "unknown-id",
+    "not-found",
+    "provider-unavailable",
+    "plan-failed",
+  ]),
   /** The selector field(s) involved in the failure, for diagnostics. */
   detail: Schema.optional(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),

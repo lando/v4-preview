@@ -12,7 +12,6 @@ import { serviceSupervisionIdentity } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
-import { fileModeMountIdentity } from "./file-mode-mounts.ts";
 import {
   AGENT_SESSION_LABEL,
   GPG_AGENT_OVERLAY_LABEL,
@@ -23,6 +22,7 @@ import {
 } from "./labels.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
+import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
@@ -186,6 +186,8 @@ export const createConfigFingerprint = (
             return { ...common, store: mount.store, subpath: mount.subpath };
           case "tmpfs":
             return { ...common, options: mount.options };
+          case "inline":
+            return { ...common, mode: mount.mode, contentDigest: inlineMountDigest(mount) };
           default:
             return mount satisfies never;
         }

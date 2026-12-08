@@ -339,6 +339,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-settings",
+    guide: "docs/guides/services/php-settings.mdx",
+    sources: [
+      "plugins/service-lando/src/services/php-settings.ts",
+      "sdk/src/schema/settings.ts",
+      "sdk/src/settings/index.ts",
+      "sdk/src/settings/php-ini.ts",
+      "sdk/src/settings/render.ts",
+    ],
+  },
+  {
+    feature: "php-upload-limits",
+    guide: "docs/guides/services/php-upload-limits.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
     feature: "php-xdebug",
     guide: "docs/guides/tooling/xdebug-phpstorm.mdx",
     sources: ["plugins/service-lando/src/services/php-xdebug.ts"],

@@ -61,6 +61,7 @@
     "./renderer": "./src/renderer/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./secrets": "./src/secrets/index.ts",
+    "./settings": "./src/settings/index.ts",
     "./template": "./src/template/index.ts",
     "./tool-provisioning": "./src/tool-provisioning/index.ts",
     "./verified-stream": "./src/verified-stream/index.ts",

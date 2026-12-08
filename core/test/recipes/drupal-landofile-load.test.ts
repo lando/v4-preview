@@ -10,7 +10,6 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { DRUPAL_CMS_PHP_INI_TARGET } from "../../src/recipes/builtin/drupal-cms/php-config.ts";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
 const {
@@ -171,7 +170,7 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
       true,
     );
   });
-  test("loads the scaffold command, PHP mount, and database configuration", async () => {
+  test("loads the scaffold command and database configuration", async () => {
     await withEncodedApp(
       { ...drupalCmsDefaults },
       async (appRoot) => {
@@ -200,9 +199,7 @@ describe("the decomposed Drupal CMS Landofile on the native load path", () => {
         expect(services.appserver?.type).toBe(`php:${drupalCmsDefaults.php}`);
         expect(services.appserver?.webroot).toBe(drupalCmsDefaults.webroot);
         expect(services.database?.type).toBe(drupalCmsDefaults.database);
-        expect(services.appserver?.mounts).toEqual([
-          { source: "./.lando/php/drupal-cms.ini", target: DRUPAL_CMS_PHP_INI_TARGET, readOnly: true },
-        ]);
+        expect(services.appserver?.mounts).toBeUndefined();
       },
       true,
     );

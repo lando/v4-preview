@@ -21,6 +21,7 @@ import {
   type AppPlan,
   AppPlan as AppPlanSchema,
   type LandofileShape,
+  type MountPlan,
   type NetworkingPlan,
   type ProviderCapabilities,
   type RouterConfig,
@@ -37,6 +38,7 @@ import {
   InteractionService,
   ManagedFileTransactionGuard,
   PathsService,
+  PluginRegistry,
   ProcessRunner,
   RouterService,
   RuntimeCwd,
@@ -53,6 +55,8 @@ import {
   type ScratchSource,
   type ScratchSummary,
   StateStore,
+  refusalAsUnavailable,
+  userAppCapabilities,
 } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
@@ -393,6 +397,22 @@ const summaryFromEntry = (entry: ScratchRegistryEntry): ScratchSummary => ({
   status: lifetimeStatus(entry),
 });
 
+// An inline file is a read-only bind of a private copy: no host source, no content.
+const mountPointKind = (mount: MountPlan): Pick<ScratchMountPoint, "kind"> & { readonly source?: string } => {
+  switch (mount.type) {
+    case "bind":
+      return { kind: mount.role === "app" ? "app" : "bind", source: mount.source };
+    case "volume":
+      return { kind: "volume", source: mount.store };
+    case "tmpfs":
+      return { kind: "tmpfs" };
+    case "inline":
+      return { kind: "bind" };
+    default:
+      return mount satisfies never;
+  }
+};
+
 const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
   const points: ScratchMountPoint[] = [];
   for (const [name, service] of Object.entries(plan.services)) {
@@ -401,13 +421,8 @@ const planMountPoints = (plan: AppPlan): ReadonlyArray<ScratchMountPoint> => {
       points.push({
         service: name,
         target: String(mount.target),
-        ...(mount.type === "bind"
-          ? { source: mount.source }
-          : mount.type === "volume"
-            ? { source: mount.store }
-            : {}),
-        kind: mount.type === "bind" && mount.role === "app" ? "app" : mount.type,
         readOnly: mount.readOnly,
+        ...mountPointKind(mount),
       });
     }
   }
@@ -459,6 +474,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   const environmentResolver = yield* EnvironmentValueResolver;
   const planner = yield* AppPlanner;
   const providerRegistry = yield* RuntimeProviderRegistry;
+  const pluginRegistry = yield* Effect.serviceOption(PluginRegistry);
   const scratchRegistry = yield* ScratchRegistry;
   const dataMover = yield* DataMover;
   const processRunner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
@@ -743,14 +759,22 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           document: { ...landofile.document, name: scratchId },
           pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
         };
-        const capabilities = yield* providerRegistry.capabilities.pipe(
+        const selected = yield* userAppCapabilities(forkLandofile).pipe(
+          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
+          Effect.provide(
+            Option.isSome(pluginRegistry)
+              ? Context.make(PluginRegistry, pluginRegistry.value)
+              : Context.empty(),
+          ),
+          Effect.provideService(PathsService, configuredPaths),
           mapFailures((cause) =>
             scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
           ),
         );
+        const capabilities = selected.capabilities;
         const planFork = withDiscoveryCwd(
           forkLandofile.context.appRoot,
-          planner.plan(forkLandofile, capabilities, { kind: "scratch" }),
+          planner.plan(forkLandofile, capabilities, { kind: "scratch" }).pipe(refusalAsUnavailable(selected)),
         );
         const forkPlan = yield* planFork.pipe(
           mapFailures((cause) =>
@@ -840,14 +864,24 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
         };
 
-        const capabilities = yield* providerRegistry.capabilities.pipe(
+        const selected = yield* userAppCapabilities(recipeLandofile).pipe(
+          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
+          Effect.provide(
+            Option.isSome(pluginRegistry)
+              ? Context.make(PluginRegistry, pluginRegistry.value)
+              : Context.empty(),
+          ),
+          Effect.provideService(PathsService, configuredPaths),
           mapFailures((cause) =>
             scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
           ),
         );
+        const capabilities = selected.capabilities;
         const recipePlan = yield* withDiscoveryCwd(
           scratchPaths.root,
-          planner.plan(recipeLandofile, capabilities, { kind: "scratch" }),
+          planner
+            .plan(recipeLandofile, capabilities, { kind: "scratch" })
+            .pipe(refusalAsUnavailable(selected)),
         ).pipe(
           mapFailures((cause) => scratchAppError("start", `Unable to plan scratch app ${scratchId}.`, cause)),
         );

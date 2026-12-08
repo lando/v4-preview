@@ -133,7 +133,10 @@ test.each(["RECOVERING", "ONLINE"])(
       makeContext({
         handle: (request) =>
           isPasswordProbe(request) && request.argv[request.argv.indexOf("-d") + 1] === "appdb"
-            ? result({ exitCode: 1, stderr: 'Cannot open database "appdb" requested by the login.' })
+            ? result({
+                exitCode: 1,
+                stderr: `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "appdb" requested by the login. The login failed..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..`,
+              })
             : handle(request),
       }),
     );
@@ -308,7 +311,7 @@ describe("mssql credential adapter delta", () => {
           if (isPasswordProbe(request)) {
             return result({
               exitCode: 1,
-              stderr: 'Cannot open database "other" requested by the login.',
+              stderr: `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "other" requested by the login. The login failed..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..`,
             });
           }
           if (isAdminProof(request)) return result({ stdout: "1\n0\n" });
