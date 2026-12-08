@@ -29,7 +29,10 @@ export const observePruneTarget = Effect.fn("StoragePrune.observeTarget")(functi
   desired: ResolvedAppTarget,
   readiness: Readiness,
 ) {
-  const { app, plan } = yield* reconcileAppDataIdentity(desired, { readOnly: true });
+  const { app, plan } = yield* reconcileAppDataIdentity(desired, {
+    capabilities: "available",
+    readOnly: true,
+  });
   const { pending } = yield* readJournal(app);
   if (pending !== null && pending.phase !== "completed")
     return yield* new FileSyncStopError({

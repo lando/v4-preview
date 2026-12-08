@@ -146,10 +146,8 @@ export const listAppStorage = Effect.fn("AppStorage.list")(function* (target?: R
   const desired = yield* reconcileAppDataIdentity(
     yield* target === undefined
       ? resolveDesiredAppTargetReadOnly
-      : reloadAppTarget(target, { readOnly: true }),
-    {
-      readOnly: true,
-    },
+      : reloadAppTarget(target, { readOnly: true, capabilities: "available" }),
+    { capabilities: "available", readOnly: true },
   );
   const owner = yield* resolveStorageOwner(desired);
   const { plan, provider } = owner;

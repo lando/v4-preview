@@ -11,14 +11,13 @@ import {
   type TunnelTarget as TunnelTargetType,
 } from "@lando/sdk/schema";
 import {
-  type AppPlanner,
+  AppPlanner,
   LandofileService,
   type PathsService,
   type RuntimeProviderRegistry,
   type StateStore,
   type TunnelError,
   TunnelService,
-  planUserApp,
 } from "@lando/sdk/services";
 import { Effect, Schema, type Scope } from "effect";
 
@@ -100,7 +99,7 @@ const resolvePlan = Effect.fnUntraced(function* (
   if (target !== undefined) return target.plan;
   const landofileService = yield* LandofileService;
   const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  return yield* planUserApp(landofile);
+  return yield* AppPlanner.use((planner) => planner.plan(landofile));
 });
 
 /**

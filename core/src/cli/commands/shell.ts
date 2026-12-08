@@ -22,7 +22,7 @@ import {
 import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
-  type AppPlanner,
+  AppPlanner,
   type CommandSpec,
   type ConfigService,
   DeprecationService,
@@ -34,7 +34,6 @@ import {
   SecretStore,
   ShellRunner,
   drainExecStream,
-  planUserApp,
 } from "@lando/sdk/services";
 /**
  * `lando shell` — host shell at the app root by default, or a service shell with `--service`.
@@ -241,7 +240,7 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  const plan = yield* planUserApp(landofile);
+  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile));
 
   if (options.service !== undefined && options.service.length > 0) {
     const io =

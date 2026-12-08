@@ -141,7 +141,7 @@ function activate<A, E, R, TE, TR>(
       appLockTarget(request.target.plan),
       Effect.gen(function* () {
         const reviewed = request.operation === "start" ? request.reviewed : undefined;
-        const target = yield* reconcileAppDataIdentity(yield* resolved);
+        const target = yield* reconcileAppDataIdentity(yield* resolved, { capabilities: "live" });
         const plan = target.plan;
         let scoped = false;
         let selectedPlan = plan;
@@ -399,7 +399,7 @@ export const withStorageResetActivation = <A, E, R>(
   activate(
     request.reviewed === undefined
       ? Effect.succeed(request.target)
-      : reloadAppTarget(request.reviewed.target, { readOnly: false }),
+      : reloadAppTarget(request.reviewed.target, { readOnly: false, capabilities: "live" }),
     request,
     body,
   );

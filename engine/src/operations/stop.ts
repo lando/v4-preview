@@ -298,7 +298,7 @@ export const haltAppRuntime = Effect.fn("AppOperation.haltRuntime")(function* <E
   StopAppServices
 > {
   return yield* target === undefined
-    ? resolveDesiredAppTarget.pipe(
+    ? resolveDesiredAppTarget("available").pipe(
         Effect.flatMap((resolved) =>
           haltResolvedRuntime<E>(resolved, {
             revalidate: false,
@@ -482,7 +482,10 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
           rootExists,
           retryCommand: mode === "poweroff" ? "lando poweroff" : `lando stop --root ${shellArg(root)}`,
           options,
-          desired: mode === "cwd" ? resolveDesiredAppTarget : resolveDesiredAppTargetAtRoot(root),
+          desired:
+            mode === "cwd"
+              ? resolveDesiredAppTarget("available")
+              : resolveDesiredAppTargetAtRoot(root, "available"),
           loadDesiredOnAbsent: mode === "cwd",
         },
         resolution,

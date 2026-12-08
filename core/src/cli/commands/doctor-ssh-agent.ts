@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { providerCapabilities } from "@lando/engine/planner/capability-source";
+import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { resolveSshAgentIntent } from "@lando/engine/subsystems/ssh/intent";
 import { probeSshAgent } from "@lando/engine/subsystems/ssh-agent/agent-probe";
 import {
@@ -21,7 +23,6 @@ import {
   type ProcessRunner,
   RuntimeProviderRegistry,
   type SshService,
-  userAppCapabilities,
 } from "@lando/sdk/services";
 import { type Context, Effect, Option, Result } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -67,14 +68,13 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   const capabilities =
     input.capabilities ??
     (Option.isSome(registry)
-      ? yield* (
-          landofile === undefined
-            ? registry.value.capabilities
-            : userAppCapabilities(landofile).pipe(
-                Effect.map((selected) => selected.capabilities),
-                Effect.provideService(RuntimeProviderRegistry, registry.value),
-              )
-        ).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      ? yield* Effect.flatMap(
+          Effect.map(hostProviderId, (host) => landofile?.document.provider ?? host),
+          (provider) => providerCapabilities("available", provider),
+        ).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry.value),
+          Effect.catch(() => Effect.succeed(undefined)),
+        )
       : undefined);
   let delivery: Details["delivery"] = capabilities?.agentSocket?.delivery ?? "none";
   let runtimeVolume: string | undefined;
