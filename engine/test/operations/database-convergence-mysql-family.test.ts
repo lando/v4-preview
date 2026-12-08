@@ -124,18 +124,19 @@ const catalogHandler = (options: {
       return result(family, { stdout: "root@localhost\n1\n1\n" });
     }
 
-    if (stdin.includes("FROM mysql.user WHERE")) {
+    if (stdin.includes("SELECT 'lando', 'users';")) {
+      const users =
+        options.users ??
+        "lando\t%\tcaching_sha2_password\nroot\t%\tcaching_sha2_password\nroot\tlocalhost\tcaching_sha2_password\n";
+      const unsupported = options.partial === undefined && family === "mariadb";
       return result(family, {
-        stdout:
-          options.users ??
-          "lando\t%\tcaching_sha2_password\nroot\t%\tcaching_sha2_password\nroot\tlocalhost\tcaching_sha2_password\n",
+        stdout: `lando\tusers\n${users}lando\tschemas\n${options.schema ?? "appdb\n"}lando\tpartial-revokes\n${
+          unsupported ? "" : `${options.partial ?? "0"}\nlando\tend\n`
+        }`,
+        ...(unsupported
+          ? { exitCode: 1, stderr: "ERROR 1193 (HY000) at line 7: Unknown system variable 'partial_revokes'" }
+          : {}),
       });
-    }
-    if (stdin.includes("information_schema.SCHEMATA")) {
-      return result(family, { stdout: options.schema ?? "appdb\n" });
-    }
-    if (stdin.includes("@@partial_revokes")) {
-      return result(family, { stdout: `${options.partial ?? "0"}\n` });
     }
     if (stdin.includes("SHOW GRANTS FOR")) {
       return result(family, {
@@ -773,5 +774,73 @@ describe("mysqlFamily matchedBatch test-schema probe", () => {
     expect(mysqlTestSchemaGrants("my%app", true)).toEqual([]);
     expect(mysqlTestSchemaGrants("my\\app", false)).toEqual([]);
     expect(mysqlTestSchemaGrants("my\\app", true)).toEqual([]);
+  });
+});
+
+describe("mysqlFamily catalog read", () => {
+  const admin: AdminCredential = { user: "root", password: OLD_ROOT };
+  const users = "lando\tusers\nroot\tlocalhost\tcaching_sha2_password\n";
+  const denied =
+    "ERROR 1142 (42000) at line 2: SELECT command denied to user 'root'@'localhost' for table 'user'";
+
+  test.each([
+    [
+      "an account read the client stopped at",
+      { stdout: "lando\tusers\n", exitCode: 1, stderr: denied },
+      "privilege",
+    ],
+    [
+      "a schema read the client stopped at",
+      {
+        stdout: `${users}lando\tschemas\n`,
+        exitCode: 1,
+        stderr: "ERROR 2013 (HY000) at line 4: Lost connection",
+      },
+      "information_schema.SCHEMATA",
+    ],
+    [
+      "a read without its final marker",
+      { stdout: `${users}lando\tschemas\nlando\tpartial-revokes\n0\n` },
+      "malformed",
+    ],
+  ] as const)("fails on %s instead of planning from an empty inventory", async (_case, reply, message) => {
+    const requests: ClientRequest[] = [];
+    const handle = catalogHandler({});
+    const adapter = mysqlFamily(
+      makeContext({
+        handle: (request) => {
+          requests.push(request);
+          return (request.stdin ?? "").includes("SELECT 'lando', 'users';")
+            ? result("mysql", reply)
+            : handle(request);
+        },
+      }),
+    );
+
+    const exit = await runExit(observedDelta(adapter, admin));
+
+    expect(exit).toMatchObject(
+      Exit.fail(expect.objectContaining({ message: expect.stringContaining(message) })),
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  test("reads an unsupported partial_revokes as off once the required result sets are complete", async () => {
+    const adapter = mysqlFamily(
+      makeContext({
+        family: "mariadb",
+        desired: { database: "my_db" },
+        handle: catalogHandler({
+          family: "mariadb",
+          users: "root\tlocalhost\tcaching_sha2_password\n",
+          schema: "",
+        }),
+      }),
+    );
+
+    const steps = await runAdmin(observedDelta(adapter, admin));
+
+    // Off escapes the underscore wildcard; on would grant the literal name.
+    expect(stdinOf(steps)).toContainEqual(expect.stringContaining("ON `my\\_db`.* TO"));
   });
 });

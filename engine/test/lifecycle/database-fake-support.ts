@@ -21,6 +21,17 @@ export const replyStream = (reply: ClientReply) => {
   );
 };
 
+/** A cold server has no Lando-owned administrator, so the matched probe never matches. */
+export const coldShellProbe = (
+  sessions: string[],
+  argv: readonly string[],
+  listener: ClientReply,
+): ClientReply => {
+  const matchedProbe = argv.join("\n").includes("lando-matched");
+  sessions.push(matchedProbe ? "matched-probe" : "listener");
+  return matchedProbe ? { exitCode: 1 } : listener;
+};
+
 export const unquote = (literal: string) => literal.replaceAll("''", "'");
 
 /** Splits a script into whitespace-normalized statements at semicolons outside single quotes. */

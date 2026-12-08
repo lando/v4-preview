@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { activation } from "./activation-credentials-support.ts";
 import { replyStream } from "./database-fake-support.ts";
 import { mssqlExec } from "./mssql-exec-support.ts";
+import { coldMysqlServer, mysqlExec } from "./mysql-fake-support.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -130,5 +131,38 @@ test.each(["catalog", "generation"] as const)(
         context: { reason: "target-changed", mutation: "none" },
       },
     ]);
+  },
+);
+
+test.each(["mysql", "mariadb"] as const)(
+  "a cold %s start adopts the administrator and adds the test-schema grants within its exec budget",
+  async (family) => {
+    const fixture = await seededActivation(family, { rootPassword: "RootPassword1!" });
+    const server = coldMysqlServer(family);
+    const { counted, phases, verifySessions } = countPhases(fixture, mysqlExec(server));
+
+    expect(await fixture.run("created", counted, true)).toEqual([]);
+
+    expect(server.writes.map((write) => write.split(" IDENTIFIED BY ")[0])).toEqual([
+      "CREATE USER 'lando_admin'@'localhost'",
+      "GRANT ALL PRIVILEGES ON *.* TO 'lando_admin'@'localhost' WITH GRANT OPTION",
+      ...(family === "mysql"
+        ? ["GRANT SYSTEM_USER ON *.* TO 'lando_admin'@'localhost' WITH GRANT OPTION"]
+        : []),
+      "GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `app_user`@`%`",
+      "GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `app_user`@`%`",
+    ]);
+    expect(phases()).toEqual({ prepare: 10, lock: 7, writes: 4, verify: 6 });
+    // The Lando-owned administrator proves itself and reads the catalog; the app login and both
+    // root accounts then log in fresh.
+    expect(verifySessions(server.sessions)).toEqual([
+      "lando_admin@localhost",
+      "lando_admin@localhost",
+      "app_user@127.0.0.1",
+      "lando_admin@localhost",
+      "root@10.89.0.2",
+      "root@localhost",
+    ]);
+    expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
   },
 );
