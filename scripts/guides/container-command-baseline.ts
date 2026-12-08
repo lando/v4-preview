@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { Schema } from "effect";
 
-import { readFileAtCommit, resolveCommit } from "../git-changes.ts";
+import { readFileAtCommit } from "../git-changes.ts";
 
 export const CONTAINER_COMMAND_BASELINE_PATH = "scripts/guides/container-command-baseline.json";
 export const CONTAINER_COMMAND_CODE = "guide.container-command.e2e-coverage";
@@ -40,12 +40,11 @@ export const addedContainerCommandEntries = (
 };
 
 /**
- * Reads the baseline at `baseRef` through the shared change reader, so a git
- * failure is a `GitChangeError` with a remediation like every other one.
+ * Reads the baseline at the merge-base commit already resolved by change discovery.
+ * Historical read failures remain `GitChangeError` values with remediation.
  */
-export const checkContainerCommandBaselineOnDisk = async (root: string, baseRef: string) => {
-  const revision = await resolveCommit(root, baseRef, "base");
-  const baseText = await readFileAtCommit(root, revision, CONTAINER_COMMAND_BASELINE_PATH);
+export const checkContainerCommandBaselineOnDisk = async (root: string, comparisonCommit: string) => {
+  const baseText = await readFileAtCommit(root, comparisonCommit, CONTAINER_COMMAND_BASELINE_PATH);
   // A base without a baseline is an empty baseline: the comparison stays fail-closed.
   const base = baseText === undefined ? {} : decodeContainerCommandBaseline(JSON.parse(baseText));
   const file = Bun.file(resolve(root, CONTAINER_COMMAND_BASELINE_PATH));
