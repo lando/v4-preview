@@ -69,6 +69,10 @@
       "digest": "57cdb650833dede00af9b0269cf52509a940a6dd697cce42a0add463bf6257fa"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-dockerfile",
+      "digest": "c1572f6d4aea916b3ae1b8277a373f7a0ba2bd4db1a2c88d779880a81488ec47"
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",
       "invalid": {
         "status": "invalid",
@@ -232,13 +236,6 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/build-empty",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileValidationError"
-      }
-    },
-    {
-      "fixture": "docs/guides/config-lint/fixtures/build-mixed-families",
       "invalid": {
         "status": "invalid",
         "tag": "LandofileValidationError"

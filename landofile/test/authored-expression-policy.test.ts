@@ -190,7 +190,7 @@ test.each([
   [
     { services: { app: { build: { dockerfile_inline: "FROM node\nRUN fetch ${secret:TOKEN}" } } } },
     ["services", "app", "build", "dockerfile_inline"],
-    "For runtime use, set services.app.environment.TOKEN",
+    "Set services.app.environment.TOKEN",
   ],
   [
     { events: { "post-stop": [{ task: "notify ${secret:TOKEN}" }] } },

@@ -94,16 +94,20 @@ const mergeLogSources = (
   return merged;
 };
 
-const replacementBuild = (config: ServiceConfig) =>
-  config.build !== undefined && "context" in config.build ? config.build : undefined;
+const replacementBuild = (config: ServiceConfig) => {
+  if (config.build === undefined || !("context" in config.build)) return undefined;
+  const { artifact: _artifact, app: _app, ...imageBuild } = config.build;
+  return imageBuild;
+};
 
 const changed = (next: unknown, previous: unknown): boolean =>
   next !== undefined && (previous === undefined || canonicalJson(next) !== canonicalJson(previous));
 
 /**
  * Whether the child replaces the launcher its parent owned: a new image, a
- * replacement `build.context`, a command, or an entrypoint. Additive
- * `build.artifact` and `build.app` steps keep the parent's launcher.
+ * replacement Dockerfile build, a command, or an entrypoint. Additive
+ * `build.artifact` and `build.app` steps keep the parent's launcher, even
+ * beside an unchanged Dockerfile build.
  */
 const ownershipChanged = (parent: ServiceConfig, child: ServiceConfig): boolean =>
   changed(replacementBuild(child), replacementBuild(parent)) ||
