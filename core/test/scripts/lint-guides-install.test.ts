@@ -121,6 +121,7 @@ describe("guide.install.e2e-coverage", () => {
   test.each(cases)("$name", async ({ prose, exercise, keys, ...options }) => {
     const root = await mkdtemp(join(tmpdir(), "lando-install-lint-"));
     try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: root }).exitCode).toBe(0);
       const page = "docs/guides/install.mdx";
       const coverage = exercise === undefined ? "" : scenario(exercise, options);
       const files = {

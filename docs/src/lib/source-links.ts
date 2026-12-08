@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-
 import { slug } from "github-slugger";
+import type { Definition, Link, LinkReference, Root } from "mdast";
 import { glob } from "tinyglobby";
+import type { Node, Parent } from "unist";
 import { parse as parseYaml } from "yaml";
 import { REPOSITORY_URL } from "./repository.ts";
 
@@ -22,6 +23,7 @@ export const docsPatterns = [
 export type SourceLinkInventory = {
   readonly repoRoot: string;
   readonly base: string;
+  readonly site?: string;
   readonly pages: ReadonlyMap<string, string>;
   readonly files: ReadonlySet<string>;
   readonly directories: ReadonlySet<string>;
@@ -47,11 +49,10 @@ export const docsPageId = (entry: string, data: Record<string, unknown>): string
         .join("/")
         .replace(/\/index$/, "");
 
-export const createSourceLinkInventory = async (
-  repoRoot: string,
-  base: string,
-): Promise<SourceLinkInventory> => {
-  const root = await realpath(repoRoot);
+const createSourcePageInventory = async (
+  root: string,
+  skipInvalidFrontmatter: boolean,
+): Promise<ReadonlyMap<string, string>> => {
   const docsRoot = resolve(root, "docs");
   const pages = new Map<string, string>();
   for (const entry of await glob([...docsPatterns], {
@@ -63,7 +64,13 @@ export const createSourceLinkInventory = async (
     if (!within(root, await realpath(path))) continue;
     const source = await readFile(path, "utf8");
     const frontmatter = /^\uFEFF?---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/.exec(source)?.[1];
-    const data: unknown = frontmatter === undefined ? {} : parseYaml(frontmatter);
+    let data: unknown;
+    try {
+      data = frontmatter === undefined ? {} : parseYaml(frontmatter);
+    } catch (error) {
+      if (skipInvalidFrontmatter) continue;
+      throw error;
+    }
     const metadata = typeof data === "object" && data !== null && !Array.isArray(data) ? data : {};
     pages.set(path, docsPageId(slash(entry), metadata as Record<string, unknown>));
   }
@@ -77,6 +84,17 @@ export const createSourceLinkInventory = async (
       pages.set(path, `recipes/${slash(entry).replace(/\/README\.mdx$/, "")}`);
   }
 
+  return pages;
+};
+
+export const createSourceLinkInventory = async (
+  repoRoot: string,
+  base: string,
+  site?: string,
+  options: { readonly skipInvalidFrontmatter?: boolean } = {},
+): Promise<SourceLinkInventory> => {
+  const root = await realpath(repoRoot);
+  const pages = await createSourcePageInventory(root, options.skipInvalidFrontmatter ?? false);
   // Only Git-tracked repository paths have a meaningful blob/tree destination.
   const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
   const files = new Set<string>();
@@ -111,6 +129,7 @@ export const createSourceLinkInventory = async (
   return {
     repoRoot: root,
     base: `/${base.split("/").filter(Boolean).join("/")}/`.replace(/\/+/g, "/"),
+    ...(site === undefined ? {} : { site }),
     pages,
     files,
     directories,
@@ -118,12 +137,101 @@ export const createSourceLinkInventory = async (
   };
 };
 
-export const resolveSourceLink = (
+export const configuredSiteOrigins = (site: string | undefined): ReadonlySet<string> => {
+  const origins = new Set<string>();
+  if (site) {
+    const configured = new URL(site);
+    if (!["http:", "https:"].includes(configured.protocol))
+      throw new Error("Docs site must use HTTP or HTTPS.");
+    // Default sites use the standard HTTP/HTTPS ports. Explicit non-default sites keep their port.
+    const ports = configured.port ? [configured.port] : ["80", "443"];
+    for (const protocol of ["http:", "https:"]) {
+      for (const port of ports) {
+        const alias = new URL(configured);
+        alias.protocol = protocol;
+        alias.port = port;
+        origins.add(alias.origin);
+      }
+    }
+  }
+  return origins;
+};
+
+export type SourceLinkResolution =
+  | { readonly kind: "other"; readonly url: string }
+  | { readonly kind: "repository" | "missing"; readonly url: string; readonly sourcePath: string }
+  | {
+      readonly kind: "page";
+      readonly url: string;
+      readonly sourcePath: string;
+      readonly sourceUrl: string;
+      readonly authoredAsSource: boolean;
+    };
+
+const pageRoute = (id: string): string => (id === "index" ? "" : id.replace(/^\/+|\/+$/g, ""));
+const pageMatch = (pathname: string, inventory: SourceLinkInventory): string | undefined => {
+  const path = pathname.startsWith(inventory.base) ? pathname.slice(inventory.base.length) : pathname;
+  const route = path.replace(/^\/+|\/+$/g, "");
+  let match: string | undefined;
+  for (const [source, id] of inventory.pages) {
+    if (pageRoute(id) !== route) continue;
+    if (match !== undefined) return undefined;
+    match = source;
+  }
+  return match;
+};
+
+const describePage = (
+  url: string,
+  sourceFile: string,
+  sourcePath: string,
+  suffix: string,
+  authoredAsSource: boolean,
+): SourceLinkResolution => {
+  const path = slash(relative(dirname(resolve(sourceFile)), sourcePath));
+  return {
+    kind: "page",
+    url,
+    sourcePath,
+    authoredAsSource,
+    sourceUrl: `${encodePath(path.startsWith(".") ? path : `./${path}`)}${suffix}`,
+  };
+};
+const describeBrowserLink = (
+  url: string,
+  browserUrl: URL,
+  sourceFile: string,
+  inventory: SourceLinkInventory,
+): SourceLinkResolution => {
+  let path: string;
+  try {
+    path = decodeURIComponent(browserUrl.pathname);
+  } catch {
+    return { kind: "other", url };
+  }
+  const match = pageMatch(path, inventory);
+  return match !== undefined
+    ? describePage(url, sourceFile, match, `${browserUrl.search}${browserUrl.hash}`, false)
+    : { kind: "other", url };
+};
+
+export const describeSourceLink = (
   url: string,
   sourceFile: string,
   inventory: SourceLinkInventory,
-): string => {
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\?)/i.test(url) || url === "") return url;
+): SourceLinkResolution => {
+  const other: SourceLinkResolution = { kind: "other", url };
+  if (url === "" || /^[#?]/.test(url)) return other;
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) {
+    if (inventory.site === undefined) return other;
+    try {
+      const absolute = new URL(url, inventory.site);
+      if (!configuredSiteOrigins(inventory.site).has(absolute.origin)) return other;
+      return describeBrowserLink(url, absolute, sourceFile, inventory);
+    } catch {
+      return other;
+    }
+  }
   const split = url.search(/[?#]/);
   const pathname = split < 0 ? url : url.slice(0, split);
   const suffix = split < 0 ? "" : url.slice(split);
@@ -131,32 +239,81 @@ export const resolveSourceLink = (
   try {
     decoded = decodeURIComponent(pathname);
   } catch {
-    return url;
+    return other;
   }
   const { repoRoot, base, pages, files, directories, schemas } = inventory;
   if (decoded.startsWith("/")) {
-    if (base !== "/" && decoded.startsWith(base)) return url;
+    const alreadyBased = base !== "/" && decoded.startsWith(base);
     const route = decoded.replace(/^\/+|\/+$/g, "");
-    if ([...pages.values()].some((id) => (id === "index" ? "" : id.replace(/^\/+|\/+$/g, "")) === route)) {
-      return `${sitePath(base, route)}${route === "" ? "" : "/"}${suffix}`;
-    }
-    return url;
+    const knownRoute = [...pages.values()].some((id) => pageRoute(id) === route);
+    const rendered =
+      alreadyBased || !knownRoute ? url : `${sitePath(base, route)}${route === "" ? "" : "/"}${suffix}`;
+    const match = pageMatch(decoded, inventory);
+    return match !== undefined
+      ? describePage(rendered, sourceFile, match, suffix, false)
+      : { kind: "other", url: rendered };
   }
-  if (decoded.includes("\\") || decoded.includes("\0")) return url;
+  if (decoded.includes("\\") || decoded.includes("\0")) return other;
   const source = resolve(sourceFile);
-  if (!within(repoRoot, source)) return url;
+  if (!within(repoRoot, source)) return other;
   const target = resolve(dirname(source), decoded);
-  if (!within(repoRoot, target)) return url;
+  if (!within(repoRoot, target)) return other;
   const page = pages.get(target);
   if (page !== undefined) {
-    const route = page === "index" ? "" : page.replace(/^\/+|\/+$/g, "");
-    return `${sitePath(base, encodePath(route))}${route === "" ? "" : "/"}${suffix}`;
+    const route = pageRoute(page);
+    return describePage(
+      `${sitePath(base, encodePath(route))}${route === "" ? "" : "/"}${suffix}`,
+      source,
+      target,
+      suffix,
+      /\.mdx?$/.test(decoded),
+    );
   }
   const schema = schemas.get(target);
-  if (schema !== undefined) return `${sitePath(base, encodePath(schema))}${suffix}`;
-  if (!files.has(target) && !directories.has(target)) return url;
-  const kind = files.has(target) ? "blob" : "tree";
-  return `${REPOSITORY_URL}/${kind}/main/${encodePath(slash(relative(repoRoot, target)))}${suffix}`;
+  if (schema !== undefined) return { kind: "other", url: `${sitePath(base, encodePath(schema))}${suffix}` };
+  if (files.has(target) || directories.has(target)) {
+    const kind = files.has(target) ? "blob" : "tree";
+    return {
+      kind: "repository",
+      sourcePath: target,
+      url: `${REPOSITORY_URL}/${kind}/main/${encodePath(slash(relative(repoRoot, target)))}${suffix}`,
+    };
+  }
+  if (decoded.endsWith(".mdx")) return { kind: "missing", url, sourcePath: target };
+  const sourceId = pages.get(source);
+  if (sourceId === undefined) return other;
+  try {
+    const browserBase = new URL(`https://docs.invalid${sitePath(base, encodePath(pageRoute(sourceId)))}/`);
+    const browserUrl = new URL(url, browserBase);
+    if (browserUrl.origin !== browserBase.origin) return other;
+    return describeBrowserLink(url, browserUrl, source, inventory);
+  } catch {
+    return other;
+  }
+};
+
+export const resolveSourceLink = (url: string, sourceFile: string, inventory: SourceLinkInventory): string =>
+  describeSourceLink(url, sourceFile, inventory).url;
+
+export const sourceLinkNodes = (root: Root): readonly (Link | Definition)[] => {
+  const walk = (node: Node, visit: (node: Node) => void): void => {
+    visit(node);
+    if ("children" in node && Array.isArray(node.children))
+      for (const child of (node as Parent).children) walk(child, visit);
+  };
+  const references = new Set<string>();
+  walk(root, (node) => {
+    if (node.type === "linkReference") references.add((node as LinkReference).identifier);
+  });
+  const links: (Link | Definition)[] = [];
+  walk(root, (node) => {
+    if (
+      node.type === "link" ||
+      (node.type === "definition" && references.has((node as Definition).identifier))
+    )
+      links.push(node as Link | Definition);
+  });
+  return links;
 };
 
 export const publishSchemaAssets = async (inventory: SourceLinkInventory, output: string): Promise<void> => {
