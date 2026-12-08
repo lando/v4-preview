@@ -1238,6 +1238,18 @@ test("fails a gated start on a SQL Server system database with name guidance", a
   );
 });
 
+test.each(["RECOVERING", "ONLINE"] as const)(
+  "waits for SQL Server database recovery (%s catalog state) after creation before releasing required consumers",
+  async (catalogState) => {
+    const { runGated } = activation("mssql");
+    const state = { databaseExists: false, recovery: { remaining: 1, creates: 0, state: catalogState } };
+    const { attempts } = await runGated({ execStream: mssqlExec(state) });
+
+    expect(attempts).toEqual([]);
+    expect(state.recovery).toEqual({ remaining: 0, creates: 1, state: catalogState });
+  },
+);
+
 test("does not retry when the provider loses the response to a database write", async () => {
   const { runGated, calls, warnings, db } = activation("mssql");
   const state = { databaseExists: false, loseWriteResponse: true };
