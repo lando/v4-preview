@@ -23,7 +23,7 @@ import {
   type LoadScopedLandofile,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { LandofileService, planUserApp } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { canonicalAppRoot } from "../operations/app-root-identity.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -143,10 +143,7 @@ export const loadUserLandofileFile = (filePath: string) =>
   );
 
 export const planLoadedApp = Effect.fnUntraced(function* (landofile: LoadScopedLandofile, readOnly = false) {
-  const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
-  const capabilities = yield* registry.capabilities;
-  return yield* planner.plan(landofile, capabilities, readOnly ? { readOnly } : undefined);
+  return yield* planUserApp(landofile, readOnly ? { readOnly } : undefined);
 });
 
 const planDesired = Effect.fnUntraced(function* (readOnly: boolean) {
@@ -204,13 +201,7 @@ const desiredTargetAtRoot = Effect.fn("AppPlanner.resolveDesiredTargetAtRoot")(f
         remediation: "Run the command from the app root that owns this Landofile.",
       }),
     );
-  const planner = yield* AppPlanner;
-  const registry = yield* RuntimeProviderRegistry;
-  const plan = yield* planner.plan(
-    landofile,
-    yield* registry.capabilities,
-    readOnly ? { readOnly } : undefined,
-  );
+  const plan = yield* planUserApp(landofile, readOnly ? { readOnly } : undefined);
   if (plan.root !== root)
     return yield* Effect.fail(
       new AppResolveError({

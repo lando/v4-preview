@@ -2465,7 +2465,10 @@
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",
-      "requireObservedExit"
+      "planUserApp",
+      "refusalAsUnavailable",
+      "requireObservedExit",
+      "userAppCapabilities"
     ],
     "./settings": ["INI_KEY_PATTERN", "phpIniDialect", "renderSettings"],
     "./task-progress": [

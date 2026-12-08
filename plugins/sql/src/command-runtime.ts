@@ -14,6 +14,7 @@ import {
   ServiceReadiness,
   StateStore,
   UserAppResolver,
+  planUserApp,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
@@ -74,8 +75,9 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const desiredPlan = Option.isNone(planner)
     ? undefined
     : () =>
-        registry.capabilities.pipe(
-          Effect.flatMap((capabilities) => planner.value.plan(landofile, capabilities)),
+        planUserApp(landofile).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry),
+          Effect.provideService(AppPlanner, planner.value),
         );
   return yield* executeDbCommand(
     {
