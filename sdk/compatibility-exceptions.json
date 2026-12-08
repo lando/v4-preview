@@ -1,16 +1,5 @@
 [
   {
-    "fingerprint": "sha256:00e7adc6dc98f9f7cd548eb565c884392c41df4b39db10bfbeef0554d79a96af",
-    "changeKind": "unsupported-construct",
-    "locations": [
-      {
-        "surface": "schema:ConfigTranslateInput",
-        "path": "$.anyOf"
-      }
-    ],
-    "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone."
-  },
-  {
     "fingerprint": "sha256:01e19ee145a2b430d930a8d974ea15bcd460a7c2d0bc89fc8d4cc58681214eed",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1169,6 +1158,17 @@
       }
     ],
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:5d676fe6e52995f0e565e180417adc8adbc8873934c9747b9268c7641e1b1475",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone."
   },
   {
     "fingerprint": "sha256:5f28a7861f409e00e6046275d151f6317df22a4dca8e9f206ebef768729c94d0",
