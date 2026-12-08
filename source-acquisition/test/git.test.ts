@@ -335,6 +335,10 @@ describe("SourceSession git acquisition", () => {
   test.each([
     ["ssh: connect to host example.test port 22: Connection timed out", [FULL_SHA]],
     ["ssh: Could not resolve hostname example.test: Temporary failure in name resolution", [FULL_SHA]],
+    [
+      "ssh: Could not resolve hostname example.test: nodename nor servname provided, or not known",
+      [FULL_SHA],
+    ],
     ["ERROR: Repository not found.\nfatal: Could not read from remote repository.", []],
   ])("an SSH fetch failure %j falls back only when temporary", async (stderr, expected) => {
     const git = makeFakeGitTransport();

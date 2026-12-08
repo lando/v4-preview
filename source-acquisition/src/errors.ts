@@ -129,7 +129,7 @@ const GIT_AUTH_SIGNATURE =
   /Authentication failed|could not read (?:Username|Password)|Permission denied \(publickey|terminal prompts disabled|HTTP Basic: Access denied|returned error: (?:401|403)\b/iu;
 // Network conditions a later attempt can outlive; anything else from host Git is not retried.
 const GIT_TRANSIENT_SIGNATURE =
-  /Connection timed out|Operation timed out|Connection refused|Network is unreachable|No route to host|Connection reset by peer|Temporary failure in name resolution/iu;
+  /Connection timed out|Operation timed out|Connection refused|Network is unreachable|No route to host|Connection reset by peer|Temporary failure in name resolution|Could not resolve host/iu;
 
 const causeKind = (cause: unknown): string | undefined =>
   typeof cause === "object" && cause !== null && "kind" in cause && typeof cause.kind === "string"

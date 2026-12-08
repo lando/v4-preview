@@ -33,11 +33,14 @@ const gitTransportFailure = (url: string, error: unknown): SourceAcquisitionErro
       remediation: cause.remediation,
     });
   const { reason } = transportReason(cause);
+  // Stale fallback needs an earlier fetch of the same URL, so a name that no longer resolves is
+  // offline DNS, not a typo; some resolvers report that as not found.
   const transient = [
     "connection-reset",
     "connection-refused",
     "timeout",
     "dns-temporary",
+    "host-not-found",
     "network-unreachable",
   ].includes(reason);
   return new SourceAcquisitionError({
