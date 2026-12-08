@@ -23,6 +23,7 @@ import { evolveHistoricalContainerUser } from "./x-extension-container-user-proo
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
+import { evolveHistoricalEnvironmentName } from "./x-extension-environment-name-proof.ts";
 import {
   evolveHistoricalEnvironment,
   evolveHistoricalRouteMembers,
@@ -217,18 +218,20 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalPrimary(
-    evolveHistoricalMountCreateHostPath(
-      evolveHistoricalPackageCache(
-        evolveHistoricalDotenv(
-          evolveHistoricalRouteMembers(
-            evolveSchemaParity(
-              evolveHistoricalExtraArgs(
-                evolveHistoricalRouteText(
-                  evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const expected = evolveHistoricalEnvironmentName(
+    evolveHistoricalPrimary(
+      evolveHistoricalMountCreateHostPath(
+        evolveHistoricalPackageCache(
+          evolveHistoricalDotenv(
+            evolveHistoricalRouteMembers(
+              evolveSchemaParity(
+                evolveHistoricalExtraArgs(
+                  evolveHistoricalRouteText(
+                    evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                  ),
                 ),
+                "bare",
               ),
-              "bare",
             ),
           ),
         ),

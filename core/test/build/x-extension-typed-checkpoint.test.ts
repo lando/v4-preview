@@ -18,6 +18,7 @@ import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
+import { evolveHistoricalEnvironmentName } from "./x-extension-environment-name-proof.ts";
 import {
   evolveHistoricalEnvironment,
   evolveHistoricalRouteMembers,
@@ -201,11 +202,13 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalPrimary(
-      evolveHistoricalMountCreateHostPath(
-        evolveHistoricalPackageCache(
-          evolveHistoricalDotenv(
-            evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalEnvironmentName(
+      evolveHistoricalPrimary(
+        evolveHistoricalMountCreateHostPath(
+          evolveHistoricalPackageCache(
+            evolveHistoricalDotenv(
+              evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+            ),
           ),
         ),
       ),
