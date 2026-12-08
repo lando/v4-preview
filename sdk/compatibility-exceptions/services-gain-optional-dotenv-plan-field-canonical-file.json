@@ -1,11 +1,5 @@
 {
   "justification": "Unreleased. Services gain the optional dotenv plan field (canonical file, optional seed, merged literal values), carried by ServicePlan and every plan carrier (AppPlan, AppliedAppPlan, CurrentExecutableAppPlan, datasets, lifecycle events, tunnel requests). Absence means the service declares no dotenv file; applied-state v16 marks the widening and v15 records decode unchanged, so no rewrite is needed. Applied containers are replaced once because their create fingerprint now covers dotenv content.",
-  "persistedState": [
-    {
-      "store": "applied-state",
-      "version": 16
-    }
-  ],
   "changes": [
     {
       "fingerprint": "sha256:9f9da7ee099c0c2443b4121affbfd6082d56a1ead8a7368c9451b8d1e45ba51c",
@@ -14,6 +8,12 @@
         {
           "surface": "schema:ServicePlan",
           "path": "$.anyOf"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 16
         }
       ]
     },
@@ -80,6 +80,12 @@
         {
           "surface": "schema:TunnelStartRequest",
           "path": "$.plan.services.additionalProperties"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 16
         }
       ]
     }

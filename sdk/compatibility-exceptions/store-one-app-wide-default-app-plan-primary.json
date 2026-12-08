@@ -1,11 +1,5 @@
 {
   "justification": "Unreleased. Store one app-wide default as AppPlan.primaryService instead of independent ServicePlan.primary booleans; selected applies could otherwise preserve multiple winners. Applied-state v17 lifts a sole prior true without re-election, omits ambiguous claims, and preserves ownership evidence. Derived caches are invalidated.",
-  "persistedState": [
-    {
-      "store": "applied-state",
-      "version": 17
-    }
-  ],
   "changes": [
     {
       "fingerprint": "sha256:8afda96ad879c592d1ae958873d15511acc571a429edf87462b60320dfcaa3ae",
@@ -70,6 +64,12 @@
         {
           "surface": "schema:TunnelStartRequest",
           "path": "$.plan.services.additionalProperties"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 17
         }
       ]
     }

@@ -1,11 +1,5 @@
 {
   "justification": "Version 3 records physical upgrade snapshots and their version-series evidence without inventing a live server version. The migrator decodes version 1 and 2 sidecars unchanged, preserving their existing server-version and SQLite metadata.",
-  "persistedState": [
-    {
-      "store": "snapshot-sidecar",
-      "version": 3
-    }
-  ],
   "changes": [
     {
       "fingerprint": "sha256:111316ed9cdeb8346388af6d97cb413ec1b0c2c79a0925dac0efc6671f3d3e73",
@@ -14,6 +8,12 @@
         {
           "surface": "persisted:snapshot-sidecar",
           "path": "$.metadata.anyOf"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "snapshot-sidecar",
+          "version": 3
         }
       ]
     }

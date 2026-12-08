@@ -1,11 +1,5 @@
 {
   "justification": "AppPlan and AppliedAppPlan services, including the same plans embedded in events and other surfaces, gain only the additive optional ServicePlan.dataVersion field. Applied-state v14 reads v13 records unchanged with the contract absent.",
-  "persistedState": [
-    {
-      "store": "applied-state",
-      "version": 14
-    }
-  ],
   "changes": [
     {
       "fingerprint": "sha256:2047bf0bb7fe56199df170a24f6e4a54b52759289bb0b8e4bf84b257d877605d",
@@ -70,6 +64,12 @@
         {
           "surface": "schema:TunnelStartRequest",
           "path": "$.plan.services.additionalProperties"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 14
         }
       ]
     }

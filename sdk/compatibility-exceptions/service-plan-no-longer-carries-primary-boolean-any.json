@@ -1,11 +1,5 @@
 {
   "justification": "Unreleased. The service plan no longer carries a primary boolean in any variant; the app plan owns the single elected name. Applied-state v17 strips historical booleans while retaining every service record and lifts only a sole recorded true to the app plan.",
-  "persistedState": [
-    {
-      "store": "applied-state",
-      "version": 17
-    }
-  ],
   "changes": [
     {
       "fingerprint": "sha256:392ee2bae9b009ecd39966baeb7c43528bf316c66ffcfebee3592ffca353e7bf",
@@ -14,6 +8,12 @@
         {
           "surface": "schema:ServicePlan",
           "path": "$.anyOf"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 17
         }
       ]
     }

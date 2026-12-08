@@ -1,11 +1,5 @@
 {
   "justification": "Resource ownership v4 moves the flat resources and adoptions lists into groups keyed by the engine that holds them, so an app's retained resources stay attributed to one engine. The migration turns every v1-v3 file into a single unattributed group, which keeps today's behavior, and drops the unused members snapshot the summary always derived.",
-  "persistedState": [
-    {
-      "store": "resource-ownership",
-      "version": 4
-    }
-  ],
   "changes": [
     {
       "fingerprint": "sha256:39e5f525a85e1edaebf0f5d506b48df3ec61fe33a29b43e660e4e19e1c376626",
@@ -14,6 +8,12 @@
         {
           "surface": "persisted:resource-ownership",
           "path": "$.adoptions"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "resource-ownership",
+          "version": 4
         }
       ]
     },
@@ -25,6 +25,12 @@
           "surface": "persisted:resource-ownership",
           "path": "$.members"
         }
+      ],
+      "persistedState": [
+        {
+          "store": "resource-ownership",
+          "version": 4
+        }
       ]
     },
     {
@@ -35,6 +41,12 @@
           "surface": "persisted:resource-ownership",
           "path": "$.resources"
         }
+      ],
+      "persistedState": [
+        {
+          "store": "resource-ownership",
+          "version": 4
+        }
       ]
     },
     {
@@ -44,6 +56,12 @@
         {
           "surface": "persisted:resource-ownership",
           "path": "$.groups"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "resource-ownership",
+          "version": 4
         }
       ]
     }
