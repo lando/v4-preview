@@ -7,7 +7,7 @@ tags: [docs, php, service, customization]
 
 # Customize PHP
 
-Add extensions or PHP settings to an existing `type: php:8.3` service (or another supported minor). Lando installs a fixed extension set on stock images. Build steps add to that image, mounted settings change configuration, and a replacement image takes responsibility for its own tools and extensions. Run the commands below from your app directory on the host.
+Add extensions or PHP settings to an existing `type: php:8.3` service (or another supported minor). Lando installs a fixed extension set on stock images. Build steps add to that image, `ini:` changes PHP settings, and a replacement image takes responsibility for its own tools and extensions. Run the commands below from your app directory on the host.
 
 ## See built-in extensions
 
@@ -147,6 +147,10 @@ the same image, so a manually compiled extension can depend on the apt
 packages Lando already installed. A `build.artifact` edit changes the
 build key, so the next `lando start` rebuilds that image. Bare `restart` also stop/starts and applies it. `lando restart -s app` applies it to that one service: it rebuilds the image and replaces the container.
 
+## Change a PHP setting
+
+Use [`ini:`](./php-settings.mdx) to change individual PHP directives without rebuilding the image. To supply a whole ini file instead, see [Mount a custom php.ini](#mount-a-custom-phpini).
+
 ## See the PHP baseline
 
 Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building stock Apache, FPM, and CLI PHP images. Custom images and replacement context builds skip it. An authored startup command alone keeps the stock image's baseline.
@@ -159,7 +163,7 @@ Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building sto
 | `upload_max_filesize` | `100M` | `2M` | Media libraries and import forms routinely take files larger than 2 MB |
 | `post_max_size` | `128M` | `8M` | It caps the whole request, so it has to sit above `upload_max_filesize` |
 
-These are local development values, not a recommendation for production. To change one, [mount a drop-in](#mount-a-custom-phpini) whose name sorts after `10-lando-baseline.ini`, such as `zz-custom.ini`. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
+These are local development values, not a recommendation for production. To change one, set it under [`ini:`](./php-settings.mdx), which loads after the baseline. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
 
 ### Security setting
 
@@ -169,25 +173,28 @@ PHP 8.2.36, 8.3.37, 8.4.28, 8.5.13, and 8.6.0 fix the vulnerability and already 
 
 What you lose: PHP session upload progress. Some apps use that feature for session-based upload progress bars. Those bars stop updating until you override the setting.
 
-If your app needs upload progress, add a `conf.d` drop-in whose name sorts after `10-lando-baseline.ini` to re-enable it. On the patched releases listed above, PHP then throws an `Error` when code changes a session setting with `ini_set()` at runtime, so set those values in the same drop-in instead. On PHP 8.1, re-enable it only if your app never switches `session.serialize_handler` at runtime. Use the `mounts:` or `configs:` form in the next section. A name such as `zz-custom.ini` loads after `10-` and wins. Do not bind-mount a replacement `/usr/local/etc/php/php.ini` for this override. PHP loads that file before it scans `conf.d`, so the baseline still wins.
+If your app needs upload progress, turn it back on under `ini:`. Replace `app` with your PHP service name:
 
-Create `php.ini` in your app root:
-
-```ini
-session.upload_progress.enabled = 1
+```sh
+lando app:config:set 'services.app.ini["session.upload_progress.enabled"]' true --type boolean
+lando restart
 ```
 
-Start the app after you add the mount shown next, then confirm the value inside the service. Replace `app` with your PHP service name:
+On the patched releases listed above, PHP then throws an `Error` when code changes a session setting with `ini_set()` at runtime, so set those values under `ini:` too. On PHP 8.1, re-enable it only if your app never switches `session.serialize_handler` at runtime.
+
+Confirm the value inside the service:
 
 ```sh
 lando exec app -- php -r "echo ini_get('session.upload_progress.enabled'), PHP_EOL;"
 ```
 
-The command prints `1` when your drop-in loaded after the baseline.
+The command prints `1` when your setting loaded after the baseline.
 
 ## Mount a custom php.ini
 
-Create `php.ini` in your app root with the settings you want to override, then add this `mounts:` entry to `.lando.yml`. It mounts the file into `/usr/local/etc/php/conf.d/` without rebuilding the image:
+To change a few values, use [`ini:`](#change-a-php-setting). Mount a file when you want to keep a whole ini file of your own, such as one you share with production.
+
+Create `php.ini` in your app root, then add this `mounts:` entry to `.lando.yml`. It mounts the file into `/usr/local/etc/php/conf.d/` without rebuilding the image:
 
 ```yaml
 services:
@@ -199,7 +206,9 @@ services:
         readOnly: true
 ```
 
-php.ini drop-ins are read alphabetically after the base `php.ini`. Name your custom file so it sorts after any Lando-provided drop-in you want to override. For example, `zz-custom.ini` loads after Lando's baseline `10-lando-baseline.ini`, so a value you set there replaces the baseline's. Mark the mount read-only. The container never needs to write back to your source `php.ini`.
+PHP reads the files in that directory in name order after the base `php.ini`, and the last file to set a directive wins. `zz-custom.ini` loads after Lando's baseline `10-lando-baseline.ini`, so a value you set there replaces the baseline's. It loads before `zzz-landofile.ini`, the file Lando writes from `ini:`, so `ini:` wins on any directive both set. Mark the mount read-only. The container never needs to write back to your source `php.ini`.
+
+Mount single files, not a directory over `/usr/local/etc/php/conf.d`. And don't bind-mount a replacement `/usr/local/etc/php/php.ini` to override the baseline: PHP loads that file before it scans `conf.d`, so the baseline still wins.
 
 ## Grant a php.ini with Compose configs
 
@@ -217,6 +226,8 @@ services:
         target: /usr/local/etc/php/conf.d/zz-custom.ini
         mode: "0444"
 ```
+
+The file sorts the same way as a mounted one: after the baseline, before `ini:`.
 
 Changing the source file busts the app-plan cache. Run `lando start` to
 refresh the plan and apply the updated `mode:` copy. A mode-less grant binds
@@ -309,6 +320,9 @@ Explicit opt-ins still matter:
   with `Xdebug not installed`. Set `xdebug.client_host` to
   `debugger.lando.internal` in your image's PHP ini; FPM's default `clear_env`
   can drop `XDEBUG_CONFIG` before workers see it.
+- `ini:` still applies when `image:` names an official `php:` Debian image and the
+  service has no build context. Lando refuses it on any other image or build. See
+  [Use `ini:` with your own image](./php-settings.mdx#use-ini-with-your-own-image).
 - Mailpit's `mailFrom` selection still applies. The replacement Dockerfile
   controls the resulting image, so an image reference cannot prove its Debian
   family. Selecting it fails planning with `MailpitMsmtpBaseFamilyError`.
@@ -472,6 +486,7 @@ configuration and planning; use the extension and HTTP checks above after start.
 
 ## Next
 
+- [Change PHP settings](./php-settings.mdx)
 - [Run Magento Open Source with Mage-OS](./magento.mdx) for a full app built on these customizations
 - [Change upload size limits](./php-upload-limits.mdx)
 - [Pick up a PHP security release](./php-security-updates.mdx)

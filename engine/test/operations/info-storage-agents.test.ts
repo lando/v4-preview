@@ -125,16 +125,20 @@ for (const kind of ["ssh", "gpg"] as const) {
   const applied = kind === "ssh" ? Effect.runSync(overlays.ssh(input)) : Effect.runSync(overlays.gpg(input));
   const selected = applied.services[eligible.name];
   if (selected === undefined) throw new TypeError("Missing applied fixture service");
-  const observed = selected.mounts.map((mount) => ({
-    type: mount.type,
-    ...(mount.type === "bind"
-      ? { source: mount.source }
-      : mount.type === "volume"
-        ? { source: mount.store }
-        : {}),
-    target: mount.target,
-    readOnly: mount.readOnly,
-  }));
+  const observed = selected.mounts.map((mount) => {
+    switch (mount.type) {
+      case "bind":
+        return { type: mount.type, source: mount.source, target: mount.target, readOnly: mount.readOnly };
+      case "volume":
+        return { type: mount.type, source: mount.store, target: mount.target, readOnly: mount.readOnly };
+      case "tmpfs":
+        return { type: mount.type, target: mount.target, readOnly: mount.readOnly };
+      case "inline":
+        throw new TypeError("Agent overlays add no inline mounts");
+      default:
+        return mount satisfies never;
+    }
+  });
   const otherTargets = targets.filter((target) => !observed.some((mount) => mount.target === target));
   const userMounts = otherTargets.map((target) => ({ type: "volume" as const, source: "user-data", target }));
 

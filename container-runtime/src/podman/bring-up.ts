@@ -71,7 +71,6 @@ import {
   requireAssignableEnvironmentNames,
   requireCurrentCreationPlan,
 } from "../environment-values.ts";
-import { prepareFileModeMounts } from "../file-mode-mounts.ts";
 import {
   interruptOnAbort,
   unsupportedHealthcheckTarget,
@@ -101,6 +100,7 @@ import {
   projectUserNumericCreateUser,
   serviceContainerName,
 } from "../plan.ts";
+import { preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
 import { StartFailureLogRedactor, redactDetails, redactorFor, withApiReason } from "../redact.ts";
 import { compileServiceProbe } from "../service-probe.ts";
@@ -1740,7 +1740,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   if (api?.request === undefined) {
     return yield* Effect.fail(missingApi(options.ctx, "bringUp"));
   }
-  const prepared = yield* prepareFileModeMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const deps: BringUpDeps = {
     api,

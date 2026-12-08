@@ -74,10 +74,21 @@ const unresettableMount = (
   entry: { readonly service: ServicePlan; readonly mount: ServicePlan["mounts"][number] },
   stores: ReadonlyMap<string, DataStorePlan>,
 ): string | undefined => {
-  if (entry.mount.type === "bind") return "a bind mount of a host folder";
-  if (entry.mount.type === "tmpfs") return "a memory-backed tmpfs mount";
-  if (entry.mount.subpath !== undefined) return "a subpath of a data store";
-  const store = stores.get(entry.mount.store);
+  const { mount } = entry;
+  switch (mount.type) {
+    case "bind":
+      return "a bind mount of a host folder";
+    case "tmpfs":
+      return "a memory-backed tmpfs mount";
+    case "inline":
+      return "a read-only file Lando writes from the plan";
+    case "volume":
+      break;
+    default:
+      return mount satisfies never;
+  }
+  if (mount.subpath !== undefined) return "a subpath of a data store";
+  const store = stores.get(mount.store);
   if (store === undefined) return "a mount of a store the plan does not declare";
   if (store.kind === "cache") return "a shared cache store";
   if (store.scope === "global") return "a `scope: global` store";

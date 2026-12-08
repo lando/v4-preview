@@ -41,6 +41,7 @@
     "./volume-ownership": "./src/volume-ownership.ts",
     "./planned-volume-proof": "./src/planned-volume-proof.ts",
     "./testing/storage-lifecycle": "./test/support/storage-lifecycle.ts",
+    "./testing/inline-mount": "./test/support/inline-mount.ts",
     "./testing/native-init": "./test/support/native-init.ts",
     "./testing/build-output-contract": "./test/support/build-output-contract.ts",
     "./testing/volume-archive-fake": "./test/support/volume-archive-fake.ts",

@@ -361,6 +361,15 @@ expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts)
     </Step>
   </Scenario>
 
+  <Scenario id="reset-refuses-generated-file" render={false} reason="A file Lando generates from the plan, such as a PHP ini file, is not a resettable target">
+    <Step name="path-is-a-generated-file">
+      <UseFixture name="storage-reset" />
+      <Run command="lando app:config:set services.php.type php:8.4" />
+      <Run command="lando app:config:set services.php.ini.memory_limit 1G" />
+      <Verify command="lando storage:reset -s php --path /usr/local/etc/php/conf.d/zzz-landofile.ini -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*is a read-only file Lando writes from the plan[\\s\\S]*\"reason\":\\s*\"target-not-resettable\"" } }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="reset-one-service-storage" timeout={120000} render>
     <Step name="start">
       <UseFixture name="storage-reset" />
@@ -621,7 +630,7 @@ lando storage:reset -s db --path /var/lib/mysql
 
 You can target a persisted home directory or a shared volume by path. Lando removes the app containers that hold the selected volume so it can delete the volume and start those services again. Other volumes of the named services show as `not-targeted`.
 
-The path must be the mount point of a whole volume. A path with nothing mounted at it fails with `target-not-mounted`. A bind mount, tmpfs mount, volume subpath, cache, or `scope: global` volume fails with `target-not-resettable`.
+The path must be the mount point of a whole volume. A path with nothing mounted at it fails with `target-not-mounted`. A bind mount, tmpfs mount, file Lando generates (such as a PHP service's `ini:` file), volume subpath, cache, or `scope: global` volume fails with `target-not-resettable`.
 
 ## Check what changed
 

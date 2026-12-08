@@ -156,31 +156,29 @@ lando db:restore before-update --yes
 
 ## Change PHP settings
 
-The recipe adds no PHP settings of its own. `appserver` starts from [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 512M memory limit and uploads of up to 100 MB. To change a value, save a `php.ini` in the app root with only the settings you want to override:
+The recipe adds no PHP settings of its own. `appserver` starts from [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 512M memory limit and uploads of up to 100 MB. To change a value, set it under `ini:` on `appserver`:
 
-```ini
-memory_limit = 1G
+```sh
+lando app:config:set services.appserver.ini.memory_limit 1G
 ```
 
-Mount it into `appserver` under a name that sorts after the baseline. Add this to `.lando.yml`, keeping the rest of the `appserver` block as the recipe wrote it:
+That adds this to `.lando.yml`, beside the rest of the `appserver` block the recipe wrote:
 
 ```yaml
 services:
   appserver:
-    mounts:
-      - source: "./php.ini"
-        target: "/usr/local/etc/php/conf.d/zz-custom.ini"
-        readOnly: true
+    ini:
+      memory_limit: 1G
 ```
 
-A restart picks the file up without a rebuild:
+A restart applies it without a rebuild:
 
 ```sh
 lando restart
 lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'
 ```
 
-That prints `1G`. [Mount a custom php.ini](../services/php-customization.mdx#mount-a-custom-phpini) covers the mechanism, and [Change upload size limits](../services/php-upload-limits.mdx) covers the upload settings.
+That prints `1G`. [Change PHP settings](../services/php-settings.mdx) covers every other directive, and [Change upload size limits](../services/php-upload-limits.mdx) covers the upload settings.
 
 ## Debug with Xdebug
 
@@ -318,6 +316,6 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 - [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)
 - [Add Mailpit](../services/mailpit.mdx)
 - [Compile PHP theme assets with Node](../services/node-theme-assets.mdx)
-- [Mount a custom php.ini](../services/php-customization.mdx)
+- [Change PHP settings](../services/php-settings.mdx)
 - [Add PHP](../services/php.mdx)
 - [Add MariaDB](../services/mariadb.mdx)
