@@ -99,13 +99,14 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
   ({ id, jobs }) => id === "native-lock" || jobs.some(({ job }) => job.startsWith("build-")),
 );
 
-const arm64PlanningPaths: ReadonlySet<string> = new Set([
+export const arm64PlanningPaths: ReadonlySet<string> = new Set([
   "plugins/service-lando/src/services/mssql.ts",
   "engine/src/planner/service-types.ts",
   "engine/src/planner/event-set.ts",
   "engine/src/planner/service-seed.ts",
   "engine/src/planner/service-seeds.ts",
-  "engine/src/planner/capability-source.ts",
+  "engine/src/planner/compose-capabilities.ts",
+  "engine/src/planner/resource-capabilities.ts",
   "engine/src/services/planner.ts",
   "engine/src/plugins/registry.ts",
   "core/src/cli/commands/app-cache-refresh.ts",

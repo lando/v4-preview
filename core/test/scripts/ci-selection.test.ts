@@ -5,7 +5,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { renderCiWorkflow } from "../../../scripts/build-ci-workflow.ts";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
-import { CI_JOB_TIERS, jobSelected, resultFailures, selectPaths } from "../../../scripts/ci-selection.ts";
+import {
+  CI_JOB_TIERS,
+  arm64PlanningPaths,
+  jobSelected,
+  resultFailures,
+  selectPaths,
+} from "../../../scripts/ci-selection.ts";
 import { CiGitError, selectCi } from "../../../scripts/select-ci.ts";
 import {
   TEST_ROOT,
@@ -163,7 +169,8 @@ describe("CI selection", () => {
     ["engine/src/planner/event-set.ts", true],
     ["engine/src/planner/service-seed.ts", true],
     ["engine/src/planner/service-seeds.ts", true],
-    ["engine/src/planner/capability-source.ts", true],
+    ["engine/src/planner/compose-capabilities.ts", true],
+    ["engine/src/planner/resource-capabilities.ts", true],
     ["engine/src/services/planner.ts", true],
     ["engine/src/plugins/registry.ts", true],
     ["core/src/cli/commands/app-cache-refresh.ts", true],
@@ -192,6 +199,14 @@ describe("CI selection", () => {
         selected ? [`${id}: skipped`] : [],
       );
     }
+  });
+
+  test("names only architecture-sensitive planning files that exist", async () => {
+    const root = resolve(import.meta.dir, "../../..");
+    const missing: string[] = [];
+    for (const path of arm64PlanningPaths)
+      if (!(await Bun.file(join(root, path)).exists())) missing.push(path);
+    expect(missing).toEqual([]);
   });
 
   test("keeps the complete guide binary closure selected without broad provider coverage", () => {
