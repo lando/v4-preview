@@ -85,7 +85,7 @@ export const makeHostGitTransport = (
         message: "Lando does not fetch Git sources over this URL scheme.",
         source: displaySource(input.url),
         kind: "invalid-locator",
-        remediation: "Use an https://, ssh://, or scp-style Git URL.",
+        remediation: "Use an HTTPS, SSH, or scp-style Git URL, or a local repository path.",
       });
     return async (args, projection) => {
       const result = await Effect.runPromise(
