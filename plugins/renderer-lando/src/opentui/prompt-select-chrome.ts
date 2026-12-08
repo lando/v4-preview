@@ -1,28 +1,40 @@
+import { graphemes, truncateToWidth, wrapWordsToWidth } from "../terminal-width.ts";
 import type { KeyEventLike, RenderableLike, RendererLike } from "./prompt-driver-types.ts";
 import { SELECT_PREVIEW_LAYOUT, type SelectPreviewLayout } from "./select-preview-layout.ts";
 
 /** OpenTUI `TextAttributes.BOLD` — avoid a static `@opentui/core` import. */
 export const TEXT_BOLD = 1;
 
-export const describedPanelWidth = (renderer: RendererLike): number =>
+export const selectPanelWidth = (
+  renderer: RendererLike,
+  maxCols: number = SELECT_PREVIEW_LAYOUT.PANEL_MAX,
+): number =>
   Math.max(
     SELECT_PREVIEW_LAYOUT.PANEL_MIN,
-    Math.min(SELECT_PREVIEW_LAYOUT.PANEL_MAX, renderer.width - SELECT_PREVIEW_LAYOUT.PANEL_GUTTER),
+    Math.min(maxCols, renderer.width - SELECT_PREVIEW_LAYOUT.PANEL_GUTTER),
   );
 
-export const issueRowsOf = (request: { readonly issue?: string }): number =>
-  request.issue !== undefined && request.issue.length > 0 ? 1 : 0;
+export const issueChromeRows = (request: { readonly issue?: string }, width: number): number =>
+  request.issue !== undefined && request.issue.length > 0
+    ? request.issue.split(/\r?\n/).flatMap((line) => wrapWordsToWidth(line, width)).length + 1
+    : 0;
 
 export const printableChar = (key: KeyEventLike): string | undefined => {
   if (key.ctrl === true) return undefined;
-  const sequence = key.sequence ?? "";
-  if (sequence.length === 1) {
-    const code = sequence.charCodeAt(0);
-    if (code >= 32 && code < 127) return sequence;
+  for (const text of [key.sequence, key.name]) {
+    if (text !== undefined && graphemes(text).length === 1 && !/\p{Cc}/u.test(text)) return text;
   }
-  const name = key.name ?? "";
-  if (name.length === 1 && name >= " " && name <= "~") return name;
   return undefined;
+};
+
+export const selectFilterStatus = (query: string, matches: number, total: number, width: number): string => {
+  if (query === "") return truncateToWidth(`Type to filter (${total})`, width);
+  const suffix = ` ${matches}/${total} ${width >= 32 ? "Esc clears" : "Esc"}`;
+  const prefix = "Filter: ";
+  return truncateToWidth(
+    `${prefix}${truncateToWidth(query, Math.max(1, width - prefix.length - suffix.length))}${suffix}`,
+    width,
+  );
 };
 
 export type PreviewChrome = {

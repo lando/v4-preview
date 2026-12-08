@@ -47,7 +47,7 @@ const remedies: Record<PlanErrorReason, string> = {
   "input-invalid":
     "Supply this input with a value its declared type accepts (true or false, a number, or one of its choice options), or supply a required input that is missing. Undeclared inputs are rejected.",
   "invalid-var-flag": "Write each --var as name=value and pass each name once.",
-  "conflicting-changed-files": "Pass either --changed-file paths or --no-changed-files, not both.",
+  "conflicting-changed-files": "Pass only one of --diff, --changed-file paths, or --no-changed-files.",
   "empty-changed-files":
     "Pass at least one changed file, or set noChangedFiles (--no-changed-files) when the diff is empty.",
   "event-payload-unreadable": "Point --event-path at a readable regular file of at most 256 KiB.",

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
-import { applyCiSelection } from "./_ci-selection-workflow.ts";
+import { CI_GATE_NEEDS, applyCiSelection } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import {
   CONTAINER_HELPER_ARM64_JOB_ID,
@@ -10,6 +10,7 @@ import {
   renderContainerHelperArm64Job,
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
 import { pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
@@ -993,7 +994,7 @@ export const renderCiWorkflow = (): string => {
   const providerIntegrationJobs = CI_PLATFORMS.map(renderProviderIntegrationJob).join("\n");
   const guideScenarioJobs = CI_PLATFORMS.map(renderGuideScenariosJob).join("\n");
 
-  return applyCiSelection(`${GENERATED_HEADER}
+  const workflow = applyCiSelection(`${GENERATED_HEADER}
 name: ci
 
 on:
@@ -1136,6 +1137,14 @@ ${linuxRuntimeBundleJob("linux-arm64")}
 ${windowsRuntimeBundleJob}
 ${perfBudgetJob}
 ${providerIntegrationJobs}`);
+  // Post-merge pushes are the only runs nobody watches; file their failures as an issue.
+  return `${workflow}
+${renderFailureReportJob({
+  needs: [...CI_GATE_NEEDS, "deploy-docs", "ci"],
+  condition: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  issue: { title: "main CI failure", assignee: "AaronFeledy" },
+})}
+`;
 };
 
 const main = async (): Promise<void> => {

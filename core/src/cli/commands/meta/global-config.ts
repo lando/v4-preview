@@ -194,6 +194,7 @@ export const renderGlobalConfigResult = (
         key: "key" in result ? result.key : undefined,
         changed: "changed" in result ? result.changed : undefined,
         dryRun: "dryRun" in result ? result.dryRun : undefined,
+        merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "global-app Landofile",
         value: "value" in result ? result.value : undefined,
       }) ?? ""

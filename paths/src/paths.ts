@@ -207,6 +207,10 @@ export const runtimeLayoutPaths = (
   };
 };
 
+/** Edited config buffers kept when a config `edit` could not merge with another writer's change. */
+export const configEditRecoveryDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
+  joinFor(platform)(userDataRoot, "config-recovery");
+
 export const UPDATE_HANDOFF_NAMESPACE = "update-handoff";
 
 /** Durable deferred update receipts, discoverable before loading the runtime. */

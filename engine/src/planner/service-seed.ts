@@ -1,7 +1,7 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
+import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type {
   CompilationContext,
@@ -166,7 +166,11 @@ export const resolveSeed = Effect.fnUntraced(function* (
     })
     .pipe(
       Effect.flatMap((raw) => normalizeConnectionClients(serviceType, name, { raw })),
-      mapFailures((error) => servicePlanError({ appRoot, serviceName: name, cause: error, projectFiles })),
+      mapFailures((error) =>
+        error instanceof CapabilityError
+          ? error
+          : servicePlanError({ appRoot, serviceName: name, cause: error, projectFiles }),
+      ),
     );
   const command = contribution.normalizedConfig.command;
   let resolution = contribution;

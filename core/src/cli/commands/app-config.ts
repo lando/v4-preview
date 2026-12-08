@@ -123,6 +123,7 @@ export const renderAppConfigResult = (
         key: "key" in result ? result.key : undefined,
         changed: "changed" in result ? result.changed : undefined,
         dryRun: result.dryRun,
+        merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "Landofile",
         value: "value" in result ? result.value : undefined,
       }) ?? tableRender(result)

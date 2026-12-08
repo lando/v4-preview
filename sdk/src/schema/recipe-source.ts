@@ -12,7 +12,8 @@ import {
   RecipeSourceKind,
   RecipeVersion,
 } from "./recipe-identity.ts";
-import { RecipeOptionType, RecipeSnapshotAsset } from "./recipe-snapshot.ts";
+import { RecipeOptionType } from "./recipe-option.ts";
+import { RecipeSnapshotAsset } from "./recipe-snapshot.ts";
 
 // ==== Public author input, distinct from historical snapshot data
 export const RecipeSourcePrompt = Schema.Struct({
