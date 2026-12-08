@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -160,7 +160,7 @@ describe("source links", () => {
   test.each(["tags: [broken", "tags: *missing", "title: one\ntitle: two"])(
     "keeps build inventory strict and omits malformed pages only for lint: %s",
     async (malformed) => {
-      const directory = await mkdtemp(resolve(tmpdir(), "lando-doc-frontmatter-"));
+      const directory = await realpath(await mkdtemp(resolve(tmpdir(), "lando-doc-frontmatter-")));
       temporary.push(directory);
       expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: directory }).exitCode).toBe(0);
       await mkdir(resolve(directory, "docs/guides"), { recursive: true });
@@ -181,7 +181,7 @@ describe("source links", () => {
 
   test("inventories actual source files and publishes generated schema bytes without replacing editor schemas", async () => {
     // Given a miniature checkout with generated artifacts, when inventoried and published, then only real pages and assets get routes.
-    const directory = await mkdtemp(resolve(tmpdir(), "lando-doc-links-"));
+    const directory = await realpath(await mkdtemp(resolve(tmpdir(), "lando-doc-links-")));
     temporary.push(directory);
     const put = async (name: string, content: string): Promise<void> => {
       const target = resolve(directory, name);
