@@ -66,8 +66,11 @@ import type {
   ProviderErrorContext,
 } from "../engine-api.ts";
 import { missingApi, parseEngineJson } from "../engine-errors.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "../environment-values.ts";
-import { prepareFileModeMounts } from "../file-mode-mounts.ts";
+import {
+  literalServiceEnvironment,
+  requireAssignableEnvironmentNames,
+  requireCurrentCreationPlan,
+} from "../environment-values.ts";
 import {
   interruptOnAbort,
   unsupportedHealthcheckTarget,
@@ -97,6 +100,7 @@ import {
   projectUserNumericCreateUser,
   serviceContainerName,
 } from "../plan.ts";
+import { preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
 import { StartFailureLogRedactor, redactDetails, redactorFor, withApiReason } from "../redact.ts";
 import { compileServiceProbe } from "../service-probe.ts";
@@ -302,9 +306,12 @@ interface BringUpDeps {
   readonly redactor: ReturnType<typeof redactorFor>;
 }
 
-const creationEligibility = (plan: AppPlan) =>
+const creationEligibility = (plan: AppPlan, service?: ServicePlan) =>
   Effect.try({
-    try: () => requireCurrentCreationPlan(plan),
+    try: () => {
+      requireCurrentCreationPlan(plan);
+      if (service !== undefined) requireAssignableEnvironmentNames(plan, service);
+    },
     catch: (error) => {
       if (error instanceof PlanReplanRequiredError) return error;
       throw error;
@@ -318,7 +325,7 @@ const prepareCreationEnvironment = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Readonly<Record<string, string>>, ProviderError> {
   const prepared = deps.creationEnvironments.get(service.name);
   if (prepared !== undefined) return prepared;
-  yield* creationEligibility(plan);
+  yield* creationEligibility(plan, service);
   const environment = yield* deps.options.resolveServiceEnvironment === undefined
     ? Effect.try({
         try: () => literalServiceEnvironment(service),
@@ -1733,7 +1740,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   if (api?.request === undefined) {
     return yield* Effect.fail(missingApi(options.ctx, "bringUp"));
   }
-  const prepared = yield* prepareFileModeMounts(logicalPlan, options.ctx, options.userDataRoot);
+  const prepared = yield* preparePrivateFileMounts(logicalPlan, options.ctx, options.userDataRoot);
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const deps: BringUpDeps = {
     api,

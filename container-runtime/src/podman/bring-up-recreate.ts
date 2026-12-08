@@ -9,6 +9,7 @@ import {
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
 import { HOST_PROXY_CONTRACT_LABEL } from "../labels.ts";
 import { commonContainerLabels, fingerprintPlannedPublishPorts } from "../plan.ts";
+import { preparedInlineSource } from "../private-file-mounts.ts";
 
 // Private SSH sidecar protocol: the optional POSIX host socket bind endpoint.
 const SSH_SIDECAR_HOST_SOCKET_DIRECTORY = "/ssh-auth";
@@ -97,6 +98,9 @@ export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspec
           break;
         case "tmpfs":
           agentSource = "tmpfs:";
+          break;
+        case "inline":
+          agentSource = `bind:${preparedInlineSource(agentMount)}`;
           break;
         default:
           agentMount satisfies never;

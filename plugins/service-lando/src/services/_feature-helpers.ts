@@ -22,12 +22,15 @@ export interface ServiceConfigIssueOptions {
   readonly projectFile?: string;
   /** Location of the offending value within {@link projectFile}. */
   readonly projectFileSourcePath?: ReadonlyArray<string | number>;
+  /** Stable cause id within the reporting lint rule. */
+  readonly reason?: string;
 }
 
 export class ServiceConfigIssue extends Error {
   readonly suggestion: string | undefined;
   readonly projectFile: string | undefined;
   readonly projectFileSourcePath: ReadonlyArray<string | number> | undefined;
+  readonly reason: string | undefined;
 
   constructor(
     readonly path: ValidationIssuePath,
@@ -39,7 +42,16 @@ export class ServiceConfigIssue extends Error {
     this.suggestion = resolved.suggestion;
     this.projectFile = resolved.projectFile;
     this.projectFileSourcePath = resolved.projectFileSourcePath;
+    this.reason = resolved.reason;
     this.name = "ServiceConfigIssue";
+  }
+}
+
+/** Several independent config issues reported together; the first one leads the message. */
+export class ServiceConfigIssues extends Error {
+  constructor(readonly issues: readonly [ServiceConfigIssue, ...ServiceConfigIssue[]]) {
+    super(issues[0].message);
+    this.name = "ServiceConfigIssues";
   }
 }
 
@@ -54,27 +66,32 @@ const projectFileIssueSource = (cause: ServiceConfigIssue): Pick<ValidationIssue
         },
       };
 
+const configIssues = (cause: unknown): ReadonlyArray<ServiceConfigIssue> =>
+  cause instanceof ServiceConfigIssues ? cause.issues : cause instanceof ServiceConfigIssue ? [cause] : [];
+
+const validationIssue = (cause: ServiceConfigIssue): ValidationIssue => ({
+  path: cause.path,
+  message: cause.message,
+  ...(cause.suggestion ? { suggestion: cause.suggestion } : {}),
+  ...(cause.reason === undefined ? {} : { reason: cause.reason }),
+  ...projectFileIssueSource(cause),
+});
+
+/** Issues and the leading remediation a config-issue cause carries, if it is one. */
+const issueFields = (cause: unknown, fallbackRemediation: string) => {
+  const issues = configIssues(cause);
+  return {
+    ...(issues.length === 0 ? {} : { issues: issues.map(validationIssue) }),
+    remediation: issues[0]?.suggestion || fallbackRemediation,
+  };
+};
+
 const featureError = (feature: string, cause: unknown, fallback: string) =>
   new ServiceFeatureError({
     feature,
     message: cause instanceof Error ? cause.message : fallback,
     cause,
-    ...(cause instanceof ServiceConfigIssue
-      ? {
-          issues: [
-            {
-              path: cause.path,
-              message: cause.message,
-              ...(cause.suggestion === undefined ? {} : { suggestion: cause.suggestion }),
-              ...projectFileIssueSource(cause),
-            },
-          ],
-        }
-      : {}),
-    remediation:
-      cause instanceof ServiceConfigIssue && cause.suggestion !== undefined
-        ? cause.suggestion
-        : `Correct the ${feature} feature configuration in the Landofile, then re-run.`,
+    ...issueFields(cause, `Correct the ${feature} feature configuration in the Landofile, then re-run.`),
   });
 
 export const serviceFeatureValidateEffective =
@@ -86,7 +103,7 @@ export const serviceFeatureValidateEffective =
     Effect.try({
       try: () => validate(ctx),
       catch: (cause) => {
-        if (!(cause instanceof ServiceConfigIssue)) throw cause;
+        if (configIssues(cause).length === 0) throw cause;
         return featureError(featureId, cause, "Effective service validation failed.");
       },
     });
@@ -100,7 +117,7 @@ export const serviceFeatureDeclareEndpoints =
     Effect.try({
       try: () => declare(ctx),
       catch: (cause) => {
-        if (!(cause instanceof ServiceConfigIssue)) throw cause;
+        if (configIssues(cause).length === 0) throw cause;
         return featureError(featureId, cause, "Endpoint declaration failed.");
       },
     });
@@ -129,22 +146,10 @@ export const serviceTypeResolve = <A>(
         message: cause instanceof Error ? cause.message : fallbackMessage,
         serviceType,
         cause,
-        ...(cause instanceof ServiceConfigIssue
-          ? {
-              issues: [
-                {
-                  path: cause.path,
-                  message: cause.message,
-                  ...(cause.suggestion ? { suggestion: cause.suggestion } : {}),
-                  ...projectFileIssueSource(cause),
-                },
-              ],
-            }
-          : {}),
-        remediation:
-          cause instanceof ServiceConfigIssue && cause.suggestion
-            ? cause.suggestion
-            : `Correct the ${serviceType} service configuration in the Landofile (see the reported field path), then re-run.`,
+        ...issueFields(
+          cause,
+          `Correct the ${serviceType} service configuration in the Landofile (see the reported field path), then re-run.`,
+        ),
       }),
   });
 

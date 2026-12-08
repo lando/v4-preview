@@ -18,6 +18,7 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   TestRouterService,
   makeTestPrivilegeService,
@@ -27,7 +28,7 @@ import { Effect, Layer, Schema } from "effect";
 
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
-const testProviderLayers = () => {
+const testProviderLayers = (select?: RuntimeProviderRegistrySelect) => {
   const plans = new Map<AbsolutePath, AppPlan>();
   const provider = RuntimeProvider.of({
     ...TestRuntimeProvider,
@@ -94,7 +95,7 @@ const testProviderLayers = () => {
             return plan === undefined ? [] : [plan];
           }),
         list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-        select: () => Effect.succeed(provider),
+        select: select ?? (() => Effect.succeed(provider)),
       }),
     ),
   ];
@@ -105,10 +106,12 @@ const landofileYaml = (name = "embedded-app", tooling = false): string =>
     tooling ? "tooling:\n  build:\n    service: web\n    cmd: make build\n" : ""
   }`;
 
-const appLayer = () =>
+type RuntimeProviderRegistrySelect = RuntimeProviderRegistry["Service"]["select"];
+
+const appLayer = (select?: RuntimeProviderRegistrySelect) =>
   makeLandoRuntime({
     bootstrap: "app",
-    plugins: { policy: "bundled-only", layers: testProviderLayers() },
+    plugins: { policy: "bundled-only", layers: testProviderLayers(select) },
   });
 
 const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -575,6 +578,70 @@ describe("resolveApp", () => {
       );
 
       expect(exit._tag).toBe("Failure");
+    });
+  });
+  test("an app naming an unreachable provider fails with AppResolveError(provider-unavailable)", async () => {
+    await withTempApp(async (dir) => {
+      await Bun.write(
+        join(dir, ".lando.yml"),
+        "name: offline-app\nruntime: 4\nprovider: offline-engine\nservices: {}\n",
+      );
+      const unavailable = new ProviderUnavailableError({
+        providerId: "offline-engine",
+        operation: "capabilities",
+        message: "offline-engine is not running.",
+        remediation: "Start offline-engine, then retry.",
+      });
+      const error = await Effect.runPromise(
+        resolveApp({ root: AbsolutePath.make(dir) }).pipe(
+          Effect.scoped,
+          Effect.provide(appLayer(() => Effect.fail(unavailable))),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({
+        _tag: "AppResolveError",
+        reason: "provider-unavailable",
+        message: unavailable.message,
+        remediation: unavailable.remediation,
+      });
+      expect(error.cause).toBe(unavailable);
+    });
+  });
+
+  test("an app whose plan is refused fails with AppResolveError(plan-failed) and the refusal's remediation", async () => {
+    await withTempApp(async (dir) => {
+      await Bun.write(join(dir, ".lando.yml"), `${landofileYaml()}    pull_policy: always\n`);
+      const provider = RuntimeProvider.of({
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: false },
+      });
+      const error = await Effect.runPromise(
+        resolveApp({ root: AbsolutePath.make(dir) }).pipe(
+          Effect.scoped,
+          Effect.provide(appLayer(() => Effect.succeed(provider))),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "plan-failed" });
+      expect(error.cause).toMatchObject({ _tag: "CapabilityError", capability: "artifactPull" });
+      expect(error.cause).toMatchObject({ remediation: error.remediation });
+    });
+  });
+
+  test("a directory without a Landofile still fails with AppResolveError(not-found)", async () => {
+    await withTempUserCache(async (dir) => {
+      const error = await Effect.runPromise(
+        resolveApp({ root: AbsolutePath.make(dir) }).pipe(
+          Effect.scoped,
+          Effect.provide(appLayer()),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "not-found" });
     });
   });
 });

@@ -38,6 +38,17 @@
     "justification": "Unreleased. Help diagnostics embed ValidationIssue, which gains an optional authored line, and the rebuild-failed tooling metadata error gains optional nested `failures` summaries (_tag, message, issues) so help shows every Landofile load failure. Existing help data remains valid."
   },
   {
+    "fingerprint": "sha256:06c45f497a7ca4f1853b25e9d23f49ad2a438a0f62bc935b4dec3776213eee0b",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
     "fingerprint": "sha256:074966444031440b1630acd070c464039555115659acaa7f11053f51884d157f",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -141,6 +152,17 @@
       }
     ],
     "justification": "The <Run command> branch gains an optional env map for hidden guide steps. The shell and library branches and every existing field are unchanged, so guides that validated before still validate."
+  },
+  {
+    "fingerprint": "sha256:0ae06b9b1a71b8944366ba4b596532e31882e2f240b0246a4de47e9419e0cdc5",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:0d1a8958c87d4604f7a257cd0a1b8c26391102a4491e450a7374b0bae2fe6910",
@@ -295,6 +317,17 @@
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
   },
   {
+    "fingerprint": "sha256:194ec7d9606f9616666b7c23bdc1628cbae542df13df593b4ef36fcf14b38b53",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
     "fingerprint": "sha256:1a9dd2dbe19311884936f5db311837bb5bd958738a193c66fa6ae1f866d2e1fa",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -334,6 +367,17 @@
       }
     ],
     "justification": "Authored support files select rendering by suffix and can use an options-only when condition instead of template or engine keys. Inherited-file drops remain valid."
+  },
+  {
+    "fingerprint": "sha256:1fd3d5d289b206bfaa04156dcacabf3494e15310c648000a49f1f057dcb6ab99",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragmentWire",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:2047bf0bb7fe56199df170a24f6e4a54b52759289bb0b8e4bf84b257d877605d",
@@ -614,6 +658,17 @@
     "justification": "RecipeSource rejects postInit and RecipeManifest no longer carries executable actions. Ordered conditional messages replace authored hooks."
   },
   {
+    "fingerprint": "sha256:2fccb830bc8772638b79c1d87106d769883d20f0c0cca621786d2d6af30f9cb7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
     "fingerprint": "sha256:30746961593d48f95a9fad7efe9e9cd630f99e4621cd2cf421d9bd47d60c789b",
     "changeKind": "property-added",
     "locations": [
@@ -655,6 +710,21 @@
       }
     ],
     "justification": "ConfigLintRuleId gains env.committed-secret-literal. The root anyOf is the same reviewed widening as the lint and command surfaces; existing ids remain valid."
+  },
+  {
+    "fingerprint": "sha256:32d98588f7686dc6ce46b46d3f26bcb3c99c3b16a748f75a00b727be77fd3a71",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.toolingDefaults.anyOf"
+      },
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.toolingDefaults.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
   },
   {
     "fingerprint": "sha256:33596574fb78d93fcff18cdf91fc8c41acd8859f5a2b686ce024ce795b9423f0",
@@ -777,6 +847,33 @@
     "justification": "Unreleased. Terminal result frames carry the expanded CommandWarning with an optional issues array and ValidationIssue with an optional authored line; existing frames remain valid."
   },
   {
+    "fingerprint": "sha256:3b8cb5e322f5a27977c23dcc857c0a19d3d6154a0b7e3dcefc2f744a956051d6",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
     "fingerprint": "sha256:3c32c1df9c8a796d1341474d3e9917f94381971af8f9abf006a12b89a158f2c4",
     "changeKind": "property-removed",
     "locations": [
@@ -822,6 +919,17 @@
       }
     ],
     "justification": "Unreleased. Router routes are reported in a required `routes` list beside `connections`; `connections` holds listeners and publications only. A wildcard route is a `hostMatch: pattern` entry with no `url`. Scratch route entries use the same address fields (`host`, `protocol`, `pathPrefix`, `hostMatch`) in place of `hostname` and `scheme`. No persisted store embeds these shapes."
+  },
+  {
+    "fingerprint": "sha256:420aa24bd0efe2bc3998014ac568d6c1cc6b6cb481a5f24770fe2ed7bacf6396",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:43430e15d11d83ee90f5aa79ac01074420307ccec3d6137498ccc0d0c8a1ccb6",
@@ -949,6 +1057,17 @@
     "justification": "Unreleased. Service schedule lists now merge across Landofile layers by job name, so the published keyed-merge identity set gains schedule-name. Every rule a reader saw before is still emitted unchanged; only the schedule collection's x-lando-merge moves from replace to this new keyed identity."
   },
   {
+    "fingerprint": "sha256:48ade7fc2cec0ce04bb8a44db289b085be0efbd6ed1e519b804779ff16598747",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:48fca07d31a181ba4afec3240cdb77a8158b89035a5f27529936b4bf6aa0fd52",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -999,6 +1118,17 @@
       }
     ],
     "justification": "Adds LANDO_ROUTER_HELPER_CLEANUP_PENDING for an approved but unfinished helper removal. Existing warning codes and their meaning are unchanged."
+  },
+  {
+    "fingerprint": "sha256:4a7707966081dc4f1c81d1bb2a7275176ce6574b05aed9c69e3be09a2a53ded6",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.tooling.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
   },
   {
     "fingerprint": "sha256:4e503366d5b30c493264a153fb0b8d1e696d2bebd2465d3204d5d91f8ed5c7de",
@@ -1132,6 +1262,17 @@
     "justification": "Unreleased. The warning-code catalog gains LANDO_DOTENV_NOT_WRITTEN, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a scratch or global app that declares a dotenv file emits the new one."
   },
   {
+    "fingerprint": "sha256:596c9c3f1c96d337bd9bfcf252f595d3021ebcb9b8254532cc17c05f5ddc5fc0",
+    "changeKind": "enum-widened",
+    "locations": [
+      {
+        "surface": "schema:ServiceFeatureValidationResult",
+        "path": "$.handledServiceFields.items"
+      }
+    ],
+    "justification": "Unreleased. ServiceFeatureValidationResult.handledServiceFields admits ini, so a service feature can claim the new ServiceConfig.ini settings map. Output widening of a claim list; existing claims are unchanged."
+  },
+  {
     "fingerprint": "sha256:59c994b5b481c17140a74e2b23d892da1fdfee735540d31c06bb69bd33f482fc",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1169,6 +1310,37 @@
       }
     ],
     "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone."
+  },
+  {
+    "fingerprint": "sha256:5e4f07a4d74242e5dcdc5cbdcf817d2b20a90a5bb1596bab8f52602bb84657ae",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:5f28a7861f409e00e6046275d151f6317df22a4dca8e9f206ebef768729c94d0",
@@ -1217,6 +1389,17 @@
       }
     ],
     "justification": "The retired RecipeChoicesFrom schema described an executable command. Declarative prompt choices do not execute a host command."
+  },
+  {
+    "fingerprint": "sha256:63eb29df1ea19e54f507876bdd46f253e91b83001a926dda548ccba9b8ecc50f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:690ff23be434e80377d8ea3ebbb5a52280b7eb4fa7d9f60796bd2590997c2ae3",
@@ -1328,6 +1511,116 @@
     "justification": "Unreleased. The config-lint rule registry gains `service.system-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a database service whose `creds.database` names a system database of its family reports the new error."
   },
   {
+    "fingerprint": "sha256:6df833c3559dee77200732e20f3d0899cd088cc31599e4b0c2d7fdd5e4073d32",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:info",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:rebuild",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:restart",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:start",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:app:storage:reset",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:info",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:rebuild",
+        "path": "$.servicesRebuilt.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:restart",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:start",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "command:meta:global:status",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:InfoAppResult",
+        "path": "$.services.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:RebuildAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:RestartAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:ServiceConnection",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:ServiceInfo",
+        "path": "$.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:StartAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:StartedService",
+        "path": "$.connections.items.anyOf"
+      },
+      {
+        "surface": "schema:StorageResetAppResult",
+        "path": "$.servicesStarted.items.connections.items.anyOf"
+      }
+    ],
+    "justification": "ServiceConnection adds assigned arms that carry exact database and user components instead of a url when no client URI names the database faithfully (PostgreSQL '.' and '..'); every previously valid connection still decodes, and existing url arms gain only optional never-valued database/user anti-fields."
+  },
+  {
+    "fingerprint": "sha256:6f8fc6647690bf210852bd37bb88c3ea6cc20974833804862ea35c9d29fac168",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateDocumentSetInput",
+        "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateLayerFragment",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateOutput",
+        "path": "$.fragment.anyOf"
+      },
+      {
+        "surface": "schema:ConfigTranslateResult",
+        "path": "$.outputs.items.fragment.anyOf"
+      },
+      {
+        "surface": "schema:RecipeDecomposeResult",
+        "path": "$.fragment.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:7011e277a9e5b210dc44dd4c1f32e1e3ddc9a78b63a348bbbe3c04993570a994",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1388,6 +1681,33 @@
     "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store."
   },
   {
+    "fingerprint": "sha256:7a9a16f0eba7630281714f33d649b077e85ece672bc237a9c8fff4e8f386f7bc",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
+  },
+  {
     "fingerprint": "sha256:7ce09687f75f10beea8373a799c3b28d6861be65ca2e4411b2d60919678f458e",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1408,6 +1728,17 @@
       }
     ],
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
+  },
+  {
+    "fingerprint": "sha256:7e3d71b0feaa72b353f7ae25e5d8da20466b513b1ffe1cc7a6f048626887548b",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:7ea55a763d764d6001e62ea90d6a82e09dd5190bed3334141626826e46629c9d",
@@ -1441,6 +1772,17 @@
       }
     ],
     "justification": "The encode context's service map permits optional createHostPath on expanded bind mounts without changing service identifiers or other fields."
+  },
+  {
+    "fingerprint": "sha256:804f68b2e278fb75cc3aeeca15f63be76f14cfea5e0826f6eb000c18bba11a5c",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringFragment",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:80ce43f5ab53c23244335339251c77d96777eb85d536c575c997e26d7544885d",
@@ -1516,6 +1858,17 @@
       }
     ],
     "justification": "The warning catalog adds LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED for a storage reset's best-effort receipt retirement. Existing codes remain valid and the event and command envelope still accept arbitrary publisher codes."
+  },
+  {
+    "fingerprint": "sha256:87807359ba6587b7900dd33c507013778d045a6a8222f31f13ed5fc166616e01",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:CompiledLandofile",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:8afda96ad879c592d1ae958873d15511acc571a429edf87462b60320dfcaa3ae",
@@ -1618,6 +1971,131 @@
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning."
   },
   {
+    "fingerprint": "sha256:8dc00b6fd3214bce25593f2c7589b0778b83d5bc07468d7c0006315ef281b103",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:ToolingTaskShape",
+        "path": "$.vars.additionalProperties"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
+    "fingerprint": "sha256:8e4723b1b201934e14319d3d16fa3985b09ff2738645cebe71cd3c2cca30b19f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.post-destroy.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.post-init.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.post-rebuild.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.post-restart.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.post-start.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.post-stop.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.pre-destroy.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.pre-init.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.pre-rebuild.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.pre-restart.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.pre-start.items.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.pre-stop.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.post-destroy.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.post-init.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.post-rebuild.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.post-restart.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.post-start.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.post-stop.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.pre-destroy.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.pre-init.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.pre-rebuild.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.pre-restart.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.pre-start.items.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.pre-stop.items.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
+    "fingerprint": "sha256:8fbd1458ce94cf7661c754cd92356ba20a0d9aaf4c04755015255b9060d0a8d3",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ToolingTaskShape",
+        "path": "$.cmds.items.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
     "fingerprint": "sha256:902c86e424ef01dc776684753c05b8aabf3294e24506e4d238d30eba81eaf2eb",
     "changeKind": "union-widened",
     "locations": [
@@ -1685,6 +2163,44 @@
       }
     ],
     "justification": "Unreleased. Translator fragments and inputs embed the authored service config, which gains the optional dotenv object as one union arm per fragment. Previously captured fragments remain valid and an omitted dotenv changes nothing."
+  },
+  {
+    "fingerprint": "sha256:9369158660ff37ec2a3ad5560a7f3d24d877777c721908d1a90372bd57e43866",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key, and config edit results gain the output-only merged boolean. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
+    "fingerprint": "sha256:971842038fa691cb5fcbc1db7c5dc0999ee259dcdaa4456d1067002ccd822bf7",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.events.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
   },
   {
     "fingerprint": "sha256:98bd3611c2ac2d0763e1a2b588959d73b95e6b5b88e0287fff561a5d729ee7a8",
@@ -1922,6 +2438,58 @@
     "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone."
   },
   {
+    "fingerprint": "sha256:9d0feda75cc986da3fdb4aac0384033e49b1be0b3d0659b447e09f7dd21196df",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ToolingVar",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
+    "fingerprint": "sha256:9dcdb82cb8cd25a6ac21043a71780d068ff1c2599ff6469602b158829fe79b20",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.events.additionalProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.events.additionalProperties"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
+    "fingerprint": "sha256:9e030d323d2e4e41c74809352495d0e3d612db30f6b872e29dab361090782837",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
+    "fingerprint": "sha256:9e72c58c6607ce4f210a3a8c0361def8ca49c0e08f6ac8c38280f7911484a7ed",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.tooling.anyOf"
+      },
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.tooling.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
     "fingerprint": "sha256:9f9da7ee099c0c2443b4121affbfd6082d56a1ead8a7368c9451b8d1e45ba51c",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -1950,6 +2518,455 @@
     "justification": "The config lint finding carried by doctor adds optional duplicate YAML key positions. No existing detail variant or required field changes."
   },
   {
+    "fingerprint": "sha256:a070c9ba354804f7b0f65ee89ec3f7e91bbddeb96758f8dd1683fe35482699c1",
+    "changeKind": "union-widened",
+    "locations": [
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppPlan",
+        "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:AppliedAppPlan",
+        "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:CurrentExecutableAppPlan",
+        "path": "$.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:DatasetContext",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:LandoEvent",
+        "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:MountPlan",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PostStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalRebuildEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreGlobalStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreRestartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreScratchDestroyEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:PreStartEvent",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:RendererPanelContext",
+        "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:ServicePlan",
+        "path": "$.anyOf[2].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties.anyOf[0].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties.anyOf[1].mounts.items.anyOf"
+      },
+      {
+        "surface": "schema:TunnelStartRequest",
+        "path": "$.plan.services.additionalProperties.anyOf[2].mounts.items.anyOf"
+      }
+    ],
+    "justification": "Unreleased. MountPlan gains an inline member, a read-only file whose content the plan carries, so every surface that embeds a ServicePlan (app plans, applied plans, lifecycle event plans, dataset contexts) widens by one union arm. Existing bind, volume and tmpfs members are unchanged; only service features produce inline mounts, and authored Landofile mounts still reject them. Applied-state v18 reads v17 records unchanged, and redacted projections replace inline content with its byte length.",
+    "persistedState": [
+      {
+        "store": "applied-state",
+        "version": 18
+      }
+    ]
+  },
+  {
     "fingerprint": "sha256:a117b14845933c1e37facf38d742760622d03faebe5eb217e9d8e08acc3c197e",
     "changeKind": "unsupported-keyword",
     "locations": [
@@ -1975,6 +2992,33 @@
       }
     ],
     "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone."
+  },
+  {
+    "fingerprint": "sha256:a3dc1425b8532068852f77655de2af6355e976a194c6c960389d4e594482e465",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:a46a1b83694b995b98e10dbd776fdf8e3fde12c851242d772b913cd6b0917ee3",
@@ -2134,6 +3178,17 @@
     "justification": "Compiled Landofile variants retain optional createHostPath on expanded bind mounts. No Landofile variant or previously valid mount is removed."
   },
   {
+    "fingerprint": "sha256:ab9824db6b3eaed52bcd1e3c9fe594f2f1c4b239116842e160d2f20eadd3507f",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.toolingDefaults.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
     "fingerprint": "sha256:abd62667df9676750202d62e1ba8e2a7b8f00522c90dd2bddad238d17505613e",
     "changeKind": "unsupported-keyword",
     "locations": [
@@ -2143,6 +3198,21 @@
       }
     ],
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
+  },
+  {
+    "fingerprint": "sha256:ac95b9404d780c306da0828859428590bd04a7cb936ebebd443e134a8528761e",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateEncodeInput",
+        "path": "$.context.events.anyOf"
+      },
+      {
+        "surface": "schema:LandofileAuthoringShapeWire",
+        "path": "$.events.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
   },
   {
     "fingerprint": "sha256:b19cdd50e95a89645fcbeab8e6dd3c416b5e91b86f8e13412f7bf557d662dff7",
@@ -2196,6 +3266,33 @@
       }
     ],
     "justification": "Unreleased. The config-lint rule registry gains `service.rails-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a Rails service with a database configuration hazard reports the new warning."
+  },
+  {
+    "fingerprint": "sha256:b94cf161c1c409599b05006ecd4188d39165d52d242dc2fc4affc1a5690dff44",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key, and config edit results gain the output-only merged boolean. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:c19085596235bb598224f12a8b7519198903d80d5da8e9c8cebfde576c27ed26",
@@ -2345,6 +3442,17 @@
       }
     ],
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
+  },
+  {
+    "fingerprint": "sha256:c88ef284318fe1f65fac0a97897e6a36e655d3d324a8e2ffb0707473a57cac53",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ConfigTranslateInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
@@ -2860,6 +3968,33 @@
       }
     ],
     "justification": "Recipe description reports applicable messages in its readiness preview. It no longer exposes a separate list of executable hooks."
+  },
+  {
+    "fingerprint": "sha256:d122b3a54a8864dbd42e2919dbb1571c4f86f468c46f9ccd1983a30891620934",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:IdentityScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.services.patternProperties"
+      },
+      {
+        "surface": "schema:LoadScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:ServiceScopedLandofile",
+        "path": "$.document.services.patternProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.services.patternProperties"
+      }
+    ],
+    "justification": "Unreleased. ServiceConfig gains the optional ini field: a flat map of php.ini directive names to scalars or non-empty scalar lists, decoded through a checked record that refuses nested maps with the dotted key and bracket selector. Every surface that embeds ServiceConfig or a Landofile document changes by one optional property; existing documents decode unchanged."
   },
   {
     "fingerprint": "sha256:d1dea99d326baf6fa7debf3634089eaf6cc886dfa0551ff1ac097cdd25bac24d",
@@ -3379,6 +4514,17 @@
     "justification": "RuntimeProvider.destroy is replaced by bringDown; its receipt is BringDownOutcome, whose removed arm carries the same volume counts, skipped volumes, and shutdown observations plus per-container receipts. No persisted state or command result embeds DestroyOutcome."
   },
   {
+    "fingerprint": "sha256:e3a6f8b5c08eb2a9a7b3a4dc6e59dc835ea970f826d3633e438ee1714a077d55",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:ToolingTaskInput",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
     "fingerprint": "sha256:e435dc4449946a398b95b68aa58928e35c94620c5cf164443ef1733e927699b4",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -3388,6 +4534,21 @@
       }
     ],
     "justification": "Unreleased. The warning-code catalog gains `LANDO_PHPUNIT_ENV_SHADOWED`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app whose PHP service environment shadows a PHPUnit `<env>` name emits the new one."
+  },
+  {
+    "fingerprint": "sha256:e485253bb9c0ec3ca654aecad6d7a2bfaaa3579ef2aacbbcebd59f1a9dd6fbe7",
+    "changeKind": "unsupported-keyword",
+    "locations": [
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.tooling.additionalProperties"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.tooling.additionalProperties"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
   },
   {
     "fingerprint": "sha256:e56d31e3f0d7af1f9d6be47278c17fce1d25d8dc0ca7a1aba53e4e2d7b213a47",
@@ -7022,6 +8183,93 @@
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
   },
   {
+    "fingerprint": "sha256:f52092e622bb827b977ee2a4e1284ad42ebd3a53a207007e4086c483f0640de9",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:AdminerServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:DotnetServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:LandofileShape",
+        "path": "$.toolingDefaults.env.anyOf"
+      },
+      {
+        "surface": "schema:LocalStackServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:MailhogServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:MailpitServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:MinIOServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:MssqlServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:MysqlServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:PhpMyAdminServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:PhpServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:RabbitMQServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:ServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:ServiceConfigInput",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:TemplateRenderContext",
+        "path": "$.landofile.toolingDefaults.env.anyOf"
+      },
+      {
+        "surface": "schema:TomcatServiceConfig",
+        "path": "$.environment.anyOf"
+      },
+      {
+        "surface": "schema:ToolingDefaultsShape",
+        "path": "$.env.anyOf"
+      },
+      {
+        "surface": "schema:ToolingStepShape",
+        "path": "$.env.anyOf"
+      },
+      {
+        "surface": "schema:ToolingTaskShape",
+        "path": "$.env.anyOf"
+      },
+      {
+        "surface": "schema:VarnishServiceConfig",
+        "path": "$.environment.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
+  },
+  {
     "fingerprint": "sha256:f536e17cc5f2b5b6f33ea6363ac14be4167008b69969c62621d8cf52f6ad5813",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -7101,6 +8349,17 @@
       }
     ],
     "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite."
+  },
+  {
+    "fingerprint": "sha256:fc361d98995cfd736b209c8b0fbc1623297f0d16987610216c02dd368aed3cb1",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "schema:LandofileAuthoringShape",
+        "path": "$.services.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:fd9cd2b850022ae37c5a4b5daaf0b41c554f4af967b4192844c4b773a5ce2ef5",

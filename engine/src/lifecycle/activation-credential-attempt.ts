@@ -15,13 +15,16 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import { runProbeDetailed } from "@lando/sdk/probe";
 import type { DatabaseConnection, VolumeCreationFact } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { DateTime, Duration, Effect, Option, Result, absurd } from "effect";
+import { Clock, DateTime, Duration, Effect, Option, Result, absurd } from "effect";
 import {
   type CredentialMutationEvidence,
   makeCredentialMutationEvidence,
 } from "../operations/database-convergence/mutation-evidence.ts";
-import { credentialProbePolicy } from "../operations/database-convergence/probe-policy.ts";
-import { prepareReconciliation } from "../operations/database-convergence/reconcile.ts";
+import { credentialRetryWindow } from "../operations/database-convergence/probe-policy.ts";
+import {
+  databaseNotReadyRemediation,
+  prepareReconciliation,
+} from "../operations/database-convergence/reconcile.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { CredentialAttempt, CredentialFailure } from "./activation-credential-policy.ts";
 import { settleOrdinaryFailure } from "./failure-compensation.ts";
@@ -48,6 +51,7 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
             reason: "timeout",
             detail: "The activation credential budget expired before any database write.",
             ...snapshot,
+            guidance: databaseNotReadyRemediation,
           },
     );
   if (input.budgetMs <= 0) return expired(evidence.snapshot());
@@ -71,8 +75,9 @@ export const boundCredentialAttempt = Effect.fnUntraced(function* <E, R>(input: 
                   reason: error.phase,
                   detail,
                   ...evidence.snapshot(),
+                  ...(error.kind === undefined ? {} : { kind: error.kind }),
                   ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
-                  guidance: "Check database authentication and administrator privileges.",
+                  guidance: profile.redactString(error.remediation),
                 });
               case "SqlCredentialAdminAuthError":
                 return failed({
@@ -126,35 +131,43 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
 ) {
   const { service, desired } = input;
   const redaction = yield* RedactionService;
-  const prepare = prepareReconciliation(input);
+  const evidence = input.mutationEvidence ?? makeCredentialMutationEvidence();
+  // One attempt covers every read before the first database write, including the revalidation
+  // `apply` repeats under the volume lock, so a server still starting up is retried wherever it
+  // refuses. Write evidence ends the retries: a write that may have been dispatched never repeats.
+  const converge = Effect.gen(function* () {
+    const ready = yield* prepareReconciliation({ ...input, mutationEvidence: evidence });
+    return { ready, updated: yield* ready.apply };
+  });
+  const retriesBeforeWrite = (error: unknown) =>
+    evidence.snapshot().mutation === "none" &&
+    ((error instanceof SqlCredentialAdminAuthError &&
+      (error.reason === "admin-password-required" || error.reason === "rejected")) ||
+      (error instanceof SqlCredentialTargetError && error.reason === "not-running") ||
+      (error instanceof SqlCredentialApplyError && error.phase === "preflight" && error.retryable === true));
+  const { windowMs, delay, maxAttempts } = credentialRetryWindow(desired.family);
+  const opened = yield* Clock.currentTimeMillis;
   const { last } = yield* runProbeDetailed(
     {
       id: `database-credentials:${service.name}`,
-      policy: credentialProbePolicy(desired.family),
-      classify: (result) => {
-        if (Result.isSuccess(result)) return "green";
-        const error = result.failure;
-        return (error instanceof SqlCredentialAdminAuthError &&
-          (error.reason === "admin-password-required" || error.reason === "rejected")) ||
-          (error instanceof SqlCredentialTargetError && error.reason === "not-running") ||
-          (error instanceof SqlCredentialApplyError &&
-            error.phase === "preflight" &&
-            error.mutation === "none" &&
-            error.retryable === true)
+      // No probe timeout: an attempt that has begun a write finishes inside the activation budget.
+      policy: { maxAttempts, delay },
+      classify: ({ result, settledAt }) =>
+        Result.isFailure(result) &&
+        retriesBeforeWrite(result.failure) &&
+        settledAt + Duration.toMillis(delay) - opened < windowMs
           ? "red"
-          : "green";
-      },
+          : "green",
     },
-    settleOrdinaryFailure(prepare),
+    Effect.all({ result: settleOrdinaryFailure(converge), settledAt: Clock.currentTimeMillis }),
   );
-  const result = last?.value;
+  const result = last?.value.result;
   if (result === undefined)
     return failed({
       reason: "unavailable",
       detail: "Credential preflight did not return a completed result.",
     });
-  const ready = yield* Effect.fromResult(result);
-  const updated = yield* ready.apply;
+  const { ready, updated } = yield* Effect.fromResult(result);
   const { nativeName, generation, ownerRoot } = ready.volume;
   const fresh = input.createdVolumes?.some(
     (fact) =>

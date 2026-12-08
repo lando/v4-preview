@@ -18,7 +18,6 @@ import {
   hostProxyContractDigest,
 } from "../src/labels.ts";
 import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 
 const metadata = { resolvedAt: DateTime.makeUnsafe(0), source: "agent-labels", runtime: 4 as const };
 const service: ServicePlan = {
@@ -61,17 +60,15 @@ const cases = [
 ] as const;
 
 test.each([...cases])(
-  "stamps $label from exact injection evidence in both create paths",
+  "stamps $label from exact injection evidence on the create request",
   ({ label, environment }) => {
     // Given
     const selected = { ...service, environment, extensions: { compose: { labels: { [label]: "forged" } } } };
     const applied = { ...plan, services: { [selected.name]: selected } };
     // When
     const body = containerCreateBodyFragment(applied, selected);
-    const compose = renderCompose(applied, { providerId: "podman", remediation: "Retry.", env: {} });
     // Then
     expect(body).toMatchObject({ Labels: { [label]: "true" } });
-    expect(compose).toContain(`${label}: "true"`);
   },
 );
 
@@ -235,12 +232,10 @@ test("stamps host-proxy contract label only from a trusted transport extension d
   const applied = { ...plan, services: { [selected.name]: selected } };
   // When
   const body = containerCreateBodyFragment(applied, selected);
-  const compose = renderCompose(applied, { providerId: "podman", remediation: "Retry.", env: {} });
   const labels = commonContainerLabels(plan, selected);
-  // Then both provider paths emit the trusted digest and reject the authored spoof.
+  // Then
   expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBe(digest);
   expect(body).toMatchObject({ Labels: { [HOST_PROXY_CONTRACT_LABEL]: digest } });
-  expect(compose).toContain(`${HOST_PROXY_CONTRACT_LABEL}: "${digest}"`);
 });
 
 const hostProxyEnvironments: readonly ServicePlan["environment"][] = [

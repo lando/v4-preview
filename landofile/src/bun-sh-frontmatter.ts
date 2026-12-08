@@ -10,6 +10,7 @@ import {
 import { Effect, Schema } from "effect";
 import { sourceCoordinates } from "./lint-source.ts";
 import { parseLandofile } from "./parser.ts";
+import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 export const FRONT_MATTER_REMEDIATION = `Wrap the front-matter in \`# ---\` markers, prefix every line with \`# \`, and use only ${Object.keys(BunShellScriptFrontMatter.fields).join(", ")}.`;
 
@@ -168,21 +169,26 @@ export const inspectBunShellScriptFrontMatter = Effect.fnUntraced(function* (
     onExcessProperty: "error",
     errors: "all",
   }).pipe(
-    mapFailures(
-      (cause) =>
-        new BunShellScriptFrontMatterError({
-          message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
-          path: scriptPath,
-          issues: validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." }).map(
-            (issue) => ({
-              ...issue,
-              reason: "invalid-front-matter",
-              source: { layer: "script" as const, file: scriptPath, path: issue.path },
-            }),
-          ),
-          remediation: FRONT_MATTER_REMEDIATION,
-        }),
-    ),
+    mapFailures((cause) => {
+      // Only a reason-bearing leaf has a repair written for its field; any other leaf, such as
+      // an unknown key, gets the front-matter shape, because Landofile suggestions name Landofile homes.
+      const issues = (
+        Schema.isSchemaError(cause)
+          ? landofileIssuesFromSchema(cause.issue, parsed)
+          : validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." })
+      ).map((issue) => ({
+        ...issue,
+        reason: issue.reason ?? "invalid-front-matter",
+        suggestion: (issue.reason === undefined ? undefined : issue.suggestion) ?? FRONT_MATTER_REMEDIATION,
+        source: { layer: "script" as const, file: scriptPath, path: issue.path },
+      }));
+      return new BunShellScriptFrontMatterError({
+        message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
+        path: scriptPath,
+        issues,
+        remediation: issues[0]?.suggestion ?? FRONT_MATTER_REMEDIATION,
+      });
+    }),
     Effect.result,
   );
   if (decoded._tag === "Failure") {

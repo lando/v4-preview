@@ -18,12 +18,14 @@ import { evolveHistoricalConsolePort } from "./x-extension-console-port-proof.ts
 import { evolveHistoricalDotenv } from "./x-extension-dotenv-proof.ts";
 import { evolveHistoricalEndpointKind } from "./x-extension-endpoint-kind-proof.ts";
 import { evolveHistoricalEndpointMetadata } from "./x-extension-endpoint-metadata-proof.ts";
+import { evolveHistoricalEnvironmentName } from "./x-extension-environment-name-proof.ts";
 import {
   evolveHistoricalEnvironment,
   evolveHistoricalRouteMembers,
   evolveHistoricalRouteText,
 } from "./x-extension-environment-proof.ts";
 import { evolveHistoricalExtraArgs } from "./x-extension-extra-args-proof.ts";
+import { evolveHistoricalIni } from "./x-extension-ini-proof.ts";
 import { evolveHistoricalMountCreateHostPath } from "./x-extension-mount-create-host-path-proof.ts";
 import { evolveHistoricalNetworks } from "./x-extension-networks-proof.ts";
 import { evolveHistoricalPackageCache } from "./x-extension-package-cache-proof.ts";
@@ -202,12 +204,16 @@ test.each(mutations)(
       await loadNormalizedArtifact("schema:ConfigTranslateEncodeInput"),
       "$.context.services",
     );
-    const evolved = evolveHistoricalScheduleOverlap(
-      evolveHistoricalPrimary(
-        evolveHistoricalMountCreateHostPath(
-          evolveHistoricalPackageCache(
-            evolveHistoricalDotenv(
-              evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+    const evolved = evolveHistoricalIni(
+      evolveHistoricalEnvironmentName(
+        evolveHistoricalScheduleOverlap(
+          evolveHistoricalPrimary(
+            evolveHistoricalMountCreateHostPath(
+              evolveHistoricalPackageCache(
+                evolveHistoricalDotenv(
+                  evolveHistoricalRouteMembers(evolveSchemaParity(expected, "services"), "authoring"),
+                ),
+              ),
             ),
           ),
         ),

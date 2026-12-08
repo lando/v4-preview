@@ -150,8 +150,8 @@ declaration, not an application draft. Do not run `apply`, inspect images, resol
 secrets, or acquire filesystem, network, or provider resources to validate.
 
 On success, return a `ServiceFeatureValidationResult` with `handledServiceFields`
-for the fields the feature actually consumes, currently `webroot` and
-`consolePort`. A property with the same name in feature configuration is not a
+for the fields the feature actually consumes: `webroot`, `consolePort`,
+`uploadDirs`, `bucket`, `creds`, or `ini`. A property with the same name in feature configuration is not a
 support declaration. Claim `webroot` only when this feature really uses the root
 for server configuration or supported context; conditional mount-dependent
 features must not claim it when that context is absent.
@@ -244,6 +244,66 @@ declaration index, and a safe field path, never the raw payload. See [Write
 routes as shorthand strings and add
 filters](../proxy/route-shorthand.mdx#choose-a-catalog-services-endpoints) for
 the authoring grammar shared with `.lando.yml`.
+
+## Render a settings file
+
+To let app authors set your service's configuration directives in the Landofile, render a flat map of them into a file and mount that file. `@lando/sdk/settings` does the rendering, and an `inline` mount delivers the result without an image rebuild.
+
+First pick the Landofile key. You have two choices, because a plugin can't register a new top-level service key:
+
+- Claim `ini`, the settings key the SDK defines, when your service reads INI files. Authors write `ini:` as they do on PHP services, and your feature reads it from `ctx.normalizedConfig.ini`. Return `ini` in `handledServiceFields` from `validateEffective`. If no feature on the service claims a non-empty `ini`, Lando refuses the Landofile with `Service <name> sets ini, but its type does not render INI settings.`
+- Use an extension key such as `x-acme-settings` for any other format. Lando keeps `x-*` keys and never interprets them, so `ctx.normalizedConfig["x-acme-settings"]` is `unknown`: decode and validate it in your feature before you render it.
+
+This feature claims `ini` and writes it for a PHP image:
+
+```ts
+import { ServiceFeatureError } from "@lando/sdk/errors";
+import { PortablePath } from "@lando/sdk/schema";
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { type SettingsEntries, phpIniDialect, renderSettings } from "@lando/sdk/settings";
+import { Effect } from "effect";
+
+const FEATURE = "acme.php-settings";
+const TARGET = PortablePath.make("/usr/local/etc/php/conf.d/zzz-acme.ini");
+const HEADER = "Written from ini: in the Landofile.\nChange it there, then run lando restart.";
+
+const render = (entries: SettingsEntries): Effect.Effect<string, ServiceFeatureError> => {
+  const rendered = renderSettings(phpIniDialect, { header: HEADER, entries });
+  return rendered._tag === "Rendered"
+    ? Effect.succeed(rendered.text)
+    : Effect.fail(
+        new ServiceFeatureError({
+          feature: FEATURE,
+          message: rendered.issues[0].message,
+          remediation: "Fix the listed ini settings, then run the command again.",
+          issues: rendered.issues.map((issue) => ({ ...issue, path: ["ini", ...issue.path] })),
+        }),
+      );
+};
+
+export const settingsFeature: ServiceFeatureDefinition = {
+  id: FEATURE,
+  priority: 600,
+  validateEffective: (ctx) =>
+    render(ctx.normalizedConfig.ini ?? {}).pipe(Effect.as({ handledServiceFields: ["ini" as const] })),
+  apply: (ctx) =>
+    render(ctx.normalizedConfig.ini ?? {}).pipe(
+      Effect.map((content) =>
+        ctx.addMount({ type: "inline", target: TARGET, content, mode: 0o444, readOnly: true }),
+      ),
+    ),
+};
+```
+
+`renderSettings(dialect, { header, entries })` validates and renders in one pass. It returns `{ _tag: "Rendered", text }`, or `{ _tag: "Invalid", issues }` with every problem and its path inside the map, never a partial file. Keys come out sorted and the same input always gives the same bytes. Keep `header` constant: it becomes the comment at the top of the file, so an app name or a timestamp there would change the file on every plan.
+
+Render in `validateEffective` as well as `apply`, as above. Lint and planning then report a bad value at `services.<name>.ini.<key>` before anything starts. Prefix each issue path with your key, because issue paths are relative to the service.
+
+`phpIniDialect` writes php.ini syntax: booleans as `On` and `Off`, text quoted so PHP can't read it as a constant, and a list only for `extension` and `zend_extension`. For another `key = value` format, pass your own `SettingsDialect`: it decides how a key and a value are spelled, and `renderSettings` still owns ordering, list expansion, and refusing control characters.
+
+An `inline` mount takes a `target` path, UTF-8 `content` of at most 64 KiB, a `mode` with no write bits (`0o400` to `0o555`), and `readOnly: true`. Lando mounts a private read-only copy of the content, and a content change replaces the service's container on the next `lando restart` without rebuilding its image. Only features can add one. Authored `mounts:` has no inline form.
+
+Lando keeps the content of an inline mount out of events, logs, and command output, and reports its size and digest instead.
 
 ## Renderer plugins
 

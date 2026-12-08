@@ -3,13 +3,14 @@ import { TEST_SELECTIONS, selectionMatches } from "./test-selections.ts";
 
 export const PROFILES = ["docs", "guides", "runtime", "providers"] as const;
 export type CiProfile = (typeof PROFILES)[number];
-// "merge-queue" runs with the guides profile only in merge_group runs, plus every broad run.
+// "merge-queue" runs with the guides profile for merge groups or architecture-sensitive changes, plus broad runs.
 export type CiTier = CiProfile | "merge-queue" | "broad";
 export type CiPathSelection = {
   readonly profile: CiProfile;
   readonly broad: boolean;
   readonly reason: string;
   readonly providerChanges: boolean;
+  readonly arm64PlanningChanges: boolean;
 };
 export type CiSelection = Omit<CiPathSelection, "providerChanges"> & { readonly mergeQueue: boolean };
 export type CiRunSelection = CiPathSelection & Pick<CiSelection, "mergeQueue">;
@@ -98,6 +99,33 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
   ({ id, jobs }) => id === "native-lock" || jobs.some(({ job }) => job.startsWith("build-")),
 );
 
+export const arm64PlanningPaths: ReadonlySet<string> = new Set([
+  "plugins/service-lando/src/services/mssql.ts",
+  "engine/src/planner/service-types.ts",
+  "engine/src/planner/event-set.ts",
+  "engine/src/planner/service-seed.ts",
+  "engine/src/planner/service-seeds.ts",
+  "engine/src/planner/compose-capabilities.ts",
+  "engine/src/planner/resource-capabilities.ts",
+  "engine/src/services/planner.ts",
+  "engine/src/plugins/registry.ts",
+  "core/src/cli/commands/app-cache-refresh.ts",
+  "container-runtime/src/capabilities.ts",
+  "sdk/src/services/plugins.ts",
+  "sdk/src/schema/networking.ts",
+  "plugins/provider-docker/src/index.ts",
+  "plugins/provider-podman/src/index.ts",
+  "plugins/provider-lando/src/index.ts",
+  "plugins/provider-lando/src/capabilities.ts",
+  "plugins/provider-lando/src/managed-capabilities.ts",
+  "sdk/src/test/_shared.ts",
+  "core/src/testing/scenario-provider.ts",
+  "docs/guides/services/mssql.mdx",
+]);
+
+const affectsArm64Planning = (path: string): boolean =>
+  arm64PlanningPaths.has(path) || path.startsWith("docs/guides/mssql/fixtures/");
+
 // The selector tests check the relative import graph and the preload passed by path.
 const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/src/cli/commands/agent-skills.ts",
@@ -133,13 +161,15 @@ const affectsPlatformBuild = (path: string): boolean =>
 
 export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   const providerChanges = paths.some(affectsProviders);
+  const arm64PlanningChanges = paths.some(affectsArm64Planning);
+  const changes = { providerChanges, arm64PlanningChanges };
   if (paths.includes(".bun-version"))
-    return { profile: "runtime", broad: true, reason: "Bun toolchain change", providerChanges };
+    return { profile: "runtime", broad: true, reason: "Bun toolchain change", ...changes };
   if (paths.some(affectsPlatformBuild))
-    return { profile: "runtime", broad: true, reason: "platform build path", providerChanges };
-  if (paths.length === 0) return { profile: "runtime", broad: false, reason: "empty diff", providerChanges };
+    return { profile: "runtime", broad: true, reason: "platform build path", ...changes };
+  if (paths.length === 0) return { profile: "runtime", broad: false, reason: "empty diff", ...changes };
   if (providerChanges)
-    return { profile: "providers", broad: false, reason: "provider or CI coverage path", providerChanges };
+    return { profile: "providers", broad: false, reason: "provider or CI coverage path", ...changes };
   let profile: CiProfile = "docs";
   for (const path of paths) {
     if (path.startsWith("docs/guides/")) {
@@ -153,12 +183,12 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
       (path.startsWith("docs/") && /\.(md|mdx)$/.test(path))
     )
       continue;
-    return { profile: "runtime", broad: false, reason: "runtime or unknown path", providerChanges };
+    return { profile: "runtime", broad: false, reason: "runtime or unknown path", ...changes };
   }
-  return { profile, broad: false, reason: "changed paths", providerChanges };
+  return { profile, broad: false, reason: "changed paths", ...changes };
 };
 
-type SelectionState = Pick<CiSelection, "broad" | "profile" | "mergeQueue">;
+type SelectionState = Pick<CiSelection, "broad" | "profile" | "mergeQueue" | "arm64PlanningChanges">;
 
 const profileSelected = (tier: CiProfile, profile: CiProfile): boolean =>
   PROFILES.indexOf(profile) >= PROFILES.indexOf(tier);
@@ -169,14 +199,21 @@ export const jobSelected = (tier: CiTier, selection: SelectionState): boolean =>
     case "broad":
       return false;
     case "merge-queue":
-      return selection.mergeQueue && profileSelected("guides", selection.profile);
+      return (
+        (selection.mergeQueue || selection.arm64PlanningChanges) &&
+        profileSelected("guides", selection.profile)
+      );
     default:
       return profileSelected(tier, selection.profile);
   }
 };
 
 const SELECTION_STATES: readonly SelectionState[] = PROFILES.flatMap((profile) =>
-  [false, true].flatMap((broad) => [false, true].map((mergeQueue) => ({ profile, broad, mergeQueue }))),
+  [false, true].flatMap((broad) =>
+    [false, true].flatMap((mergeQueue) =>
+      [false, true].map((arm64PlanningChanges) => ({ profile, broad, mergeQueue, arm64PlanningChanges })),
+    ),
+  ),
 );
 
 // True when every selection that runs a job of `tier` also runs a job of `need`.
@@ -194,7 +231,7 @@ export const jobCondition = (tier: CiTier): string => {
     case "broad":
       return broad;
     case "merge-queue":
-      return `${broad} || (needs.selection.outputs.merge_queue == 'true' && (${profileCondition("guides")}))`;
+      return `${broad} || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (${profileCondition("guides")}))`;
     default:
       return `${broad} || ${profileCondition(tier)}`;
   }

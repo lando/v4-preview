@@ -31,10 +31,8 @@ services:
       artifact:
         - "apt-get update && apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev && rm -rf /var/lib/apt/lists/*"
         - "docker-php-ext-install -j\"$(nproc)\" ftp soap sockets xsl"
-    mounts:
-      - source: ./php.ini
-        target: /usr/local/etc/php/conf.d/zz-magento.ini
-        readOnly: true
+    ini:
+      memory_limit: 2G
   database:
     type: mariadb
     creds:
@@ -72,12 +70,6 @@ tooling:
 ```
 
 These sample credentials initialize a new database. If you followed an earlier version of this guide, keep your existing database credentials and Magento connection settings rather than changing them to match the example. If you intentionally change `creds`, `lando start` applies the new settings to MariaDB without deleting its data. Update Magento's connection files separately. See [Keep database credentials in sync](../tooling/db-creds-apply.mdx).
-
-Save this as `php.ini` beside it:
-
-```ini
-memory_limit = 2G
-```
 
 Start the services and check their versions:
 
@@ -285,7 +277,7 @@ This command checks PHP style, not whether the module works or its XML is valid.
 ## Adjust the development setup
 
 - `webroot: pub` keeps non-public application files outside Apache's document root. `allowOverride: true` enables Magento's `.htaccess` rules; Lando enables `mod_rewrite` for this PHP service.
-- `php.ini` applies the same 2 GB memory limit to CLI PHP and Apache. `lando magento` runs from `/app` as `www-data`, matching the web server's PHP worker.
+- `ini:` applies the same 2 GB memory limit to CLI PHP and Apache. See [Change PHP settings](./php-settings.mdx). `lando magento` runs from `/app` as `www-data`, matching the web server's PHP worker.
 - `database` and `search` are internal service names, not hostnames to open in your browser. OpenSearch's security plugin is disabled. Don't publish its port for other machines.
 - `vendor` is in your project directory, so your host editor reads the same packages PHP does. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx).
 - This small local stack uses filesystem caches and the database-backed message queue. Redis or Valkey, RabbitMQ, Varnish, email delivery, and production deployment need their own configuration; they aren't established by this walkthrough.
@@ -306,7 +298,7 @@ This command checks PHP style, not whether the module works or its XML is valid.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"pub\",\\s*\"allowOverride\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "ftp soap sockets xsl" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-magento\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ini\":\\s*\\{\"memory_limit\":\\s*\"2G\"\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"search\":\\s*\\{[^}]*\"type\":\\s*\"opensearch\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"user\":\\s*\"www-data\",\\s*\"service\":\\s*\"appserver\"" } }} />

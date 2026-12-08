@@ -114,6 +114,8 @@ const authored = (type: MountPlan["type"], target: string): MountPlan => {
       return { ...common, type, store: "data" };
     case "tmpfs":
       return { ...common, type };
+    case "inline":
+      return { ...common, type, readOnly: true, content: "x=1\n", mode: 0o444 };
     default:
       return type satisfies never;
   }
@@ -155,6 +157,15 @@ const overlaps: ReadonlyArray<{
     outcome: { bound: without("/etc/profile.d/zz-lando-service-path.sh") },
   },
   { mount: authored("bind", "/etc/profile.d/other.sh"), outcome: { bound: helperTargets } },
+  // An inline file is a read-only bind of a private copy, so it claims its target like a bind.
+  {
+    mount: authored("inline", "/usr/local/bin/lando-drupal-scaffold"),
+    outcome: { refused: "/usr/local/bin/lando-drupal-scaffold" },
+  },
+  {
+    mount: authored("inline", "/etc/profile.d/zz-lando-service-path.sh"),
+    outcome: { bound: without("/etc/profile.d/zz-lando-service-path.sh") },
+  },
   // Exact targets compare canonically.
   {
     mount: authored("bind", "/usr/local//bin/./lando-create-project/"),

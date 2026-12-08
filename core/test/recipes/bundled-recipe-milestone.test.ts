@@ -42,9 +42,9 @@ const snapshotFor = (recipeId: string): RecipeSnapshot => {
 };
 
 describe("bundled recipe conversion milestone", () => {
-  it("ships exactly twenty-six bundled recipe ids", () => {
-    expect(BUNDLED_IDS.length).toBe(26);
-    expect(new Set(BUNDLED_IDS).size).toBe(26);
+  it("ships exactly twenty-seven bundled recipe ids", () => {
+    expect(BUNDLED_IDS.length).toBe(27);
+    expect(new Set(BUNDLED_IDS).size).toBe(27);
   });
 
   it("registers one decomposer per bundled id and none beyond the set", () => {

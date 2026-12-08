@@ -15,7 +15,7 @@ cd drupal-cms-demo
 lando start
 ```
 
-Init writes `.lando.yml` and `.lando/php/drupal-cms.ini` in `drupal-cms-demo/`. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
+Init creates `drupal-cms-demo/` and writes only `.lando.yml` there. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
 When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
@@ -27,7 +27,7 @@ The first `lando start` downloads Drupal CMS 2, project-local Drush, and the PHP
 lando drupal-cms-install
 ```
 
-`lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. The generated PHP ini sets a 512M memory limit for Drush and web requests. Don't install with `lando dr install`: Drupal core's installer always uses SQLite and ignores the recipe database.
+`lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline) gives Drush and web requests a 512M memory limit, enough for the install. Don't install with `lando dr install`: Drupal core's installer always uses SQLite and ignores the recipe database.
 
 To scaffold and install in `docroot/` instead of `web/`, pass `--answer=webroot=docroot` to `lando init`. For a new scaffold, use one directory name, not a nested path.
 
@@ -60,7 +60,7 @@ Each prints `200`. Anything else means Drupal didn't render the page, so check `
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, `.lando/php/drupal-cms.ini` at 512M, Git installed at build for the pinned SVG Image source |
+| `appserver` | `php:8.4`, `framework: drupal`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, Git installed at build for the pinned SVG Image source |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
 
@@ -156,18 +156,29 @@ lando db:restore before-update --yes
 
 ## Change PHP settings
 
-Edit `.lando/php/drupal-cms.ini`. It's mounted read-only into `appserver`, so a restart picks it up without a rebuild:
+The recipe adds no PHP settings of its own. `appserver` starts from [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 512M memory limit and uploads of up to 100 MB. To change a value, set it under `ini:` on `appserver`:
 
-```ini
-memory_limit = 1G
-upload_max_filesize = 64M
-post_max_size = 64M
+```sh
+lando app:config:set services.appserver.ini.memory_limit 1G
 ```
+
+That adds this to `.lando.yml`, beside the rest of the `appserver` block the recipe wrote:
+
+```yaml
+services:
+  appserver:
+    ini:
+      memory_limit: 1G
+```
+
+A restart applies it without a rebuild:
 
 ```sh
 lando restart
 lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'
 ```
+
+That prints `1G`. [Change PHP settings](../services/php-settings.mdx) covers every other directive, and [Change upload size limits](../services/php-upload-limits.mdx) covers the upload settings.
 
 ## Debug with Xdebug
 
@@ -237,7 +248,6 @@ lando exec appserver -- php -v
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcbf\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drupal-cms-install\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify file="{{appName}}/.lando/php/drupal-cms.ini" expect={{ regex: "memory_limit\\s*=\\s*512M" }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -306,6 +316,6 @@ That removes containers and networks. Volumes stay unless you pass `--volumes` o
 - [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)
 - [Add Mailpit](../services/mailpit.mdx)
 - [Compile PHP theme assets with Node](../services/node-theme-assets.mdx)
-- [Mount a custom php.ini](../services/php-customization.mdx)
+- [Change PHP settings](../services/php-settings.mdx)
 - [Add PHP](../services/php.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

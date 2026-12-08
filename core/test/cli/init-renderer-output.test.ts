@@ -137,7 +137,7 @@ describe("init recipe output through the command renderer", () => {
       expect(screen).toContain("Run 'lando start'");
       expect(screen.match(/\u256D\u2500 apps:init/g)).toHaveLength(1);
       expect(screen.match(/Run 'lando start'/g)).toHaveLength(1);
-      expect(screen).toContain("Rendered 2 files");
+      expect(screen).toMatch(/Rendered 1 file\b/);
       expect(base.stdout()).toContain("Run 'lando start'");
       expect(base.stdout()).not.toContain("apps:init");
     });
