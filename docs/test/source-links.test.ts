@@ -157,6 +157,28 @@ describe("source links", () => {
     expect(serialized).toContain('"url":"./guides/library/embedding-runtime.mdx"');
   });
 
+  test.each(["tags: [broken", "tags: *missing", "title: one\ntitle: two"])(
+    "keeps build inventory strict and omits malformed pages only for lint: %s",
+    async (malformed) => {
+      const directory = await mkdtemp(resolve(tmpdir(), "lando-doc-frontmatter-"));
+      temporary.push(directory);
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: directory }).exitCode).toBe(0);
+      await mkdir(resolve(directory, "docs/guides"), { recursive: true });
+      const bad = resolve(directory, "docs/guides/bad.mdx");
+      const good = resolve(directory, "docs/guides/good.mdx");
+      await writeFile(bad, `---\n${malformed}\n---\n`);
+      await writeFile(good, "---\nslug: custom/good\n---\n");
+
+      await expect(createSourceLinkInventory(directory, "/v4-preview/")).rejects.toThrow();
+      const inventory = await createSourceLinkInventory(directory, "/v4-preview/", undefined, {
+        skipInvalidFrontmatter: true,
+      });
+      expect([...inventory.pages]).toEqual([[good, "custom/good"]]);
+      expect(resolveSourceLink("./good.mdx", bad, inventory)).toBe("/v4-preview/custom/good/");
+      await expect(createSourceLinkInventory(directory, "/v4-preview/")).rejects.toThrow();
+    },
+  );
+
   test("inventories actual source files and publishes generated schema bytes without replacing editor schemas", async () => {
     // Given a miniature checkout with generated artifacts, when inventoried and published, then only real pages and assets get routes.
     const directory = await mkdtemp(resolve(tmpdir(), "lando-doc-links-"));

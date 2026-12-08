@@ -75,6 +75,60 @@ describe("guide links", () => {
     ).toEqual([]);
   });
 
+  test.each(["tags: [broken", "tags: *missing", "id: duplicate"])(
+    "reports malformed frontmatter and continues checking other files: %s",
+    async (malformed) => {
+      const directory = await mkdtemp(resolve(tmpdir(), "lando-guide-frontmatter-"));
+      try {
+        expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: directory }).exitCode).toBe(0);
+        await mkdir(resolve(directory, "docs/guides/services"), { recursive: true });
+        await mkdir(resolve(directory, "docs/contributing"), { recursive: true });
+        await writeFile(resolve(directory, "docs/contributing/broken.md"), "---\ntitle: [broken\n---\n");
+        await writeFile(
+          resolve(directory, "docs/guides/services/a-bad.mdx"),
+          `---\nid: bad\nprovider: test\n${malformed}\n---\n`,
+        );
+        await writeFile(
+          resolve(directory, "docs/guides/services/b-other.mdx"),
+          content('<Guide><Variable name="unused" value="x" /></Guide>'),
+        );
+        await writeFile(
+          resolve(directory, "docs/guides/services/c-link.mdx"),
+          content("[PHP](/guides/services/php/)"),
+        );
+        await writeFile(
+          resolve(directory, "docs/guides/services/php.mdx"),
+          "---\nid: php\nprovider: test\n---\n",
+        );
+        const { diagnostics } = await lintGuides(directory);
+        expect(diagnostics).toEqual([
+          expect.objectContaining({
+            sourcePath: "docs/guides/services/a-bad.mdx",
+            line: 1,
+            column: 1,
+            code: "guide.transcript.parse",
+            message: expect.stringContaining("Invalid guide frontmatter at docs/guides/services/a-bad.mdx"),
+          }),
+          expect.objectContaining({
+            sourcePath: "docs/guides/services/b-other.mdx",
+            line: 6,
+            column: 8,
+            code: "guide.structure.placement",
+          }),
+          expect.objectContaining({
+            sourcePath: "docs/guides/services/c-link.mdx",
+            line: 6,
+            column: 1,
+            code: "guide.link.source-path",
+            message: expect.stringContaining("use ./php.mdx instead of /guides/services/php/"),
+          }),
+        ]);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
   test("uses the real docs inventory in a full repository lint", async () => {
     const directory = await mkdtemp(resolve(tmpdir(), "lando-guide-link-lint-"));
     try {

@@ -49,7 +49,10 @@ export const docsPageId = (entry: string, data: Record<string, unknown>): string
         .join("/")
         .replace(/\/index$/, "");
 
-const createSourcePageInventory = async (root: string): Promise<ReadonlyMap<string, string>> => {
+const createSourcePageInventory = async (
+  root: string,
+  skipInvalidFrontmatter: boolean,
+): Promise<ReadonlyMap<string, string>> => {
   const docsRoot = resolve(root, "docs");
   const pages = new Map<string, string>();
   for (const entry of await glob([...docsPatterns], {
@@ -61,7 +64,13 @@ const createSourcePageInventory = async (root: string): Promise<ReadonlyMap<stri
     if (!within(root, await realpath(path))) continue;
     const source = await readFile(path, "utf8");
     const frontmatter = /^\uFEFF?---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/.exec(source)?.[1];
-    const data: unknown = frontmatter === undefined ? {} : parseYaml(frontmatter);
+    let data: unknown;
+    try {
+      data = frontmatter === undefined ? {} : parseYaml(frontmatter);
+    } catch (error) {
+      if (skipInvalidFrontmatter) continue;
+      throw error;
+    }
     const metadata = typeof data === "object" && data !== null && !Array.isArray(data) ? data : {};
     pages.set(path, docsPageId(slash(entry), metadata as Record<string, unknown>));
   }
@@ -82,9 +91,10 @@ export const createSourceLinkInventory = async (
   repoRoot: string,
   base: string,
   site?: string,
+  options: { readonly skipInvalidFrontmatter?: boolean } = {},
 ): Promise<SourceLinkInventory> => {
   const root = await realpath(repoRoot);
-  const pages = await createSourcePageInventory(root);
+  const pages = await createSourcePageInventory(root, options.skipInvalidFrontmatter ?? false);
   // Only Git-tracked repository paths have a meaningful blob/tree destination.
   const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
   const files = new Set<string>();

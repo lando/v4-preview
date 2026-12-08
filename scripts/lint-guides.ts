@@ -179,7 +179,10 @@ export const lintGuides = async (
   const diagnostics: GuideLintDiagnostic[] = [];
   const documents: CoverageLintDocument[] = [];
   const unchecked = new Set<string>();
-  const sourceLinks = await createSourceLinkInventory(root, DOCS_BASE, DOCS_SITE);
+  // The per-file parser below owns malformed-frontmatter diagnostics and continuation.
+  const sourceLinks = await createSourceLinkInventory(root, DOCS_BASE, DOCS_SITE, {
+    skipInvalidFrontmatter: true,
+  });
   for (const sourcePath of await discoverLintFiles(root, options.guideRoot)) {
     const content = await Bun.file(resolve(root, sourcePath)).text();
     let mdx: Root;
