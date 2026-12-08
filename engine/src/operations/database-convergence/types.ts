@@ -54,24 +54,43 @@ export interface AdapterContext {
   ) => SqlCredentialApplyError;
 }
 
+/** Which identity an observation proves for its own login: the Lando-owned or another administrator. */
+export type AdminProof = "managed" | "administrator";
+
+/** The read-only facts one catalog observation gathers as the selected administrator. */
+export interface ObservationRequest {
+  /** Prove the observing login's identity and privilege as part of the observation. */
+  readonly proof?: AdminProof;
+  /** Prove the reserved administrator absent and return the write that adopts this credential. */
+  readonly adopt?: AdminCredential;
+  /** Report the other user databases when the delta creates the requested one. */
+  readonly siblings?: boolean;
+}
+
+export interface CatalogFacts {
+  readonly delta: readonly CredentialStep[];
+  readonly adoption?: ClientRequest;
+  readonly siblings?: readonly string[];
+}
+
+export type CatalogObservation =
+  | { readonly kind: "unproven" }
+  | ({ readonly kind: "observed" } & CatalogFacts);
+
 export interface CredentialAdapter {
-  readonly listSiblings?: (
-    admin: AdminCredential,
-  ) => Effect.Effect<readonly string[], SqlCredentialApplyError>;
   readonly managed?: {
     readonly prove: (candidate: AdminCredential) => Effect.Effect<boolean, SqlCredentialApplyError>;
-    readonly adoption: (
-      admin: AdminCredential,
-      managed: AdminCredential,
-    ) => Effect.Effect<ClientRequest, SqlCredentialApplyError>;
   };
   readonly admin: (
     candidate: AdminCredential,
   ) => Effect.Effect<"accepted" | "rejected" | "insufficient-privilege", SqlCredentialApplyError>;
-  readonly delta: (
+  readonly observe: (
     admin: AdminCredential,
-  ) => Effect.Effect<readonly CredentialStep[], SqlCredentialApplyError>;
+    request: ObservationRequest,
+  ) => Effect.Effect<CatalogObservation, SqlCredentialApplyError>;
+  /** Observe after the writes; a database still recovering is observed again, never written. */
   readonly verify: (
     admin: AdminCredential,
-  ) => Effect.Effect<readonly CredentialStep[], SqlCredentialApplyError>;
+    proof: AdminProof,
+  ) => Effect.Effect<CatalogObservation, SqlCredentialApplyError>;
 }

@@ -13,6 +13,7 @@ import type {
   ClientRequest,
   ClientResult,
 } from "../../src/operations/database-convergence/types.ts";
+import { observedDelta } from "./database-convergence-support.ts";
 
 const SECRET = "desired-s3cret";
 const ADMIN_SECRET = "admin-s3cret";
@@ -73,10 +74,10 @@ const runAdmin = (ctx: AdapterContext, candidate: AdminCredential) =>
   Effect.runPromise(postgres(ctx).admin(candidate));
 
 const runDelta = (ctx: AdapterContext, admin: AdminCredential) =>
-  Effect.runPromise(postgres(ctx).delta(admin));
+  Effect.runPromise(observedDelta(postgres(ctx), admin));
 
 const runDeltaExit = (ctx: AdapterContext, admin: AdminCredential) =>
-  Effect.runPromiseExit(postgres(ctx).delta(admin));
+  Effect.runPromiseExit(observedDelta(postgres(ctx), admin));
 
 const argvText = (request: ClientRequest | undefined): string => request?.argv.join(" ") ?? "";
 const sqlText = (request: ClientRequest | undefined): string => request?.stdin ?? argvText(request);
@@ -194,7 +195,7 @@ describe("postgres credential adapter", () => {
       Effect.runPromise(adapter.admin({ user: "lando", password: ADMIN_SECRET, explicit: true })),
     ).resolves.toBe("accepted");
     const steps = await Effect.runPromise(
-      adapter.delta({ user: "lando", password: ADMIN_SECRET, explicit: true }),
+      observedDelta(adapter, { user: "lando", password: ADMIN_SECRET, explicit: true }),
     );
     expect(steps.map((step) => step.members)).toEqual([["database"]]);
     expect(requests.every((request) => request.argv.includes("10.89.0.7"))).toBe(true);
@@ -469,4 +470,45 @@ describe.skipIf(process.platform === "win32")("postgres matched batch negative c
   ])("does not match when the wrong password fails another way: %s", async (denied) => {
     expect((await runMatchedBatch(denied)).exitCode).not.toBe(0);
   });
+});
+
+describe("postgres administrator adoption", () => {
+  const admin: AdminCredential = { user: "postgres", password: "" };
+  const managed: AdminCredential = { user: "lando_admin", password: "" };
+
+  test.each([
+    ["absent", "f", "observed"],
+    ["blocked", "t", "refused"],
+  ] as const)(
+    "reads whether adoption is %s with the role and database inventory",
+    async (_case, blocked, outcome) => {
+      const requests: ClientRequest[] = [];
+      const ctx = contextOf({
+        handle: (request) => {
+          requests.push(request);
+          if (isInventory(request)) return result({ state: "accepted", stdout: `t\tt\t${blocked}\n` });
+          if (isTcpLogin(request))
+            return request.argv.includes("lando-trust-control-31-6-x") || request.env?.PGPASSWORD !== SECRET
+              ? result({ state: "rejected" })
+              : result({ state: "accepted", stdout: "1\n" });
+          return result({ state: "unverified", exitCode: 2, stderr: "unexpected request" });
+        },
+      });
+
+      const exit = await Effect.runPromiseExit(postgres(ctx).observe(admin, { adopt: managed }));
+
+      expect(requests.filter((request) => sqlText(request).includes("pg_hba_file_rules"))).toEqual(
+        requests.filter(isInventory),
+      );
+      if (outcome === "observed")
+        expect(exit).toMatchObject({
+          _tag: "Success",
+          value: { kind: "observed", delta: [], adoption: { argv: expect.arrayContaining(["-c"]) } },
+        });
+      else
+        expect(exit).toMatchObject(
+          Exit.fail(expect.objectContaining({ message: expect.stringContaining("administrator adoption") })),
+        );
+    },
+  );
 });
