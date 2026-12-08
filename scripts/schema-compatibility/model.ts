@@ -54,7 +54,6 @@ export interface CompatibilityReview {
   readonly changes: ReadonlyArray<CompatibilityReviewChange>;
 }
 
-/** A review together with the file slug it is stored under. */
 export interface CompatibilityReviewFile {
   readonly slug: string;
   readonly review: CompatibilityReview;

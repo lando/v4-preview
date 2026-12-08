@@ -14,7 +14,6 @@ import type {
 } from "./model.ts";
 import { isJsonObject, isPersistedStoreId } from "./model.ts";
 
-/** Repo-relative directory holding one `<slug>.json` file per reviewed change. */
 export const COMPATIBILITY_REVIEWS_DIR = "sdk/compatibility-exceptions";
 export const REVIEW_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FIX_COMMAND = "Run bun run fix:compat-exceptions.";
@@ -138,7 +137,6 @@ export const parseCompatibilityReview = (text: string, source: string): Compatib
   };
 };
 
-/** Canonical order: changes by fingerprint, locations by surface then path. */
 export const normalizeCompatibilityReview = (review: CompatibilityReview): CompatibilityReview => ({
   ...review,
   changes: [...review.changes]
@@ -146,11 +144,9 @@ export const normalizeCompatibilityReview = (review: CompatibilityReview): Compa
     .sort((left, right) => compareText(left.fingerprint, right.fingerprint)),
 });
 
-/** The exact bytes a review file holds. */
 export const formatCompatibilityReview = (review: CompatibilityReview): string =>
   `${JSON.stringify(review, null, 2)}\n`;
 
-/** Cross-file rules: slug file names, and each fingerprint reviewed in exactly one file. */
 export const validateCompatibilityReviews = (
   files: ReadonlyArray<CompatibilityReviewFile>,
   directory: string,
@@ -200,7 +196,6 @@ export const loadCompatibilityReviews = (directory: string): ReadonlyArray<Compa
   return files.map(({ slug, review }) => ({ slug, review }));
 };
 
-/** One entry per reviewed change, carrying its review's justification and persisted-state proof. */
 export const flattenCompatibilityReviews = (
   files: ReadonlyArray<CompatibilityReviewFile>,
 ): ReadonlyArray<CompatibilityException> =>
@@ -212,18 +207,14 @@ export const flattenCompatibilityReviews = (
     })),
   );
 
-const fixReviewFiles = async (): Promise<void> => {
-  const files = readReviewFiles(COMPATIBILITY_REVIEWS_DIR);
-  validateCompatibilityReviews(files, COMPATIBILITY_REVIEWS_DIR);
-  for (const { slug, review, text } of files) {
-    const canonical = formatCompatibilityReview(normalizeCompatibilityReview(review));
-    if (canonical !== text) await Bun.write(join(COMPATIBILITY_REVIEWS_DIR, `${slug}.json`), canonical);
-  }
-};
-
 if (import.meta.main) {
   try {
-    await fixReviewFiles();
+    const files = readReviewFiles(COMPATIBILITY_REVIEWS_DIR);
+    validateCompatibilityReviews(files, COMPATIBILITY_REVIEWS_DIR);
+    for (const { slug, review, text } of files) {
+      const canonical = formatCompatibilityReview(normalizeCompatibilityReview(review));
+      if (canonical !== text) await Bun.write(join(COMPATIBILITY_REVIEWS_DIR, `${slug}.json`), canonical);
+    }
   } catch (error) {
     if (!(error instanceof SchemaCompatibilityInputError)) throw error;
     process.stderr.write(

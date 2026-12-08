@@ -352,12 +352,12 @@ The checker creates a detached temporary worktree at that commit, installs its d
 
 Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings. For findings that need review, it prints each review file to write under `sdk/compatibility-exceptions/`, headed by its path:
 
-- `NEW REVIEW` is a file to create. It lists the unreviewed changes, each with the surfaces and paths that embed it, and an empty `justification` for you to fill in. Rename the suggested slug if a better one fits; file names are lowercase kebab-case.
-- `UPDATE REVIEW` is the full new content of an existing file that already reviews the change's fingerprint or its locations. This usually means a merge with `main` replaced a reviewed change with a combined one. Replace the file and check that its justification still covers the change.
+- `NEW REVIEW`: create the file and fill in `justification`. You can rename the suggested slug using lowercase kebab-case.
+- `UPDATE REVIEW`: replace the existing file and check that its justification still holds. The gate found a matching fingerprint or location, for example after a merge changed the fingerprint.
 
 One file carries one justification and, for persisted stores, one `persistedState`, so changes on different persisted store sets get separate files. The `fingerprint` identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions. The `locations` list the surfaces and paths where the change is accepted. A later change at the same path has a different fingerprint and needs its own review. A change stops matching once it is in the base ref and may be pruned then; delete a file once all its changes are pruned.
 
-Review files must be canonical: changes in `fingerprint` order, locations in surface and path order, two-space JSON. Run `bun run fix:compat-exceptions` from the repo root to rewrite every review file that way; it also rejects a fingerprint that appears in two files. In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order. The fix command does not touch that file.
+Run `bun run fix:compat-exceptions` from the repo root to sort changes by fingerprint, locations by surface and path, and format files as two-space JSON. It rejects fingerprints shared by two files. Sort `HOME_GUIDES` rows in `scripts/guides/home-guides.ts` separately, by feature.
 
 A branch that still edits the retired `sdk/compatibility-exceptions.json` conflicts with its deletion on `main`. Keep the deletion, run `bun run check:schema-compatibility`, and write the review files it prints with your justifications. For a conflict in `HOME_GUIDES`, start from `main`'s file and reapply only your rows in feature order. Then run:
 

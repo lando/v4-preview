@@ -19,12 +19,7 @@ import type {
 
 type LocatedFinding = CompatibilityFinding & { readonly surface: string };
 
-/**
- * A review file to write. `new` is a file that does not exist yet, with an empty
- * justification the loader rejects until a reviewer writes one; `update` is the
- * full replacement for an existing file whose fingerprint or locations the
- * unreviewed changes belong to. `fingerprints` names the changes it adds.
- */
+/** New reviews require a justification before loading; updates replace the entire existing file. */
 export interface CompatibilityReviewSuggestion {
   readonly kind: "new" | "update";
   readonly slug: string;
@@ -205,7 +200,6 @@ const describeSuggestion = (suggestion: CompatibilityReviewSuggestion): string =
   }
 };
 
-/** Exactly what to write where, one complete file per review. */
 export const formatReviewSuggestions = (
   suggestions: ReadonlyArray<CompatibilityReviewSuggestion>,
 ): string => {
