@@ -16,7 +16,14 @@ import {
   documentModel,
 } from "./yaml-document-model";
 import { type RenderedDocument, renderDocument } from "./yaml-document-render";
-import { type Operation, chooseOperation, expectationFor, operationChoice } from "./yaml-edit-oracle";
+import {
+  type EditExpectation,
+  type Operation,
+  chooseOperation,
+  cycleFor,
+  expectationFor,
+  operationChoice,
+} from "./yaml-edit-oracle";
 
 // Fixed seeds keep every run on the same cases; a failure prints its shrunk input and replay token.
 const SEED = 2601;
@@ -66,18 +73,10 @@ const parseRendered = (document: RenderedDocument) =>
 const commentCount = (text: string, id: number) =>
   text.match(new RegExp(`# c${id}(?!\\d)`, "g"))?.length ?? 0;
 
-const supportedEdit = ({
-  document: model,
-  operation,
-}: {
-  readonly document: DocumentModel;
-  readonly operation: Operation;
-}) =>
+const verifiedEdit = (document: RenderedDocument, expected: EditExpectation) =>
   Effect.gen(function* () {
-    const document = renderDocument(model);
     const source = document.text;
     const tree = yield* parseRendered(document);
-    const expected = expectationFor(document, operation);
     const result = yield* prepare({ source, tree, ...expected });
     if (Result.isFailure(result))
       return yield* Effect.fail(`refused ${show(source)}: ${JSON.stringify(result.failure.issues)}`);
@@ -107,8 +106,19 @@ const supportedEdit = ({
     const keptBlankLine = expected.operation === "unset" && end === source.length && /\n$/.test(before);
     if (output !== "" && /\n$/.test(output) !== (document.finalNewline || keptBlankLine))
       return yield* Effect.fail(`${context}, changing the final newline`);
-    return true;
+    return output;
   });
+
+const supportedEdit = ({
+  document,
+  operation,
+}: {
+  readonly document: DocumentModel;
+  readonly operation: Operation;
+}) => {
+  const rendered = renderDocument(document);
+  return verifiedEdit(rendered, expectationFor(rendered, operation)).pipe(Effect.as(true));
+};
 
 const edits = Arbitrary.all({ document: documentModel, choice: operationChoice }).pipe(
   Arbitrary.map(({ document, choice }) => ({
@@ -125,9 +135,51 @@ test("a supported edit changes only its model-authorized bytes and keeps every o
   );
   // Then it reparses to the model's tree with only the authorized span rewritten
   expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+  expect(result).toMatchObject({ runs: RUNS, discards: 0 });
 });
 
-const scalar = (value: Scalar): Node => ({ kind: "scalar", value });
+test("two edits retain the model's meaning and comment boundaries through empty containers", async () => {
+  const coverage = { map: 0, list: 0, compact: 0, emptyMap: 0, emptyList: 0 };
+  const result = await Effect.runPromise(
+    Arbitrary.checkEffect(
+      Arbitrary.all({ document: documentModel, choice: operationChoice }),
+      ({ document: model, choice }) =>
+        Effect.gen(function* () {
+          const document = renderDocument(model);
+          for (const { node } of document.located.values()) {
+            if (node.kind === "map" && node.fields.length === 0) coverage.emptyMap += 1;
+            if (node.kind === "list" && node.items.length === 0) coverage.emptyList += 1;
+          }
+          const cycle = cycleFor(document, choice.index);
+          if (cycle.kind === "map") coverage.map += 1;
+          if (cycle.kind === "list") coverage.list += 1;
+          if (cycle.compact) coverage.compact += 1;
+          const first = yield* verifiedEdit(document, cycle.first);
+          // The first edit changed only this span. Its replacement is the second edit's allowed span.
+          const span = {
+            start: cycle.first.span.start,
+            end: first.length - (document.text.length - cycle.first.span.end),
+          };
+          yield* verifiedEdit(
+            {
+              ...document,
+              text: first,
+              value: cycle.first.expectedTree,
+              finalNewline: /\n$/.test(first),
+            },
+            { ...cycle.second, span },
+          );
+          return true;
+        }),
+      { seed: SEED + 1, runs: RUNS },
+    ),
+  );
+  expect(result._tag, Arbitrary.formatCheckFailure(result) ?? result._tag).toBe("Passed");
+  expect(result).toMatchObject({ runs: RUNS, discards: 0 });
+  for (const [name, count] of Object.entries(coverage)) expect(count, name).toBeGreaterThan(0);
+});
+
+const scalar = (value: Scalar): Extract<Node, { kind: "scalar" }> => ({ kind: "scalar", value });
 const field = <N extends Node>(node: N, lead: ReadonlyArray<"blank" | "comment"> = []): Entry<N> => ({
   lead,
   comment: false,
@@ -146,8 +198,18 @@ const list = (items: ReadonlyArray<Entry<ItemNode>>): ListNode => ({
 });
 const lf = (root: MapNode): DocumentModel => ({ root, crlf: false, finalNewline: true });
 
-// Shrunk cases the properties found, checked by the same oracle without the generator.
+// Named regressions use the same oracle as generated cases.
 test.each<{ readonly name: string; readonly document: DocumentModel; readonly operation: Operation }>([
+  {
+    name: "a field added to an empty mapping keeps its trailing and sibling comments",
+    document: lf(mapping([field(mapping([], 1)), field(scalar(42), ["blank", "comment"])])),
+    operation: { tag: "add-field", map: ["k0"], value: 7 },
+  },
+  {
+    name: "a field added to an empty compact mapping keeps the item's trailing comment",
+    document: lf(mapping([field(list([field(mapping([], 1)), field(scalar(42), ["comment"])]))])),
+    operation: { tag: "add-field", map: ["k0", 0], value: 7 },
+  },
   {
     // k0:\n  k0: w2\n  # c0\n  +  added
     name: "a field added after a nested mapping leaves that mapping's trailing comment inside it",

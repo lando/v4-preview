@@ -140,7 +140,12 @@ export const locateYamlEdit = (
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", at);
     const final = i === segments.length - 1;
     const item = typeof segment === "number";
-    if (!final && entry.value === "{}" && typeof segments[i + 1] === "string" && entry.children.length === 0)
+    if (
+      !final &&
+      entry.value === "{}" &&
+      typeof segments[i + 1] === "string" &&
+      entry.children.every((line) => line.code.trim() === "")
+    )
       return Result.succeed({
         parent: entry,
         remaining: segments.slice(i + 1),

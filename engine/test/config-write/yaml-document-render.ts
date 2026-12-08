@@ -20,6 +20,8 @@ export interface Located {
   readonly keyStart: number;
   /** Just past a field's `:`, or past an item's marker and its padding. */
   readonly valueStart: number;
+  /** End of the entry's first line, including its line break. */
+  readonly headerEnd: number;
   /** End of the subtree's last line, including its line break and any nested trailing comments. */
   readonly end: number;
   /** Ids of the comments from the entry's leading lines through its whole subtree. */
@@ -83,7 +85,7 @@ export const renderDocument = (document: DocumentModel): RenderedDocument => {
         for (const line of node.lines) lines.push(" ".repeat(childIndent) + line);
         return;
       case "map":
-        lines.push(head + inline(commented));
+        lines.push(head + (node.fields.length === 0 ? `${separator}{}` : "") + inline(commented));
         fields(node, childIndent, path, undefined);
         return;
       case "list":
@@ -131,7 +133,8 @@ export const renderDocument = (document: DocumentModel): RenderedDocument => {
       const marker = `${" ".repeat(indent)}-${" ".repeat(1 + list.pad)}`;
       const line = lines.length;
       const node: ItemNode = item.node;
-      if (node.kind === "map") fields(node, marker.length, [...path, index], marker);
+      if (node.kind === "map" && node.fields.length > 0)
+        fields(node, marker.length, [...path, index], marker);
       else value(node, marker, "", marker.length, [...path, index], item.comment);
       record([...path, index], node, line, [indent, marker.length], firstComment);
     }
@@ -165,6 +168,7 @@ export const renderDocument = (document: DocumentModel): RenderedDocument => {
           lineStart: start(draft.line),
           keyStart: start(draft.line) + draft.keyColumn,
           valueStart: start(draft.line) + draft.valueColumn,
+          headerEnd: lineEnd(draft.line),
           end: lineEnd(draft.lastLine),
           comments: draft.comments,
         },

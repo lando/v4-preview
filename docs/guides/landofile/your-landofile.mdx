@@ -448,6 +448,8 @@ lando app:config unset 'services.web.routes[0].pathPrefix'
 
 Only that field changes; the other fields, comments, and entries keep their exact bytes. New fields go after the entry's last field. Removing the first field moves the `- ` marker onto the next field.
 
+Adding a field to an empty `{}` expands it into a block mapping. Comments and blank lines around the mapping stay in place, including in list entries.
+
 To replace a whole entry, set its index to a mapping with `--type yaml`:
 
 ```sh
@@ -1396,6 +1398,32 @@ expect(saved).not.toContain("x-buffer");
       <Verify file="flow-list-edits/.lando.yml" expect={{ regex: "    routes: # one-line list\\n      - api\\.lndo\\.site\\n      - ws\\.lndo\\.site\\n      - hostname: web\\.lndo\\.site\\n        pathPrefix: /v2\\n$" }} />
     </Step>
     <Step name="cleanup-flow-list">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="empty-map-edits" render={false} reason="Adding fields to empty mappings preserves surrounding comments and blank lines">
+    <Step name="scaffold-empty-mappings">
+      <UseFixture name="empty-map-edits" />
+    </Step>
+    <Step name="expand-empty-root-mapping">
+      <Run command="lando app:config set x-options.mode demo --format=json" />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: # options\\n  mode: demo\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - \\{\\}\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="expand-empty-list-mapping">
+      <Run command="lando app:config set 'x-items[0].mode' demo --format=json" />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: # options\\n  mode: demo\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - mode: demo\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="repeat-without-changing-bytes">
+      <Verify command="lando app:config set x-options.mode demo --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+      <Verify command="lando app:config set 'x-items[0].mode' demo --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: # options\\n  mode: demo\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - mode: demo\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="empty-the-mappings-again">
+      <Run command="lando app:config unset x-options.mode --format=json" />
+      <Run command="lando app:config unset 'x-items[0].mode' --format=json" />
+      <Verify file="empty-map-edits/.lando.yml" expect={{ regex: "^name: empty-map-edits\\nservices:\\n  web:\\n    image: nginx\\nx-options: \\{\\} # options\\n  # keep option notes\\n\\n# list notes\\nx-items:\\n  - \\{\\}\\n    # keep item notes\\n\\n  # next item\\n  - name: two\\n$" }} />
+    </Step>
+    <Step name="cleanup-empty-mappings">
       <Cleanup />
     </Step>
   </Scenario>
