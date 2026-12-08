@@ -277,7 +277,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/config/global-config.mdx",
     sources: [
       "paths/src/yaml-min.ts",
-      "paths/src/yaml-keys.ts",
       "paths/src/config-sources.ts",
       "engine/src/config/config-file-error.ts",
       "paths/src/overlay.ts",
