@@ -344,7 +344,7 @@ The `trigger.reason` values:
 | `schedule-not-declared` | No declared cron equals `--schedule`. |
 | `changed-files-required` | A path filter needs `--changed-file` or `--no-changed-files`. |
 | `schedule-required` | A schedule trigger needs `--schedule`. |
-| `filter-unsupported` | A filter pattern is outside GitHub's documented filter syntax, so only GitHub can decide it. |
+| `filter-unsupported` | A filter is empty, uses a pattern outside GitHub's documented filter syntax, or is too costly to evaluate locally, so only GitHub can decide it. |
 
 A job's `condition.status` is `always`, `never`, `when-needs-succeed` (the
 default gate on jobs with `needs`), or `runtime` with `depends` naming the

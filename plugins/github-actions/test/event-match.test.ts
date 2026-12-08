@@ -194,6 +194,25 @@ test.each(["a\\", "x[]", "?a", "a++", "a***", "[z-a]"])(
     expect(decision).toMatchObject({ status: "undetermined", reason: "filter-unsupported" });
   },
 );
+test.each(["branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore"])(
+  "an empty %s list is left to GitHub whatever the changed files",
+  async (key) => {
+    const ref = key.startsWith("tags") ? "refs/tags/v1" : "refs/heads/main";
+    for (const changedFiles of [undefined, [], ["src/a.ts"]]) {
+      const decision = await decide(`  push:\n    ${key}: []`, push(ref, changedFiles));
+      expect(decision).toMatchObject({ status: "undetermined", reason: "filter-unsupported" });
+    }
+  },
+);
+test("an unsupported path pattern is still decided by a known-empty diff", async () => {
+  const on = (key: string) => `  push:\n    ${key}: ['[z-a]']`;
+  expect((await decide(on("paths"), push("refs/heads/main"))).reason).toBe("changed-files-required");
+  expect((await decide(on("paths"), push("refs/heads/main", []))).reason).toBe("path-filter");
+  expect((await decide(on("paths-ignore"), push("refs/heads/main", []))).reason).toBe("path-ignore");
+  expect((await decide(on("paths"), push("refs/heads/main", ["src/a.ts"]))).reason).toBe(
+    "filter-unsupported",
+  );
+});
 test("an expensive pattern stops at the work budget instead of running unbounded", async () => {
   const pattern = `${"*a".repeat(255)}b`;
   const decision = await decide(

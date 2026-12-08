@@ -70,7 +70,7 @@ const remediation: Record<UndeterminedReason, string> = {
     "This workflow filters on changed paths. Pass --changed-file <path> for each changed file, or --no-changed-files when the diff is empty.",
   "schedule-required": "Pass --schedule '<cron>' with the declared cron expression that fired.",
   "filter-unsupported":
-    "This filter uses a pattern outside GitHub's documented filter syntax, or one too costly to evaluate locally, so only GitHub can decide it.",
+    "This filter is empty, uses a pattern outside GitHub's documented filter syntax, or is too costly to evaluate locally, so only GitHub can decide it.",
 };
 class Undetermined extends Error {
   constructor(
@@ -83,19 +83,21 @@ class Undetermined extends Error {
 const defaultActivities = ["opened", "synchronize", "reopened"];
 
 // Validate only the filters the request consults; an unsupported pattern stops at that filter.
-const filterMatches = (filter: EventFilter, value: string, budget: FilterBudget): boolean => {
+// GitHub documents no meaning for an empty list, so it is not read as "matches nothing" or as absent.
+const compileFilter = (filter: EventFilter): ((value: string, budget: FilterBudget) => boolean) => {
   const compiled = filter.patterns.map(compileFilterPattern);
-  if (compiled.length === 0 || compiled.length > 128)
-    throw new Undetermined("filter-unsupported", filter.source);
   const patterns = compiled.flatMap((pattern) => (pattern === undefined ? [] : [pattern]));
-  if (patterns.length !== compiled.length || value.length > 4096)
+  if (patterns.length === 0 || patterns.length !== compiled.length || patterns.length > 128)
     throw new Undetermined("filter-unsupported", filter.source);
-  try {
-    return orderedFilterMatch(patterns, value, budget);
-  } catch (error) {
-    if (error instanceof FilterLimit) throw new Undetermined("filter-unsupported", filter.source);
-    throw error;
-  }
+  return (value, budget) => {
+    if (value.length > 4096) throw new Undetermined("filter-unsupported", filter.source);
+    try {
+      return orderedFilterMatch(patterns, value, budget);
+    } catch (error) {
+      if (error instanceof FilterLimit) throw new Undetermined("filter-unsupported", filter.source);
+      throw error;
+    }
+  };
 };
 
 const notMatched = (reason: NotMatchedReason, source: LanguageSource): TriggerDecision => ({
@@ -120,9 +122,9 @@ const refFilters = (
       trigger.filters[kind === "tag" ? "branches-ignore" : "tags-ignore"];
     return other === undefined ? undefined : notMatched("ref-kind", other.source);
   }
-  if (include !== undefined && !filterMatches(include, name, budget))
+  if (include !== undefined && !compileFilter(include)(name, budget))
     return notMatched(kind === "tag" ? "tag-filter" : "branch-filter", include.source);
-  if (ignore !== undefined && filterMatches(ignore, name, budget))
+  if (ignore !== undefined && compileFilter(ignore)(name, budget))
     return notMatched(kind === "tag" ? "tag-ignore" : "branch-ignore", ignore.source);
   return undefined;
 };
@@ -137,10 +139,18 @@ const pathFilters = (
   if (consulted === undefined) return undefined;
   if (include !== undefined && ignore !== undefined)
     throw new Undetermined("filter-unsupported", ignore.source);
+  // No diff can decide an empty list, so asking for changed files would not help.
+  if (consulted.patterns.length === 0) throw new Undetermined("filter-unsupported", consulted.source);
   if (changedFiles === undefined) throw new Undetermined("changed-files-required", consulted.source);
-  if (include !== undefined && !changedFiles.some((file) => filterMatches(include, file, budget)))
+  // A known-empty diff is decided without reading the patterns.
+  if (changedFiles.length === 0)
+    return include !== undefined
+      ? notMatched("path-filter", include.source)
+      : notMatched("path-ignore", consulted.source);
+  const matches = compileFilter(consulted);
+  if (include !== undefined && !changedFiles.some((file) => matches(file, budget)))
     return notMatched("path-filter", include.source);
-  if (ignore !== undefined && changedFiles.every((file) => filterMatches(ignore, file, budget)))
+  if (ignore !== undefined && changedFiles.every((file) => matches(file, budget)))
     return notMatched("path-ignore", ignore.source);
   return undefined;
 };
