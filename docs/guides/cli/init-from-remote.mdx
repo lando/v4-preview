@@ -39,8 +39,9 @@ lando init --source=git --url=<git-url> --path=packages/my-recipe
 
 A private HTTPS repository uses the credentials your Git credential helper
 stores for that server: when the server asks for credentials, Lando retries the
-fetch through host Git, which signs in with them. That needs Git installed, and
-it never prompts. If no stored credentials work, init fails with
+fetch through host Git, which signs in with them, or with your SSH keys when
+your Git config rewrites that server's HTTPS URLs to SSH. That needs Git
+installed, and it never prompts. If no stored credentials work, init fails with
 `RecipeSourceError` kind `auth`. Store credentials for the server (on GitHub,
 `gh auth login` followed by `gh auth setup-git`), or use the repository's SSH URL.
 When a source needs host Git and Git isn't installed, init fails with kind

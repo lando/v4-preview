@@ -13,10 +13,21 @@ const credentialScope = (source: string, message: string) =>
       "Use the repository's canonical HTTPS URL without credentials, a query, or a fragment, or use its SSH URL.",
   });
 
+/** The host of an SSH or scp-style Git URL, lowercased. */
+const sshHost = (url: string): string | undefined => {
+  if (/^(?:ssh|git\+ssh|ssh\+git):\/\//iu.test(url))
+    return URL.parse(url.replace(/^[^:]+:/u, "ssh:"))?.hostname.toLowerCase();
+  return /^(?:[^@/:]+@)?(\[[^\]]+\]|[^:/]+):(?!\/\/)/u
+    .exec(url)?.[1]
+    ?.replace(/^\[|\]$/gu, "")
+    .toLowerCase();
+};
+
 /**
  * Run one HTTPS network command through host Git with the user's stored credentials,
  * pinned to the origin that challenged: no redirects, verified TLS, and no `insteadOf`
- * rewrite to another origin or protocol.
+ * rewrite to another origin or protocol. A rewrite to SSH on the same host is the user's
+ * own way of signing in there, so it runs over SSH with their keys.
  */
 export const credentialNetwork = async (
   input: { readonly url: string },
@@ -31,6 +42,8 @@ export const credentialNetwork = async (
   };
   // --get-url evaluates insteadOf without opening a connection or invoking a helper.
   const expanded = await run([...local, "ls-remote", "--get-url", "--", input.url], guarded);
+  if (sshHost(expanded) === new URL(input.url).hostname.toLowerCase())
+    return run([...local, ...args], { args: [], env: { GIT_ALLOW_PROTOCOL: "ssh" } });
   if (httpsOrigin(expanded) !== httpsOrigin(input.url))
     throw credentialScope(input.url, "Host Git rewrites this source to a different origin or protocol.");
   const scopedSettings = [
@@ -66,11 +79,7 @@ export const credentialNetwork = async (
   try {
     return await run([...local, ...args], scoped);
   } catch (error) {
-    if (
-      !(error instanceof SourceAcquisitionError) ||
-      (error.kind !== "auth" && error.kind !== "fetch-failed")
-    )
-      throw error;
+    if (!(error instanceof SourceAcquisitionError) || error.kind !== "auth") throw error;
     const origin = httpsOrigin(input.url);
     throw new SourceAcquisitionError({
       kind: "auth",
