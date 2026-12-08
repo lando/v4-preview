@@ -33,5 +33,9 @@ it("filters legs by JSON or text value and leaves a runtime matrix to report its
   const json = await plan("build", ['os="linux"']);
   expect(json.workflows[0]?.jobs[0]?.legs.map((leg) => leg.matrix)).toEqual([{ os: "linux", node: 20 }]);
   const dynamic = await plan("dynamic", ["os=linux"]);
-  expect(dynamic.workflows[0]?.jobs[0]?.strategy).toEqual({ status: "runtime", depends: ["vars"] });
+  expect(dynamic.workflows[0]?.jobs[0]?.strategy).toEqual({
+    status: "runtime",
+    depends: ["vars"],
+    references: ["vars.MATRIX"],
+  });
 });

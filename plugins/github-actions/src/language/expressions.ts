@@ -64,7 +64,7 @@ export const boundedUtf8Size = (text: string, remaining: number): number => {
   return size;
 };
 const utf8Size = boundedUtf8Size;
-const children = (node: Expr): readonly Expr[] =>
+export const expressionChildren = (node: Expr): readonly Expr[] =>
   node instanceof Binary
     ? [node.left, node.right]
     : node instanceof Logical || node instanceof FunctionCall
@@ -84,7 +84,7 @@ const collectNames = (ast: Expr, name: (node: Expr) => string | undefined): read
     if (n === undefined) break;
     const found = name(n);
     if (found !== undefined) names.add(found.toLowerCase());
-    pending.push(...children(n));
+    pending.push(...expressionChildren(n));
   }
   return [...names];
 };
@@ -126,7 +126,7 @@ const parseExpression = (text: string, options: ExpressionOptions, limits: Expre
     const current = pending.pop();
     if (current === undefined) break;
     if (++nodes > limits.astNodes || current.depth > limits.astDepth) throw new ExpressionLimit();
-    for (const node of children(current.node)) pending.push({ node, depth: current.depth + 1 });
+    for (const node of expressionChildren(current.node)) pending.push({ node, depth: current.depth + 1 });
   }
   return ast;
 };
@@ -299,12 +299,14 @@ class BoundedEvaluator extends Evaluator {
     return super.visitContextAccess(node) ?? new data.Null();
   }
 }
-export const evaluateExpressionWithBudget = Effect.fnUntraced(function* (
+/** Validate `text`, then run `use` with an evaluator for any node of its AST under one shared budget. */
+export const evaluateWith = Effect.fnUntraced(function* <A>(
   text: string,
   context: data.Dictionary,
   source: LanguageSource,
   options: ExpressionOptions,
   budget: ExpressionBudget,
+  use: (ast: Expr, evaluate: (node: Expr) => data.ExpressionData) => A,
 ) {
   yield* Effect.try({
     try: () => {
@@ -322,17 +324,20 @@ export const evaluateExpressionWithBudget = Effect.fnUntraced(function* (
   return yield* Effect.try({
     try: () => {
       const limits = resolveLimits(settings);
-      return new BoundedEvaluator(
-        ast,
-        context,
-        boundedFunctions(settings, limits),
-        limits,
-        budget,
-      ).evaluate();
+      const functions = boundedFunctions(settings, limits);
+      // A fresh evaluator per node: its unavailable-context state must not leak between operands.
+      return use(ast, (node) => new BoundedEvaluator(node, context, functions, limits, budget).evaluate());
     },
     catch: (error) => failure(error, source, "expression-evaluation"),
   });
 });
+export const evaluateExpressionWithBudget = (
+  text: string,
+  context: data.Dictionary,
+  source: LanguageSource,
+  options: ExpressionOptions,
+  budget: ExpressionBudget,
+) => evaluateWith(text, context, source, options, budget, (ast, evaluate) => evaluate(ast));
 
 export const evaluateExpression = (
   text: string,
