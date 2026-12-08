@@ -6,11 +6,12 @@ import { LandofileEventsSkippedError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, LandofileEventsOutcome } from "@lando/sdk/schema";
 import {
-  AppPlanner,
+  type AppPlanner,
   EventService,
   InteractionService,
   LandofileService,
-  RuntimeProviderRegistry,
+  type RuntimeProviderRegistry,
+  planUserApp,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
@@ -57,13 +58,9 @@ const planLandofileEvents = Effect.fnUntraced(function* (
   const present = yield* landofilePresentAt(root);
   if (Result.isFailure(present)) return skip("warn", loadFailure, present.failure);
   if (!present.success) return skip("info", `no Landofile in ${root}`);
-  const planner = yield* AppPlanner;
   const landofileService = yield* LandofileService;
-  const registry = yield* RuntimeProviderRegistry;
   const planned = yield* loadUserLandofileAt(landofileService, root).pipe(
-    Effect.flatMap((landofile) =>
-      registry.capabilities.pipe(Effect.flatMap((capabilities) => planner.plan(landofile, capabilities))),
-    ),
+    Effect.flatMap((landofile) => planUserApp(landofile)),
     Effect.map((plan): LandofileEventSource => ({ kind: "plan", plan })),
     Effect.catch((error) => Effect.succeed(skip("warn", loadFailure, errorText(error)))),
   );

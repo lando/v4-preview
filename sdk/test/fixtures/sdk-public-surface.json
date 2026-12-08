@@ -653,6 +653,7 @@
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
       "databaseLocalCheck",
+      "databaseServerStarting",
       "defaultDatabaseName",
       "isSystemDatabase",
       "mysqlFamilyToolArgv",
@@ -975,6 +976,7 @@
       "SqlConfirmRequiredError",
       "SqlCredentialAdminAuthError",
       "SqlCredentialApplyError",
+      "SqlCredentialFailureKind",
       "SqlCredentialMember",
       "SqlCredentialTargetError",
       "SqlDatabasePathError",
@@ -2463,7 +2465,10 @@
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",
-      "requireObservedExit"
+      "planUserApp",
+      "refusalAsUnavailable",
+      "requireObservedExit",
+      "userAppCapabilities"
     ],
     "./settings": ["INI_KEY_PATTERN", "phpIniDialect", "renderSettings"],
     "./task-progress": [

@@ -1,6 +1,6 @@
 import { AppDataIdentityError } from "@lando/sdk/errors";
 import { type AppPlan, planAppIdentity } from "@lando/sdk/schema";
-import { AppPlanner, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { RuntimeProviderRegistry, planUserApp } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
@@ -54,10 +54,7 @@ export const reconcileAppDataIdentity = Effect.fn("AppDataIdentity.reconcile")(f
     );
   }
 
-  const planner = yield* AppPlanner;
-  const registry = yield* RuntimeProviderRegistry;
-  const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities, {
+  const plan = yield* planUserApp(landofile, {
     ...options,
     kind: "user",
     dataName,

@@ -23,7 +23,7 @@ export const completeActivationCredentials = <E, R>(
       Effect.gen(function* () {
         const result = yield* attempt(target);
         if (result?.kind === "failed") {
-          const { reason, mutation, completed } = result.failure;
+          const { reason, kind, mutation, completed } = result.failure;
           yield* publishCommandWarnings([
             {
               code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
@@ -33,6 +33,7 @@ export const completeActivationCredentials = <E, R>(
                 service: target.service.name,
                 family: target.connection.family,
                 reason,
+                ...(kind === undefined ? {} : ({ kind } satisfies Partial<ConvergenceContext>)),
                 ...(mutation === undefined ? {} : ({ mutation } satisfies Partial<ConvergenceContext>)),
                 ...(completed === undefined || completed.length === 0
                   ? {}

@@ -256,6 +256,7 @@ const makeScratchForkLayer = (
     readonly failSecondRegistryUpsert?: boolean;
     readonly onRegistryUpsert?: () => void;
     readonly onCapabilities?: () => void;
+    readonly onSelect?: () => void;
     readonly onProviderList?: () => void;
     readonly onTransferEvent?: (event: LandoEvent) => Effect.Effect<void>;
     readonly onProcessRun?: (input: Parameters<typeof ProcessRunner.Service.run>[0]) => void;
@@ -388,7 +389,11 @@ const makeScratchForkLayer = (
         options.onCapabilities?.();
         return capabilities;
       }),
-      select: () => Effect.succeed(provider),
+      select: () =>
+        Effect.sync(() => {
+          options.onSelect?.();
+          return provider;
+        }),
     }),
   );
   const scratchRegistryLive = (() => {
@@ -769,6 +774,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (_label, source) => {
       await withTempProject(['lando: "<0.0.0"', forkLandofile].join("\n"), async (dir) => {
         let capabilitiesCalls = 0;
+        let selectCalls = 0;
         const { outcome, scratches } = await Effect.runPromise(
           Effect.gen(function* () {
             const service = yield* ScratchAppService;
@@ -783,6 +789,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
                 onCapabilities: () => {
                   capabilitiesCalls += 1;
                 },
+                onSelect: () => {
+                  selectCalls += 1;
+                },
               }),
             ),
           ),
@@ -790,7 +799,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
 
         expect(outcome._tag).toBe("Failure");
         if (outcome._tag === "Failure") expect(outcome.failure._tag).toBe("LandofileVersionConstraintError");
-        expect(capabilitiesCalls).toBe(0);
+        expect({ capabilitiesCalls, selectCalls }).toEqual({ capabilitiesCalls: 0, selectCalls: 0 });
         expect(scratches).toEqual([]);
       });
     },
@@ -833,6 +842,28 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(result.sourcePlan.slug).toBe("forkme");
       expect(result.sourcePlan.name).toBe("forkme");
       expect(JSON.stringify(result.sourcePlan)).toBe(result.sourceSnapshot);
+    });
+  });
+
+  test("plans a fork that names its provider without reading the host provider's capabilities", async () => {
+    await withTempProject(forkLandofile, async (dir) => {
+      const appliedPlans: AppPlan[] = [];
+      let capabilitiesCalls = 0;
+      await Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (service) =>
+          Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: true })),
+        ).pipe(
+          Effect.provide(
+            makeScratchForkLayer(dir, appliedPlans, [], {
+              onCapabilities: () => {
+                capabilitiesCalls += 1;
+              },
+            }),
+          ),
+        ),
+      );
+      expect(appliedPlans.map((plan) => plan.provider)).toEqual([providerId]);
+      expect(capabilitiesCalls).toBe(0);
     });
   });
 
@@ -1874,6 +1905,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       const destroyCalls: DestroyCall[] = [];
       const routes: RouteRecorder = { applied: [], removed: [] };
       let capabilitiesCalls = 0;
+      let selectCalls = 0;
       let providerListCalls = 0;
       try {
         const { outcome, listing } = await Effect.runPromise(
@@ -1894,6 +1926,9 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
                 onCapabilities: () => {
                   capabilitiesCalls += 1;
                 },
+                onSelect: () => {
+                  selectCalls += 1;
+                },
                 onProviderList: () => {
                   providerListCalls += 1;
                 },
@@ -1910,8 +1945,17 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
             cause: { _tag: "AppIdReservedError" },
           },
         });
-        expect({ capabilitiesCalls, providerListCalls, applied, destroyCalls, listing, routes }).toEqual({
+        expect({
+          capabilitiesCalls,
+          selectCalls,
+          providerListCalls,
+          applied,
+          destroyCalls,
+          listing,
+          routes,
+        }).toEqual({
           capabilitiesCalls: 0,
+          selectCalls: 0,
           providerListCalls: 0,
           applied: [],
           destroyCalls: [],

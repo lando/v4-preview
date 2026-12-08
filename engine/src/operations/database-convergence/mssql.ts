@@ -115,11 +115,23 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     const runAdmin = (sql: string) =>
       context.run(sqlRequest(context, adminCredential.password, sql, adminLogin));
     if (!isSafeSqlcmdValue(desired.database)) {
-      return yield* Effect.fail(context.failure("The desired database name cannot be represented safely."));
+      return yield* Effect.fail(
+        context.failure(
+          "The desired database name cannot be represented safely.",
+          undefined,
+          "credential-config",
+        ),
+      );
     }
     const password = desired.rootPassword ?? desired.password;
     if (!isSafeSqlcmdValue(password)) {
-      return yield* Effect.fail(context.failure("The desired sa password cannot be represented safely."));
+      return yield* Effect.fail(
+        context.failure(
+          "The desired sa password cannot be represented safely.",
+          undefined,
+          "credential-config",
+        ),
+      );
     }
 
     // Positive catalog evidence only (sys.databases). Never use classifier database-missing as absence.
@@ -232,14 +244,20 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
   });
 
   const verify: CredentialAdapter["verify"] = Effect.fnUntraced(function* (adminCredential) {
-    // Only the read-only catalog and login proof are repeated, never the mutation.
+    // Only the read-only catalog and login proof are repeated, never the mutation, so a server
+    // still recovering after the write is retried even though a write was dispatched.
     const { last } = yield* runProbeDetailed(
       {
         id: `mssql-database-verification:${context.service}`,
         policy: credentialProbePolicy(context.family),
         classify: (result) => ("pending" in result ? "red" : "green"),
       },
-      readDelta(adminCredential),
+      readDelta(adminCredential).pipe(
+        Effect.catchIf(
+          (error) => error.kind === "transient",
+          (pending): Effect.Effect<Pending> => Effect.succeed({ pending }),
+        ),
+      ),
     );
     if (last === undefined) return yield* context.failure("Could not verify the SQL Server database.");
     return "pending" in last.value ? yield* last.value.pending : last.value;

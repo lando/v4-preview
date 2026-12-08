@@ -170,6 +170,7 @@ export const COMMAND_WARNING_CODES = {
       service: "Database service name.",
       family: "Database engine family.",
       reason: "Reason convergence failed.",
+      kind: "Failure kind when known: transient, credential-reference, credential-config, or volume-lock.",
       mutation: "Credential mutation that failed.",
       completed: "Comma-separated mutations already completed.",
     },
@@ -682,7 +683,7 @@ type ContextVariants = {
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
-    "mutation" | "completed"
+    "kind" | "mutation" | "completed"
   >;
   LANDO_DATA_VOLUME_RECREATED: OptionalKeys<ContextFor<"LANDO_DATA_VOLUME_RECREATED">, "recordedEngine">;
   LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED: OptionalKeys<
