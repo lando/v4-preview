@@ -117,6 +117,8 @@ Page Down to move one visible page at a time. The muted `PgUp/Dn 1-2/6` hint
 reports the visible line range only when a description overflows. Keep the
 highlighted choice and its original answer index unchanged; changing choices
 resets the page, and resizing rewraps and clamps the current page.
+Stacked previews reserve up to eight list rows, using only the choice count
+(at least two rows) for shorter lists before deciding whether the preview fits.
 
 ### Task tree
 
