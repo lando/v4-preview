@@ -112,6 +112,10 @@ lando init --recipe wordpress-plugin --name=example-theme --yes --answer=slug=he
 lando app:config --format=json
 ```
 
+## Next
+
+* [Develop a WordPress plugin or theme](../../docs/guides/recipes/wordpress-plugin-workflow.mdx)
+
 ## Cleanup
 
 ```bash
