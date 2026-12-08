@@ -164,8 +164,66 @@ test.each([
   }
 });
 
-test("compares the baseline with the base ref itself, not the merge base", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-guide-drift-baseline-ahead-"));
+test.each(["working-tree", "commits"] as const)(
+  "%s baseline comparison uses the branch point when the base advances",
+  async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-guide-drift-baseline-diverged-"));
+    try {
+      const baselineFile = join(root, CONTAINER_COMMAND_BASELINE_PATH);
+      await mkdir(join(root, "scripts/guides"), { recursive: true });
+      await mkdir(join(root, "docs/guides"), { recursive: true });
+      await mkdir(join(root, "src"), { recursive: true });
+      await Bun.write(join(root, homePage), homeGuide);
+      await Bun.write(join(root, "src/covered.ts"), "export {};\n");
+      await Bun.write(baselineFile, JSON.stringify(base));
+      commitBase(root);
+      const branchPoint = gitOutput(root, ["rev-parse", "HEAD"]);
+
+      git(root, ["checkout", "-q", "-b", "upstream"]);
+      await Bun.write(baselineFile, "{}");
+      commitBase(root);
+      const upstream = gitOutput(root, ["rev-parse", "HEAD"]);
+      git(root, ["checkout", "-q", "-b", "feature", branchPoint]);
+      await Bun.write(join(root, "branch.txt"), "Independent branch work\n");
+      commitBase(root);
+      const head = gitOutput(root, ["rev-parse", "HEAD"]);
+
+      const env =
+        mode === "commits"
+          ? { GUIDE_DRIFT_BASE_SHA: upstream, GUIDE_DRIFT_HEAD_SHA: head }
+          : { GUIDE_DRIFT_BASE_REF: "upstream" };
+      if (mode === "commits") {
+        // The explicit SHA pair, rather than checkout HEAD, selects the branch point.
+        git(root, ["checkout", "-q", "upstream"]);
+        await Bun.write(baselineFile, JSON.stringify(base));
+      }
+      const unchanged = await runGuideDriftGate({ root, env, args: [], entries: homeEntries });
+      expect(unchanged.exitCode).toBe(0);
+      expect(unchanged.stderr).toBe("");
+
+      // A real addition must still fail, even with a valid guide-coverage skip.
+      await Bun.write(baselineFile, JSON.stringify({ [homePage]: [command, added] }));
+      const growth = await runGuideDriftGate({
+        root,
+        env: {
+          ...env,
+          GUIDE_DRIFT_PR_BODY: "Guide-Coverage-Skip: No guide changes are needed for this internal refactor.",
+        },
+        args: [],
+        entries: homeEntries,
+      });
+      expect(growth.exitCode).toBe(1);
+      expect(growth.stderr).toContain(`${homePage}: \`${added}\``);
+      expect(growth.stderr).not.toContain(`${homePage}: \`${command}\``);
+      expect(growth.stderr).toContain("does not waive");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("an allowance added upstream cannot excuse working-tree baseline growth", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-guide-drift-baseline-upstream-"));
   try {
     const baselineFile = join(root, CONTAINER_COMMAND_BASELINE_PATH);
     await mkdir(join(root, "scripts/guides"), { recursive: true });
@@ -175,42 +233,21 @@ test("compares the baseline with the base ref itself, not the merge base", async
     await Bun.write(join(root, "src/covered.ts"), "export {};\n");
     await Bun.write(baselineFile, JSON.stringify(base));
     commitBase(root);
+    const branchPoint = gitOutput(root, ["rev-parse", "HEAD"]);
+    git(root, ["checkout", "-q", "-b", "upstream"]);
+    await Bun.write(baselineFile, JSON.stringify({ [homePage]: [command, added] }));
+    commitBase(root);
+    git(root, ["checkout", "-q", "-b", "feature", branchPoint]);
+    await Bun.write(baselineFile, JSON.stringify({ [homePage]: [command, added] }));
 
-    git(root, ["checkout", "-q", "-b", "ahead"]);
-    await Bun.write(baselineFile, JSON.stringify({ ...base, "docs/guides/added.mdx": [added] }));
-    git(root, ["add", "."]);
-    git(root, [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.test",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-qm",
-      "allow the new command",
-    ]);
-    git(root, ["checkout", "-q", "-"]);
-    await Bun.write(baselineFile, JSON.stringify({ ...base, "docs/guides/added.mdx": [added] }));
-
-    const againstBase = await runGuideDriftGate({
+    const result = await runGuideDriftGate({
       root,
-      env: { GUIDE_DRIFT_BASE_REF: "ahead" },
+      env: { GUIDE_DRIFT_BASE_REF: "upstream" },
       args: [],
       entries: homeEntries,
     });
-    expect(againstBase.stderr).not.toContain(CONTAINER_COMMAND_BASELINE_PATH);
-    expect(againstBase.exitCode).toBe(0);
-
-    // The merge base (the branch point) never had the allowance, so it still reports growth.
-    const againstMergeBase = await runGuideDriftGate({
-      root,
-      env: { GUIDE_DRIFT_BASE_REF: "HEAD" },
-      args: [],
-      entries: homeEntries,
-    });
-    expect(againstMergeBase.stderr).toContain(`docs/guides/added.mdx: \`${added}\``);
-    expect(againstMergeBase.exitCode).toBe(1);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain(`${homePage}: \`${added}\``);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
