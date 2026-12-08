@@ -2,7 +2,7 @@ import { setupBunAction } from "./_bun-workflow.ts";
 import { allowReadyPullRequest } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { LINUX_X64_TEST_RUNNER } from "./ci-platforms.ts";
-import { CI_JOB_TIERS, jobCondition, jobSelected } from "./ci-selection.ts";
+import { CI_JOB_TIERS, jobCondition, tierImplies } from "./ci-selection.ts";
 
 const setup = `      - uses: ${pinnedAction("actions/checkout")}
         with:
@@ -16,6 +16,7 @@ ${setup}
         env:
           CI_PROFILE: \${{ needs.selection.outputs.profile }}
           CI_BROAD: \${{ needs.selection.outputs.broad }}
+          CI_MERGE_QUEUE: \${{ needs.selection.outputs.merge_queue }}
           CI_NEEDS: \${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
 `;
@@ -42,7 +43,7 @@ export const applyCiSelection = (workflow: string): string => {
         if (!needTier) throw new TypeError(`CI prerequisite has no selection tier: ${need}`);
         const result = `needs['${need}'].result`;
         const success = `${result} == 'success'`;
-        if (tier === "broad" || jobSelected(needTier, { broad: false, profile: tier })) return success;
+        if (tierImplies(tier, needTier)) return success;
         return `(${success} || (${result} == 'skipped' && !(${jobCondition(needTier)})))`;
       });
       const body = block.replace(/^ {4}needs: .+\n/m, "").replace(/^ {4}if: .+\n/m, "");
@@ -62,6 +63,7 @@ export const applyCiSelection = (workflow: string): string => {
       broad: \${{ steps.select.outputs.broad }}
       reason: \${{ steps.select.outputs.reason }}
       provider_changes: \${{ steps.select.outputs.provider_changes }}
+      merge_queue: \${{ steps.select.outputs.merge_queue }}
     steps:
 ${setup}
       - name: Select CI profile

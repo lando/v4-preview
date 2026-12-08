@@ -3,9 +3,16 @@ import { TEST_SELECTIONS, selectionMatches } from "./test-selections.ts";
 
 export const PROFILES = ["docs", "guides", "runtime", "providers"] as const;
 export type CiProfile = (typeof PROFILES)[number];
-export type CiTier = CiProfile | "broad";
-export type CiSelection = { readonly profile: CiProfile; readonly broad: boolean; readonly reason: string };
-export type CiPathSelection = CiSelection & { readonly providerChanges: boolean };
+// "merge-queue" runs with the guides profile only in merge_group runs, plus every broad run.
+export type CiTier = CiProfile | "merge-queue" | "broad";
+export type CiPathSelection = {
+  readonly profile: CiProfile;
+  readonly broad: boolean;
+  readonly reason: string;
+  readonly providerChanges: boolean;
+};
+export type CiSelection = Omit<CiPathSelection, "providerChanges"> & { readonly mergeQueue: boolean };
+export type CiRunSelection = CiPathSelection & Pick<CiSelection, "mergeQueue">;
 
 // Job-level policy only. The guide tier includes the complete binary prerequisite closure.
 export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
@@ -14,7 +21,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "schema-snapshot": "guides",
   "library-and-recipe-tests": "guides",
   "container-helper": "guides",
-  "container-helper-arm64": "broad",
+  "container-helper-arm64": "merge-queue",
   "build-linux-x64": "guides",
   "runtime-bundle-linux-x64": "guides",
   "runtime-bundle-linux-arm64": "runtime",
@@ -32,6 +39,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
       .map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
+  "guide-scenarios-linux-arm64": "merge-queue",
   "guide-scenarios-windows-x64": "guides",
 };
 
@@ -138,12 +146,46 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   return { profile, broad: false, reason: "changed paths", providerChanges };
 };
 
-export const jobSelected = (tier: CiTier, selection: Pick<CiSelection, "broad" | "profile">): boolean =>
-  selection.broad || (tier !== "broad" && PROFILES.indexOf(selection.profile) >= PROFILES.indexOf(tier));
+type SelectionState = Pick<CiSelection, "broad" | "profile" | "mergeQueue">;
+
+const profileSelected = (tier: CiProfile, profile: CiProfile): boolean =>
+  PROFILES.indexOf(profile) >= PROFILES.indexOf(tier);
+
+export const jobSelected = (tier: CiTier, selection: SelectionState): boolean => {
+  if (selection.broad) return true;
+  switch (tier) {
+    case "broad":
+      return false;
+    case "merge-queue":
+      return selection.mergeQueue && profileSelected("guides", selection.profile);
+    default:
+      return profileSelected(tier, selection.profile);
+  }
+};
+
+const SELECTION_STATES: readonly SelectionState[] = PROFILES.flatMap((profile) =>
+  [false, true].flatMap((broad) => [false, true].map((mergeQueue) => ({ profile, broad, mergeQueue }))),
+);
+
+// True when every selection that runs a job of `tier` also runs a job of `need`.
+export const tierImplies = (tier: CiTier, need: CiTier): boolean =>
+  SELECTION_STATES.every((selection) => !jobSelected(tier, selection) || jobSelected(need, selection));
+
+const profileCondition = (tier: CiProfile): string =>
+  PROFILES.slice(PROFILES.indexOf(tier))
+    .map((profile) => `needs.selection.outputs.profile == '${profile}'`)
+    .join(" || ");
 
 export const jobCondition = (tier: CiTier): string => {
-  const profiles = tier === "broad" ? [] : PROFILES.slice(PROFILES.indexOf(tier));
-  return `needs.selection.outputs.broad == 'true'${profiles.map((profile) => ` || needs.selection.outputs.profile == '${profile}'`).join("")}`;
+  const broad = "needs.selection.outputs.broad == 'true'";
+  switch (tier) {
+    case "broad":
+      return broad;
+    case "merge-queue":
+      return `${broad} || (needs.selection.outputs.merge_queue == 'true' && (${profileCondition("guides")}))`;
+    default:
+      return `${broad} || ${profileCondition(tier)}`;
+  }
 };
 
 export const resultFailures = (
