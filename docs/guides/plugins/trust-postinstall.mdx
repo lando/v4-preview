@@ -30,7 +30,7 @@ lando plugin:trust list
 Trusted names persist in `<userConfRoot>/plugin-trust.yml`. Organization
 wildcards are not supported.
 
-`--trust` and `-y` on `plugin:add` also persist that name. Non-interactive add without `--trust` fails with InteractionRequiredError when the package has no `scripts.postinstall` (the same prompt path as explicit `--trust`). If the package has `scripts.postinstall` and you omit `--trust`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
+`--trust` on `plugin:add` also persists that name; `plugin:add` has no `--yes`. A non-interactive add without `--trust` fails with `PluginTrustRequiredError` (reason `non-interactive`) when the package has no `scripts.postinstall`, and nothing is installed. If the package has `scripts.postinstall` and you omit `--trust`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
 
 ## Trust a checkout
 

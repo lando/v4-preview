@@ -77,6 +77,190 @@ const fixtures = [
   },
 ];
 
+const jobs =
+  "jobs:\n  - name: one # first\n    # between\n\n    overlap: skip # second\n    # trailing\n  - name: two\n";
+const nestedJobs =
+  "jobs:\n  - name: one # first\n    overlap: skip\n    env:\n      X: 1\n    # trailing\n  - name: two\n";
+
+// Fields of a compact `- key: value` list item, edited through the same source splices as mappings.
+const listItemEdits: ReadonlyArray<{
+  readonly source: string;
+  readonly key: string;
+  readonly value?: unknown;
+  readonly expected: string;
+}> = [
+  {
+    source: jobs,
+    key: "jobs[0].name",
+    value: "uno",
+    expected:
+      "jobs:\n  - name: uno # first\n    # between\n\n    overlap: skip # second\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: jobs,
+    key: "jobs[0].overlap",
+    value: "allow",
+    expected:
+      "jobs:\n  - name: one # first\n    # between\n\n    overlap: allow # second\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: jobs,
+    key: "jobs[0].when",
+    value: "daily",
+    expected:
+      "jobs:\n  - name: one # first\n    # between\n\n    overlap: skip # second\n    when: daily\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: jobs,
+    key: "jobs[0].name",
+    expected: "jobs:\n    # between\n\n  - overlap: skip # second\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: jobs,
+    key: "jobs[0].overlap",
+    expected: "jobs:\n  - name: one # first\n    # between\n\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: jobs,
+    key: "jobs[1].name",
+    expected:
+      "jobs:\n  - name: one # first\n    # between\n\n    overlap: skip # second\n    # trailing\n  - {}\n",
+  },
+  {
+    source: "jobs:\n  - {} # keep\n  - b\n",
+    key: "jobs[0].name",
+    value: "x",
+    expected: "jobs:\n  - name: x # keep\n  - b\n",
+  },
+  {
+    source: "jobs:\n  -   name: one\n      overlap: skip\n",
+    key: "jobs[0].name",
+    expected: "jobs:\n  -   overlap: skip\n",
+  },
+  {
+    source: "jobs:\n  -   name: one\n      overlap: skip\n",
+    key: "jobs[0].overlap",
+    value: "allow",
+    expected: "jobs:\n  -   name: one\n      overlap: allow\n",
+  },
+  {
+    source: 'jobs:\n  - name: "a # b" # c\n    overlap: skip\n',
+    key: "jobs[0].overlap",
+    value: "allow",
+    expected: 'jobs:\n  - name: "a # b" # c\n    overlap: allow\n',
+  },
+  {
+    source: 'jobs:\n  - name: "a # b" # c\n    overlap: skip\n',
+    key: "jobs[0].name",
+    value: "c # d",
+    expected: 'jobs:\n  - name: "c # d" # c\n    overlap: skip\n',
+  },
+  {
+    source: "jobs:\r\n  - name: one\r\n    overlap: skip\r\n  - two\r\n",
+    key: "jobs[0].name",
+    expected: "jobs:\r\n  - overlap: skip\r\n  - two\r\n",
+  },
+  {
+    source: "jobs:\r\n  - name: one\r\n    overlap: skip\r\n  - two\r\n",
+    key: "jobs[0].when",
+    value: "daily",
+    expected: "jobs:\r\n  - name: one\r\n    overlap: skip\r\n    when: daily\r\n  - two\r\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    overlap: skip",
+    key: "jobs[0].when",
+    value: "daily",
+    expected: "jobs:\n  - name: one\n    overlap: skip\n    when: daily",
+  },
+  {
+    source: "jobs:\n  - name: one\n    overlap: skip",
+    key: "jobs[0].overlap",
+    expected: "jobs:\n  - name: one",
+  },
+  {
+    source: "jobs:\n  - one # keep\n  - two\n",
+    key: "jobs[0]",
+    value: { name: "x", overlap: "skip" },
+    expected: "jobs:\n  - name: x # keep\n    overlap: skip\n  - two\n",
+  },
+  {
+    source: "jobs:\n  - name: one # keep\n    # gone\n    overlap: skip\n  - two\n",
+    key: "jobs[0]",
+    value: { name: "x" },
+    expected: "jobs:\n  - name: x # keep\n  - two\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    overlap: skip\n  - two\n",
+    key: "jobs[0]",
+    value: "solo",
+    expected: "jobs:\n  - solo\n  - two\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    overlap: skip\n# tail\n  - two\n",
+    key: "jobs[0]",
+    expected: "jobs:\n# tail\n  - two\n",
+  },
+  { source: "jobs:\n  - name: one\n    overlap: skip\n", key: "jobs[0]", expected: "jobs: []\n" },
+  { source: jobs, key: "jobs[0].name", value: "one", expected: jobs },
+  { source: jobs, key: "jobs[0].missing", expected: jobs },
+];
+
+// Item shapes only the Landofile reader accepts: nested fields, `{}` items, and block scalars.
+const nestedListItemEdits: typeof listItemEdits = [
+  {
+    source: nestedJobs,
+    key: "jobs[0].env.X",
+    value: 2,
+    expected:
+      "jobs:\n  - name: one # first\n    overlap: skip\n    env:\n      X: 2\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: nestedJobs,
+    key: "jobs[0].env",
+    expected: "jobs:\n  - name: one # first\n    overlap: skip\n    # trailing\n  - name: two\n",
+  },
+  {
+    source: "jobs:\n  - env:\n      X: 1\n    # c\n    name: one\n",
+    key: "jobs[0].env",
+    expected: "jobs:\n    # c\n  - name: one\n",
+  },
+  {
+    source: "jobs:\n  - env:\n      X: 1\n    name: one\n",
+    key: "jobs[0].env.X",
+    value: 2,
+    expected: "jobs:\n  - env:\n      X: 2\n    name: one\n",
+  },
+  {
+    source: "jobs:\n  - run: |+\n      echo\n\n    name: one\n",
+    key: "jobs[0].run",
+    expected: "jobs:\n\n  - name: one\n",
+  },
+  {
+    source: "jobs:\n  - run: |+\n      echo\n\n    name: one\n",
+    key: "jobs[0].name",
+    value: "two",
+    expected: "jobs:\n  - run: |+\n      echo\n\n    name: two\n",
+  },
+  {
+    source: "jobs:\n  - {} # keep\n",
+    key: "jobs[0].env.X",
+    value: 1,
+    expected: "jobs:\n  - env: # keep\n      X: 1\n",
+  },
+  {
+    source: "jobs:\n  -   {}\n",
+    key: "jobs[0].env.X",
+    value: 1,
+    expected: "jobs:\n  -   env:\n        X: 1\n",
+  },
+  {
+    source: "jobs:\n  - name: one\n    env:\n      X: 1\n  - two\n",
+    key: "jobs[0]",
+    value: { name: "x", env: { Y: 2 } },
+    expected: 'jobs:\n  - name: x\n    env:\n      "Y": 2\n  - two\n',
+  },
+];
+
 for (const mode of ["landofile", "config"] as const) {
   const parse = (content: string) =>
     mode === "config"
@@ -154,6 +338,21 @@ for (const mode of ["landofile", "config"] as const) {
           await prepare("x-script: |\n  # script comment\n# outside\n", "x-script", "set", "new"),
         ).toEqual(Result.succeed("x-script: new\n# outside\n"));
       });
+      test.each(nestedListItemEdits)(
+        "edits $key inside a list item of $source byte for byte",
+        async ({ source, key, value, expected }) => {
+          const result = await prepare(source, key, value === undefined ? "unset" : "set", value);
+          expect(result).toEqual(Result.succeed(expected));
+        },
+      );
+      test("sets a field after unsetting an item's only field", async () => {
+        const emptied = await prepare("jobs:\n  - name: one # c\n  - two\n", "jobs[0].name", "unset");
+        expect(emptied).toEqual(Result.succeed("jobs:\n  - {}\n  - two\n"));
+        if (Result.isFailure(emptied)) return;
+        expect(await prepare(emptied.success, "jobs[0].overlap", "set", "allow")).toEqual(
+          Result.succeed("jobs:\n  - overlap: allow\n  - two\n"),
+        );
+      });
       test("inserts a sibling after a block scalar's final content line", async () => {
         expect(await prepare("x-notes: |\n  notes\n  # note\n# outside\n", "x-new", "set", "new")).toEqual(
           Result.succeed("x-notes: |\n  notes\n  # note\nx-new: new\n# outside\n"),
@@ -167,6 +366,13 @@ for (const mode of ["landofile", "config"] as const) {
       // Then
       expect(result).toEqual(Result.succeed(expected));
     });
+    test.each(listItemEdits)(
+      "edits $key inside a list item of $source byte for byte",
+      async ({ source, key, value, expected }) => {
+        const result = await prepare(source, key, value === undefined ? "unset" : "set", value);
+        expect(result).toEqual(Result.succeed(expected));
+      },
+    );
     test.each([
       ["a:\n  - one # remove\n  - two\n# tail\n", "a[0]", "a:\n  - two\n# tail\n"],
       ["a: # keep\n  - one\n# tail\n", "a[0]", "a: [] # keep\n# tail\n"],
@@ -228,7 +434,6 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
   ["# keep\na: !reset\n", "a"],
   ["# keep\na: &base\n  b: 1\n", "a.b"],
   ["# keep\na:\n  b: &base value\n", "a"],
-  ["# keep\na:\n  - key: value\n", "a[0]"],
   ["# keep\na: |\n  words\n", "a.b"],
 ])("refuses unsupported Landofile syntax %s", async (source, key, suppliedTree) => {
   // Given
@@ -255,6 +460,46 @@ test.each<[source: string, key: string, suppliedTree?: Record<string, unknown>]>
   );
   // Then
   expect(Result.isFailure(result)).toBe(true);
+});
+
+test.each<[source: string, key: string, reason: string, suppliedTree?: Record<string, unknown>]>([
+  ["# keep\na:\n  - \n    key: v\n", "a[0].key", "mapping starts on the next line", { a: [{ key: "v" }] }],
+  ["# keep\na:\n  -\n    key: v\n", "a[0].key", "Uncertain block syntax", { a: [{ key: "v" }] }],
+  ["# keep\na:\n  - key: [1]\n", "a[0].key[0]", "Flow collections"],
+  ["# keep\na:\n  - key: !reset\n", "a[0].key.b", "Tags, anchors", { a: [{ key: {} }] }],
+  ["# keep\na:\n  - key: &x v\n", "a[0].key", "Tags, anchors"],
+  ["# keep\na:\n  - key: *x\n", "a[0].key", "Tags, anchors", { a: [{ key: "v" }] }],
+  ["# keep\na:\n  - &x key: v\n", "a[0].key", "Tags, anchors", { a: [{ key: "v" }] }],
+  ["# keep\na:\n  - k: 1\n    j: &x v\n", "a[0]", "An anchor is defined"],
+  ["# keep\na:\n  - - x\n", "a[0][0]", "scalar parents", { a: [["x"]] }],
+  ["# keep\na:\n  - k: 1\n    k: 2\n", "a[0].k", "Duplicate or merge keys", { a: [{ k: 2 }] }],
+])("refuses list-item syntax %s at %s", async (source, key, reason, suppliedTree) => {
+  // Given
+  const parse = (content: string) =>
+    parseLandofile({ content, file: "/fixture.yml", cwd: "/" }).pipe(
+      Effect.map((tree) => (Predicate.isObject(tree) ? tree : {})),
+    );
+  const tree = suppliedTree ?? (await Effect.runPromise(parse(source)));
+  const path = parsePathSegments(key) ?? [];
+  // When
+  const result = await Effect.runPromise(
+    Effect.result(
+      prepareConfigEdit({
+        source,
+        key,
+        path,
+        tree,
+        next: setAtPath(tree, path, 3),
+        operation: "set",
+        parse,
+        file: "/fixture.yml",
+        editCommand: "lando app:config edit",
+      }),
+    ),
+  );
+  // Then
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) expect(result.failure.issues[0]?.message).toContain(reason);
 });
 
 test("authored equality distinguishes symbol-backed directives from empty maps", () => {

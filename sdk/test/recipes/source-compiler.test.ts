@@ -230,7 +230,7 @@ test("derives stable identity from effective inputs and ordered parent content e
 
 test("includes observed raw assets in derived identity without asking authors for digests", () => {
   // Given
-  const source = { ...base, files: [{ src: "logo.bin", dest: "logo.bin", mode: "0755", template: false }] };
+  const source = { ...base, files: [{ src: "logo.bin", dest: "logo.bin", mode: "0755" }] };
   // When
   const first = Result.getOrThrow(
     compileRecipeSource(source, {
@@ -246,7 +246,7 @@ test("includes observed raw assets in derived identity without asking authors fo
   );
   // Then
   expect(first.snapshot.assets).toEqual([
-    { dest: "logo.bin", digest: `sha256:${"a".repeat(64)}`, mode: "0755", template: false },
+    { dest: "logo.bin", digest: `sha256:${"a".repeat(64)}`, mode: "0755" },
   ]);
   expect(first.snapshot.identity.contentDigest).not.toBe(second.snapshot.identity.contentDigest);
 });

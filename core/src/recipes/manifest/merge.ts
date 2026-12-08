@@ -23,13 +23,13 @@ export const composeRecipeSources = (
       else files.set(file.dest, { ...declaration, value: file, declaration, prefix: ["files", index] });
     }
   }
-  const postInit = ordered.flatMap((declaration) =>
-    (declaration.value.postInit ?? []).map(
-      (action, index): ResolvedRecipeEntry<typeof action> => ({
+  const messages = ordered.flatMap((declaration) =>
+    (declaration.value.messages ?? []).map(
+      (message, index): ResolvedRecipeEntry<typeof message> => ({
         ...declaration,
-        value: action,
+        value: message,
         declaration,
-        prefix: ["postInit", index],
+        prefix: ["messages", index],
       }),
     ),
   );
@@ -40,11 +40,11 @@ export const composeRecipeSources = (
       ...metadata,
       options: Object.fromEntries([...options].map(([name, { value }]) => [name, value])),
       files: [...files.values()].map(({ value }) => value),
-      postInit: postInit.map(({ value }) => value),
+      messages: messages.map(({ value }) => value),
     },
     options: [...options.values()],
     files: [...files.values()],
-    postInit,
+    messages,
     configLayers: ordered.flatMap((declaration) => [
       { value: { config: declaration.value.config }, declaration, prefix: [] },
       ...(declaration.value.variants ?? []).map((variant, index) => ({

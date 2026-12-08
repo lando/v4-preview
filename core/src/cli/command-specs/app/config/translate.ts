@@ -22,7 +22,6 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
   rendersTable: true,
   summary: "Translate a non-canonical config file into a canonical v4 Landofile.",
   namespace: "app",
-  recipePostInitAllowed: true,
   topLevelAlias: false,
   bootstrap: "plugins",
   flags: {

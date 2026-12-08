@@ -111,7 +111,7 @@ describe("node-ts decomposition", () => {
 
   test("publishes the canonical Landofile target used by the init pipeline", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

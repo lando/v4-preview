@@ -5,8 +5,6 @@ const recipe: Recipe = {
   title: "Programmatic Recipe",
   description: "A recipe authored as TypeScript instead of recipe.yml.",
   version: "1.0.0",
-  runs: ["composer", "npm"],
-  fetchAllowlist: ["https://api.example.com/**"],
   options: {
     phpVersion: {
       type: { kind: "enum", values: ["8.2", "8.3"] },
@@ -15,10 +13,7 @@ const recipe: Recipe = {
     },
   },
   config: { services: { appserver: { type: "php:{{ recipe.phpVersion }}" } } },
-  postInit: [
-    { type: "bun", verb: "install" },
-    { type: "message", text: "Done!" },
-  ],
+  messages: [{ text: "Done!" }],
 };
 
 export default defineRecipe(recipe);

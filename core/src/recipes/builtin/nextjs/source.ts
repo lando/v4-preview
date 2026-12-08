@@ -41,9 +41,8 @@ export const source = {
     },
   },
   variants: [optionalWebDatabase],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "This recipe creates Lando configuration only. Inside the new app directory, run 'lando start', then 'lando nextjs-scaffold' to create Next.js sources and install dependencies, then 'lando next dev' to run the dev server.",
     },
   ],

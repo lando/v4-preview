@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { CacheError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -360,7 +361,7 @@ describe("AppCacheService.layer", () => {
       absolutePath: "/workspace/load-cache/corp.pem",
       size: 4,
       mtimeMs: 1,
-      sha256: "a",
+      sha256: landofileSourceDigest(new TextEncoder().encode("aaaa")),
     };
     const base = {
       appRoot: "/workspace/load-cache",
@@ -388,7 +389,9 @@ describe("AppCacheService.layer", () => {
       ...base,
       sourceFingerprint: {
         ...base.sourceFingerprint,
-        referencedFiles: [{ ...referencedFile, sha256: "b" }],
+        referencedFiles: [
+          { ...referencedFile, sha256: landofileSourceDigest(new TextEncoder().encode("bbbb")) },
+        ],
       },
     });
 

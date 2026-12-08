@@ -17,7 +17,11 @@ import {
 import { Effect, Option } from "effect";
 
 import { AppliedPlan, AppliedPlans, requireMigrated } from "./applied-state-codec.ts";
-import { APPLIED_PLAN_NAMESPACE, listAppliedPlanInventory } from "./applied-state-inventory.ts";
+import {
+  APPLIED_PLAN_NAMESPACE,
+  appliedPlanInventoryFromReads,
+  listAppliedPlanInventory,
+} from "./applied-state-inventory.ts";
 import {
   APPLIED_STATE_VERSION,
   migrateAppliedPlanWithCoordinate,
@@ -97,6 +101,7 @@ export interface PerAppAppliedPlanStore extends AppliedPlanOperations {
   readonly listAppliedPlans: (
     stateStore: PluginStateStore,
     stateDir: string,
+    scope?: { readonly appId: AppId },
   ) => Effect.Effect<AppliedStateInventory, AppliedPlanStoreError>;
 }
 
@@ -232,12 +237,16 @@ export function makeAppliedPlanStore(
           }
         }),
       );
-    const list = (stateStore: PluginStateStore, stateDir: string) =>
-      listAppliedPlanInventory(
-        stateDir,
-        (appId) => inspectAppliedPlan(stateStore, appId),
-        (cause) => error("list", cause),
-      );
+    const list = (stateStore: PluginStateStore, stateDir: string, scope?: { readonly appId: AppId }) =>
+      scope === undefined
+        ? listAppliedPlanInventory(
+            stateDir,
+            (appId) => inspectAppliedPlan(stateStore, appId),
+            (cause) => error("list", cause),
+          )
+        : inspectAppliedPlan(stateStore, scope.appId).pipe(
+            Effect.map((read) => appliedPlanInventoryFromReads([{ appId: scope.appId, read }])),
+          );
     return {
       inspectAppliedPlan,
       loadAppliedPlanStrict,

@@ -2860,7 +2860,6 @@
     "core/test/cli/parse-flags-and-positionals.test.ts": 1,
     "core/test/cli/plugin-package-network-error.test.ts": 1,
     "core/test/cli/rebuild-result.test.ts": 1,
-    "core/test/cli/recipe-post-init-allowlist.test.ts": 1,
     "core/test/cli/renderer-config-precedence.test.ts": 1,
     "core/test/cli/renderer-output-channel.test.ts": 1,
     "core/test/cli/renderer/interactive-driver.characterization.test.ts": 1,

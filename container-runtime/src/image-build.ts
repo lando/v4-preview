@@ -6,7 +6,12 @@ import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/servi
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
-import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
+import {
+  type PreparedBuildStep,
+  copyInstructions,
+  directoryCopyInstructions,
+  prepareDerivedBuild,
+} from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
 import { inspectInheritedImageUser, validateDockerfileUser } from "./image-build-user.ts";
 
@@ -76,12 +81,7 @@ const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
   let active = input.inheritedUser;
   for (const step of input.steps) {
     if (typeof step.command === "object" && "directories" in step.command) {
-      instructions.push(
-        ...copyInstructions(step),
-        ...step.command.directories.map(
-          (directory) => `COPY ${JSON.stringify([".lando-empty/", `${directory}/`])}`,
-        ),
-      );
+      instructions.push(...copyInstructions(step), ...directoryCopyInstructions(step.command));
       continue;
     }
     const target = step.user ?? input.finalUser;

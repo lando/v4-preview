@@ -1,4 +1,5 @@
 import { serialize } from "node:v8";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ToolingInputDeclaration } from "@lando/sdk/schema";
@@ -42,7 +43,12 @@ export const app = {
   sourceContentHash: sha256Hex("name: codec\n"),
   sourceLocalIncludePaths: ["/app/.lando.local.yml"],
   sourceReferencedFiles: [
-    { absolutePath: "/app/value.txt", size: 5, mtimeMs: 10, sha256: sha256Hex("value") },
+    {
+      absolutePath: "/app/value.txt",
+      size: 5,
+      mtimeMs: 10,
+      sha256: landofileSourceDigest(new TextEncoder().encode("value")),
+    },
   ],
   sourceScripts: [{ relativePath: ".lando/scripts/check.bun.sh", sha256: sha256Hex("metadata") }],
   sourceMtimeMs: 10,

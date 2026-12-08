@@ -91,4 +91,33 @@ describe("schedule Landofile schema", () => {
       }
     }
   });
+
+  test("rejects line breaks and control characters in every at the cadence path", () => {
+    for (const every of [
+      "0 0 * *\n*",
+      "0 0 * * *\n",
+      "0\r0 * * *",
+      "0\t0 * * *",
+      "0 0 * *\u2028*",
+      "0 0 * *\u2029*",
+      "@every 5m\u0085",
+    ]) {
+      const result = strictDecode(ScheduleConfig, [job({ every })]);
+      expect(result._tag, JSON.stringify(every)).toBe("Failure");
+      if (Result.isFailure(result)) {
+        const issues = validationIssuesFromSchemaIssue(result.failure.issue);
+        expect(
+          issues.map(({ path }) => path),
+          JSON.stringify(every),
+        ).toEqual([[0, "every"]]);
+        expect(issues[0]?.message, JSON.stringify(every)).toContain("on one line");
+      }
+    }
+  });
+
+  test("keeps accepting micro sign and Greek mu duration units", () => {
+    for (const every of ["@every 1000000µs", "@every 1000000μs"]) {
+      expect(strictDecode(ScheduleConfig, [job({ every })])._tag, every).toBe("Success");
+    }
+  });
 });

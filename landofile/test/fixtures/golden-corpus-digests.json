@@ -116,6 +116,10 @@
       "digest": "c8908ae8cdde6782efb6da50655cbbbb10edbb29e67128afda04016c9ec09be8"
     },
     {
+      "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-declared-refusal",
+      "digest": "073b1c5769462b04a86069a0f1ad0c5093c82e48715a35fe10e5a1a6a77dda91"
+    },
+    {
       "fixture": "docs/guides/cache-refresh/fixtures/cache-refresh-demo",
       "digest": "6341edaf34549d9e054033fdb9b1ffb3d73c36c181268c0807a69a6dba4bf63a"
     },
@@ -1673,6 +1677,13 @@
       "digest": "5d0db7f814bc733ac21ae9408e8582e07a77acc38933a0a80a49e38442e91e98"
     },
     {
+      "fixture": "docs/guides/schedule/fixtures/schedule-multiline-every",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
       "fixture": "docs/guides/schedule/fixtures/schedule-rejected-every",
       "invalid": {
         "status": "invalid",
@@ -1934,6 +1945,10 @@
       "digest": "8827f31b0a039e240264992e1edba873a77eee6806d3c8ea86a36d6de45166f7"
     },
     {
+      "fixture": "docs/guides/verbosity-and-debug/fixtures/quiet-progress-demo",
+      "digest": "30657fc30138f1baae6ec9c8f13d92267a34ae9417c012563f084ab2a09fefa7"
+    },
+    {
       "fixture": "docs/guides/vscode/fixtures/vscode-demo",
       "digest": "e15d891c1699750eda94a57c9f5297346d2c441f9a02d82bfa5c867ec535145d"
     },
@@ -2070,6 +2085,10 @@
         "status": "invalid",
         "tag": "LandofileParseError"
       }
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/list-item-edits",
+      "digest": "499a9ca18b15fa7ea6a77a6d1ee3fad94e1db44805f105da800d920cac1c7f8b"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/merge-directives",

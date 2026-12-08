@@ -59,6 +59,7 @@
     "./provenance": "./src/provenance.ts",
     "./root-compile": "./src/root-compile.ts",
     "./source": "./src/source.ts",
+    "./source-file": "./src/source-file.ts",
     "./schema": "./src/schema.ts",
     "./secret-reference": "./src/secret-reference.ts",
     "./serializer": "./src/serializer.ts",

@@ -7,8 +7,8 @@ test.each([
   "  - type: bun\n    verb: add",
   "  - type: bun\n    verb: add\n    dependencies:\n      - --global",
   "  - type: gitInit",
-])("rejects invalid source actions through the manifest service: %s", async (action) => {
-  // Given authored source with valid config but an invalid post-init action.
+])("rejects retired source actions through the manifest service: %s", async (action) => {
+  // Given authored source using the retired post-init field.
   const source = `id: invalid-action
 title: Invalid action
 description: Action preflight fixture
@@ -31,9 +31,9 @@ ${action}
       }).pipe(Effect.provide(layer)),
     ),
   );
-  // Then semantic validation rejects the action at its structured path.
+  // Then strict parsing rejects the retired field.
   expect(Result.isFailure(result) && result.failure).toMatchObject({
     _tag: "RecipeManifestValidationError",
-    issues: [{ path: ["postInit", 0] }],
+    issues: [{ path: ["postInit"] }],
   });
 });
