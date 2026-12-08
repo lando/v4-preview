@@ -96,7 +96,7 @@ export const nativeListenPortSuite = (input: {
       );
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
-        expect(result.failure).toBeInstanceOf(ServiceTypeError);
+        if (!(result.failure instanceof ServiceTypeError)) throw new Error("expected ServiceTypeError");
         expect(result.failure.issues).toEqual([
           {
             path: ["environment", input.variable],

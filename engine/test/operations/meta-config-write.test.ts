@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
+import { EventService } from "@lando/sdk/services";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
 import { type EditorRunner, config } from "../../src/operations/config.ts";
 import { GlobalConfigSources } from "../../src/services/config.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 let dir = "";
 const configPath = (): string => join(dir, "config.yml");
@@ -286,6 +290,141 @@ describe("meta config edit via injected editor seam", () => {
     expect(Exit.isFailure(result)).toBe(true);
     expect(await readConfig()).toBe(before);
   });
+
+  test.each([
+    ["set", "renderer: json\n", "renderer: plain\n"],
+    ["unset", "renderer: json\n", ""],
+    ["set", undefined, "renderer: plain\n"],
+  ] as const)("refuses a buffer made stale by config %s (seeded: %p)", async (verb, seeded, intervening) => {
+    if (seeded !== undefined) await seed(seeded);
+    const result = await run(
+      config({
+        subcommand: "edit",
+        configPath: configPath(),
+        editorRunner: async ({ content }) => {
+          const change = await run(
+            config({ subcommand: verb, key: "renderer", value: "plain", configPath: configPath() }),
+          );
+          expect(change.changed).toBe(true);
+          return { kind: "edited", content: `${content}defaultProviderId: null\n` };
+        },
+      }).pipe(Effect.result),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ConfigWriteConflictError",
+        message: "The global config changed while the editor was open.",
+        remediation: "Run `lando config edit` again and apply your changes to the current file.",
+      },
+    });
+    expect(await readConfig()).toBe(intervening);
+  });
+});
+
+describe("meta config symlinked config.yml", () => {
+  test("set and edit refuse to replace the link", async () => {
+    const target = join(dir, "dotfiles.yml");
+    await writeFile(target, "renderer: json\n");
+    await symlink(target, configPath());
+    const set = await run(
+      Effect.result(config({ subcommand: "set", key: "renderer", value: "plain", configPath: configPath() })),
+    );
+    const edit = await run(
+      Effect.result(
+        config({
+          subcommand: "edit",
+          configPath: configPath(),
+          editorRunner: async () => {
+            throw new Error("The editor must not open on a symlinked config.yml.");
+          },
+        }),
+      ),
+    );
+    for (const [outcome, verb] of [
+      [set, "set"],
+      [edit, "edit"],
+    ] as const)
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "NotImplementedError",
+          message: `\`lando config ${verb}\` does not write through the symbolic link at ${configPath()}.`,
+        },
+      });
+    expect((await lstat(configPath())).isSymbolicLink()).toBe(true);
+    expect(await readFile(target, "utf8")).toBe("renderer: json\n");
+  });
+});
+
+describe("meta config writer lock", () => {
+  test.each(["set", "unset"] as const)(
+    "config %s reads the file after the lock holder releases",
+    async (verb) => {
+      await seed("renderer: json\n");
+      const afterHolder = "renderer: json\nlogLevel: debug\n";
+      const held = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const owner = Effect.runPromise(
+        PrivateFileAccessService.pipe(
+          Effect.flatMap((access) =>
+            withAdvisoryLockUsing(access)(
+              configPath(),
+              "test-holder",
+              Effect.promise(async () => {
+                held.resolve();
+                await release.promise;
+                await writeFile(configPath(), afterHolder);
+              }),
+            ),
+          ),
+          Effect.provide(PrivateFileAccessService.layer),
+        ),
+      );
+      let queued: Promise<{ readonly changed?: boolean }> | undefined;
+      try {
+        await Promise.race([held.promise, owner]);
+        queued = run(
+          Effect.gen(function* () {
+            const events = yield* EventService;
+            return yield* config({
+              subcommand: verb,
+              key: "renderer",
+              value: "plain",
+              configPath: configPath(),
+            }).pipe(
+              Effect.provideService(EventService, {
+                ...events,
+                publish: (event) =>
+                  events.publish(event).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        if (event._tag === "lock.wait") waiting.resolve();
+                      }),
+                    ),
+                  ),
+              }),
+            );
+          }).pipe(Effect.provide(Events.layerRuntime)),
+        );
+        await Promise.race([
+          waiting.promise,
+          queued.then(() => {
+            throw new Error("The config writer completed before the lock holder released.");
+          }),
+        ]);
+      } finally {
+        release.resolve();
+        await owner;
+        await queued;
+      }
+      expect((await queued)?.changed).toBe(true);
+      expect(await readConfig()).toBe(
+        verb === "set" ? "renderer: plain\nlogLevel: debug\n" : "logLevel: debug\n",
+      );
+    },
+  );
 });
 
 describe("meta config hostEvents hand-edit", () => {

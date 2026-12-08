@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"syscall"
@@ -42,7 +43,7 @@ func runExecDirect(args []string, streams helperIO) int {
 	if !ok {
 		return 64
 	}
-	path, err := execLookPath(argv[0])
+	path, err := execLookPath(argv[0], os.Getenv("PATH"))
 	if err == nil {
 		// execve keeps the calling thread's signal mask, and Go may run this goroutine
 		// on any thread: pin it and start the command with nothing blocked, as an

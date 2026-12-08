@@ -274,6 +274,20 @@ export class LandofileWriteValidationError extends Schema.TaggedError<LandofileW
 ) {}
 
 /**
+ * A config write (`app config`, `meta config`, or `meta global config` `set`/`unset`/`edit`)
+ * found its file changed after it was read and published nothing. Another writer's change
+ * stays in place; `remediation` says how to apply this change to the current file.
+ */
+export class ConfigWriteConflictError extends Schema.TaggedError<ConfigWriteConflictError>()(
+  "ConfigWriteConflictError",
+  {
+    message: Schema.String,
+    file: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
+/**
  * Programmatic `.lando.ts` Landofile violated the loader's sandbox policy
  * (forbidden module import, host shell-out, network fetch, or filesystem
  * access outside the app root).

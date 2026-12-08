@@ -114,6 +114,8 @@ Selectors use one grammar for get, set, unset, describe, and `--path`. Bare keys
 
 `[0]` is an array index. `["0"]` is the string key `"0"`. They name different locations.
 
+`[field=value]` picks the one list entry whose `field` is that text, such as `services.web.schedule[name=report]`; see [Select an entry by a field](./your-landofile.mdx#select-an-entry-by-a-field). Raw resolves it inside each layer on its own, so a name repeated within one layer fails with `reason: ambiguous-selector` even when the merged list holds it once.
+
 Raw applies the selector independently to every layer. A layer that doesn't contain the path stays in the array without `document`. Raw get returns that array if any layer matches; if none match, `value` is absent. Merged and resolved return the selected `value`. Null is a value, not a missing path. An unindexed array stays an array. Missing human output is empty.
 
 ## Choose YAML output

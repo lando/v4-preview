@@ -6,12 +6,15 @@ import { Effect, Schema } from "effect";
 import packageJson from "../package.json";
 import * as entry from "../src/index.ts";
 
-it("registers a valid optional descriptor and one lazy command", async () => {
+it("registers a valid descriptor and a lazy command per contributed id", async () => {
   await Effect.runPromise(runPluginContract({ manifest: entry.manifest }));
-  expect(entry.manifest.contributes?.commands?.map((command) => command.id)).toEqual(["github-actions:list"]);
-  const command = await entry.plugin.commands?.get("github-actions:list")?.();
-  expect(command?.id).toBe("github-actions:list");
-  expect(command?.bootstrap).toBe("minimal");
+  const ids = entry.manifest.contributes?.commands?.map((command) => command.id);
+  expect(ids).toEqual(["github-actions:list", "github-actions:plan"]);
+  for (const id of ids ?? []) {
+    const command = await entry.plugin.commands?.get(id)?.();
+    expect(command?.id).toBe(id);
+    expect(command?.bootstrap).toBe("minimal");
+  }
 });
 
 it("ships matching installed-loader, YAML, and exported manifests", async () => {
@@ -23,9 +26,9 @@ it("ships matching installed-loader, YAML, and exported manifests", async () => 
   expect(descriptorManifest).toEqual(entry.manifest);
 });
 
-it("publishes only inspection operations and exact language pins", async () => {
+it("publishes only inspection and planning operations and exact language pins", async () => {
   const operations = await import("@lando/github-actions/operations");
-  expect(operations.listWorkflows).toBeFunction();
+  expect(Object.keys(operations).sort()).toEqual(["listWorkflows", "planWorkflows"]);
   expect(Object.keys(packageJson.exports).sort()).toEqual([".", "./errors", "./operations", "./schema"]);
   expect(packageJson.dependencies["@actions/workflow-parser"]).toBe("0.3.61");
   expect(packageJson.dependencies.yaml).toBe("2.9.1");
@@ -34,9 +37,13 @@ it("publishes only inspection operations and exact language pins", async () => {
   ]);
 });
 
-it("keeps parser and filesystem implementations outside the root and loaded help closure", async () => {
+it("keeps parser, planner, and filesystem implementations outside the root and both help closures", async () => {
   const build = await Bun.build({
-    entrypoints: [resolve(import.meta.dir, "../src/index.ts"), resolve(import.meta.dir, "../src/command.ts")],
+    entrypoints: [
+      resolve(import.meta.dir, "../src/index.ts"),
+      resolve(import.meta.dir, "../src/command.ts"),
+      resolve(import.meta.dir, "../src/plan-command.ts"),
+    ],
     target: "bun",
     metafile: true,
     external: ["effect", "@lando/sdk/*"],
@@ -54,7 +61,12 @@ it("keeps parser and filesystem implementations outside the root and loaded help
   expect(build.success).toBe(true);
   const inputs = Object.keys(build.metafile?.inputs ?? {});
   expect(inputs.some((path) => path.endsWith("/src/command.ts"))).toBe(true);
+  expect(inputs.some((path) => path.endsWith("/src/plan-command.ts"))).toBe(true);
   expect(
-    inputs.some((path) => /(?:@actions|\/yaml\/|acquisition|inspect\.ts|preflight|bounded-read)/u.test(path)),
-  ).toBe(false);
+    inputs.filter((path) =>
+      /(?:@actions|\/yaml\/|acquisition|inspect\.ts|preflight|bounded-read|src\/plan\.ts|plan-admission|intent\.ts|schedule\.ts)/u.test(
+        path,
+      ),
+    ),
+  ).toEqual([]);
 });

@@ -18,6 +18,7 @@ export const mssqlExec =
     loseWriteResponse?: boolean;
     writeResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
     verificationResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
+    recovery?: { remaining: number; creates: number; state: "RECOVERING" | "ONLINE" };
   }): RuntimeProviderShape["execStream"] =>
   (_target, options) =>
     Stream.unwrap(
@@ -52,9 +53,29 @@ export const mssqlExec =
         )
           return state.verificationResponse;
         if (sa && input.includes("CREATE DATABASE [appdb]")) {
+          if (state.recovery) state.recovery.creates++;
           state.databaseExists = true;
           if (state.writeResponse !== undefined) return state.writeResponse;
           if (state.loseWriteResponse) return Stream.fail(execUnavailable);
+        }
+        if (state.databaseExists && state.recovery && state.recovery.remaining > 0) {
+          if (state.recovery.state === "RECOVERING" && input.includes("state_desc")) {
+            state.recovery.remaining--;
+            return Stream.make(
+              { kind: "stdout" as const, chunk: new TextEncoder().encode("appdb\tRECOVERING\n") },
+              { exitCode: 0 },
+            );
+          }
+          if (options.command[options.command.indexOf("-d") + 1] === "appdb") {
+            state.recovery.remaining--;
+            return Stream.make(
+              {
+                kind: "stderr" as const,
+                chunk: new TextEncoder().encode('Cannot open database "appdb" requested by the login.'),
+              },
+              { exitCode: 1 },
+            );
+          }
         }
         const stdout = managedProof
           ? managedWorks

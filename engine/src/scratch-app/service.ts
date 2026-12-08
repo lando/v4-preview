@@ -39,6 +39,7 @@ import {
   PathsService,
   ProcessRunner,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   type ScratchAcquireInput,
   ScratchAppService,
@@ -71,7 +72,6 @@ import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
-import { RuntimeCwd } from "../runtime/cwd.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";

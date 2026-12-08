@@ -36,7 +36,7 @@ export const runEditVerb = Effect.fnUntraced(function* <
         editorFailedError(
           input.file,
           edited.reason,
-          `Resolve the editor error and retry \`${input.editCommand}\`. The file was left unchanged.`,
+          `Resolve the editor error and retry \`${input.configCommand} edit\`. The file was left unchanged.`,
         ),
       );
     case "edited": {

@@ -1,0 +1,32 @@
+name: schedule-status
+router:
+  enabled: false
+services:
+  appserver:
+    type: compose
+    image: docker.io/library/alpine:3.22
+    appMount: false
+    home: false
+    command: ["sh", "-c", "trap 'exit 0' TERM; while :; do sleep 1; done"]
+    schedule:
+      - name: tick
+        every: "@every 1s"
+        run: "echo tick"
+      - name: slow
+        every: "@every 1s"
+        run: "sleep 3"
+      - name: parallel
+        every: "@every 1s"
+        run: "sleep 3"
+        overlap: allow
+      - name: report
+        every: "@yearly"
+        run: "echo report; exit 3"
+      - name: hold
+        every: "@every 1s"
+        run: "if [ ! -e /tmp/held ]; then touch /tmp/held; sleep 60; fi"
+      - name: leak
+        every: "@yearly"
+        run: |
+          printf 'API_TOKEN=%s\n' "$(printf 'not-a-%s' secret)"
+          exit 4

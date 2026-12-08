@@ -134,6 +134,11 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                           Effect.andThen(redaction.value.forProfile("secrets", redactorOptions)),
                         )
                     : createStandaloneRedactor("secrets", redactorOptions);
+                // A gate may probe a dependency this apply does not name.
+                const probePlan =
+                  options.completionPlan === undefined
+                    ? plan
+                    : { ...plan, services: { ...options.completionPlan.services, ...plan.services } };
                 return yield* runtime
                   .apply(plan, {
                     ...options,
@@ -143,7 +148,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                           probe,
                           service,
                           app: plan.id,
-                          plan,
+                          plan: probePlan,
                           exec: runtime.exec,
                           ...(services.hostProbeRunners === undefined
                             ? {}

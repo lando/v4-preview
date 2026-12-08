@@ -37,6 +37,7 @@ import { evolveHistoricalProbePort, evolveHistoricalServicePort } from "./x-exte
 import { evolveHistoricalPrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { evolveSchemaParity } from "./x-extension-schema-parity-proof.ts";
 import { evolveHistoricalServiceCreds } from "./x-extension-service-creds-proof.ts";
@@ -217,18 +218,20 @@ test.each([
       ),
     ),
   );
-  const expected = evolveHistoricalPrimary(
-    evolveHistoricalMountCreateHostPath(
-      evolveHistoricalPackageCache(
-        evolveHistoricalDotenv(
-          evolveHistoricalRouteMembers(
-            evolveSchemaParity(
-              evolveHistoricalExtraArgs(
-                evolveHistoricalRouteText(
-                  evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+  const expected = evolveHistoricalScheduleOverlap(
+    evolveHistoricalPrimary(
+      evolveHistoricalMountCreateHostPath(
+        evolveHistoricalPackageCache(
+          evolveHistoricalDotenv(
+            evolveHistoricalRouteMembers(
+              evolveSchemaParity(
+                evolveHistoricalExtraArgs(
+                  evolveHistoricalRouteText(
+                    evolveHistoricalServiceKeys(evolveHistoricalEndpointKind(historical, "bare")),
+                  ),
                 ),
+                "bare",
               ),
-              "bare",
             ),
           ),
         ),

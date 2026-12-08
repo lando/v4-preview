@@ -566,6 +566,7 @@ describe("node package manager provisioning", () => {
 
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") return;
+    if (result.failure._tag !== "ServiceTypeError") throw new Error("expected ServiceTypeError");
     expect(result.failure.message).toContain("globals installs yarn@1.22.4");
     expect(result.failure.message).toContain("pins yarn@1.22.22");
     expect(result.failure.remediation).toBe(

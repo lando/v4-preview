@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { withGlobalMutation } from "@lando/engine/global-app/mutation";
+import { ManagedFileTransactionGuard } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 
 import {
@@ -228,6 +230,64 @@ describe("meta global config validate", () => {
   });
 });
 
+describe("meta global config writes racing an external save", () => {
+  test.each(["set", "unset"] as const)(
+    "global config %s re-applies its change over an external save made during validation",
+    async (verb) => {
+      const before = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+      const external = `${before}x-external: preserved\n`;
+      await seed(before);
+      let checks = 0;
+      const guard = ManagedFileTransactionGuard.of({
+        assertReadable: () =>
+          Effect.promise(async () => {
+            if (++checks === 2) await seed(external);
+          }),
+        ensureConsistent: () => Effect.die("Candidate must not recover"),
+        pending: () => Effect.succeed(null),
+      });
+      const write =
+        verb === "set"
+          ? globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath())
+          : globalConfigUnset({ key: "router.httpPort" }, filePath());
+      const result = await run(write.pipe(Effect.provideService(ManagedFileTransactionGuard, guard)));
+      expect(result.changed).toBe(true);
+      expect(await readFileText()).toBe(
+        verb === "set"
+          ? external.replace("httpPort: 8081", "httpPort: 8080")
+          : "name: global\nruntime: 4\nrouter: {}\nx-external: preserved\n",
+      );
+    },
+  );
+});
+
+describe("meta global config dry runs", () => {
+  test("a dry-run set doesn't wait for another global change", async () => {
+    await seed("name: global\nruntime: 4\n");
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const owner = run(
+      withGlobalMutation(
+        Effect.promise(async () => {
+          held.resolve();
+          await release.promise;
+        }),
+      ),
+    );
+    try {
+      await Promise.race([held.promise, owner]);
+      const preview = await run(
+        globalConfigSet({ key: "router.httpPort", value: "8080", dryRun: true }, filePath()),
+      );
+      expect(preview).toMatchObject({ changed: true, dryRun: true });
+    } finally {
+      release.resolve();
+      await owner;
+    }
+    expect(await readFileText()).toBe("name: global\nruntime: 4\n");
+  });
+});
+
 describe("meta global config edit via injected editor seam", () => {
   const runner =
     (transform: (content: string) => string): EditorRunner =>
@@ -262,7 +322,14 @@ describe("meta global config edit via injected editor seam", () => {
         filePath(),
       ).pipe(Effect.result),
     );
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileWriteValidationError" } });
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ConfigWriteConflictError",
+        message: "The global Landofile changed while the editor was open.",
+        remediation: "Run `lando global:config edit` again and apply your changes to the current file.",
+      },
+    });
     expect(await readFileText()).toBe(current);
   });
 
