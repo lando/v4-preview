@@ -6,6 +6,7 @@ import {
   classifyDatabaseClientResult,
   databaseClientEnvironment,
   databaseLocalCheck,
+  databaseServerStarting,
   mysqlFamilyToolArgv,
 } from "@lando/sdk/database-creds";
 import {
@@ -144,6 +145,75 @@ describe("database client result classification", () => {
     ],
   ] as const)("classifies a sqlcmd server message by its number: %s", (stderr, expected) => {
     expect(classifyDatabaseClientResult("mssql", { exitCode: 1, stderr })).toBe(expected);
+  });
+
+  // Message text follows the SQL Server templates for errors 922 and 18401.
+  test.each([
+    [
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'. Reason: Server is in script upgrade mode. Only administrator can connect at this time..",
+      true,
+      "unverified",
+    ],
+    [
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Database 'appdb' is being recovered. Waiting until recovery is finished..\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..",
+      true,
+      "unverified",
+    ],
+    [
+      "Msg 922, Level 14, State 1, Server db, Line 1\nDatabase 'appdb' is being recovered. Waiting until recovery is finished.",
+      true,
+      "unverified",
+    ],
+    [
+      "2026-12-08 00:24:05.06 Logon       Error: 18401, Severity: 14, State: 1.\n2026-12-08 00:24:05.06 Logon       Login failed for user 'sa'. Reason: Server is in script upgrade mode. Only administrator can connect at this time. [CLIENT: 127.0.0.1]",
+      true,
+      "unverified",
+    ],
+    // A login or database named after a startup reason is still an ordinary diagnostic.
+    [
+      "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'x'. Reason: Server is in script upgrade mode. Only administrator can connect at this time.'..",
+      false,
+      "rejected",
+    ],
+    [
+      `Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database "Database 'x' is being recovered. Waiting until recovery is finished." requested by the login. The login failed..`,
+      false,
+      "database-missing",
+    ],
+  ] as const)("recognizes a SQL Server that is still starting: %s", (stderr, starting, state) => {
+    expect(databaseServerStarting("mssql", { exitCode: 1, stderr })).toBe(starting);
+    expect(classifyDatabaseClientResult("mssql", { exitCode: 1, stderr })).toBe(state);
+  });
+
+  test.each([
+    [
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  the database system is starting up',
+      true,
+    ],
+    [
+      'psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  the database system is not yet accepting connections\nDETAIL:  Consistent recovery state has not been yet reached.',
+      true,
+    ],
+    ["FATAL:  the database system is in recovery mode", true],
+    // psql 12-13 and psql 11 and older print the server message right after their own prefix.
+    ["psql: error: FATAL:  the database system is starting up", true],
+    ["psql: FATAL:  the database system is starting up", true],
+    // A database named after the startup message is still a missing database.
+    [
+      'psql: error: connection to server at "127.0.0.1", port 5432 failed: FATAL:  database "the database system is starting up" does not exist',
+      false,
+    ],
+  ] as const)("recognizes a PostgreSQL server that is still starting: %s", (stderr, starting) => {
+    expect(databaseServerStarting("postgres", { exitCode: 2, stderr })).toBe(starting);
+    expect(classifyDatabaseClientResult("postgres", { exitCode: 2, stderr })).toBe(
+      starting ? "unverified" : "database-missing",
+    );
+  });
+
+  test("a captured wrong password is not a starting server", () => {
+    expect(databaseServerStarting("mssql", { exitCode: 1, stderr: fixture("mssql", "wrong-password") })).toBe(
+      false,
+    );
   });
 
   test("classifies the SQL Server startup log tail, not only sqlcmd stderr", () => {

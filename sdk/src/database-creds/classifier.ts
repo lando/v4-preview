@@ -3,7 +3,8 @@ import type { DatabaseFamily } from "./families.ts";
 
 export type { DatabaseClientCheckResult, DatabaseClientCheckState } from "../schema/index.ts";
 
-type Diagnosis = Extract<DatabaseClientCheckState, "rejected" | "database-missing">;
+/** `starting` is a server that answered but is not yet accepting the login; it proves nothing. */
+type Diagnosis = Extract<DatabaseClientCheckState, "rejected" | "database-missing"> | "starting";
 
 /** Reads one output line's diagnostic head; a line it does not recognize says nothing. */
 type LineDiagnosis = (line: string) => Diagnosis | undefined;
@@ -54,6 +55,7 @@ const postgres = byMessage(
   [
     [/^password authentication failed for user "/u, "rejected"],
     [/^database ".*" does not exist$/u, "database-missing"],
+    [/^the database system is (?:starting up|not yet accepting connections|in recovery mode)$/u, "starting"],
   ],
 );
 
@@ -61,11 +63,23 @@ const postgres = byMessage(
 const mongodb: LineDiagnosis = (line) =>
   /^(?:MongoServerError|MongoError): Authentication failed\.?$/u.test(line) ? "rejected" : undefined;
 
+/**
+ * Startup heads come first: script upgrade mode refuses a login with the same `Login failed for
+ * user` head as a wrong password. Its fixed reason must end the message, so a login name that
+ * merely contains that reason still reads as a rejection.
+ */
 const MSSQL_MESSAGES: ReadonlyArray<readonly [RegExp, Diagnosis]> = [
+  [
+    /^Login failed for user '.*'\. Reason: Server is in script upgrade mode\. Only administrator can connect at this time\.+(?: \[CLIENT: [^\]\n]*\])?$/u,
+    "starting",
+  ],
+  [/^Database '.*' is being recovered\. Waiting until recovery is finished\.+$/u, "starting"],
   [/^Login failed for user '/u, "rejected"],
   [/^Cannot open database ".*" requested by the login\. The login failed\.*$/u, "database-missing"],
 ];
 const MSSQL_NUMBERS: ReadonlyMap<string, Diagnosis> = new Map([
+  ["922", "starting"],
+  ["18401", "starting"],
   ["18456", "rejected"],
   ["4060", "database-missing"],
 ]);
@@ -98,21 +112,33 @@ const FAMILY_DIAGNOSES = {
   mssql,
 } as const satisfies Record<DatabaseFamily, LineDiagnosis>;
 
+const diagnoseLines = (family: DatabaseFamily, stderr: string): ReadonlyArray<Diagnosis | undefined> =>
+  stderr.split(/\r?\n/u).map((line) => FAMILY_DIAGNOSES[family](line));
+
 /**
  * Classify one check result. `accepted` requires the client itself to exit zero, because
  * stderr warnings are ordinary; every non-zero result must name the condition to count. Each
- * line is classified only from its diagnostic head. SQL Server reports a missing database as
- * `Cannot open database` followed by `Login failed for user`, so a database-missing line
- * outranks a rejected one.
+ * line is classified only from its diagnostic head. A server that says it is still starting or
+ * recovering proves nothing about the login, so that outranks every other line. SQL Server
+ * reports a missing database as `Cannot open database` followed by `Login failed for user`, so
+ * a database-missing line outranks a rejected one.
  */
 export const classifyDatabaseClientResult = (
   family: DatabaseFamily,
   result: DatabaseClientCheckResult,
 ): DatabaseClientCheckState => {
   if (result.exitCode === 0) return "accepted";
-  const diagnose = FAMILY_DIAGNOSES[family];
-  const diagnoses = result.stderr.split(/\r?\n/u).map((line) => diagnose(line));
+  const diagnoses = diagnoseLines(family, result.stderr);
+  if (diagnoses.includes("starting")) return "unverified";
   if (diagnoses.includes("database-missing")) return "database-missing";
   if (diagnoses.includes("rejected")) return "rejected";
   return "unverified";
 };
+
+/**
+ * Whether a failed result came from a server that answered but is still starting up or
+ * recovering (PostgreSQL startup or recovery, SQL Server script upgrade mode or database
+ * recovery), so a later attempt can succeed without anything changing.
+ */
+export const databaseServerStarting = (family: DatabaseFamily, result: DatabaseClientCheckResult): boolean =>
+  result.exitCode !== 0 && diagnoseLines(family, result.stderr).includes("starting");
