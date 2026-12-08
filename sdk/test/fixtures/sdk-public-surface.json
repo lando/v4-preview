@@ -416,6 +416,7 @@
       "status:Effect.Effect<ProxyStatus,ProxyError>",
       "stop:Effect.Effect<void,ProxyError>"
     ],
+    "RuntimeCwd": ["string"],
     "RuntimeProvider": [
       "adoptVolume?:(target:ServiceSelector,destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",
       "advisories?:ReadonlyArray<CommandWarning>",
@@ -2421,6 +2422,7 @@
       "RemoteSource",
       "Renderer",
       "RouterService",
+      "RuntimeCwd",
       "RuntimeProvider",
       "RuntimeProviderRegistry",
       "SchemaValidator",

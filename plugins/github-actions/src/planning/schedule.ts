@@ -1,6 +1,5 @@
-import { data } from "@actions/expressions";
-import { isMapping, isString } from "@actions/workflow-parser";
-import type { MappingToken, TemplateToken } from "@actions/workflow-parser/templates/tokens/index";
+import { isMapping } from "@actions/workflow-parser";
+import type { MappingToken } from "@actions/workflow-parser/templates/tokens/index";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
 import {
@@ -8,30 +7,25 @@ import {
   loadActionMetadata,
   parseActionReference,
 } from "../actions/source/index.ts";
-import {
-  type ContextFacts,
-  type ContextSite,
-  type Status,
-  type StatusSnapshot,
-  evaluateCondition,
-  evaluateContextTemplate,
-} from "../contexts/index.ts";
-import { UnavailableContext, languageError } from "../language/errors.ts";
+import { type ContextFacts, type Status, type StatusSnapshot, evaluateCondition } from "../contexts/index.ts";
+import { languageError } from "../language/errors.ts";
 import { expressionDataFromUnknownSync } from "../language/expressions.ts";
 import type { ParsedWorkflowLanguage } from "../language/parse.ts";
 import { tokenSource } from "../language/template.ts";
 import { type PlanningError, planningError } from "./errors.ts";
 import { validateJobGraph } from "./graph.ts";
-import { type MatrixLeg, type MatrixValue, expandMatrixWithBudget } from "./matrix.ts";
+import { evaluateLegFields, evaluateStrategy, jobMapping } from "./job-fields.ts";
+import { type MatrixLeg, expandMatrixWithBudget } from "./matrix.ts";
+import { detectFeatures } from "./registry.ts";
 
-export interface PlanOptions {
+export interface ScheduleOptions {
   readonly facts?: ContextFacts;
   readonly maxJobs?: number;
   readonly maxParallel?: number;
   readonly actionSources?: readonly VerifiedActionSource[];
 }
 export type LegState = "queued" | "waiting" | "ready" | "running" | "completed" | "cancel-requested";
-export interface PlannedLeg {
+export interface ScheduledLeg {
   readonly id: string;
   readonly jobId: string;
   readonly matrix: MatrixLeg;
@@ -47,7 +41,7 @@ export interface PlannedLeg {
   readonly completionOrder?: number;
   readonly cancellation?: "workflow" | "fail-fast" | "timeout";
 }
-export interface PlannedJob {
+export interface ScheduledJob {
   readonly id: string;
   readonly needs: readonly string[];
   readonly state: "deferred" | "skipped" | "expanded";
@@ -71,7 +65,7 @@ export interface AdvanceFacts {
   readonly cancelled?: boolean;
   readonly elapsedMs?: Readonly<Record<string, number>>;
 }
-export interface PlannedAction {
+export interface ScheduledAction {
   readonly jobId: string;
   readonly stepIndex: number;
   readonly kind: "script" | "metadata-deferred" | "node20" | "node24" | "docker";
@@ -86,17 +80,17 @@ const freezeData = <A>(value: A): A => {
 };
 interface PrivateState {
   readonly conditions: Readonly<Record<string, string>>;
-  readonly actions: readonly PlannedAction[];
+  readonly actions: readonly ScheduledAction[];
   readonly parsed: ParsedWorkflowLanguage;
-  readonly options: PlanOptions;
+  readonly options: ScheduleOptions;
   readonly cancelled: boolean;
 }
-const internals = new WeakMap<WorkflowPlan, PrivateState>();
+const internals = new WeakMap<WorkflowSchedule, PrivateState>();
 /** Private semantic state. Its authored data cannot accidentally become JSON or inspection output. */
-export class WorkflowPlan {
+export class WorkflowSchedule {
   constructor(
-    readonly jobs: readonly PlannedJob[],
-    readonly legs: readonly PlannedLeg[],
+    readonly jobs: readonly ScheduledJob[],
+    readonly legs: readonly ScheduledLeg[],
     state: PrivateState,
   ) {
     freezeData(jobs);
@@ -106,10 +100,10 @@ export class WorkflowPlan {
     this.actions = state.actions;
     Object.freeze(this);
   }
-  readonly actions: readonly PlannedAction[];
+  readonly actions: readonly ScheduledAction[];
   readonly assessment = "execution-unassessed" as const;
   toJSON() {
-    return "<private Actions planning state>";
+    return "<private Actions schedule state>";
   }
   toString() {
     return this.toJSON();
@@ -118,37 +112,18 @@ export class WorkflowPlan {
     return this.toJSON();
   }
 }
-// Preserve evaluator numbers until the destination field applies its own validation.
-const plain = (value: data.ExpressionData): MatrixValue => {
-  if (value instanceof data.Null) return null;
-  if (
-    value instanceof data.StringData ||
-    value instanceof data.NumberData ||
-    value instanceof data.BooleanData
-  )
-    return value.value;
-  if (value instanceof data.Array) return value.values().map(plain);
-  return Object.fromEntries(value.pairs().map(({ key, value }) => [key, plain(value)]));
-};
-const rawJobs = (parsed: ParsedWorkflowLanguage): MappingToken | undefined => {
-  if (!isMapping(parsed.token)) return undefined;
-  const jobs = parsed.token.find("jobs");
-  return jobs !== undefined && isMapping(jobs) ? jobs : undefined;
-};
-const rawJob = (parsed: ParsedWorkflowLanguage, id: string): MappingToken | undefined => {
-  const token = rawJobs(parsed)?.find(id);
-  return token !== undefined && isMapping(token) ? token : undefined;
-};
-const aggregate = (legs: readonly PlannedLeg[]): Status | undefined => {
+const rawJob = (parsed: ParsedWorkflowLanguage, id: string): MappingToken | undefined =>
+  jobMapping(parsed.token, id);
+const aggregate = (legs: readonly ScheduledLeg[]): Status | undefined => {
   if (legs.some((leg) => leg.conclusion === undefined)) return undefined;
   if (legs.some((leg) => leg.conclusion === "failure")) return "failure";
   if (legs.some((leg) => leg.conclusion === "cancelled")) return "cancelled";
   return legs.length > 0 && legs.every((leg) => leg.conclusion === "skipped") ? "skipped" : "success";
 };
 const dependencyFacts = (
-  job: PlannedJob,
-  jobs: readonly PlannedJob[],
-  legs: readonly PlannedLeg[],
+  job: ScheduledJob,
+  jobs: readonly ScheduledJob[],
+  legs: readonly ScheduledLeg[],
   cancelled: boolean,
   facts: ContextFacts,
 ): { facts: ContextFacts; snapshot: StatusSnapshot | undefined; complete: boolean } => {
@@ -198,31 +173,7 @@ const dependencyFacts = (
     snapshot: complete ? { cancelled, previousSteps: [], ancestorJobs } : undefined,
   };
 };
-const evaluateField = Effect.fnUntraced(function* (
-  token: TemplateToken | undefined,
-  site: ContextSite,
-  facts: ContextFacts,
-  file: string,
-) {
-  if (token === undefined) return { kind: "known" as const, value: null };
-  const source = tokenSource(token, file);
-  const decision = yield* evaluateContextTemplate(token, site, facts, source);
-  if (decision.kind === "deferred") return decision;
-  return yield* Effect.try({
-    try: () => ({ kind: "known" as const, value: plain(decision.value) }),
-    catch: (error) =>
-      languageError(
-        error instanceof UnavailableContext ? "context-unavailable" : "expression-evaluation",
-        source,
-      ),
-  }).pipe(
-    Effect.catchIf(
-      (error) => error.code === "context-unavailable",
-      () => Effect.succeed({ kind: "deferred" as const, reason: "context-unavailable" as const }),
-    ),
-  );
-});
-const admitLimits = (options: PlanOptions): Effect.Effect<void, PlanningError> => {
+const admitLimits = (options: ScheduleOptions): Effect.Effect<void, PlanningError> => {
   const jobs = options.maxJobs ?? 256;
   const parallel = options.maxParallel ?? 4;
   return Number.isInteger(jobs) &&
@@ -234,49 +185,10 @@ const admitLimits = (options: PlanOptions): Effect.Effect<void, PlanningError> =
     ? Effect.void
     : Effect.fail(planningError("plan-limit"));
 };
-const unsupportedPermissions = (
-  token: TemplateToken | undefined,
-  file: string,
-): Effect.Effect<void, PlanningError> => {
-  if (token === undefined) return Effect.void;
-  if (isString(token) && token.value === "write-all")
-    return Effect.fail(planningError("unsupported-oidc", tokenSource(token, file)));
-  if (isMapping(token)) {
-    const idToken = token.find("id-token");
-    if (idToken !== undefined && (!isString(idToken) || idToken.value !== "none"))
-      return Effect.fail(planningError("unsupported-oidc", tokenSource(idToken, file)));
-  }
-  return Effect.void;
-};
-const unsupported = Effect.fnUntraced(function* (parsed: ParsedWorkflowLanguage) {
-  if (isMapping(parsed.token) && parsed.token.find("concurrency") !== undefined)
-    return yield* Effect.fail(
-      planningError("unsupported-concurrency", tokenSource(parsed.token, parsed.source.file)),
-    );
-  for (const job of parsed.workflow.jobs) {
-    const raw = rawJob(parsed, job.id.value);
-    if (raw === undefined) return yield* Effect.fail(planningError("job-invalid", parsed.source));
-    for (const field of ["concurrency", "environment", "snapshot"] as const)
-      if (raw.find(field) !== undefined)
-        return yield* Effect.fail(
-          planningError(`unsupported-${field}`, tokenSource(raw.find(field) ?? raw, parsed.source.file)),
-        );
-    if (job.type === "reusableWorkflowJob")
-      return yield* Effect.fail(
-        planningError("unsupported-reusable-workflow", tokenSource(job.id, parsed.source.file)),
-      );
-    // This is authored intent validation, regardless of narrower permission overrides.
-    yield* unsupportedPermissions(raw.find("permissions"), parsed.source.file);
-  }
-  yield* unsupportedPermissions(
-    isMapping(parsed.token) ? parsed.token.find("permissions") : undefined,
-    parsed.source.file,
-  );
-});
 const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
   state: PrivateState,
-  inputJobs: readonly PlannedJob[],
-  inputLegs: readonly PlannedLeg[],
+  inputJobs: readonly ScheduledJob[],
+  inputLegs: readonly ScheduledLeg[],
 ) {
   const jobs = [...inputJobs];
   const legs = [...inputLegs];
@@ -300,21 +212,10 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       jobs[index] = { ...job, state: "skipped" };
       continue;
     }
-    const strategy = yield* evaluateField(raw.find("strategy"), "job.strategy", dependency.facts, file);
+    const strategy = yield* evaluateStrategy(raw, dependency.facts, file);
     if (strategy.kind === "deferred") continue;
-    if (strategy.value !== null && (typeof strategy.value !== "object" || Array.isArray(strategy.value)))
-      return yield* Effect.fail(planningError("strategy-invalid", tokenSource(raw, file)));
-    const settings = (strategy.value ?? {}) as Record<string, MatrixValue>;
-    const maximum = settings["max-parallel"] ?? state.options.maxParallel ?? 4;
-    const failFast = settings["fail-fast"] ?? true;
-    if (
-      typeof maximum !== "number" ||
-      !Number.isInteger(maximum) ||
-      maximum < 1 ||
-      maximum > 256 ||
-      typeof failFast !== "boolean"
-    )
-      return yield* Effect.fail(planningError("strategy-invalid", tokenSource(raw, file)));
+    const maximum = strategy.value.maxParallel ?? state.options.maxParallel ?? 4;
+    const failFast = strategy.value.failFast;
     const remaining =
       (state.options.maxJobs ?? 256) - jobs.reduce((total, job) => total + job.expansionBudget, 0);
     if (remaining < 1)
@@ -322,9 +223,9 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
         planningError("workflow-matrix-limit", tokenSource(raw.find("strategy") ?? raw, file)),
       );
     const expansion =
-      settings.matrix === undefined
+      strategy.value.matrix === undefined
         ? { legs: [{}], budgetUsed: 1 }
-        : yield* expandMatrixWithBudget(settings.matrix, {
+        : yield* expandMatrixWithBudget(strategy.value.matrix, {
             maxJobs: remaining,
             source: tokenSource(raw.find("strategy") ?? raw, file),
           });
@@ -335,7 +236,7 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       jobs[index] = { ...job, state: "skipped", expansionBudget: expansion.budgetUsed };
       continue;
     }
-    const next: PlannedLeg[] = [];
+    const next: ScheduledLeg[] = [];
     for (let matrixIndex = 0; matrixIndex < matrices.length; matrixIndex++) {
       const matrix = matrices[matrixIndex];
       if (matrix === undefined)
@@ -350,43 +251,23 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
           "fail-fast": failFast,
         },
       };
-      const continueOnError = yield* evaluateField(
-        raw.find("continue-on-error"),
-        "job.continue-on-error",
-        facts,
-        file,
-      );
-      const timeout = yield* evaluateField(raw.find("timeout-minutes"), "job.timeout-minutes", facts, file);
-      const runner = yield* evaluateField(raw.find("runs-on"), "job.runs-on", facts, file);
-      if (continueOnError.kind === "deferred" || timeout.kind === "deferred" || runner.kind === "deferred") {
+      const fields = yield* evaluateLegFields(raw, facts, file);
+      if (
+        fields.continueOnError.kind === "deferred" ||
+        fields.timeoutMinutes.kind === "deferred" ||
+        fields.runner.kind === "deferred"
+      ) {
         next.length = 0;
         break;
       }
-      const continueValue = continueOnError.value ?? false;
-      const timeoutValue = timeout.value ?? 360;
-      if (
-        typeof continueValue !== "boolean" ||
-        typeof timeoutValue !== "number" ||
-        !Number.isFinite(timeoutValue) ||
-        timeoutValue <= 0 ||
-        timeoutValue > 360
-      )
-        return yield* Effect.fail(planningError("job-field-invalid", tokenSource(raw, file)));
-      if (
-        typeof runner.value !== "string" &&
-        (!Array.isArray(runner.value) ||
-          runner.value.length === 0 ||
-          runner.value.some((value) => typeof value !== "string"))
-      )
-        return yield* Effect.fail(planningError("runner-invalid", tokenSource(raw, file)));
       next.push({
         id: `job-${index}-leg-${matrixIndex}`,
         jobId: job.id,
         matrix,
         state: "waiting",
         active: false,
-        continueOnError: continueValue,
-        timeoutMs: timeoutValue * 60000,
+        continueOnError: fields.continueOnError.value,
+        timeoutMs: fields.timeoutMinutes.value * 60000,
         maxParallel: Math.min(maximum, state.options.maxParallel ?? 4),
         failFast,
       });
@@ -440,7 +321,7 @@ const expandPending = Effect.fn("ActionsPlanning.expandPending")(function* (
       perJob.set(leg.jobId, (perJob.get(leg.jobId) ?? 0) + 1);
     } else legs[index] = { ...leg, state: "queued" };
   }
-  return new WorkflowPlan(jobs, legs, state);
+  return new WorkflowSchedule(jobs, legs, state);
 });
 const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
   parsed: ParsedWorkflowLanguage,
@@ -450,7 +331,8 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
   const metadata = [];
   for (const source of sources) metadata.push(yield* loadActionMetadata(source));
   const used = new Set<(typeof metadata)[number]>();
-  const actions: PlannedAction[] = [];
+  const actions: ScheduledAction[] = [];
+  const expanding = new Set<string>();
   for (const job of parsed.workflow.jobs) {
     if (job.type !== "job") continue;
     if (job.steps.length > 256 || actions.length + job.steps.length > 1024)
@@ -467,7 +349,8 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
         });
         continue;
       }
-      if (!("uses" in step)) return yield* Effect.fail(planningError("unsupported-step-kind", parsed.source));
+      // Other step kinds are refused through the feature registry.
+      if (!("uses" in step)) continue;
       const reference = yield* parseActionReference(
         step.uses.value,
         tokenSource(step.uses, parsed.source.file),
@@ -484,10 +367,10 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
             )
           : undefined;
       if (resolved !== undefined) used.add(resolved);
-      if (resolved?.kind === "composite" || resolved?.kind === "reusable-workflow")
-        return yield* Effect.fail(
-          planningError("unsupported-composite-expansion", tokenSource(step.uses, parsed.source.file)),
-        );
+      if (resolved?.kind === "composite" || resolved?.kind === "reusable-workflow") {
+        expanding.add(`${job.id.value}:${stepIndex}`);
+        continue;
+      }
       actions.push({
         jobId: job.id.value,
         stepIndex,
@@ -498,11 +381,11 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
   }
   if (used.size !== metadata.length)
     return yield* Effect.fail(planningError("action-metadata-mismatch", parsed.source));
-  return actions;
+  return { actions, expanding };
 });
-export const planWorkflow = Effect.fn("ActionsPlanning.planWorkflow")(function* (
+export const scheduleWorkflow = Effect.fn("ActionsPlanning.scheduleWorkflow")(function* (
   input: ParsedWorkflowLanguage,
-  initialOptions: PlanOptions = {},
+  initialOptions: ScheduleOptions = {},
 ) {
   let parsed = input;
   let options = initialOptions;
@@ -589,16 +472,20 @@ export const planWorkflow = Effect.fn("ActionsPlanning.planWorkflow")(function* 
     })),
     parsed.source,
   );
-  yield* unsupported(parsed);
-  const actions = yield* assessActions(parsed, options.actionSources ?? []);
+  const { actions, expanding } = yield* assessActions(parsed, options.actionSources ?? []);
+  const refused = detectFeatures({
+    parsed,
+    actionKind: (jobId, stepIndex) => (expanding.has(`${jobId}:${stepIndex}`) ? "composite" : undefined),
+  })[0];
+  if (refused !== undefined) return yield* Effect.fail(planningError(refused.refusal, refused.source));
   return yield* expandPending(
     { parsed, options, actions, conditions: captured.conditions, cancelled: false },
     order.flatMap((id) => jobs.filter((job) => job.id === id)),
     [],
   );
 });
-export const advancePlan = Effect.fn("ActionsPlanning.advancePlan")(function* (
-  plan: WorkflowPlan,
+export const advanceSchedule = Effect.fn("ActionsPlanning.advanceSchedule")(function* (
+  plan: WorkflowSchedule,
   facts: AdvanceFacts,
 ) {
   const previous = internals.get(plan);

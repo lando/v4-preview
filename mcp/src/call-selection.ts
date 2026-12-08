@@ -7,10 +7,10 @@
  * input error on `appPath`; a selected owner that failed to load keeps its own tagged error.
  */
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import { failureOutcomeFromCause, normalizeDefect } from "@lando/sdk/command-result";
 import { McpToolInputError, type McpToolNotAllowedError } from "@lando/sdk/errors";
+import { RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Scope, type Semaphore } from "effect";
 
 import type { McpAppGeneration, McpAppGenerationsShape, McpGenerationCommand } from "./apps";

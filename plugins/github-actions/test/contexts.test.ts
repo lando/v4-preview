@@ -12,6 +12,7 @@ test("missing property uses upstream null while unavailable root defers lazily",
   expect(await condition("runner.os == 'Linux'")).toEqual({
     kind: "deferred",
     reason: "context-unavailable",
+    depends: ["runner"],
   });
   expect(await condition("true || runner.os == 'Linux'")).toEqual({ kind: "known", value: true });
 });
@@ -148,6 +149,7 @@ test("hashFiles is available only in eligible fields and unavailable capture def
   expect(await condition("hashFiles('**/*.ts') != ''")).toEqual({
     kind: "deferred",
     reason: "context-unavailable",
+    depends: [],
   });
   const forbidden = await Effect.runPromise(
     Effect.result(evaluateContextExpression("hashFiles('**/*.ts')", "job.runs-on", {}, source)),
@@ -169,6 +171,7 @@ test("needs result remains known while undeclared output facts defer lazily", as
   expect(await condition("needs.build.outputs.foo == 'ready'", facts)).toEqual({
     kind: "deferred",
     reason: "context-unavailable",
+    depends: ["needs"],
   });
   expect(await condition("needs.build.other == ''", facts)).toEqual({ kind: "known", value: true });
   expect(

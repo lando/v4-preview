@@ -72,7 +72,7 @@ export const admitHashCatalogue = (
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       const resolve = (patterns: readonly string[]): string => {
         expressionDataFromUnknownSync(patterns, { limits: { valueNodes: 256, valueBytes: 65536 } });
-        validatePatterns(patterns, source, "hash");
+        validatePatterns(patterns, source);
         if (!patterns.length || !patterns.some((pattern) => !pattern.startsWith("!")))
           throw eventError("pattern-unsupported", source);
         const normalized = caseSensitive ? patterns : patterns.map((pattern) => pattern.toLowerCase());

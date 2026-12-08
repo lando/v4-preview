@@ -425,8 +425,9 @@ have no `yes` flag or generic confirmation prompt.
 ## Expose plugin commands
 
 Commands that plugins contribute are MCP tools under the same allowlist as the
-built-ins. A bundled plugin command whose manifest sets `mcpAllowed: true`, today
-`db:snapshots`, is on by default. Every other plugin command needs an explicit
+built-ins. A bundled plugin command whose manifest sets `mcpAllowed: true` is on
+by default: today `db:snapshots`, `schedule:list`, `github-actions:list`, and
+`github-actions:plan`. Every other plugin command needs an explicit
 `mcp.allow` entry or `--allow`, including commands from plugins you install
 yourself, even when their manifest declares `mcpAllowed`. Destructive plugin
 commands are never on by default and ask for confirmation as described above.
@@ -659,6 +660,8 @@ Resources have no `appPath`. To read another app, call `app:info` or
     <Step name="list-plugin-tools">
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"db:snapshots\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/sql\"[^}]*\"source\":\"bundled\"" } }} />
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"db:export\"" } } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"github-actions:list\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/github-actions\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":false" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"github-actions:plan\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/github-actions\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":false" } }} />
       <Verify command="lando mcp --list --allow db:export --format=json" expect={{ stdout: { regex: "\"id\":\"db:export\"[^}]*\"source\":\"allow\"[^}]*\"name\":\"@lando/sql\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":true" } }} />
       <Verify command="lando mcp --list --allow db:export --allow shop:reindex --format=json" expect={{ stdout: { regex: "\"_tag\":\"McpPendingAllowance\"[^}]*shop:reindex" } }} />
       <Run command={'lando mcp --list --allow "Not An Id" --format=json'} expectExit={1} />
