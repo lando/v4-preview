@@ -230,7 +230,7 @@ describe("lando logs redaction boundary", () => {
     try {
       const textIo = createBufferedRendererIO({ isTTY: false });
       await runWithRendererHandling(
-        followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+        followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
         {
           runtime: makeLayer(rawLine),
           rendererMode: "plain",
@@ -251,7 +251,7 @@ describe("lando logs redaction boundary", () => {
 
       const jsonIo = createBufferedRendererIO({ isTTY: false });
       await runWithRendererHandling(
-        followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+        followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
         {
           runtime: makeLayer(rawLine),
           rendererMode: "json",
@@ -291,7 +291,7 @@ describe("lando logs redaction boundary", () => {
     Reflect.deleteProperty(process.env, "LANDO_SECRET_LOG_PASSWORD");
     const io = createBufferedRendererIO({ isTTY: false });
     await runWithRendererHandling(
-      followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
       {
         runtime: makeLayer(`value ${SECRET_VALUE}`),
         io,
@@ -312,7 +312,7 @@ describe("lando logs redaction boundary", () => {
   test("masks a quoted value that spans followed records for text and JSON", async () => {
     const textIo = createBufferedRendererIO({ isTTY: false });
     await runWithRendererHandling(
-      followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
       {
         runtime: makeLayer(['password="first', 'second"']),
         rendererMode: "plain",
@@ -330,7 +330,7 @@ describe("lando logs redaction boundary", () => {
 
     const jsonIo = createBufferedRendererIO({ isTTY: false });
     await runWithRendererHandling(
-      followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
       {
         runtime: makeLayer(['password="first', 'second"']),
         rendererMode: "json",
@@ -360,7 +360,7 @@ describe("lando logs redaction boundary", () => {
   test("masks a registered multi-line value across followed records", async () => {
     const io = createBufferedRendererIO({ isTTY: false });
     await runWithRendererHandling(
-      followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
       {
         runtime: makeLayer(["before left", "right after"], ["left\nright"]),
         rendererMode: "plain",

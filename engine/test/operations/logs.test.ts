@@ -107,7 +107,7 @@ describe("logsForPlan", () => {
   test("forwards service, tail, and since to the provider", async () => {
     const { calls, provider } = recordingProvider();
     await Effect.runPromise(
-      logsForPlan(plan, { service: "database", tail: 20, since: "15m" }).pipe(
+      logsForPlan(plan, { services: [ServiceName.make("database")], tail: 20, since: "15m" }).pipe(
         Effect.provide(provide(provider)),
       ),
     );
@@ -120,10 +120,49 @@ describe("logsForPlan", () => {
     expect(calls[0]?.options.since).toMatch(/^\d+$/u);
   });
 
+  test("reads only the requested services, once each and in plan order", async () => {
+    // Given a plan with a third service.
+    const cache = ServiceName.make("cache");
+    const wider: AppPlan = { ...plan, services: { ...plan.services, [cache]: makeService(cache) } };
+    const { calls, provider } = recordingProvider();
+
+    // When two are requested out of plan order, one of them twice.
+    const result = await Effect.runPromise(
+      logsForPlan(wider, { services: [cache, web, cache] }).pipe(Effect.provide(provide(provider))),
+    );
+
+    // Then the third service is never read.
+    expect(calls.map((call) => String(call.target.service))).toEqual(["web", "cache"]);
+    expect(result.lines.map((line) => line.service)).toEqual(["web", "cache"]);
+  });
+
+  test("reads every service for an empty selection", async () => {
+    const { calls, provider } = recordingProvider();
+    await Effect.runPromise(logsForPlan(plan, { services: [] }).pipe(Effect.provide(provide(provider))));
+
+    expect(calls.map((call) => String(call.target.service))).toEqual(["web", "database"]);
+  });
+
+  test("rejects the removed singular service option instead of reading every service", async () => {
+    const { calls, provider } = recordingProvider();
+    const legacyOptions = { service: database, tail: 20 };
+    const exit = await Effect.runPromiseExit(
+      logsForPlan(plan, legacyOptions).pipe(Effect.provide(provide(provider))),
+    );
+
+    expect(exit._tag).toBe("Failure");
+    if (exit._tag === "Failure") {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toBeInstanceOf(ToolingExecError);
+      if (error instanceof ToolingExecError) expect(error.remediation).toContain("services");
+    }
+    expect(calls).toEqual([]);
+  });
+
   test("rejects an unknown service without calling the provider", async () => {
     const { calls, provider } = recordingProvider();
     const exit = await Effect.runPromiseExit(
-      logsForPlan(plan, { service: "missing" }).pipe(Effect.provide(provide(provider))),
+      logsForPlan(plan, { services: [ServiceName.make("missing")] }).pipe(Effect.provide(provide(provider))),
     );
 
     expect(Exit.isFailure(exit)).toBe(true);

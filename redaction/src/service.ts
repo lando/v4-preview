@@ -212,7 +212,7 @@ const makeRegisteredRedactor = (
     toJSON: () => REDACTED,
     toString: () => REDACTED,
     redactString: (value) => current().redactString(value),
-    redactPrefix: (value) => current().redactPrefix(value),
+    redactPrefix: (value, onLineMerge) => current().redactPrefix(value, onLineMerge),
     redactStringBounded: (value, maxBytes) => current().redactStringBounded?.(value, maxBytes),
     redactValue: (value) => current().redactValue(value),
   };

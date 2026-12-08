@@ -91,7 +91,6 @@ export const referenceVariants = [
   "cli:lando info --filter",
   "cli:lando info -s",
   "cli:lando rebuild -s",
-  "cli:lando logs -t",
   "cli:lando version --all",
   "cli:lando version --component",
   "cli:lando list",

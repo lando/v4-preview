@@ -190,6 +190,73 @@ describe("log-follow completion", () => {
     expect(Exit.isFailure(observed.exit) && Cause.squash(observed.exit.cause)).toBe(failure);
   });
 
+  const collectFrames = async (
+    provider: RuntimeProviderShape,
+    options: Parameters<typeof followLogsForPlan>[1],
+  ): Promise<ReadonlyArray<StreamFrameSinkFrame>> => {
+    const frames: StreamFrameSinkFrame[] = [];
+    const layer = Layer.merge(
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([providerId]),
+          select: () => Effect.succeed(provider),
+        }),
+      ),
+      Layer.succeed(
+        StreamFrameSink,
+        StreamFrameSink.of({ emit: (frame) => Effect.sync(() => void frames.push(frame)) }),
+      ),
+    );
+    await Effect.runPromise(followLogsForPlan(plan, options).pipe(Effect.provide(layer)));
+    return frames;
+  };
+
+  test("follow streams only the requested services", async () => {
+    // Given a provider that answers for any service it is asked about.
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      logs: (target) =>
+        Stream.make({ service: target.service, stream: "stdout" as const, line: `${target.service} ready` }),
+    };
+
+    // When one of the plan's two services is followed.
+    const frames = await collectFrames(provider, { services: [ServiceName.make("database")] });
+
+    // Then the other service contributes no frame.
+    expect(frames).toEqual([
+      { kind: "record", _tag: "stdout", chunk: "database ready", service: "database" },
+    ]);
+  });
+
+  test("follow sends a line's timestamp to the sink only when timestamps are requested", async () => {
+    // Given one line the provider stamped and one it did not.
+    const timestamp = new Date("2026-08-21T00:00:00.250Z");
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      logs: (target) =>
+        Stream.make(
+          { service: target.service, stream: "stdout" as const, line: "stamped", timestamp },
+          { service: target.service, stream: "stdout" as const, line: "bare" },
+        ),
+    };
+    const services = [ServiceName.make("web")];
+
+    // When the service is followed with and without timestamps.
+    const requested = await collectFrames(provider, { services, timestamps: true });
+    const unrequested = await collectFrames(provider, { services });
+
+    // Then only the stamped line of the requesting follow carries one.
+    expect(requested).toEqual([
+      { kind: "record", _tag: "stdout", chunk: "stamped", service: "web", timestamp: timestamp.getTime() },
+      { kind: "record", _tag: "stdout", chunk: "bare", service: "web" },
+    ]);
+    expect(unrequested).toEqual([
+      { kind: "record", _tag: "stdout", chunk: "stamped", service: "web" },
+      { kind: "record", _tag: "stdout", chunk: "bare", service: "web" },
+    ]);
+  });
+
   for (const mode of ["finite", "empty", "abort"] as const) {
     test(`${mode} streams finish and release every provider stream`, async () => {
       const frames: StreamFrameSinkFrame[] = [];

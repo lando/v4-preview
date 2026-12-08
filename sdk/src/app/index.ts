@@ -517,7 +517,11 @@ export type ToolingError =
   | ToolingExecError;
 
 export interface LogsAppOptions {
-  readonly service?: string;
+  /**
+   * Read only these planned services. Omitted or empty reads every service; an
+   * unknown or empty name fails before any logs are read.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
   readonly follow?: boolean;
   readonly tail?: number;
   readonly since?: string;
