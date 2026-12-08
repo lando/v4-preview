@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceStartError } from "@lando/sdk/errors";
 import type { AppPlan, BindMountPlan, InlineMountPlan, MountPlan, ServicePlan } from "@lando/sdk/schema";
@@ -8,6 +6,7 @@ import { PathsService } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
+import { publishPrivateCopy } from "./private-copy-store.ts";
 
 type FileIdentity = { readonly source: string; readonly digest: string };
 
@@ -73,73 +72,6 @@ const privateCopyRequest = (mount: MountPlan): PrivateCopyRequest | undefined =>
   }
 };
 
-const errorCode = (cause: unknown): unknown =>
-  cause instanceof Error && "code" in cause ? cause.code : undefined;
-
-// Windows only maps the owner write bit onto the read-only attribute.
-const modeMatches = (actual: number, expected: number): boolean =>
-  process.platform === "win32" ? (actual & 0o200) === (expected & 0o200) : (actual & 0o7777) === expected;
-
-type PublishedCopy = "intact" | "missing" | "damaged";
-
-const statIfPresent = (path: string) =>
-  stat(path).catch((cause: unknown) => {
-    if (errorCode(cause) === "ENOENT" || errorCode(cause) === "ENOTDIR") return undefined;
-    throw cause;
-  });
-
-const inspectCopy = async (
-  published: string,
-  source: string,
-  expected: { readonly digest: string; readonly mode: number },
-): Promise<PublishedCopy> => {
-  if ((await statIfPresent(published)) === undefined) return "missing";
-  const info = await statIfPresent(source);
-  return info?.isFile() === true &&
-    modeMatches(info.mode, expected.mode) &&
-    sha256Hex(await Bun.file(source).bytes()) === expected.digest
-    ? "intact"
-    : "damaged";
-};
-
-/**
- * Publish `contents` as `<root>/file-mode-mounts/<digest>-<mode>/<digest>-<mode>`.
- * A published copy is never mutated, because a running container may bind it:
- * an existing copy is reused only after its digest and mode check out, and a
- * damaged one is moved aside and replaced by a freshly staged directory.
- */
-const publishPrivateCopy = async (root: string, contents: Uint8Array, mode: number) => {
-  const digest = sha256Hex(contents);
-  const directory = join(root, "file-mode-mounts");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await chmod(directory, 0o700);
-  const key = `${digest}-${mode.toString(8)}`;
-  const published = join(directory, key);
-  const source = join(published, key);
-  const existing = await inspectCopy(published, source, { digest, mode });
-  if (existing === "intact") return { source, digest };
-  const staging = join(directory, `.${key}.${crypto.randomUUID()}`);
-  const stale = join(directory, `.${key}.stale.${crypto.randomUUID()}`);
-  await mkdir(staging, { mode: 0o700 });
-  try {
-    const temporary = join(staging, key);
-    await writeFile(temporary, contents, { flag: "wx", mode: 0o600 });
-    await chmod(temporary, mode);
-    if (existing === "damaged")
-      await rename(published, stale).catch((cause: unknown) => {
-        if (errorCode(cause) !== "ENOENT") throw cause;
-      });
-    await rename(staging, published).catch((cause: unknown) => {
-      // A concurrent preparation published the same key first.
-      if (errorCode(cause) !== "EEXIST" && errorCode(cause) !== "ENOTEMPTY") throw cause;
-    });
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-    await rm(stale, { recursive: true, force: true });
-  }
-  return { source, digest };
-};
-
 const realizePrivateCopy = async (
   request: PrivateCopyRequest,
   root: string | undefined,
@@ -148,17 +80,19 @@ const realizePrivateCopy = async (
     throw new ContainerPlanError("Private file mounts require PathsService or a Lando user-data root.");
   switch (request.kind) {
     case "file-mode": {
-      const copy = await publishPrivateCopy(root, await Bun.file(request.mount.source).bytes(), request.mode);
+      const copy = await publishPrivateCopy(root, {
+        contents: await Bun.file(request.mount.source).bytes(),
+        mode: request.mode,
+      });
       const realized = { ...request.mount, source: copy.source };
       preparedIdentities.set(realized, { source: request.mount.source, digest: copy.digest });
       return realized;
     }
     case "inline": {
-      const copy = await publishPrivateCopy(
-        root,
-        new TextEncoder().encode(request.mount.content),
-        request.mount.mode,
-      );
+      const copy = await publishPrivateCopy(root, {
+        contents: new TextEncoder().encode(request.mount.content),
+        mode: request.mount.mode,
+      });
       const realized = { ...request.mount };
       preparedInlineSources.set(realized, copy.source);
       return realized;
