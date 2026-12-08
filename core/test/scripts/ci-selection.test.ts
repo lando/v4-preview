@@ -246,17 +246,17 @@ describe("CI selection", () => {
     }
   });
 
-  test.each(["pull_request", "merge_group"])(
-    "falls back for unusable %s SHAs without executing a diff",
-    (event) => {
-      expect(selectCi({ event, base: "--bad", head: "", cwd: "/unusable" })).toMatchObject({
-        profile: "providers",
-        broad: false,
-        providerChanges: true,
-        mergeQueue: event === "merge_group",
-      });
-    },
-  );
+  test.each([
+    ["pull_request", "providers"],
+    ["merge_group", "runtime"],
+  ])("falls back for unusable SHAs on %s without executing a diff", (event, profile) => {
+    expect(selectCi({ event, base: "--bad", head: "", cwd: "/unusable" })).toMatchObject({
+      profile,
+      broad: false,
+      providerChanges: true,
+      mergeQueue: event === "merge_group",
+    });
+  });
 
   test("does not mistake a broken git execution for unavailable history", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ci-selection-broken-"));
@@ -300,6 +300,8 @@ describe("CI selection", () => {
       for (const event of ["pull_request", "merge_group"])
         expect(selectCi({ event, base, head: git("rev-parse", "HEAD"), cwd })).toMatchObject({
           profile: "docs",
+          broad: false,
+          providerChanges: false,
           mergeQueue: event === "merge_group",
         });
       git("mv", "runtime.ts", "docs/moved.md");
@@ -310,6 +312,34 @@ describe("CI selection", () => {
       expect(selectCi({ event: "pull_request", base: "f".repeat(40), head: ancestor, cwd }).reason).toBe(
         "missing commit history",
       );
+      expect(selectCi({ event: "merge_group", base: "f".repeat(40), head: ancestor, cwd })).toMatchObject({
+        profile: "runtime",
+        broad: false,
+        providerChanges: true,
+      });
+      await mkdir(join(cwd, "plugins/provider-lando"), { recursive: true });
+      await writeFile(join(cwd, "plugins/provider-lando/change.ts"), "provider");
+      git("add", ".");
+      git("commit", "-m", "provider change");
+      for (const [event, profile] of [
+        ["pull_request", "providers"],
+        ["merge_group", "runtime"],
+      ] as const) {
+        expect(selectCi({ event, base, head: git("rev-parse", "HEAD"), cwd })).toMatchObject({
+          profile,
+          broad: false,
+          providerChanges: true,
+        });
+      }
+      await mkdir(join(cwd, "scripts"), { recursive: true });
+      await writeFile(join(cwd, "scripts/build-compiled-binary.ts"), "platform build");
+      git("add", ".");
+      git("commit", "-m", "platform build change");
+      expect(selectCi({ event: "merge_group", base, head: git("rev-parse", "HEAD"), cwd })).toMatchObject({
+        profile: "runtime",
+        broad: true,
+        providerChanges: true,
+      });
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

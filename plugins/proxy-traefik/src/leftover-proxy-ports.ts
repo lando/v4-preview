@@ -8,7 +8,6 @@ import { Effect, absurd } from "effect";
 import { type TraefikPublishState, resolveTraefikPublishPorts } from "./global-services/traefik.ts";
 import {
   classifyRootlessportOrigin,
-  commLooksLikeRootlessport,
   identifyLoopbackHolder,
   runtimeBinDirOfExe,
 } from "./leftover-proxy-ports-linux.ts";
@@ -21,7 +20,6 @@ export type LoopbackPortKind =
   | "leftover-rootlessport"
   | "other-data-root-forwarder"
   | "healthy-proxy"
-  | "foreign"
   | "unknown";
 export type LoopbackPortRole = "http" | "https";
 
@@ -95,41 +93,26 @@ const readPort = async (
       return absurd<never>(tcp);
   }
 
+  // Only rootlessport-shaped holders are identified; other occupants belong to `preferred-host-ports`.
   const holder = await identifyLoopbackHolder(port);
   const otherRoot =
-    holder !== undefined &&
-    commLooksLikeRootlessport(holder.comm) &&
-    classifyRootlessportOrigin(holder.exe, runtimeBinDir) === "other-data-root";
+    holder !== undefined && classifyRootlessportOrigin(holder.exe, runtimeBinDir) === "other-data-root";
   if (!otherRoot && (await probeHttp({ host: LOOPBACK_HOST, port, role, timeoutMs: HTTP_PROBE_MS }))) {
     return { port, host: LOOPBACK_HOST, listening: true, kind: "healthy-proxy" };
   }
+  if (holder === undefined) return { port, host: LOOPBACK_HOST, listening: true, kind: "unknown" };
 
-  if (holder !== undefined && commLooksLikeRootlessport(holder.comm)) {
-    const kind = rootlessportKind(runtimeBinDir, holder.exe);
-    const ownerRuntimeBinDir = holder.exe === undefined ? undefined : runtimeBinDirOfExe(holder.exe);
-    return {
-      port,
-      host: LOOPBACK_HOST,
-      listening: true,
-      comm: holder.comm,
-      pid: holder.pid,
-      kind,
-      ...(holder.exe === undefined ? {} : { exe: holder.exe }),
-      ...(ownerRuntimeBinDir === undefined ? {} : { ownerRuntimeBinDir }),
-    };
-  }
-  if (holder !== undefined) {
-    return {
-      port,
-      host: LOOPBACK_HOST,
-      listening: true,
-      comm: holder.comm,
-      pid: holder.pid,
-      kind: "foreign",
-      ...(holder.exe === undefined ? {} : { exe: holder.exe }),
-    };
-  }
-  return { port, host: LOOPBACK_HOST, listening: true, kind: "unknown" };
+  const ownerRuntimeBinDir = holder.exe === undefined ? undefined : runtimeBinDirOfExe(holder.exe);
+  return {
+    port,
+    host: LOOPBACK_HOST,
+    listening: true,
+    comm: holder.comm,
+    pid: holder.pid,
+    kind: rootlessportKind(runtimeBinDir, holder.exe),
+    ...(holder.exe === undefined ? {} : { exe: holder.exe }),
+    ...(ownerRuntimeBinDir === undefined ? {} : { ownerRuntimeBinDir }),
+  };
 };
 
 const systemReaders: LoopbackPortReaders = { readPort };

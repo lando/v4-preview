@@ -164,3 +164,43 @@ test("MCP and CLI preserve identical typed diagnostic fields and validation issu
   expect(result.envelope).toEqual(cli);
   expect(cli.error).toEqual(error);
 });
+
+test("a command that succeeds with no value returns the same envelope as CLI encoding", async () => {
+  // Given: a command whose result schema is void and whose run succeeds without a value.
+  const entry: McpCommandEntry = {
+    kind: "command" as const,
+    spec: { id: "app:noop", summary: "No-op", resultSchema: Schema.Void, run: () => Effect.void },
+  };
+  const redactor = createRedactor("secrets", { values: [] });
+  // When: MCP dispatches it through the production outcome projection and inspector.
+  const result = await Effect.runPromise(
+    dispatchTool(
+      { toolId: entry.spec.id },
+      {
+        registry: new Map([[entry.spec.id, entry]]),
+        effective: new Set([entry.spec.id]),
+        allowlistSource: "defaults",
+        redactor,
+        resultRedactor: () => Effect.succeed(redactor),
+        execute: () => Effect.succeed({ _tag: "success", value: undefined }),
+        publish: () => Effect.void,
+      },
+    ),
+  );
+  // Then: the call succeeds with the CLI's envelope, which has no `result`.
+  const cli = JSON.parse(
+    await Effect.runPromise(
+      encodeCommandResult({
+        command: entry.spec.id,
+        resultSchema: Schema.Void,
+        redactor,
+        outcome: { _tag: "success", value: undefined },
+        output: { chunks: [], truncated: false },
+      }),
+    ),
+  );
+  expect(result.ok).toBe(true);
+  expect(result.envelope).toMatchObject({ ok: true, command: "app:noop" });
+  expect(result.envelope).not.toHaveProperty("result");
+  expect(Schema.decodeUnknownSync(CommandResultEnvelope)(result.envelope)).toEqual(cli);
+});

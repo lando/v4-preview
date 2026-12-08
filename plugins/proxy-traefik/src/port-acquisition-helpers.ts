@@ -2,7 +2,6 @@ import { RouterPortPinMismatch } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
-import { type OccupiedPortHolderFields, fieldsFromPortHolder } from "./occupied-port-warning.ts";
 import {
   type AcquisitionFingerprint,
   type BindOutcome,
@@ -18,9 +17,9 @@ import {
   probeBind,
   uniquePorts,
 } from "./port-acquisition.ts";
+import { type HolderLookup, holderOfFailedBind } from "./port-acquisition-holders.ts";
 import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
-import { identifyAnyPortHolder, systemdUnitForPid } from "./preferred-host-ports-linux.ts";
-import { type ProcWalk, systemProcWalk } from "./proc-walk.ts";
+import { systemProcWalk } from "./proc-walk.ts";
 import type { TraefikProxyDependencies, TraefikStateObservation } from "./proxy-types.ts";
 import { normalizeRouterBindAddress } from "./router-bind-address.ts";
 
@@ -46,27 +45,6 @@ export type PersistedPair = {
   readonly bindHttpPort?: number;
   readonly bindHttpsPort?: number;
 };
-
-/**
- * Which failed preferred binds get their holder named by a `/proc` walk, which can cost tens of
- * milliseconds. Only occupancy diagnostics read the holder of an `EADDRINUSE` port; helper planning
- * also names the holder of an `EACCES` port, because an unprivileged bind to a port Lando's helper
- * already listens on fails with `EACCES`.
- */
-export type HolderLookup = "occupied" | "any-failure";
-
-const holderFieldsFor = (
-  walk: ProcWalk,
-  port: number,
-  named: boolean,
-): Effect.Effect<OccupiedPortHolderFields | undefined> =>
-  !named
-    ? Effect.succeed(undefined)
-    : Effect.promise(async () => {
-        const found = await identifyAnyPortHolder(port, walk);
-        if (found === undefined) return undefined;
-        return fieldsFromPortHolder(found, await systemdUnitForPid(found.pid, walk));
-      });
 
 export const fingerprintsEqual = (left: AcquisitionFingerprint, right: AcquisitionFingerprint): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
@@ -225,6 +203,10 @@ export const probeCandidates = Effect.fn("TraefikRouter.probeCandidates")(functi
       }),
     };
   }
+  yield* Effect.annotateCurrentSpan({
+    bindAddress: lists.bindAddress,
+    ports: httpPorts.length + httpsPorts.length,
+  });
   const probe = dependencies.probeBind ?? probeBind;
   const httpBinds = { ...(yield* probeTryList(lists.bindAddress, httpPorts, probe)) };
   const httpsBinds = { ...(yield* probeTryList(lists.bindAddress, httpsPorts, probe)) };
@@ -257,10 +239,10 @@ export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
   const httpBind = httpBinds[preferredHttp] ?? { kind: "other-error" as const };
   const httpsBind = httpsBinds[preferredHttps] ?? { kind: "other-error" as const };
   const walk = dependencies.procWalk ?? systemProcWalk;
-  const named = (bind: BindOutcome): boolean =>
-    options.holders === "occupied" ? bind.kind === "EADDRINUSE" : bind.kind !== "success";
-  const httpHolder = yield* holderFieldsFor(walk, preferredHttp, named(httpBind));
-  const httpsHolder = yield* holderFieldsFor(walk, preferredHttps, named(httpsBind));
+  const holderOf = (port: number, bind: BindOutcome) =>
+    holderOfFailedBind(walk, options.holders, { address: lists.bindAddress, port, bind });
+  const httpHolder = yield* holderOf(preferredHttp, httpBind);
+  const httpsHolder = yield* holderOf(preferredHttps, httpsBind);
   return {
     http: {
       bind: httpBind,

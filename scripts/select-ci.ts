@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import * as Schema from "effect/Schema";
-import { type CiRunSelection, selectPaths } from "./ci-selection.ts";
+import { type CiRunSelection, capMergeGroupSelection, selectPaths } from "./ci-selection.ts";
 
 export class CiGitError extends Error {
   constructor(
@@ -33,10 +33,12 @@ export const selectCi = (input: {
     };
   const mergeQueue = input.event === "merge_group";
   const fallback = (reason: string): CiRunSelection => ({
-    profile: "providers",
-    broad: false,
-    reason,
-    providerChanges: true,
+    ...capMergeGroupSelection(input.event, {
+      profile: "providers",
+      broad: false,
+      reason,
+      providerChanges: true,
+    }),
     mergeQueue,
   });
   if (![input.base, input.head].every((sha) => /^[a-f0-9]{40,64}$/.test(sha)))
@@ -57,7 +59,10 @@ export const selectCi = (input: {
   const args = ["diff", "--name-only", "-z", "--no-renames", merge.stdout.trim(), input.head, "--"];
   const diff = git(input.cwd, args);
   if (diff.code !== 0) throw new CiGitError(args, diff.code, diff.stderr);
-  return { ...selectPaths(diff.stdout.split("\0").filter(Boolean)), mergeQueue };
+  return {
+    ...capMergeGroupSelection(input.event, selectPaths(diff.stdout.split("\0").filter(Boolean))),
+    mergeQueue,
+  };
 };
 
 if (import.meta.main) {
