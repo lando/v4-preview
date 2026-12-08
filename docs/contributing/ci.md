@@ -134,7 +134,7 @@ Name a suite for what it needs. A `*.test.ts` file runs without a live engine an
 Every other test a workflow step runs is a named selection in `scripts/test-selections.ts`. The provider acceptance matrix is the one exception: its checks live in `scripts/provider-matrix-plan.ts`, and its runner executes them from there. A workflow step runs a selection by ID, and the same command works locally:
 
 ```bash
-bun run test:selection providers-core-live
+bun run test:selection providers-core-live-2
 ```
 
 The runner starts Bun once with exact paths: listed files, the files a glob matches, and `./dir` for a tree so Bun keeps its own file order. To run a new integration suite in CI, add it to a selection, emit `bun run test:selection <id>` from the workflow generator, and run `bun run codegen`.
@@ -645,6 +645,8 @@ Provider integration tests intentionally stay serial because they share Docker/P
 
 `provider-integration-linux-x64-runner` prepares the default Lando provider through `lando setup`, never a manually started `podman system service`.
 
+The job's `suite` matrix splits the live suites across four cells whose test steps take similar time. `providers` runs the fake-engine parity suite, the first half of `core/test/live` (`providers-core-live-1`), and the SQL Server activation checks. `core-live` runs the rest of `core/test/live` (`providers-core-live-2`) and checks the private nginx route evidence. `engine` runs the provider, readiness, router, file-sync, SQLite, schedule, setup-elevation, and package-install suites. `services` runs `services-lando`. The first half is a fixed file list in `scripts/test-selections.ts`, ordered as the runner's directory walk orders it, because some live suites still depend on file order. A new `core/test/live` file joins the second half automatically.
+
 The managed runtime runs containers with the bundle's own `crun` and `conmon`, which its private `containers.conf` names, so a runner's older preinstalled `crun` does not affect container start.
 
 The job additionally provisions the rootless runtime prerequisites the Lando-managed Podman needs (`subuid`/`subgid` ranges, the `uidmap` package for `newuidmap`/`newgidmap`, `fuse-overlayfs` for rootless overlay storage on AppArmor-constrained Linux runners, cgroups v2 delegation, and unprivileged-port binding), downloads the current-commit runtime bundle that `runtime-bundle-linux-x64` assembled into `dist/cache/runtime-bundle/`, builds a `file://` manifest with `scripts/build-runtime-bundle.ts --local`, points `LANDO_RUNTIME_BUNDLE_MANIFEST` at it, sets `CONTAINERS_STORAGE_CONF` so Podman uses the bundled `fuse-overlayfs` helper instead of kernel overlay, and runs `dist/lando setup --yes --provider=lando`.
@@ -664,7 +666,8 @@ LANDO_PODMAN="$LANDO_USER_DATA_ROOT/runtime/bin/podman"
 LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
 "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" pull node:22-alpine
 export LANDO_TEST_PODMAN_SOCKET="$LANDO_USER_DATA_ROOT/runtime/run/podman.sock"
-bun run test:selection providers-core-live
+bun run test:selection providers-core-live-1
+bun run test:selection providers-core-live-2
 bun run test:selection providers-lando
 bun run test:selection services-lando
 bun run test:selection services-lando-package-installs
@@ -676,7 +679,7 @@ Any manual `podman` command against the managed runtime must join the service's 
 
 To run the nginx route, compensation failure, and service certificate suites against a Podman bridge, use a compiled CLI and leave Lando root overrides, `LANDO_TEST_USE_REAL_ROOTS`, and `LANDO_TEST_NGINX_PRIVATE` unset. If the bridge runs in another VM or WSL distro, set `TMPDIR` to a directory both sides can access at the same path so Podman can bind-mount the fixtures.
 
-Point `LANDO_TEST_PODMAN_SOCKET` at the answering bridge socket and run `bun run test:selection providers-core-live` from the repository root. The runner selects `podman` and [manages temporary roots](#test-root-isolation). The scanner and other managed-only suites remain disabled.
+Point `LANDO_TEST_PODMAN_SOCKET` at the answering bridge socket and run `bun run test:selection providers-core-live-1` and `bun run test:selection providers-core-live-2` from the repository root. The runner selects `podman` and [manages temporary roots](#test-root-isolation). The scanner and other managed-only suites remain disabled.
 
 ### Run the database journey spot checks
 

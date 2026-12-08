@@ -15,7 +15,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * - `lando run --help`: covers the command spec, not the operation or input parser.
  * - 1Password: the guide inspects config without accessing the store.
  * - `lando shell`: the guide runs `lando config`.
- * - GitHub Actions planning/contexts/events/actions modules and
+ * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
  *
  * Shared sources without a single home:
@@ -202,6 +202,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "plugins/github-actions/src/acquisition.ts",
       "plugins/github-actions/src/bounded-read.ts",
+      "plugins/github-actions/src/command.ts",
       "plugins/github-actions/src/diagnostics.ts",
       "plugins/github-actions/src/errors.ts",
       "plugins/github-actions/src/inspect.ts",
@@ -209,12 +210,45 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/language/parse.ts",
       "plugins/github-actions/src/language/preflight.ts",
       "plugins/github-actions/src/language/yaml-reader.ts",
+      "plugins/github-actions/src/inspection-schema.ts",
+      "plugins/github-actions/src/inventory.ts",
       "plugins/github-actions/src/list.ts",
       "plugins/github-actions/src/operations.ts",
       "plugins/github-actions/src/preflight.ts",
       "plugins/github-actions/src/projection.ts",
+      "plugins/github-actions/src/render.ts",
       "plugins/github-actions/src/schema.ts",
       "plugins/github-actions/src/source-context.ts",
+    ],
+  },
+  {
+    feature: "github-actions-planning",
+    guide: "docs/guides/plugins/github-actions-planning.mdx",
+    sources: [
+      "plugins/github-actions/src/contexts/depends.ts",
+      "plugins/github-actions/src/contexts/index.ts",
+      "plugins/github-actions/src/events/filter-pattern.ts",
+      "plugins/github-actions/src/events/index.ts",
+      "plugins/github-actions/src/events/inputs.ts",
+      "plugins/github-actions/src/language/expressions.ts",
+      "plugins/github-actions/src/language/partial.ts",
+      "plugins/github-actions/src/language/template.ts",
+      "plugins/github-actions/src/plan-admission.ts",
+      "plugins/github-actions/src/plan-command.ts",
+      "plugins/github-actions/src/plan-errors.ts",
+      "plugins/github-actions/src/plan-filter.ts",
+      "plugins/github-actions/src/plan-payload.ts",
+      "plugins/github-actions/src/plan-render.ts",
+      "plugins/github-actions/src/plan-report.ts",
+      "plugins/github-actions/src/plan-schema.ts",
+      "plugins/github-actions/src/plan.ts",
+      "plugins/github-actions/src/planning/errors.ts",
+      "plugins/github-actions/src/planning/events.ts",
+      "plugins/github-actions/src/planning/graph.ts",
+      "plugins/github-actions/src/planning/intent.ts",
+      "plugins/github-actions/src/planning/job-fields.ts",
+      "plugins/github-actions/src/planning/matrix.ts",
+      "plugins/github-actions/src/planning/registry.ts",
     ],
   },
   {
@@ -249,7 +283,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "landofile-config-edit-regions",
     guide: "docs/guides/landofile/your-landofile.mdx",
-    sources: ["engine/src/config-write/yaml-locate.ts"],
+    sources: [
+      "engine/src/config-write/unsupported-edit.ts",
+      "engine/src/config-write/yaml-lines.ts",
+      "engine/src/config-write/yaml-locate.ts",
+    ],
   },
   {
     feature: "landofile-duplicate-keys",

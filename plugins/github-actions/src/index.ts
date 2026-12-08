@@ -11,5 +11,8 @@ export const manifest = Schema.decodeUnknownSync(PluginManifest)(descriptorManif
 export const plugin = definePlugin({
   name: manifest.name,
   manifest,
-  commands: new Map([["github-actions:list", () => import("./command.ts").then((module) => module.spec)]]),
+  commands: new Map([
+    ["github-actions:list", () => import("./command.ts").then((module) => module.spec)],
+    ["github-actions:plan", () => import("./plan-command.ts").then((module) => module.spec)],
+  ]),
 });

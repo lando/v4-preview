@@ -80,6 +80,7 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
     return {
       admin: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
       delta: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
+      verify: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
     };
   }
 
@@ -250,5 +251,5 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
       managed.password,
     );
   });
-  return { admin, delta, managed: { prove, adoption } };
+  return { admin, delta, verify: delta, managed: { prove, adoption } };
 };

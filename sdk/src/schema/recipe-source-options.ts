@@ -11,6 +11,8 @@ const descriptorIssue = (type: RecipeOptionType): string | undefined => {
     case "string": {
       if ((type.minLength ?? 0) < 0 || (type.maxLength ?? Number.POSITIVE_INFINITY) < (type.minLength ?? 0))
         return "String length bounds must be nonnegative and ordered.";
+      if ([type.minLength, type.maxLength].some((bound) => bound !== undefined && !Number.isInteger(bound)))
+        return "String length bounds must be integers.";
       if (type.pattern === undefined) return undefined;
       try {
         new RegExp(type.pattern);
@@ -34,6 +36,8 @@ const descriptorIssue = (type: RecipeOptionType): string | undefined => {
     case "array":
       if (!((type.minItems ?? 0) >= 0 && (type.maxItems ?? Number.POSITIVE_INFINITY) >= (type.minItems ?? 0)))
         return "Array item bounds must be nonnegative and ordered.";
+      if ([type.minItems, type.maxItems].some((bound) => bound !== undefined && !Number.isInteger(bound)))
+        return "Array item bounds must be integers.";
       return descriptorIssue(type.items);
     case "optional":
       return descriptorIssue(type.inner);

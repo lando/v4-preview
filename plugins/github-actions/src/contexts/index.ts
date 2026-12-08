@@ -1,9 +1,12 @@
+import type { Expr } from "@actions/expressions/ast";
 import * as data from "@actions/expressions/data/index";
 import type { FunctionDefinition } from "@actions/expressions/funcs/info";
 import { truthy } from "@actions/expressions/result";
-import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
+import { isBasicExpression } from "@actions/workflow-parser";
+import { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 import { Effect } from "effect";
 import {
+  type ContextRoot,
   ExpressionLimit,
   type LanguageError,
   type LanguageSource,
@@ -11,13 +14,14 @@ import {
   languageError,
 } from "../language/errors.ts";
 import {
-  PartialDictionary,
   evaluateExpression,
   expressionDataFromUnknownSync,
   expressionFunctionNames,
   validateExpression,
 } from "../language/expressions.ts";
+import { PartialDictionary, openExpressionData } from "../language/partial.ts";
 import { evaluateTemplate } from "../language/template.ts";
+import { deferredDepends } from "./depends.ts";
 
 export type JsonData =
   | null
@@ -91,6 +95,8 @@ export interface ContextFacts {
   >;
   readonly matrix?: Readonly<Record<string, JsonData>>;
   readonly strategy?: Readonly<Record<string, JsonData>>;
+  /** Roots whose supplied members are only part of the truth: absent members defer instead of reading as null. */
+  readonly open?: readonly ("github" | "vars")[];
 }
 const workflow = ["github", "inputs", "vars"] as const;
 const job = [...workflow, "needs", "strategy", "matrix"] as const;
@@ -139,7 +145,7 @@ class LazyContext extends data.Dictionary {
     const normalized = name.toLowerCase();
     if (!this.allowed.includes(normalized)) return undefined;
     const value = this.valuesByRoot.get(normalized);
-    if (value === undefined) throw new UnavailableContext();
+    if (value === undefined) throw new UnavailableContext(normalized);
     return value;
   }
 }
@@ -171,9 +177,22 @@ export const createContext = (site: ContextSite, facts: ContextFacts): data.Dict
           if (!(value instanceof data.Dictionary)) throw new ExpressionLimit();
           const outputs = value.get("outputs");
           if (outputs !== undefined && !(outputs instanceof data.Dictionary)) throw new ExpressionLimit();
-          return { key, value: outputs === undefined ? new PartialDictionary(value, ["outputs"]) : value };
+          return {
+            key,
+            value: outputs === undefined ? new PartialDictionary(value, ["outputs"], "needs") : value,
+          };
         }),
       ),
+    );
+  }
+  for (const root of facts.open ?? []) {
+    if (!(policies[site] as readonly string[]).includes(root)) continue;
+    const value = values.get(root);
+    values.set(
+      root,
+      value === undefined
+        ? new PartialDictionary(new data.Dictionary(), "unlisted", root)
+        : openExpressionData(value, root),
     );
   }
   return new LazyContext(policies[site], values);
@@ -193,7 +212,7 @@ export const statusFunctions = (
         maxArgs: 0,
         call: () => {
           if (name === "always") return new data.BooleanData(true);
-          if (!snapshot) throw new UnavailableContext();
+          if (!snapshot) throw new UnavailableContext("job-status");
           if (result === undefined) {
             expressionDataFromUnknownSync(snapshot, { limits: { valueNodes: 20000 } });
             result = {
@@ -219,12 +238,19 @@ export const statusFunctions = (
     ]),
   );
 };
-export type ContextDecision =
-  | { readonly kind: "known"; readonly value: data.ExpressionData }
-  | { readonly kind: "deferred"; readonly reason: "context-unavailable" };
-export type ConditionDecision =
-  | { readonly kind: "known"; readonly value: boolean }
-  | { readonly kind: "deferred"; readonly reason: "context-unavailable" };
+export interface Deferred {
+  readonly kind: "deferred";
+  readonly reason: "context-unavailable";
+  /** The context root that stopped evaluation, when the evaluator could name it. */
+  readonly depends: readonly ContextRoot[];
+}
+export type ContextDecision = { readonly kind: "known"; readonly value: data.ExpressionData } | Deferred;
+export type ConditionDecision = { readonly kind: "known"; readonly value: boolean } | Deferred;
+export const deferredOn = (error: LanguageError): Deferred => ({
+  kind: "deferred",
+  reason: "context-unavailable",
+  depends: error.context === undefined ? [] : [error.context],
+});
 const functionsForSite = (
   site: ContextSite,
   snapshot?: StatusSnapshot,
@@ -247,6 +273,23 @@ const functionsForSite = (
     );
   return functions;
 };
+const deferredFrom = (
+  error: LanguageError,
+  asts: readonly Expr[],
+  site: ContextSite,
+  facts: ContextFacts,
+  snapshot: StatusSnapshot | undefined,
+): Deferred => ({
+  kind: "deferred",
+  reason: "context-unavailable",
+  depends: deferredDepends({
+    asts,
+    allowed: policies[site],
+    facts,
+    statusKnown: snapshot !== undefined,
+    ...(error.context === undefined ? {} : { stopped: error.context }),
+  }),
+});
 export const evaluateContextExpression = (
   text: string,
   site: ContextSite,
@@ -258,20 +301,34 @@ export const evaluateContextExpression = (
   const functions = functionsForSite(site, snapshot, hashFiles);
   const options = { contextNames: policies[site], functions };
   return validateExpression(text, source, options).pipe(
-    Effect.flatMap(() =>
+    Effect.flatMap((ast) =>
       Effect.try({
         try: () => createContext(site, facts),
         catch: () => languageError("expression-limit", source),
-      }),
-    ),
-    Effect.flatMap((context) => evaluateExpression(text, context, source, options)),
-    Effect.map((value): ContextDecision => ({ kind: "known", value })),
-    Effect.catchIf(
-      (error) => error.code === "context-unavailable",
-      () => Effect.succeed<ContextDecision>({ kind: "deferred", reason: "context-unavailable" }),
+      }).pipe(
+        Effect.flatMap((context) => evaluateExpression(text, context, source, options)),
+        Effect.map((value): ContextDecision => ({ kind: "known", value })),
+        Effect.catchIf(
+          (error) => error.code === "context-unavailable",
+          (error) => Effect.succeed<ContextDecision>(deferredFrom(error, [ast], site, facts, snapshot)),
+        ),
+      ),
     ),
   );
 };
+/** Whether a condition calls a status function; one without gets GitHub's implicit `success() &&`. */
+const conditionUsesStatus = (
+  text: string,
+  site: "job.if" | "step.if",
+  source: LanguageSource,
+): Effect.Effect<boolean, LanguageError> =>
+  validateExpression(text, source, { contextNames: policies[site], functions: functionsForSite(site) }).pipe(
+    Effect.map((ast) =>
+      expressionFunctionNames(ast).some((name) =>
+        (statusNames as readonly string[]).includes(name.toLowerCase()),
+      ),
+    ),
+  );
 export const evaluateCondition = (
   text: string,
   site: "job.if" | "step.if",
@@ -279,28 +336,27 @@ export const evaluateCondition = (
   snapshot: StatusSnapshot | undefined,
   source: LanguageSource,
   hashFiles?: FunctionDefinition,
-): Effect.Effect<ConditionDecision, LanguageError> => {
-  const options = { contextNames: policies[site], functions: functionsForSite(site, snapshot, hashFiles) };
-  return validateExpression(text, source, options).pipe(
-    Effect.flatMap((ast) => {
-      const hasStatus = expressionFunctionNames(ast).some((name) =>
-        (statusNames as readonly string[]).includes(name.toLowerCase()),
-      );
-      return evaluateContextExpression(
+): Effect.Effect<ConditionDecision, LanguageError> =>
+  conditionUsesStatus(text, site, source).pipe(
+    Effect.flatMap((hasStatus) =>
+      evaluateContextExpression(
         hasStatus ? text : `success() && (${text})`,
         site,
         facts,
         source,
         snapshot,
         hashFiles,
-      );
-    }),
+      ),
+    ),
     Effect.map((decision) =>
       decision.kind === "deferred" ? decision : { kind: "known" as const, value: truthy(decision.value) },
     ),
   );
-};
 
+const templateExpressions = (token: TemplateToken): readonly string[] =>
+  Array.from(TemplateToken.traverse(token)).flatMap(([, item]) =>
+    isBasicExpression(item) ? [item.expression] : [],
+  );
 export const evaluateContextTemplate = (
   token: TemplateToken,
   site: ContextSite,
@@ -308,21 +364,24 @@ export const evaluateContextTemplate = (
   source: LanguageSource,
   snapshot?: StatusSnapshot,
   hashFiles?: FunctionDefinition,
-): Effect.Effect<ContextDecision, LanguageError> =>
-  Effect.try({
+): Effect.Effect<ContextDecision, LanguageError> => {
+  const options = {
+    contextNames: policies[site],
+    source,
+    functions: functionsForSite(site, snapshot, hashFiles),
+  };
+  return Effect.try({
     try: () => createContext(site, facts),
     catch: () => languageError("expression-limit", source),
   }).pipe(
-    Effect.flatMap((context) =>
-      evaluateTemplate(token, context, {
-        contextNames: policies[site],
-        source,
-        functions: functionsForSite(site, snapshot, hashFiles),
-      }),
-    ),
+    Effect.flatMap((context) => evaluateTemplate(token, context, options)),
     Effect.map((value): ContextDecision => ({ kind: "known", value })),
     Effect.catchIf(
       (error) => error.code === "context-unavailable",
-      () => Effect.succeed<ContextDecision>({ kind: "deferred", reason: "context-unavailable" }),
+      (error) =>
+        Effect.forEach(templateExpressions(token), (text) => validateExpression(text, source, options)).pipe(
+          Effect.map((asts): ContextDecision => deferredFrom(error, asts, site, facts, snapshot)),
+        ),
     ),
   );
+};

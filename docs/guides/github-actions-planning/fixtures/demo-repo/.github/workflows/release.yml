@@ -1,0 +1,19 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [stable, beta]
+        default: beta
+      dry_run:
+        type: boolean
+        default: true
+  release:
+    types: [published]
+jobs:
+  publish:
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./publish.sh ${{ inputs.channel }}

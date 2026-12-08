@@ -2139,7 +2139,7 @@ jobs:
       fail-fast: false
       matrix:
         runs-on: [ubuntu-26.04]
-        suite: [providers, engine, services]
+        suite: [providers, core-live, engine, services]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 50
     steps:
@@ -2417,8 +2417,11 @@ jobs:
           case "$LANDO_PROVIDER_TEST_SUITE" in
             providers)
               bun run test:selection providers-engine-parity 2>&1 | tee /tmp/lando-provider-test-logs/engine-parity.log || status=$?
-              bun run test:selection providers-core-live 2>&1 | tee /tmp/lando-provider-test-logs/core-live.log || status=$?
-              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live.log; then
+              bun run test:selection providers-core-live-1 2>&1 | tee /tmp/lando-provider-test-logs/core-live-1.log || status=$?
+              ;;
+            core-live)
+              bun run test:selection providers-core-live-2 2>&1 | tee /tmp/lando-provider-test-logs/core-live-2.log || status=$?
+              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live-2.log; then
                 echo "Missing private nginx route test evidence" >&2
                 status=1
               fi

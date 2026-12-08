@@ -6,6 +6,7 @@ import * as caMkcert from "@lando/ca-mkcert";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { PluginRegistry } from "@lando/engine/plugins/registry";
 import * as fileSyncMutagen from "@lando/file-sync-mutagen";
+import * as githubActions from "@lando/github-actions";
 import * as lando3 from "@lando/lando3";
 import * as lando4 from "@lando/lando4";
 import * as notifyLando from "@lando/notify-lando";
@@ -42,6 +43,7 @@ const EXPECTED_BUNDLED_PLUGIN_MODULES = [
   templateMustache.plugin,
   sqlPlugin.plugin,
   schedulePlugin.plugin,
+  githubActions.plugin,
   lando4.plugin,
   lando3.plugin,
 ];

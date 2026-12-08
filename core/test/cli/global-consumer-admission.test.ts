@@ -13,7 +13,6 @@ import { globalDisable, globalEnable } from "@lando/engine/operations/global-pol
 import { rebuildApp } from "@lando/engine/operations/rebuild";
 import { restartApp } from "@lando/engine/operations/restart";
 import { startApp } from "@lando/engine/operations/start";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { ScratchRegistry } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
 import * as Scratch from "@lando/engine/scratch-app/service";
@@ -30,6 +29,7 @@ import {
   GlobalAppService,
   LandofileService,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ScratchAppService,
   ShellRunner,

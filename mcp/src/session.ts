@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { CORE_VERSION } from "@lando/engine/version";
 import { OperationDiscovery, withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { McpToolInputError } from "@lando/sdk/errors";
 import type { McpServeOptions } from "@lando/sdk/schema";
 import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
+import { RuntimeCwd } from "@lando/sdk/services";
 import { Context, Effect, Exit, Fiber, Layer, Schema, Scope, Semaphore, Stdio } from "effect";
 import * as McpProtocol from "effect/ai/McpProtocol";
 import * as McpSchema from "effect/ai/McpSchema";

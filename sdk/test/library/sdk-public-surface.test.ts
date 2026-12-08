@@ -96,7 +96,7 @@ const serviceShapeMembers = (typeNode: ts.TypeNode): ReadonlyArray<string> => {
     return interfaceDeclaration.members.map((member) => normalizeSignature(member.getText())).sort();
   }
 
-  return [];
+  return [normalizeSignature(typeNode.getText())];
 };
 
 const tagTypeArguments = (expression: ts.Expression): ts.NodeArray<ts.TypeNode> | undefined => {
