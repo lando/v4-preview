@@ -43,14 +43,26 @@ Open a Copilot session and check that it lists `app:config:get` among the
 `lando` server's tools. If the server doesn't start, check the executable path
 and confirm the working directory is an app directory.
 
-The server speaks MCP over newline-delimited JSON-RPC and runs until the client
-closes stdin. Closing stdin ends the session: calls still running or waiting are
-cancelled and their resources released, and shutdown generates no result for
-them, not an error and not a success. A response that was already being written
-may still arrive. So if you need a result, keep stdin open until the response
-with that request id arrives. You don't need to cancel each outstanding request
-before closing. Serve mode writes protocol frames only, not
-a Lando command-result envelope for startup or shutdown.
+The server speaks MCP over newline-delimited JSON-RPC. When the client closes
+stdin, Lando drains the requests it already read, including queued calls,
+sends the response of each one that finishes within the drain limit below, and
+exits with status 0 once all have. Serve mode writes protocol
+frames only, not a Lando command-result envelope for startup or shutdown.
+
+Calls that only end when asked to stop finish when stdin closes and return
+their normal result. An `app:logs` call with `follow` does this, as do global
+and scratch log followers and a foreground `apps:scratch:start` if you allow
+them. A foreground scratch app is destroyed before its result arrives. Every
+other call runs until it finishes.
+
+The drain has a 30-minute limit. If calls are still running then, Lando starts
+stopping them, sends no response for them, and exits with an `McpTransportError`. Their
+cleanup can take a little longer than the limit. Keep stdin open until the
+response arrives for any call that can run longer.
+
+Stopping the server with SIGTERM or SIGINT is different. Lando cancels every
+call still running or waiting, releases its resources, and sends no reply.
+A response that was already being written may still arrive.
 
 ## Initialize the client
 
@@ -73,9 +85,9 @@ send these two lines on stdin:
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"app:config:get","arguments":{"args":{"key":"name"}}}}
 ```
 
-Keep stdin open until the response with `id: 2` arrives. Check the app name at
-`result.structuredContent.result.value`, then close stdin and wait for the child
-to exit.
+Close stdin when you're done writing, even before the response arrives.
+Read the response with `id: 2` and check the app name at
+`result.structuredContent.result.value`, then wait for the child to exit.
 
 Use strings for request ids, such as `"call-2"`. Lando also echoes integer ids
 exactly within JavaScript's safe integer range, from -9007199254740991 to
@@ -346,7 +358,7 @@ a quoted `password=` value, is masked as one value. Lando holds that unfinished
 value for at most half a second, then sends the masked line and hides the rest
 of the value as it arrives, up to its closing quote or 64 lines.
 
-Wait for the response with the original request id before closing stdin.
+Progress notifications can stop once stdin closes, while the call still drains.
 Every completed command response includes `structuredContent.output`, even without
 a progress token. Its `chunks` array holds redacted stdout and stderr text with
 the same optional `service` and `source` fields. Small output is complete. Large
@@ -363,9 +375,9 @@ instead have `ok: true` while reporting findings; inspect its result fields too.
 Without a progress token, only live notifications are omitted. Final output,
 status, and diagnostics are still returned. Cancel one unwanted request with
 `notifications/cancelled` and its `requestId`; the session stays open for your
-other requests. Closing stdin cancels every active call and releases its
-provider reads, including idle log followers. Once Lando processes cancellation,
-it sends no reply or new progress for that call. It discards buffered output
+other requests. Unlike cancellation, closing stdin returns the lines a log
+follower already read. Once Lando processes cancellation, it sends no reply or
+new progress for that call. It discards buffered output
 and any output produced during cleanup. Progress already sent may still arrive,
 and cancelling doesn't undo changes the command already made to the app.
 Cancelling an exec or tooling call also stops the command inside the container
@@ -390,7 +402,13 @@ directory, and what the command is about to do. Accept with `confirm: true` and 
 Decline, cancel, answer `confirm: false`, or say nothing for 120 seconds and the
 call returns `isError: true` with a `CommandConfirmationError` whose `reason` is
 `declined`. If the client lacks elicitation or the elicitation request fails, the
-reason is `non-interactive`. Elicitation never lifts a deny: a tool outside the effective
+reason is `non-interactive`. An answer you write before closing stdin still
+counts, even in the same write. A confirmation you haven't answered fails with
+reason `non-interactive` as soon as Lando reads the end of stdin, and one that
+starts after that fails the same way without sending `elicitation/create`. If
+Lando sends the request just after it reads the end of stdin, it fails with
+that reason at the 120-second timeout instead.
+Elicitation never lifts a deny: a tool outside the effective
 allowlist is still unknown to the session.
 
 `app:storage:list` is read-only and exposed by default. `app:storage:reset` and
@@ -815,6 +833,25 @@ expect(yield* receive(3)).toMatchObject({ result: { tools: expect.arrayContainin
 ]) } });
 yield* child.closeInput;
 expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+    <Step name="answer-requests-written-before-an-immediate-eof">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+yield* child.write([
+  '{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}',
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+  '{"jsonrpc":"2.0","id":"call","method":"tools/call","params":{"name":"app:config:get","arguments":{"args":{"key":"name"}}}}',
+  "",
+].join("\n"));
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+const frames = result.stdout.trimEnd().split("\n").map((line) => decode(line));
+expect(frames.map((frame) => frame.id)).toEqual(["init", "call"]);
+expect(frames[0]).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+expect(frames[1]).toMatchObject({
+  result: { isError: false, structuredContent: { ok: true, command: "app:config:get", result: { value: "mcp-guide" } } },
+});`} />
     </Step>
   </Scenario>
 

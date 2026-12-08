@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FRAMING_CASES } from "./fixtures/framing-cases";
 import { deadline, fixturePath } from "./fixtures/real-pipe-client";
-import { abandonment, runFramingCase } from "./fixtures/real-pipe-scenarios";
+import { immediateEof, inFlightAtShutdown, runFramingCase } from "./fixtures/real-pipe-scenarios";
 
 const skipCompile = process.env.LANDO_SKIP_COMPILE_SMOKE === "1";
 let directory: string | undefined;
@@ -51,6 +51,15 @@ for (const row of FRAMING_CASES.filter((row) => row.pipe === "both")) {
   );
 }
 
+test.skipIf(skipCompile)(
+  "compiled real stdio answers a conversation written and closed at once",
+  async () => {
+    if (binary === undefined || directory === undefined) throw new Error("Fixture compilation did not run");
+    await immediateEof([binary], directory);
+  },
+  20_000,
+);
+
 for (const scenario of [
   { kind: "tool", shutdown: "EOF" },
   { kind: "resource", shutdown: "SIGTERM" },
@@ -60,8 +69,8 @@ for (const scenario of [
     async () => {
       // Given the same fixture compiled once, relocated to a unique temporary directory.
       if (binary === undefined || directory === undefined) throw new Error("Fixture compilation did not run");
-      // When it handles abandonment, then the real-pipe contract remains identical to source mode.
-      await abandonment([binary], directory, scenario);
+      // When it handles shutdown, then the real-pipe contract remains identical to source mode.
+      await inFlightAtShutdown([binary], directory, scenario);
     },
     20_000,
   );

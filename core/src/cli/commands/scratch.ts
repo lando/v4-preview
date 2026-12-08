@@ -34,7 +34,12 @@ import type {
   ScratchSource,
   ScratchSummary,
 } from "@lando/sdk/services";
-import { RuntimeProviderRegistry, ScratchAppService, ScratchPublishedRoute } from "@lando/sdk/services";
+import {
+  CommandStop,
+  RuntimeProviderRegistry,
+  ScratchAppService,
+  ScratchPublishedRoute,
+} from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import { mergeAnswerSources, parseAnswerFlags, readAnswersFile } from "../prompts/answer-flags";
 import { type RenderContext, isDecoratedContext, summaryPaintOptions } from "../renderer-boundary";
@@ -336,14 +341,15 @@ export const scratchStartWithSource = Effect.fn("Scratch.start")(function* (
     return { handle, detached: true };
   }
 
-  // Foreground: hold the acquire scope open until the user signals exit; the scope's
-  // destroy finalizer then tears the scratch down. Print "started" before blocking, so the
-  // post-run renderer is suppressed (`rendered: true`) to avoid a duplicate line.
+  // Foreground: hold the acquire scope open until the user signals exit or the host requests a
+  // stop; the scope's destroy finalizer then tears the scratch down. Print "started" before
+  // blocking, so the post-run renderer is suppressed (`rendered: true`) to avoid a duplicate line.
+  const stop = (yield* CommandStop).requested;
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* service.acquire({ ...acquireBase, detached: false });
       yield* emitOptionalStdout(`started: ${handle.id} (press Ctrl-C to stop and destroy)\n`);
-      yield* waitForAbortSignal(options.signal);
+      yield* Effect.raceFirst(stop, waitForAbortSignal(options.signal));
       return { handle, detached: false, rendered: true } satisfies ScratchStartResult;
     }),
   );

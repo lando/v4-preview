@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
+  CommandStop,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   StreamFrameSink,
   type StreamFrameSinkFrame,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Layer, Stream } from "effect";
 import { followLogsForPlan } from "../../src/operations/logs.ts";
 
 const providerId = ProviderId.make("test");
@@ -98,6 +99,97 @@ describe("log-follow completion", () => {
       lines: [{ service: "web", stream: "stderr", line: "ready", timestamp: timestamp.getTime() }],
     });
     expect(released).toBe(true);
+  });
+
+  const webOnly: AppPlan = {
+    ...plan,
+    services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => name === "web")),
+  };
+  // Follows `webOnly` with a live sink; `stop` receives an effect that completes once the sink
+  // has delivered the first line.
+  const followUntilStopped = (
+    provider: RuntimeProviderShape,
+    stop: (afterFirstLine: Effect.Effect<void>) => Effect.Effect<void>,
+  ) =>
+    Effect.gen(function* () {
+      const delivered = yield* Deferred.make<void>();
+      const frames: StreamFrameSinkFrame[] = [];
+      const registry = makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([providerId]),
+        capabilities: Effect.succeed(provider.capabilities),
+        select: () => Effect.succeed(provider),
+      });
+      const exit = yield* Effect.exit(
+        followLogsForPlan(webOnly).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry),
+          Effect.provideService(
+            StreamFrameSink,
+            StreamFrameSink.of({
+              emit: (frame) =>
+                Effect.sync(() => frames.push(frame)).pipe(
+                  Effect.andThen(Deferred.succeed(delivered, undefined)),
+                ),
+            }),
+          ),
+          Effect.provideService(CommandStop, { requested: stop(Deferred.await(delivered)) }),
+        ),
+      );
+      return { exit, frames };
+    });
+  const openAfterOneLine = (streams: { opened: number; released: number }, release = Effect.void) =>
+    ({
+      ...TestRuntimeProvider,
+      logs: (target) =>
+        Stream.unwrap(
+          Effect.sync(() => {
+            streams.opened++;
+            return Stream.concat(
+              Stream.make({ service: target.service, stream: "stdout" as const, line: "ready" }),
+              Stream.never,
+            ).pipe(
+              Stream.ensuring(
+                Effect.sync(() => {
+                  streams.released++;
+                }).pipe(Effect.andThen(release)),
+              ),
+            );
+          }),
+        ),
+    }) satisfies RuntimeProviderShape;
+
+  test("a requested command stop ends the follow with its normal result", async () => {
+    // Given: a follower whose provider stays open after one line.
+    const streams = { opened: 0, released: 0 };
+    // When: the host requests a stop after that line is delivered.
+    const observed = await Effect.runPromise(
+      followUntilStopped(openAfterOneLine(streams), (afterFirstLine) => afterFirstLine),
+    );
+    // Then: the follow returns its normal result and has released the provider stream.
+    expect(observed.exit).toEqual(Exit.succeed({ app: "Follow App" }));
+    expect(observed.frames).toEqual([{ kind: "record", _tag: "stdout", chunk: "ready", service: "web" }]);
+    expect(streams).toEqual({ opened: 1, released: 1 });
+  });
+
+  test("a stop requested before the follow starts returns at once without leaving a stream open", async () => {
+    const streams = { opened: 0, released: 0 };
+    const observed = await Effect.runPromise(
+      followUntilStopped(openAfterOneLine(streams), () => Effect.void),
+    );
+    expect(observed.exit).toEqual(Exit.succeed({ app: "Follow App" }));
+    expect(streams.released).toBe(streams.opened);
+  });
+
+  test("a stop does not hide a provider stream that fails while it is released", async () => {
+    // Given: a provider whose log stream fails while it is released.
+    const streams = { opened: 0, released: 0 };
+    const failure = new Error("log stream release failed");
+    // When: a stop ends the follow.
+    const observed = await Effect.runPromise(
+      followUntilStopped(openAfterOneLine(streams, Effect.die(failure)), (afterFirstLine) => afterFirstLine),
+    );
+    // Then: the follow reports the failed release instead of a normal result.
+    expect(streams).toEqual({ opened: 1, released: 1 });
+    expect(Exit.isFailure(observed.exit) && Cause.squash(observed.exit.cause)).toBe(failure);
   });
 
   for (const mode of ["finite", "empty", "abort"] as const) {
