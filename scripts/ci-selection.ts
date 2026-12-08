@@ -105,6 +105,7 @@ export const arm64PlanningPaths: ReadonlySet<string> = new Set([
   "engine/src/planner/event-set.ts",
   "engine/src/planner/service-seed.ts",
   "engine/src/planner/service-seeds.ts",
+  "engine/src/planner/capability-source.ts",
   "engine/src/planner/compose-capabilities.ts",
   "engine/src/planner/resource-capabilities.ts",
   "engine/src/services/planner.ts",

@@ -137,7 +137,7 @@
   },
   "serviceTags": {
     "AppPlanner": [
-      "plan:(landofile:LoadScopedLandofile,providerCapabilities:ProviderCapabilities,options?:{ readonly kind?:AppRef[\"kind\"];readonly dataName?:string;readonly readOnly?:boolean }) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError>"
+      "plan:(landofile:LoadScopedLandofile,options?:AppPlanOptions) => Effect.Effect<CurrentExecutableAppPlan,AppPlannerError|ProviderSelectionError,RuntimeProviderRegistry>"
     ],
     "AppPlanSanitizer": ["sanitizeForPersistence:(plan:AppPlan) => AppPlan"],
     "BuildOrchestrator": [
@@ -2465,10 +2465,7 @@
       "makeDeprecationRecorder",
       "markDeprecated",
       "physicalVolumeLockKey",
-      "planUserApp",
-      "refusalAsUnavailable",
-      "requireObservedExit",
-      "userAppCapabilities"
+      "requireObservedExit"
     ],
     "./settings": ["INI_KEY_PATTERN", "phpIniDialect", "renderSettings"],
     "./task-progress": [
@@ -2550,6 +2547,7 @@
       "makeTestUrlScanner",
       "makeToolingEngineContractSuite",
       "makeTunnelServiceContractSuite",
+      "planWithCapabilities",
       "printedDestroyCommands",
       "runAppFeatureContract",
       "runCaContract",

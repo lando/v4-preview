@@ -111,6 +111,12 @@ export type ProviderError =
   | ServiceCopyError
   | ArtifactTransferError;
 
+/** A provider and the capabilities that provider reported or declared. */
+export interface ProviderPlacement {
+  readonly provider: ProviderId;
+  readonly capabilities: ProviderCapabilities;
+}
+
 export type ProviderSelectionError =
   | NoProviderInstalledError
   | ProviderConfigError
