@@ -343,6 +343,7 @@
     "@lando/state-store": "workspace:*",
     "@lando/telemetry": "workspace:*",
     "effect": "catalog:",
+    "diff": "9.0.0",
     "jsonc-parser": "3.3.1",
     "semver": "^7.8.6"
   },

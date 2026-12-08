@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -134,7 +134,50 @@ test.each(["live", "dangling"] as const)(
   },
 );
 
-test.each(["set", "unset"] as const)("edit refuses a buffer made stale by app config %s", async (verb) => {
+const recoveryDir = () => join(root, "state", "config-recovery");
+const recoveredBuffers = async () => {
+  const names = await readdir(recoveryDir()).catch(() => []);
+  return Promise.all(
+    names.map(async (name) => ({
+      name,
+      mode: (await lstat(join(recoveryDir(), name))).mode & 0o777,
+      content: await Bun.file(join(recoveryDir(), name)).text(),
+    })),
+  );
+};
+
+test.each(["set", "unset"] as const)(
+  "edit merges a buffer with a separate change made by app config %s",
+  async (verb) => {
+    const file = join(app, ".lando.yml");
+    const before = `${original}x-ordinary: before\n`;
+    await writeFile(file, before);
+    const outcome = await run(
+      appConfigEdit({
+        cwd: app,
+        editorRunner: async ({ content }) => {
+          expect(content).toBe(before);
+          const change =
+            verb === "set"
+              ? await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }))
+              : await run(appConfigUnset({ cwd: app, key: "x-ordinary" }));
+          expect(change.changed).toBe(true);
+          return { kind: "edited", content: `x-editor: yes\n${content}` };
+        },
+      }),
+    );
+    expect(outcome).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: false });
+    expect(await Bun.file(file).text()).toBe(
+      `x-editor: yes\n${verb === "set" ? before.replace("before", "after") : original}`,
+    );
+    expect(await recoveredBuffers()).toEqual([]);
+  },
+);
+
+test.each([
+  ["an untouched buffer", (content: string) => content],
+  ["a buffer repeating the other change", (content: string) => content.replace("before", "after")],
+] as const)("edit doesn't report a merge for %s", async (_label, edit) => {
   const file = join(app, ".lando.yml");
   const before = `${original}x-ordinary: before\n`;
   await writeFile(file, before);
@@ -142,54 +185,173 @@ test.each(["set", "unset"] as const)("edit refuses a buffer made stale by app co
     appConfigEdit({
       cwd: app,
       editorRunner: async ({ content }) => {
-        expect(content).toBe(before);
-        const change =
-          verb === "set"
-            ? await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }))
-            : await run(appConfigUnset({ cwd: app, key: "x-ordinary" }));
-        expect(change.changed).toBe(true);
-        return { kind: "edited", content: `${content}x-editor: yes\n` };
+        await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }));
+        return { kind: "edited", content: edit(content) };
+      },
+    }),
+  );
+  expect(outcome).toMatchObject({ subcommand: "edit", changed: false, merged: false });
+  expect(await Bun.file(file).text()).toBe(before.replace("before", "after"));
+  expect(await recoveredBuffers()).toEqual([]);
+});
+
+test("edit keeps the buffer when a clean line merge produces an invalid Landofile", async () => {
+  const file = join(app, ".lando.yml");
+  const external = `${original}x-dup: theirs\n`;
+  const buffer = `x-dup: mine\n${original}`;
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      editorRunner: async () => {
+        await writeFile(file, external);
+        return { kind: "edited", content: buffer };
       },
     }).pipe(Effect.result),
   );
+  const kept = await recoveredBuffers();
+  expect(kept).toEqual([{ name: expect.stringMatching(/-lando\.yml$/u), mode: 0o600, content: buffer }]);
   expect(outcome).toMatchObject({
     _tag: "Failure",
     failure: {
       _tag: "ConfigWriteConflictError",
-      message: "The app Landofile changed while the editor was open.",
-      remediation: "Run `lando app:config edit` again and apply your changes to the current file.",
+      recoveryFile: join(recoveryDir(), kept[0]?.name ?? ""),
+      message: expect.stringContaining("combine into an invalid file"),
+      issues: [
+        expect.objectContaining({ message: expect.stringContaining('Duplicate mapping key "x-dup"') }),
+      ],
     },
   });
-  expect(await Bun.file(file).text()).toBe(verb === "set" ? before.replace("before", "after") : original);
+  expect(await Bun.file(file).text()).toBe(external);
 });
 
-test("edit refuses an external save observed during candidate validation", async () => {
+// A read-only directory blocks the write only for a non-root POSIX user.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a merged edit that can't be written fails with the write error",
+  async () => {
+    const file = join(app, ".lando.yml");
+    const external = `${original}x-external: theirs\n`;
+    try {
+      const outcome = await run(
+        appConfigEdit({
+          cwd: app,
+          editorRunner: async ({ content }) => {
+            await writeFile(file, external);
+            await chmod(app, 0o555);
+            return { kind: "edited", content: `x-buffer: mine\n${content}` };
+          },
+        }).pipe(Effect.result),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ConfigError", message: `Failed to write ${file}` },
+      });
+    } finally {
+      await chmod(app, 0o755);
+    }
+    expect(await recoveredBuffers()).toEqual([]);
+    expect(await Bun.file(file).text()).toBe(external);
+  },
+);
+
+test("edit keeps an overlapping buffer in a recovery file and leaves the other change", async () => {
   const file = join(app, ".lando.yml");
-  const external = `${original}x-external: preserved\n`;
+  const before = `${original}x-ordinary: before\n`;
+  const buffer = `${original}x-ordinary: mine\n`;
+  await writeFile(file, before);
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      editorRunner: async () => {
+        await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }));
+        return { kind: "edited", content: buffer };
+      },
+    }).pipe(Effect.result),
+  );
+  const kept = await recoveredBuffers();
+  expect(kept).toEqual([{ name: expect.stringMatching(/-lando\.yml$/u), mode: 0o600, content: buffer }]);
+  const recoveryFile = join(recoveryDir(), kept[0]?.name ?? "");
+  expect(outcome).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ConfigWriteConflictError",
+      file,
+      recoveryFile,
+      message:
+        "Your edits overlap changes made to the app Landofile while the editor was open, so nothing was saved.",
+      remediation: `Your edits are saved at ${recoveryFile}. Run \`lando app:config edit\` again and apply them to the current file.`,
+    },
+  });
+  expect(await Bun.file(file).text()).toBe(before.replace("before", "after"));
+});
+
+test("a dry-run edit reports a merge with a concurrent change and writes nothing", async () => {
+  const file = join(app, ".lando.yml");
+  const before = `${original}x-ordinary: before\n`;
+  await writeFile(file, before);
+  const outcome = await run(
+    appConfigEdit({
+      cwd: app,
+      dryRun: true,
+      editorRunner: async ({ content }) => {
+        await run(appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }));
+        return { kind: "edited", content: `x-editor: yes\n${content}` };
+      },
+    }),
+  );
+  expect(outcome).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: true });
+  expect(await Bun.file(file).text()).toBe(before.replace("before", "after"));
+  expect(await recoveredBuffers()).toEqual([]);
+});
+
+const externalSaves = (file: string, contents: (check: number) => string | undefined) => {
   let checks = 0;
-  const guard = ManagedFileTransactionGuard.of({
+  return ManagedFileTransactionGuard.of({
     assertReadable: () =>
       Effect.promise(async () => {
-        // The third readiness check runs inside candidate validation, after the save's own comparison.
-        if (++checks === 3) await writeFile(file, external);
+        const content = contents(++checks);
+        if (content !== undefined) await writeFile(file, content);
       }),
     ensureConsistent: () => Effect.die("Candidate must not recover"),
     pending: () => Effect.succeed(null),
   });
+};
+
+test("edit merges again with an external save observed during candidate validation", async () => {
+  const file = join(app, ".lando.yml");
+  const external = `${original}x-external: preserved\n`;
+  // The third readiness check runs inside candidate validation, after the save's own comparison.
+  const guard = externalSaves(file, (check) => (check === 3 ? external : undefined));
   const outcome = await run(
     appConfigEdit({
       cwd: app,
-      editorRunner: async ({ content }) => ({ kind: "edited", content: `${content}x-editor: yes\n` }),
-    }).pipe(Effect.provideService(ManagedFileTransactionGuard, guard), Effect.result),
+      editorRunner: async ({ content }) => ({ kind: "edited", content: `x-editor: yes\n${content}` }),
+    }).pipe(Effect.provideService(ManagedFileTransactionGuard, guard)),
+  );
+  expect(outcome).toMatchObject({ changed: true, merged: true });
+  expect(await Bun.file(file).text()).toBe(`x-editor: yes\n${external}`);
+});
+
+test("edit stops merging after three attempts when the file keeps changing", async () => {
+  const file = join(app, ".lando.yml");
+  const buffer = `x-editor: yes\n${original}`;
+  const guard = externalSaves(file, (check) =>
+    check >= 3 ? `${original}x-external: "${check}"\n` : undefined,
+  );
+  const outcome = await run(
+    appConfigEdit({ cwd: app, editorRunner: async () => ({ kind: "edited", content: buffer }) }).pipe(
+      Effect.provideService(ManagedFileTransactionGuard, guard),
+      Effect.result,
+    ),
   );
   expect(outcome).toMatchObject({
     _tag: "Failure",
     failure: {
       _tag: "ConfigWriteConflictError",
-      message: "The app Landofile changed while the editor was open.",
+      message: "The app Landofile kept changing while your edits were saved, so nothing was saved.",
     },
   });
-  expect(await Bun.file(file).text()).toBe(external);
+  expect(await recoveredBuffers()).toMatchObject([{ content: buffer }]);
+  expect(await Bun.file(file).text()).toMatch(/^name: original\nruntime: 4\nx-external: "\d+"\n$/u);
 });
 
 test.each(["set", "unset", "create"] as const)(

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withGlobalMutation } from "@lando/engine/global-app/mutation";
@@ -308,29 +308,70 @@ describe("meta global config edit via injected editor seam", () => {
     expect(await readFileText()).toContain("php");
   });
 
-  test("refuses to overwrite a concurrent config update made while the editor is open", async () => {
+  const recoveryDir = () => join(dir, "state", "config-recovery");
+  const recoveredBuffers = async () => {
+    const names = await readdir(recoveryDir()).catch(() => []);
+    return Promise.all(
+      names.map(async (name) => ({
+        name,
+        mode: (await lstat(join(recoveryDir(), name))).mode & 0o777,
+        content: await readFile(join(recoveryDir(), name), "utf8"),
+      })),
+    );
+  };
+  const editDuringUpdate = (current: string, buffer: (content: string) => string, dryRun = false) =>
+    globalConfigEdit(
+      {
+        dryRun,
+        editorRunner: async ({ content }) => {
+          await seed(current);
+          return { kind: "edited", content: buffer(content) };
+        },
+      },
+      filePath(),
+    );
+
+  test("merges a buffer with a separate update made while the editor is open", async () => {
+    await seed("# global overrides\nname: global\nruntime: 4\n");
+    const current = "# global overrides\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+    const result = await run(
+      editDuringUpdate(current, (content) => content.replace("# global overrides", "# edited")),
+    );
+    expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: false });
+    expect(await readFileText()).toBe(current.replace("# global overrides", "# edited"));
+    expect(await recoveredBuffers()).toEqual([]);
+  });
+
+  test("keeps an overlapping buffer in a recovery file and leaves the concurrent update", async () => {
     await seed("name: global\nruntime: 4\n");
     const current = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
-    const result = await run(
-      globalConfigEdit(
-        {
-          editorRunner: async ({ content }) => {
-            await seed(current);
-            return { kind: "edited", content: `${content}router:\n  httpPort: 8080\n` };
-          },
-        },
-        filePath(),
-      ).pipe(Effect.result),
-    );
+    const buffer = "name: global\nruntime: 4\nrouter:\n  httpPort: 8080\n";
+    const result = await run(editDuringUpdate(current, () => buffer).pipe(Effect.result));
+    const kept = await recoveredBuffers();
+    expect(kept).toEqual([{ name: expect.stringMatching(/-lando\.yml$/u), mode: 0o600, content: buffer }]);
+    const recoveryFile = join(recoveryDir(), kept[0]?.name ?? "");
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: {
         _tag: "ConfigWriteConflictError",
-        message: "The global Landofile changed while the editor was open.",
-        remediation: "Run `lando global:config edit` again and apply your changes to the current file.",
+        recoveryFile,
+        message:
+          "Your edits overlap changes made to the global Landofile while the editor was open, so nothing was saved.",
+        remediation: `Your edits are saved at ${recoveryFile}. Run \`lando global:config edit\` again and apply them to the current file.`,
       },
     });
     expect(await readFileText()).toBe(current);
+  });
+
+  test("a dry run reports the merge and writes nothing", async () => {
+    await seed("# global overrides\nname: global\nruntime: 4\n");
+    const current = "# global overrides\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+    const result = await run(
+      editDuringUpdate(current, (content) => content.replace("# global overrides", "# edited"), true),
+    );
+    expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: true });
+    expect(await readFileText()).toBe(current);
+    expect(await recoveredBuffers()).toEqual([]);
   });
 
   test("invokes the editor runner with the user Landofile's parent directory as cwd", async () => {

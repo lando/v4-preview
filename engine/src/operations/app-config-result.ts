@@ -99,6 +99,7 @@ export const AppConfigResultSchema = Schema.Union([
     ...write,
     subcommand: Schema.Literal("edit"),
     changed: Schema.Boolean,
+    merged: Schema.Boolean,
     valid: Schema.Literal(true),
   }),
   Schema.Struct({

@@ -57,6 +57,7 @@ export const GlobalConfigWriteResultSchema = Schema.Union([
     key: Schema.optionalKey(Schema.Never),
     value: Schema.optionalKey(Schema.Never),
     valid: Schema.Literal(true),
+    merged: Schema.Boolean,
     ...writeReceipt,
   }),
   Schema.Struct({
