@@ -23,16 +23,6 @@ const derivedTypeScriptPolicies = [
     trackingPath: "plugins/service-lando/src/services/generated/node-releases.ts",
   },
   {
-    ids: ["command-registry-manifest"],
-    ignoreProbe: "core/src/cli/allowlists/recipe-post-init.ts",
-    trackingPath: "core/src/cli/allowlists/recipe-post-init.ts",
-  },
-  {
-    ids: ["command-registry-manifest"],
-    ignoreProbe: "docs/reference/recipe-post-init.mdx",
-    trackingPath: "docs/reference/recipe-post-init.mdx",
-  },
-  {
     ids: ["service-type-reference"],
     ignoreProbe: "docs/reference/service-types.mdx",
     trackingPath: "docs/reference/service-types.mdx",

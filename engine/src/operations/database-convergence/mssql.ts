@@ -1,6 +1,8 @@
 import { quoteMssqlIdentifier, quoteMssqlString } from "@lando/sdk/database-creds";
+import { runProbeDetailed } from "@lando/sdk/probe";
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
+import { credentialProbePolicy } from "./probe-policy.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -66,6 +68,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     return {
       admin: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
       delta: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
+      verify: () => Effect.fail(context.failure("mssql adapter only serves mssql.")),
     };
   }
 
@@ -103,9 +106,10 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     return "accepted";
   });
 
-  const delta = Effect.fnUntraced(function* (
+  type Pending = { readonly pending: ReturnType<AdapterContext["failure"]> };
+  const readDelta = Effect.fnUntraced(function* (
     adminCredential: AdminCredential,
-  ): Effect.fn.Return<readonly CredentialStep[], ReturnType<AdapterContext["failure"]>> {
+  ): Effect.fn.Return<readonly CredentialStep[] | Pending, ReturnType<AdapterContext["failure"]>> {
     const { desired } = context;
     const adminLogin = { user: adminCredential.user };
     const runAdmin = (sql: string) =>
@@ -171,13 +175,13 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
               .trim()
               .toUpperCase();
       if (state.length > 0 && state !== "ONLINE") {
-        return yield* Effect.fail(
-          context.failure(
-            `Database ${desired.database} exists but is not ONLINE; refusing to change policy or recreate it.`,
-            undefined,
-            state === "RECOVERING" ? "transient" : undefined,
-          ),
+        const failure = context.failure(
+          `Database ${desired.database} exists but is not ONLINE; refusing to change policy or recreate it.`,
+          undefined,
+          state === "RECOVERING" ? "transient" : undefined,
         );
+        if (state === "RECOVERING") return { pending: failure };
+        return yield* failure;
       }
     }
 
@@ -189,11 +193,13 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     );
     // The catalog can report ONLINE before a restarting SQL Server can open the database.
     if (dbLine.length > 0 && login.state === "database-missing")
-      return yield* context.failure(
-        `SQL Server could not open the existing database ${desired.database} for the requested login.`,
-        login.exitCode,
-        "transient",
-      );
+      return {
+        pending: context.failure(
+          `SQL Server could not open the existing database ${desired.database} for the requested login.`,
+          login.exitCode,
+          "transient",
+        ),
+      };
     if (login.state === "rejected") {
       // One sa mutation is reported under both password and rootPassword aliases.
       steps.push(
@@ -218,6 +224,25 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     }
 
     return steps;
+  });
+
+  const delta: CredentialAdapter["delta"] = Effect.fnUntraced(function* (adminCredential) {
+    const result = yield* readDelta(adminCredential);
+    return "pending" in result ? yield* result.pending : result;
+  });
+
+  const verify: CredentialAdapter["verify"] = Effect.fnUntraced(function* (adminCredential) {
+    // Only the read-only catalog and login proof are repeated, never the mutation.
+    const { last } = yield* runProbeDetailed(
+      {
+        id: `mssql-database-verification:${context.service}`,
+        policy: credentialProbePolicy(context.family),
+        classify: (result) => ("pending" in result ? "red" : "green"),
+      },
+      readDelta(adminCredential),
+    );
+    if (last === undefined) return yield* context.failure("Could not verify the SQL Server database.");
+    return "pending" in last.value ? yield* last.value.pending : last.value;
   });
 
   const prove = Effect.fnUntraced(function* (candidate: AdminCredential) {
@@ -263,5 +288,5 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
       return yield* context.failure("Could not read the SQL Server database inventory.");
     return result.stdout.trim().split(/\r?\n/u).filter(Boolean);
   });
-  return { admin, delta, listSiblings, managed: { prove, adoption } };
+  return { admin, delta, verify, listSiblings, managed: { prove, adoption } };
 };

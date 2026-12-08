@@ -67,10 +67,17 @@ const compile = (input: TemplateCompileInput): Effect.Effect<CompiledTemplate, T
     try: () => {
       // Eagerly parse so malformed tags surface now with a source location.
       Mustache.parse(input.source);
+      // Like the Lando engine, only Landofile rendering sees the implicit host scopes
+      // (env, global, landofile); every other scope sees just its caller's vars.
       const run = (context: TemplateRenderContext): string =>
-        Mustache.render(input.source, context as unknown as Record<string, unknown>, undefined, {
-          escape: noEscape,
-        });
+        Mustache.render(
+          input.source,
+          context.scope === "landofile" ? context : (context.vars ?? {}),
+          undefined,
+          {
+            escape: noEscape,
+          },
+        );
       return { engineId: ENGINE_ID, sourceId: input.id, run };
     },
     catch: (cause) => {

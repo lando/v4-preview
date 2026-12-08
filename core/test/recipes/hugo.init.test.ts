@@ -24,7 +24,6 @@ const fixture = async () => {
     recipe: "hugo",
     full: false,
     nonInteractive: true,
-    runPostInit: false,
   };
 };
 

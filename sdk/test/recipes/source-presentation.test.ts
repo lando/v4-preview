@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { compileRecipeSource } from "@lando/sdk/recipes";
-import { RecipeSource, validationIssuesFromCause } from "@lando/sdk/schema";
+import { compileRecipeSource, validateOptionValues } from "@lando/sdk/recipes";
+import { type RecipeOptionType, RecipeSource, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const source = { id: "example", title: "Example", description: "Example", version: "1.0.0", config: {} };
@@ -56,4 +56,40 @@ test.each([
       issues: [{ path: ["options", "value", "type"], message }],
     },
   });
+});
+
+test.each([
+  { kind: "string", minLength: 0.5 },
+  { kind: "string", maxLength: 0.5 },
+  { kind: "string", minLength: 0.5, maxLength: 0.5 },
+  { kind: "array", items: { kind: "boolean" }, minItems: 0.5 },
+  { kind: "array", items: { kind: "boolean" }, maxItems: 0.5 },
+  { kind: "array", items: { kind: "boolean" }, minItems: 0.5, maxItems: 0.5 },
+  {
+    kind: "optional",
+    inner: { kind: "array", items: { kind: "string", maxLength: 0.5 } },
+  },
+] satisfies RecipeOptionType[])("rejects fractional count bounds before publishing a question %#", (type) => {
+  const result = compileRecipeSource({ ...source, options: { value: { type, prompt: {} } } }, context);
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      reason: "option-descriptor",
+      issues: [{ path: ["options", "value", "type"] }],
+    },
+  });
+});
+
+test.each([
+  { type: { kind: "string", minLength: 0, maxLength: 0 }, value: "" },
+  { type: { kind: "array", items: { kind: "boolean" }, minItems: 0, maxItems: 0 }, value: [] },
+  { type: { kind: "number", min: 0.5, max: 0.5 }, value: 0.5 },
+] as const)("retains zero count bounds and fractional numeric bounds %#", ({ type, value }) => {
+  const manifest = Result.getOrThrow(
+    compileRecipeSource({ ...source, options: { value: { type, default: value, prompt: {} } } }, context),
+  );
+  expect(manifest.prompts?.[0]?.default).toEqual(value);
+  expect(
+    Result.getOrThrow(validateOptionValues(manifest.snapshot.optionTypes, manifest.snapshot.defaults, {})),
+  ).toEqual({ value });
 });

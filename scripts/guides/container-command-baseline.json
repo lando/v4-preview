@@ -63,8 +63,6 @@
     "lando npm install",
     "lando psql -c 'SELECT version();'"
   ],
-  "docs/guides/recipes/authoring-fetch-allowlist.mdx": ["lando meta recipes validate ./ --format=json"],
-  "docs/guides/recipes/authoring-runs-allowlist.mdx": ["lando meta recipes validate ./ --format=json"],
   "docs/guides/recipes/backdrop-workflow.mdx": [
     "lando bee cc all",
     "lando bee status",
@@ -311,9 +309,6 @@
     "lando npm install hono @hono/node-server",
     "lando npm install pg",
     "lando psql -c 'SELECT 1'"
-  ],
-  "docs/guides/recipes/programmatic-recipe.mdx": [
-    "lando meta recipes validate ./tool-runner-ts --format=json"
   ],
   "docs/guides/recipes/rails-workflow.mdx": [
     "lando bundle --version",

@@ -81,7 +81,7 @@ test.each([
 
 test.each([
   [{ files: [{ src: "readme.txt", dest: "readme.txt", when: "env.HOME" }] }, ["files", 0, "when"]],
-  [{ postInit: [{ type: "message", text: "Done", when: "env.HOME" }] }, ["postInit", 0, "when"]],
+  [{ messages: [{ text: "Done", when: "env.HOME" }] }, ["messages", 0, "when"]],
 ])("reports the field for a disallowed condition %#", (extra, path) => {
   const asset = { dest: "readme.txt", digest: `sha256:${"0".repeat(64)}` };
   expect(compileRecipeSource({ ...base, ...extra }, { ...context, assets: [asset] })).toMatchObject({
@@ -98,40 +98,20 @@ test.each([
   });
 });
 
-const login = { type: "command", cmd: "login", stdin: { prompt: "token" } };
-const stdinSecret = { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } };
+const blankSecret = { type: { kind: "secret" }, disposition: { kind: "secret-store", field: " " } };
 
-test.each([
-  [
-    { options: { token: stdinSecret } },
-    ["options", "token", "disposition"],
-    "Secret disposition does not resolve to a matching sink.",
-  ],
-  [
-    { options: { token: stdinSecret }, postInit: [login, login] },
-    ["options", "token", "disposition"],
-    "Secret disposition matches more than one action sink.",
-  ],
-  [
-    {
-      options: { token: { type: { kind: "secret" }, disposition: { kind: "secret-store", field: "db" } } },
-      postInit: [login],
-    },
-    ["options", "token", "disposition"],
-    "Secret option has conflicting dispositions or action bindings.",
-  ],
-  [
-    {
-      options: { token: { type: { kind: "string" } } },
-      postInit: [{ type: "command", cmd: "login", secretEnv: { TOKEN: "token" } }],
-    },
-    ["postInit", 0, "secretEnv", "TOKEN"],
-    "Secret action binding must name a declared secret option.",
-  ],
-])("reports the authored secret declaration a disposition failure names %#", (extra, path, message) => {
-  expect(compileRecipeSource({ ...base, ...extra }, context)).toMatchObject({
+test("reports the authored secret declaration a disposition failure names", () => {
+  expect(compileRecipeSource({ ...base, options: { token: blankSecret } }, context)).toMatchObject({
     _tag: "Failure",
-    failure: { reason: "secret-invalid", issues: [{ path, message }] },
+    failure: {
+      reason: "secret-invalid",
+      issues: [
+        {
+          path: ["options", "token", "disposition", "field"],
+          message: "Secret-store field must not be blank.",
+        },
+      ],
+    },
   });
 });
 
@@ -173,10 +153,10 @@ const issueCoordinates = (input: unknown) => {
 };
 
 test("reports every independent mistake in one compile, each with its reason, in authored order", () => {
-  // Given mistakes in options, the base config, a variant, a file, and an action, authored out of check order
+  // Given mistakes in options, the base config, a variant, a file, and a message, authored out of check order
   const source = {
     ...base,
-    postInit: [{ type: "message", text: "Done", when: "options.nope" }],
+    messages: [{ text: "Done", when: "options.nope" }],
     files: [{ src: "a.txt", dest: "a.txt", when: "env.HOME" }],
     variants: [{ when: "options.missing", config: { "x-a": "{{ args.name }}" } }],
     config: { services: { web: { webroot: false } } },
@@ -197,7 +177,7 @@ test("reports every independent mistake in one compile, each with its reason, in
       { path: ["variants", 0, "when"], reason: "condition-invalid" },
       { path: ["files", 0, "dest"], reason: "asset-invalid" },
       { path: ["files", 0, "when"], reason: "condition-invalid" },
-      { path: ["postInit", 0, "when"], reason: "condition-invalid" },
+      { path: ["messages", 0, "when"], reason: "condition-invalid" },
     ],
   });
 });
@@ -244,7 +224,7 @@ test.each([
       ...base,
       options: {
         flavor: { type: { kind: "string" }, default: 5 },
-        token: { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } },
+        token: blankSecret,
       },
     },
     [{ path: ["options", "flavor", "default"], reason: "option-default" }],
@@ -273,13 +253,8 @@ test("reports an exceeded variant budget alongside a layer mistake without expan
 });
 
 test("reports every independent secret declaration failure at its authored path", () => {
-  // Given one secret without a sink, one bound twice, and an action binding an undeclared secret
-  const bindB = { type: "command", cmd: "login", stdin: { prompt: "b" } };
-  const source = {
-    ...base,
-    options: { a: stdinSecret, b: stdinSecret },
-    postInit: [bindB, bindB, { type: "command", cmd: "deploy", secretEnv: { KEY: "c" } }],
-  };
+  // Given two secrets whose store fields are blank
+  const source = { ...base, options: { a: blankSecret, b: blankSecret } };
   // When
   const result = compileRecipeSource(source, context);
   // Then
@@ -289,16 +264,12 @@ test("reports every independent secret declaration failure at its authored path"
       reason: "secret-invalid",
       issues: [
         {
-          path: ["options", "a", "disposition"],
-          message: "Secret disposition does not resolve to a matching sink.",
+          path: ["options", "a", "disposition", "field"],
+          message: "Secret-store field must not be blank.",
         },
         {
-          path: ["options", "b", "disposition"],
-          message: "Secret disposition matches more than one action sink.",
-        },
-        {
-          path: ["postInit", 2, "secretEnv", "KEY"],
-          message: "Secret action binding must name a declared secret option.",
+          path: ["options", "b", "disposition", "field"],
+          message: "Secret-store field must not be blank.",
         },
       ],
     },

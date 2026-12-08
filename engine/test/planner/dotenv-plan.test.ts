@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { emptyProvenance } from "@lando/landofile/provenance";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { withValueOrigins } from "@lando/sdk/landofile";
 import { CurrentExecutableAppPlan, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner } from "@lando/sdk/services";
@@ -337,7 +338,7 @@ test("refuses a dotenv file that is a loaded Landofile include fragment", async 
         form: "yaml" as const,
         content: "",
         document: {},
-        digest: "sha256:0000",
+        digest: landofileSourceDigest(new Uint8Array()),
       },
     ],
   };

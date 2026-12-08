@@ -35,6 +35,26 @@ describe("lando whole-file engine", () => {
       "A $NAME ${NAME} $${literal} {{ end }}  a}}b",
     );
   });
+  test("renders plain text with value-tag trim and literal produced delimiters", () => {
+    const source = [
+      'Services: {{ for name, index in ["web", "worker"] }}{{ if index }}, {{ end }}{{ name }}{{ end }}',
+      'Trim: left   {{- " / " -}}   right',
+      "Literal: $NAME ${NAME} $${NAME} {{{{ name }}",
+      'Produced: {{ "{{ another expression }}" }}',
+      "{{# This comment is removed. #}}",
+      "",
+    ].join("\n");
+    expect(run(source)).toBe(
+      [
+        "Services: web, worker",
+        "Trim: left / right",
+        "Literal: $NAME ${NAME} $${NAME} {{ name }}",
+        "Produced: {{ another expression }}",
+        "",
+        "",
+      ].join("\n"),
+    );
+  });
   test.each(["recipe", "landofile"])("still renders a Lando tag after a dollar in %s templates", (scope) => {
     expect(run("${{ answers.name }}", { answers: { name: "demo" } }, scope)).toBe("$demo");
   });

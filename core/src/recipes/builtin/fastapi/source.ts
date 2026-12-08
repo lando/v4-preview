@@ -31,7 +31,5 @@ export const source = {
       pip: { service: "web", description: "Run pip inside the web service.", cmds: ["pip"], wrapper: true },
     },
   },
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring FastAPI up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring FastAPI up." }],
 } as const satisfies RecipeSource;

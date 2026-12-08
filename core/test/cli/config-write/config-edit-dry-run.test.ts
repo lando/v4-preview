@@ -48,7 +48,14 @@ describe("global config edit dry-run persistence", () => {
     // Then
     expect({ content: await Bun.file(filePath).text(), result }).toEqual({
       content: dryRun === true ? original : edited,
-      result: { subcommand: "edit", changed: true, valid: true, dryRun: dryRun === true, filePath },
+      result: {
+        subcommand: "edit",
+        changed: true,
+        valid: true,
+        merged: false,
+        dryRun: dryRun === true,
+        filePath,
+      },
     });
   });
 

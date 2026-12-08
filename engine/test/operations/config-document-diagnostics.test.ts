@@ -16,7 +16,7 @@ const io = {
   file: "/unused/config.yml",
   readText: Effect.succeed("port: 80\n"),
   parse: parseMinimalYaml,
-  editCommand: "lando config edit",
+  configCommand: "lando config",
   writeText: () => Effect.die("No-op/preview must not persist"),
 };
 

@@ -15,7 +15,6 @@ import {
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentNative,
 } from "@lando/sdk/schema";
-import { REDACTED } from "@lando/sdk/secrets";
 import { ConfigTranslatorRegistry } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema } from "effect";
 import { RECIPE_TRANSLATOR_ID } from "../config-translator.ts";
@@ -23,37 +22,22 @@ import type { RecipeLandofilePreviewRequest } from "../init-pipeline.ts";
 import { snapshotRecipeInitData } from "../prepared-init-types.ts";
 import { makeRecipeTranslatorModule } from "../translator-module.ts";
 import { RecipeInitBlockedError, blocked } from "./errors.ts";
-import { containsSecretValue, secretReference } from "./secrets.ts";
+import { secretReference } from "./secrets.ts";
 
 export const encodeRecipeLandofile = Effect.fnUntraced(function* (
-  request: RecipeLandofilePreviewRequest & { readonly landofileBasename?: string },
+  request: RecipeLandofilePreviewRequest,
 ): Effect.fn.Return<
   {
     readonly source: typeof LandofileAuthoringFragment.Type;
     readonly text: string;
     readonly diagnostics: readonly ConfigTranslateDiagnostic[];
     readonly redact: (text: string) => string;
-    readonly containsSecret: (value: unknown) => boolean;
   },
   RecipeInitBlockedError
 > {
   const validated = validateRecipeSecretPrompts(request.manifest);
   if (Result.isFailure(validated)) return yield* Effect.fail(blocked("secret-prompts"));
-  const raw = validated.success
-    .filter(({ disposition }) => disposition.kind === "init-only")
-    .map(({ promptName }) => request.secretAnswers?.[promptName])
-    .filter((value): value is string => value !== undefined && value.length > 0);
-  const containsSecret = (value: unknown) => containsSecretValue(raw, value);
-  if (
-    containsSecret([
-      request.answers,
-      request.manifest,
-      request.appRoot,
-      request.appName,
-      request.landofileBasename,
-    ]) ||
-    validated.success.some(({ promptName }) => Object.hasOwn(request.answers, promptName))
-  )
+  if (validated.success.some(({ promptName }) => Object.hasOwn(request.answers, promptName)))
     return yield* Effect.fail(blocked("secret-prompts"));
   const references = yield* Effect.try({
     try: () =>
@@ -73,19 +57,16 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     secretAnswers: references,
   }).pipe(mapFailures(() => blocked("translate")));
   const service = yield* Effect.serviceOption(RedactionService);
-  if (Option.isSome(service)) yield* service.value.registerValues(raw);
-  const options = { redactionTokens: raw, sourceEnv: { ...process.env } };
-  const base = Option.isSome(service)
+  const options = { sourceEnv: { ...process.env } };
+  const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets", options)
     : createStandaloneRedactor("secrets", options);
-  const tokens = [...new Set(raw)].sort((left, right) => right.length - left.length);
-  const redact = (text: string) =>
-    base.redactString(tokens.reduce((text, secret) => text.replaceAll(secret, REDACTED), text));
+  const redact = (text: string) => redactor.redactString(text);
   const module = yield* Effect.try({
     try: () =>
       makeRecipeTranslatorModule({
         decomposers: new Map([[request.manifest.id, request.decomposer]]),
-        redactor: { ...base, redactString: redact },
+        redactor,
       }),
     catch: () => blocked("translate"),
   });
@@ -121,7 +102,6 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     Effect.map(snapshotRecipeInitData),
     mapFailures(() => blocked("validate")),
   );
-  if (containsSecret(context)) return yield* Effect.fail(blocked("validate"));
   const encode = request.encoder.encode;
   if (encode === undefined) return yield* Effect.fail(blocked("encode"));
   const encoded = yield* Effect.suspend(() => encode({ context, fragment: context })).pipe(
@@ -138,11 +118,7 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     message: redact(diagnostic.message),
     ...(diagnostic.remediation === undefined ? {} : { remediation: redact(diagnostic.remediation) }),
   }));
-  if (
-    diagnostics.some(({ kind }) => kind === "unsupported" || kind === "non-portable") ||
-    containsSecret(diagnostics)
-  )
+  if (diagnostics.some(({ kind }) => kind === "unsupported" || kind === "non-portable"))
     return yield* Effect.fail(blocked("diagnostics"));
-  if (containsSecret(text)) return yield* Effect.fail(blocked("encode"));
-  return { source, text, diagnostics: snapshotRecipeInitData(diagnostics), redact, containsSecret };
+  return { source, text, diagnostics: snapshotRecipeInitData(diagnostics), redact };
 });

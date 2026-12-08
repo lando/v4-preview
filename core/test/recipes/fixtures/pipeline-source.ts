@@ -10,7 +10,7 @@ export const pipelineSourceFixture = async (root: string, patch: Record<string, 
     ...testSource,
     config: { runtime: 4, services: { app: { type: "php:{{ recipe.php }}", webroot: "web" } } },
     files: [{ src: "asset", dest: "config/isolated.conf" }],
-    postInit: [{ type: "message", text: "ready" }],
+    messages: [{ text: "ready" }],
     ...patch,
     options: {
       php: { type: { kind: "string" }, default: "8.3" },

@@ -179,9 +179,9 @@ describe("wordpress-plugin decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

@@ -30,7 +30,6 @@ test("preserves producer-compiled option data and approved source through non-sn
             disposition: { kind: "secret-store", field: "web.environment.APPROVED" },
           },
         ],
-        postInit: [],
       },
       answers: { php: "8.3", payload },
       secretAnswers: { token: "${secret:APPROVED}" },

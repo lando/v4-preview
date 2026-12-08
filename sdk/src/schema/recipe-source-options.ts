@@ -1,46 +1,13 @@
-import { optionValueMatchesDescriptor } from "../recipes/option-types.ts";
 import type { PromptValidate } from "./prompt.ts";
 import type { RecipePrompt } from "./recipe.ts";
 import type { RecipeOptionValue } from "./recipe-identity.ts";
-import type { RecipeOptionType } from "./recipe-snapshot.ts";
+import {
+  type RecipeOptionType,
+  inspectRecipeOptionType,
+  optionValueMatchesDescriptor,
+} from "./recipe-option.ts";
 import type { RecipeSource, RecipeSourcePrompt } from "./recipe-source.ts";
 import { type RecipeCompileIssue, recipeIssue } from "./recipe-source-error.ts";
-
-const descriptorIssue = (type: RecipeOptionType): string | undefined => {
-  switch (type.kind) {
-    case "string": {
-      if ((type.minLength ?? 0) < 0 || (type.maxLength ?? Number.POSITIVE_INFINITY) < (type.minLength ?? 0))
-        return "String length bounds must be nonnegative and ordered.";
-      if (type.pattern === undefined) return undefined;
-      try {
-        new RegExp(type.pattern);
-        return undefined;
-      } catch (error) {
-        if (error instanceof SyntaxError) return "String pattern must be a valid regular expression.";
-        throw error;
-      }
-    }
-    case "number":
-      return (type.max ?? Number.POSITIVE_INFINITY) >= (type.min ?? Number.NEGATIVE_INFINITY)
-        ? undefined
-        : "Number maximum must not be less than its minimum.";
-    case "boolean":
-      return undefined;
-    case "enum":
-      if (new Set(type.values).size !== type.values.length) return "Enum choices must be unique.";
-      if (type.values.some((value) => typeof value === "number" && !Number.isFinite(value)))
-        return "Enum numeric choices must be finite.";
-      return undefined;
-    case "array":
-      if (!((type.minItems ?? 0) >= 0 && (type.maxItems ?? Number.POSITIVE_INFINITY) >= (type.minItems ?? 0)))
-        return "Array item bounds must be nonnegative and ordered.";
-      return descriptorIssue(type.items);
-    case "optional":
-      return descriptorIssue(type.inner);
-    default:
-      return type satisfies never;
-  }
-};
 
 const promptType = (descriptor: RecipeOptionType): RecipePrompt["type"] => {
   switch (descriptor.kind) {
@@ -156,7 +123,7 @@ export const compileSourceOptions = (
       });
       continue;
     }
-    const invalid = descriptorIssue(option.type);
+    const invalid = inspectRecipeOptionType(option.type);
     if (invalid !== undefined) {
       issues.push(recipeIssue("option-descriptor", ["options", name, "type"], invalid));
       continue;

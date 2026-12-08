@@ -143,7 +143,6 @@ describe("node-ts recipe pipeline", () => {
           recipe: "lamp",
           name: "existing",
           nonInteractive: true,
-          runPostInit: false,
         }),
       ).rejects.toBeInstanceOf(InitTargetExistsError);
       expect(await Bun.file(join(destination, ".lando.yml")).exists()).toBe(false);
@@ -159,7 +158,6 @@ describe("node-ts recipe pipeline", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "demo-app" },
-        runPostInit: false,
       });
       expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
       expect(await Bun.file(join(result.directory, ".lando.ts")).exists()).toBe(false);
@@ -207,7 +205,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "node-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       expect(result.appName).toBe("node-ts-app");
@@ -224,7 +221,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "discovered-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
@@ -246,7 +242,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "env-driven-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       await withEnv({ LANDO_NODE_VERSION: "22", LOG_LEVEL: "debug" }, async () => {
@@ -266,7 +261,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "plannable-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
@@ -300,7 +294,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "byte-parity-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const onDisk = await readFile(join(result.directory, ".lando.yml"), "utf8");

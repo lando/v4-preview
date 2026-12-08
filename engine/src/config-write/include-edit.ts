@@ -1,6 +1,8 @@
-import { basename, dirname, posix } from "node:path";
+import { basename, dirname, posix, resolve } from "node:path";
+import { classify } from "@lando/landofile/include-source";
 import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isLandofileOverride, isMergeDirective, isPlainRecord } from "@lando/sdk/landofile";
 import {
   IncludeEntry,
@@ -12,10 +14,11 @@ import {
 import { Effect, Result, Schema } from "effect";
 import { prepareConfigEdit } from "./prepare-edit.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
-import { locateYamlEdit, scanYamlLines } from "./yaml-locate.ts";
+import { scanYamlLines } from "./yaml-lines.ts";
+import { locateYamlEdit } from "./yaml-locate.ts";
 
 const decodeIncludeList = Schema.decodeUnknownResult(Schema.Array(IncludeEntry));
-const editCommand = "lando app:config edit";
+const configCommand = "lando app:config";
 const windowsDevice = /^(?:con(?:in\$|out\$)?|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/iu;
 
 const isRelativeYamlPath = (path: string): boolean =>
@@ -46,7 +49,7 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       }),
     );
   const editManually = (path: ValidationIssuePath, reason: string) =>
-    fail([validationIssue(path, reason)], `Use \`${editCommand}\` or edit the file by hand.`);
+    fail([validationIssue(path, reason)], `Use \`${configCommand} edit\` or edit the file by hand.`);
   const normalized = posix.normalize(includePath);
   if (!isRelativeYamlPath(includePath) || normalized.toLowerCase() === basename(file).toLowerCase())
     return yield* fail([validationIssue([key], "Use a literal, project-relative YAML fragment path.")]);
@@ -81,11 +84,14 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       })),
     );
 
+  // Lexical equivalence: the loader resolves a local source against the declaring file's directory.
+  const root = dirname(file);
+  const target = resolve(root, includePath);
   const matches = (value: unknown): boolean =>
     typeof value === "string" &&
-    !value.startsWith("git@") &&
-    !/[:\\]/u.test(value) &&
-    posix.normalize(value) === normalized;
+    !containsExpressionOpener(value) &&
+    classify(value) === "local" &&
+    resolve(root, value) === target;
   let duplicate = false;
   for (const [index, entry] of decoded.success.entries()) {
     if (!matches(typeof entry === "string" ? entry : entry.source)) continue;
@@ -125,21 +131,20 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.
     const located = Result.flatMap(scanYamlLines(source), (lines) => locateYamlEdit(lines, [key]));
-    if (Result.isFailure(located)) return yield* editManually([key], located.failure.reason);
+    if (Result.isFailure(located)) return yield* editManually([key], located.failure.message);
     return { kind: "duplicate" as const };
   }
 
   const content = yield* prepareConfigEdit({
     file,
     key,
-    path: [key],
+    path: [key, includes.length],
     source,
     tree,
     next: { ...tree, [key]: [...includes, includePath] },
-    editCommand,
+    configCommand,
     parse,
-    operation: "append",
-    value: includePath,
+    operation: "set",
   });
   return { kind: "inserted" as const, content };
 });

@@ -247,18 +247,26 @@ const resolvePlanServices = Effect.fnUntraced(function* (
   LogsAppError,
   LogsAppServices
 > {
-  const observedTarget = target ?? (yield* resolveAppliedLogsTarget);
-  const plan = yield* observedAppPlan(observedTarget?.plan ?? (yield* planDesiredApp).plan);
+  const resolution = target === undefined ? yield* resolveAppliedLogsTarget : undefined;
+  const observedTarget = resolution?.target;
+  const initialPlan = observedTarget?.plan ?? target?.plan ?? (yield* planDesiredApp).plan;
+  const plan =
+    observedTarget !== undefined || (resolution?.exact === true && resolution.root === initialPlan.root)
+      ? initialPlan
+      : yield* observedAppPlan(initialPlan);
 
   if (
     target === undefined &&
     options.service !== undefined &&
     !Object.hasOwn(plan.services, options.service)
   ) {
-    const candidate = yield* planDesiredApp.pipe(
-      Effect.map((target) => target.plan),
-      Effect.catch(() => Effect.succeed(undefined)),
-    );
+    const candidate =
+      observedTarget === undefined
+        ? initialPlan
+        : yield* planDesiredApp.pipe(
+            Effect.map((target) => target.plan),
+            Effect.catch(() => Effect.succeed(undefined)),
+          );
     const service = candidate?.services[ServiceName.make(options.service)];
     if (
       candidate?.id === plan.id &&

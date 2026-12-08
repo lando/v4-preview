@@ -1,2 +1,3 @@
 # Unlike git, library packages must ship the built helpers and toolchain notices.
 /.cache/
+/zoneinfo.zip

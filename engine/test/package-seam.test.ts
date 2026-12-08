@@ -177,6 +177,8 @@ describe("Engine package seam", () => {
     expect(workspaceDevDependencies).toEqual([["@lando/service-lando", "workspace:*"]]);
     expect(workspacePeerDependencies).toEqual([]);
     expect(runtimeDependencies).toEqual([
+      // Config edits merge concurrent changes with jsdiff, loaded only when a merge runs.
+      ["diff", "9.0.0"],
       ["effect", "catalog:"],
       ["jsonc-parser", "3.3.1"],
       // The range moves with dependency updates; the seam only requires semver 7 at runtime.

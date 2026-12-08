@@ -113,7 +113,7 @@ export const makeCompiledRecipeDecomposer = (
             `Invalid secret binding declaration or approved reference at ${path}.`,
           ),
           remediation:
-            "Declare a supported secret binding field and supply its approved reference or matching init-only sink; never supply raw secret values.",
+            "Declare a supported secret binding field and supply its approved reference; never supply raw secret values.",
         });
       const approved = yield* Effect.fromResult(approvedSecretReferencesOnly(input));
       const declarations = yield* Effect.fromResult(validateRecipeSecretPrompts(manifest)).pipe(
@@ -122,39 +122,15 @@ export const makeCompiledRecipeDecomposer = (
       let boundSource: unknown = { ...source, recipe: provenance };
       for (const { promptName, disposition } of declarations) {
         const reference = approved.secrets[promptName];
-        switch (disposition.kind) {
-          case "secret-store": {
-            const path = parseSecretBindingField(disposition.field);
-            if (path === undefined || reference?.disposition !== "secret-store")
-              return yield* Effect.fail(invalidSecret(`prompts.${promptName}.disposition.field`));
-            const id = exactSecretReferenceId(reference.reference);
-            if (id === undefined) return yield* Effect.fail(invalidSecret(`secrets.${promptName}`));
-            yield* Effect.fromResult(parseSecretReference(id)).pipe(
-              mapFailures(() => invalidSecret(`secrets.${promptName}`)),
-            );
-            boundSource = setAtPath(boundSource, path, reference.reference);
-            break;
-          }
-          case "init-only":
-            switch (disposition.sink.kind) {
-              case "stdin":
-                if (reference?.disposition !== "postInit.stdin")
-                  return yield* Effect.fail(invalidSecret(`secrets.${promptName}`));
-                break;
-              case "secretEnv":
-                if (
-                  reference?.disposition !== "postInit.secretEnv" ||
-                  reference.name !== disposition.sink.name
-                )
-                  return yield* Effect.fail(invalidSecret(`secrets.${promptName}`));
-                break;
-              default:
-                disposition.sink satisfies never;
-            }
-            break;
-          default:
-            disposition satisfies never;
-        }
+        const path = parseSecretBindingField(disposition.field);
+        if (path === undefined || reference?.disposition !== "secret-store")
+          return yield* Effect.fail(invalidSecret(`prompts.${promptName}.disposition.field`));
+        const id = exactSecretReferenceId(reference.reference);
+        if (id === undefined) return yield* Effect.fail(invalidSecret(`secrets.${promptName}`));
+        yield* Effect.fromResult(parseSecretReference(id)).pipe(
+          mapFailures(() => invalidSecret(`secrets.${promptName}`)),
+        );
+        boundSource = setAtPath(boundSource, path, reference.reference);
       }
       const fragment = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragmentWire)(boundSource, {
         onExcessProperty: "error",

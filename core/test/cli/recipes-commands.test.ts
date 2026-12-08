@@ -198,16 +198,18 @@ describe("meta:recipes:describe", () => {
       "--format",
       "json",
     ]);
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode, [result.stderr, result.stdout].join("\n")).toBe(0);
     const envelope = lastJsonLine(result.stdout);
     expect(envelope.ok).toBe(true);
     const described = envelope.result as {
       id: string;
+      preview: { readonly messages: readonly string[] };
       prompts: ReadonlyArray<{ name: string; default?: string }>;
     };
     expect(described.id).toBe("extends-lamp-child");
-    expect(described.prompts.map((prompt) => prompt.name)).toContain("php");
+    expect(described.prompts.map((prompt) => prompt.name)).toContain("database");
     expect(described.prompts.find((prompt) => prompt.name === "php")?.default).toBe("8.2");
+    expect(described.preview.messages).toContain("Child initialized");
     expect("extends" in described).toBe(false);
   }, 30_000);
 });
@@ -239,7 +241,7 @@ describe("meta:recipes:validate", () => {
       "--format",
       "json",
     ]);
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode, [result.stderr, result.stdout].join("\n")).toBe(0);
     const envelope = lastJsonLine(result.stdout);
     expect(envelope.ok).toBe(true);
     expect(envelope.command).toBe("meta:recipes:validate");
@@ -310,7 +312,7 @@ describe("meta:recipes:validate", () => {
       "--format",
       "json",
     ]);
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode, [result.stderr, result.stdout].join("\n")).toBe(0);
     const envelope = lastJsonLine(result.stdout);
     expect(envelope.ok).toBe(true);
     expect((envelope.result as { valid: boolean; id: string }).valid).toBe(true);

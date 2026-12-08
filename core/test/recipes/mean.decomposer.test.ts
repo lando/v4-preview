@@ -18,7 +18,7 @@ const {
 
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
-import { renderAuxiliaryScaffold } from "../../src/recipes/init-pipeline/files.ts";
+import { renderRecipeTemplate } from "../_support/render-recipe-template.ts";
 
 const defaults = { ...meanDefaults };
 const validInput: RecipeDecomposeInput = { producer: meanProducer, options: defaults, secrets: {} };
@@ -106,15 +106,15 @@ describe("mean decomposition", () => {
     }
   });
 
-  test("publishes the auxiliary inventory with declared files and postInit", () => {
+  test("publishes the auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([
-      { src: "templates/package.json.tmpl", dest: "package.json", template: true },
-      { src: "templates/server.js.tmpl", dest: "server.js", template: true },
+      { src: "templates/package.json.tmpl", dest: "package.json" },
+      { src: "templates/server.js.tmpl", dest: "server.js" },
     ]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
-      { dest: "package.json", digest: recipeAssetDigest(MEAN_PACKAGE_JSON_TEMPLATE), template: true },
-      { dest: "server.js", digest: recipeAssetDigest(MEAN_SERVER_JS), template: true },
+      { dest: "package.json", digest: recipeAssetDigest(MEAN_PACKAGE_JSON_TEMPLATE) },
+      { dest: "server.js", digest: recipeAssetDigest(MEAN_SERVER_JS) },
     ]);
     expect(recipeAssetDigest(MEAN_PACKAGE_JSON_TEMPLATE)).toBe(
       "sha256:494be86d9ac5c547086e9ad5a231f926852ada98db9dcd88412765bf0ca92cdb",
@@ -144,7 +144,7 @@ describe("mean decomposition", () => {
     const packageJson = await source({ src: "templates/package.json", dest: "package.json" });
     expect(packageJson).toBe(MEAN_PACKAGE_JSON_TEMPLATE);
     if (packageJson === undefined) throw new Error("Missing package scaffold");
-    expect(renderAuxiliaryScaffold(packageJson, "probe")).toBe(
+    expect(await renderRecipeTemplate(packageJson, "probe")).toBe(
       MEAN_PACKAGE_JSON_TEMPLATE.replaceAll("{{ app.name }}", "probe"),
     );
     expect(await source({ src: "templates/server.js", dest: "server.js" })).toBe(MEAN_SERVER_JS);

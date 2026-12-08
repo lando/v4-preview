@@ -20,6 +20,7 @@ import {
   type CredentialMutationEvidence,
   makeCredentialMutationEvidence,
 } from "../operations/database-convergence/mutation-evidence.ts";
+import { credentialProbePolicy } from "../operations/database-convergence/probe-policy.ts";
 import { prepareReconciliation } from "../operations/database-convergence/reconcile.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { CredentialAttempt, CredentialFailure } from "./activation-credential-policy.ts";
@@ -129,11 +130,7 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
   const { last } = yield* runProbeDetailed(
     {
       id: `database-credentials:${service.name}`,
-      policy: {
-        maxAttempts: desired.family === "postgres" ? 15 : 60,
-        delay: Duration.millis(250),
-        timeout: Duration.seconds(desired.family === "postgres" ? 8 : 24),
-      },
+      policy: credentialProbePolicy(desired.family),
       classify: (result) => {
         if (Result.isSuccess(result)) return "green";
         const error = result.failure;

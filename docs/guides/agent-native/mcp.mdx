@@ -77,6 +77,10 @@ Keep stdin open until the response with `id: 2` arrives. Check the app name at
 `result.structuredContent.result.value`, then close stdin and wait for the child
 to exit.
 
+Use strings for request ids, such as `"call-2"`. Lando also echoes integer ids
+exactly within JavaScript's safe integer range, from -9007199254740991 to
+9007199254740991.
+
 Lando ignores empty lines and lines containing only spaces, tabs, or carriage
 returns. If a line's text is not valid JSON, Lando replies with one parse error
 with `id: null`. Calls already running and requests on later lines continue.
@@ -84,6 +88,14 @@ The server sends:
 
 ```json
 {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
+```
+
+A line that is valid JSON but not a JSON-RPC message, such as `42` or
+`{"id":5}`, gets one invalid-request error instead, also with `id: null`. The
+session stays open the same way:
+
+```json
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}
 ```
 
 A line over 1 MiB or one left unfinished for 5 seconds after its first byte
@@ -413,8 +425,9 @@ have no `yes` flag or generic confirmation prompt.
 ## Expose plugin commands
 
 Commands that plugins contribute are MCP tools under the same allowlist as the
-built-ins. A bundled plugin command whose manifest sets `mcpAllowed: true`, today
-`db:snapshots`, is on by default. Every other plugin command needs an explicit
+built-ins. A bundled plugin command whose manifest sets `mcpAllowed: true` is on
+by default: today `db:snapshots`, `schedule:list`, `github-actions:list`, and
+`github-actions:plan`. Every other plugin command needs an explicit
 `mcp.allow` entry or `--allow`, including commands from plugins you install
 yourself, even when their manifest declares `mcpAllowed`. Destructive plugin
 commands are never on by default and ask for confirmation as described above.
@@ -647,6 +660,8 @@ Resources have no `appPath`. To read another app, call `app:info` or
     <Step name="list-plugin-tools">
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"db:snapshots\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/sql\"[^}]*\"source\":\"bundled\"" } }} />
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"db:export\"" } } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"github-actions:list\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/github-actions\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":false" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"github-actions:plan\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/github-actions\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":false" } }} />
       <Verify command="lando mcp --list --allow db:export --format=json" expect={{ stdout: { regex: "\"id\":\"db:export\"[^}]*\"source\":\"allow\"[^}]*\"name\":\"@lando/sql\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":true" } }} />
       <Verify command="lando mcp --list --allow db:export --allow shop:reindex --format=json" expect={{ stdout: { regex: "\"_tag\":\"McpPendingAllowance\"[^}]*shop:reindex" } }} />
       <Run command={'lando mcp --list --allow "Not An Id" --format=json'} expectExit={1} />
@@ -803,7 +818,7 @@ expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
     </Step>
   </Scenario>
 
-  <Scenario id="stdio-framing-recovery" render={false} reason="A bad line returns one parse error without ending the real CLI session">
+  <Scenario id="stdio-framing-recovery" render={false} reason="Bad and non-message lines get one error each without ending the real CLI session">
     <Step name="recover-after-a-parse-error">
       <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
@@ -814,11 +829,15 @@ yield* child.write(' \t\r\n{"jsonrpc":"2.0","id":90,"method":"ping",}\n');
 yield* child.stdoutLine((line) => decode(line).id === null);
 yield* child.write('{"jsonrpc":"2.0","id":91,"method":"ping"}\n');
 expect(decode(yield* child.stdoutLine((line) => decode(line).id === 91))).toEqual({ jsonrpc: "2.0", id: 91, result: {} });
+yield* child.write('42\n{"id":5}\n{"jsonrpc":"2.0","id":92,"method":"ping"}\n');
+expect(decode(yield* child.stdoutLine((line) => decode(line).id === 92))).toEqual({ jsonrpc: "2.0", id: 92, result: {} });
 yield* child.closeInput;
 const result = yield* child.result;
 expect(result).toMatchObject({ exitCode: 0, stderr: "" });
 expect(result.stdout.trimEnd().split("\n").map((line) => decode(line)).filter((frame) => frame.error !== undefined)).toEqual([
   { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
+  { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+  { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
 ]);`} />
     </Step>
   </Scenario>

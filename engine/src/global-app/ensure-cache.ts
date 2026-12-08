@@ -3,6 +3,11 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { provenanceOf } from "@lando/landofile/provenance";
+import {
+  type LandofileSourceDigest,
+  landofileSourceDigest,
+  sameSourceDigest,
+} from "@lando/landofile/source-file";
 import { readGlobalConfigSources } from "@lando/paths/config-sources";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
@@ -69,11 +74,11 @@ const cacheableServices = (landofile: LoadScopedLandofile, plan: AppPlan): boole
   );
 };
 
-const readSource = async (file: string, expected?: string) => {
+const readSource = async (file: string, expected?: LandofileSourceDigest) => {
   if (!isAbsolute(file)) return undefined;
   const [bytes, target] = await Promise.all([readFile(file), realpath(file)]);
-  const digest = sha256Hex(bytes);
-  return expected !== undefined && digest !== expected ? undefined : { file, target, digest };
+  const digest = landofileSourceDigest(bytes);
+  return expected !== undefined && !sameSourceDigest(digest, expected) ? undefined : { file, target, digest };
 };
 
 /** Fail closed to the normal path when complete declarative source provenance is unavailable. */
@@ -173,7 +178,8 @@ export const captureGlobalEnsureInputs = Effect.fnUntraced(
               if (
                 current === undefined ||
                 !loaded.some(
-                  (loaded) => loaded?.target === current.target && loaded.digest === current.digest,
+                  (loaded) =>
+                    loaded?.target === current.target && sameSourceDigest(loaded.digest, current.digest),
                 )
               )
                 return undefined;

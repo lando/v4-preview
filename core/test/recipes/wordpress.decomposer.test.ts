@@ -26,8 +26,8 @@ const missingRecipeInput: RecipeDecomposeInput = {
 };
 const decomposer = wordpressDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const cases = [
-  { php: "8.4", redis: false },
-  { php: "8.1", redis: true },
+  { php: "8.4", redis: false, cron: false },
+  { php: "8.1", redis: true, cron: false },
 ] as const;
 
 describe("wordpress decomposition", () => {
@@ -122,8 +122,8 @@ describe("wordpress decomposition", () => {
     // Given / When
     // Then
     expect<unknown>(manifest.files).toEqual([]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring WordPress up." },
+    expect<unknown>(manifest.messages).toEqual([
+      { text: "Run 'lando start' inside the new app directory to bring WordPress up." },
     ]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
@@ -140,8 +140,9 @@ describe("wordpress decomposition", () => {
     expect(wordpressSnapshot.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
       redis: { kind: "boolean" },
+      cron: { kind: "boolean" },
     });
-    expect(wordpressSnapshot.defaults).toEqual({ php: "8.4", redis: false });
+    expect(wordpressSnapshot.defaults).toEqual({ php: "8.4", redis: false, cron: false });
     expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
   });
 

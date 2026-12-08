@@ -5,17 +5,27 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
 
-// Container runtimes resolve argv[0] through relative PATH entries too. Go's
-// LookPath still returns that match but reports it as ErrDot.
-func execLookPath(program string) (string, error) {
-	path, err := exec.LookPath(program)
-	if errors.Is(err, exec.ErrDot) {
-		return path, nil
+// execLookPath resolves program on the given PATH value, not necessarily this
+// process's own. Container runtimes resolve argv[0] through relative PATH
+// entries too, so a relative match is returned with its directory prefix.
+func execLookPath(program, pathList string) (string, error) {
+	if strings.Contains(program, "/") {
+		return exec.LookPath(program)
 	}
-	return path, err
+	for _, dir := range filepath.SplitList(pathList) {
+		if dir == "" {
+			dir = "."
+		}
+		if path, err := exec.LookPath(dir + "/" + program); err == nil {
+			return path, nil
+		}
+	}
+	return "", &exec.Error{Name: program, Err: exec.ErrNotFound}
 }
 
 func execLaunchFailure(streams helperIO, program string, err error) int {

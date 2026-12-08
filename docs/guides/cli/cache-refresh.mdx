@@ -22,6 +22,8 @@ To check a plan, run `lando app:cache:refresh --format=json`. A successful resul
 
 A Landofile that does not plan fails with the real error, such as `LandofileParseError` or `LandofileValidationError`, as `error._tag`. A successful run prints refresh warnings: `LANDO_HOST_SHELL_SYNTAX` for a host task whose `cmd` or `vars.<name>.sh` is written in POSIX-only syntax, `LANDO_TOOLING_INVALID` for a task whose declaration contradicts itself (with `context.path` and `context.task` only; structured findings live on `result.unavailableTasks`), `LANDO_SCRIPT_INVALID` for a script with invalid metadata, and `LANDO_TOOLING_SHADOWED` for a task that loses its name or id to a built-in command, a reserved token, a plugin command, or a `commandAliases.custom` binding (see [Read shadowed tooling names](../landofile/config-lint.mdx#read-shadowed-tooling-names)). `lando app:config:lint` reports those too.
 
+Refresh plans from the capabilities your app's provider declares offline, so it works while the engine is stopped. That declaration can be stricter than the running engine. The `docker` provider, for example, offers a healthcheck `start_interval` only after it checks the Docker Engine version. When the declaration refuses a feature, refresh asks the provider itself and plans again with what it reports. If Lando can't reach the provider, refresh fails with the declared `CapabilityError`, and its remediation names the step that lets Lando check, such as starting Docker. A service type's own capability refusal, such as [SQL Server on a non-amd64 host](../services/mssql.mdx#plan-on-amd64) without architecture emulation, takes the same path. Other planning failures never contact the provider. `lando start`, `lando restart`, and `lando rebuild` always plan with what the provider reports.
+
 ## Commands update themselves
 
 Lando caches the planned app so later commands can skip a full plan. On the host CLI, any app tooling command or script, `lando --help`, `lando help`, `lando help <task>`, and `lando <task> --help` check that cache first and rebuild it when it is missing, invalid, or out of date. The cache is out of date after you:
@@ -274,6 +276,13 @@ expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileValidationError");
     </Step>
     <Step name="cleanup-invalid-task">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="declared-refusal-asks-provider" render={false} reason="Docker withholds start_interval in its offline declaration, so refresh asks the selected provider; the guide test provider answers live without a native start interval, so the refusal carries its live remediation, not the declared start-Docker text">
+    <Step name="ask-provider-after-declared-refusal">
+      <UseFixture name="cache-refresh-declared-refusal" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="CapabilityError" expect={{ regex: "\"remediation\":\\s*\"Move the start cadence to `readiness\\.startIntervalSeconds`" }} />
     </Step>
   </Scenario>
 </Guide>

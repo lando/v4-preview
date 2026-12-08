@@ -190,7 +190,7 @@ describe("resolved service document roots", () => {
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") {
-      expect(result.failure._tag).toBe("ServiceTypeError");
+      if (result.failure._tag !== "ServiceTypeError") throw new Error("expected ServiceTypeError");
       expect(result.failure.issues).toEqual([
         {
           path: ["webroot"],

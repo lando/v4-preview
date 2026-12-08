@@ -5,6 +5,9 @@ import { join } from "node:path";
 /** Global the fixture subscribers append `<app>/<event tag>` deliveries to. */
 export const DELIVERIES_KEY = "__landoMcpAppFixtureDeliveries";
 
+/** Global hook the lazy command loader awaits before importing, when a test installs one. */
+export const LAZY_LOAD_HOOK_KEY = "__landoMcpAppFixtureLazyLoad";
+
 export const fixtureDeliveries = (): ReadonlyArray<string> => {
   const value: unknown = Reflect.get(globalThis, DELIVERIES_KEY);
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -40,7 +43,10 @@ export const commands = new Map([
   })]),
   ...${JSON.stringify(options.lazyCommand === undefined ? [] : [options.lazyCommand])}.map((id) => [
     id,
-    async () => (await import("./lazy.ts")).spec,
+    async () => {
+      await globalThis["${LAZY_LOAD_HOOK_KEY}"]?.();
+      return (await import("./lazy.ts")).spec;
+    },
   ]),
 ]);
 export const serviceTypes = new Map([["${options.serviceType}", {

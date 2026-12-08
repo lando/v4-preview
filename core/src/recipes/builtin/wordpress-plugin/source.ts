@@ -117,9 +117,8 @@ export const source = {
     },
   },
   variants: [...wordpressPluginWebVariants],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' from the plugin root. The first start downloads WordPress around your plugin, which takes a few minutes. The generated admin password is printed in the wordpress-plugin-sync output when WordPress is installed.",
     },
   ],

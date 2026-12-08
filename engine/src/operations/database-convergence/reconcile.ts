@@ -368,7 +368,7 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
           !(managed !== undefined && managedAccess !== undefined
             ? yield* managedAccess.prove(managed)
             : (yield* adapter.admin(verifier)) === "accepted") ||
-          (yield* adapter.delta(managed ?? verifier)).length !== 0
+          (yield* adapter.verify(managed ?? verifier)).length !== 0
         ) {
           return yield* failure("The database catalog or fresh login did not match the requested changes.");
         }
