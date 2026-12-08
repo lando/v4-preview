@@ -12,7 +12,10 @@ export interface GitHttpServer {
 }
 
 /** Serve caller-owned bare repositories; stop before removing the project root. */
-export const startGitHttpServer = (root: string): GitHttpServer => {
+export const startGitHttpServer = (
+  root: string,
+  aliases?: Readonly<Record<string, string>>,
+): GitHttpServer => {
   const requests: GitHttpRequest[] = [];
   const backends = new Set<Bun.Subprocess>();
   const server = Bun.serve({
@@ -22,12 +25,21 @@ export const startGitHttpServer = (root: string): GitHttpServer => {
       const url = new URL(request.url);
       const protocol = request.headers.get("git-protocol") ?? "";
       const body = request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
+      const upload = new TextDecoder().decode(body);
       requests.push({
         method: request.method,
         path: url.pathname,
         protocol,
-        fetch: new TextDecoder().decode(body).includes("command=fetch"),
+        fetch: upload.includes("command=fetch") || upload.includes("want "),
       });
+      const segments = url.pathname.split("/");
+      const repo = segments[1];
+      const canonical = repo === undefined ? undefined : aliases?.[repo];
+      if (canonical !== undefined) {
+        segments[1] = canonical;
+        url.pathname = segments.join("/");
+        return Response.redirect(url.href, 302);
+      }
       const proc = Bun.spawn(["git", "http-backend"], {
         env: {
           ...process.env,

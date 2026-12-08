@@ -1268,6 +1268,11 @@ jobs:
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
+
       - name: Upload darwin-arm64 binary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1359,6 +1364,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload darwin-x64 binary
         if: always()
@@ -1452,6 +1462,11 @@ jobs:
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
+
       - name: Upload linux-arm64 binary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1544,6 +1559,11 @@ jobs:
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando
+        run: bun run test:selection compiled-git-sources
+
       - name: Upload linux-x64 binary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1633,6 +1653,11 @@ jobs:
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
 
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-x64.exe
+        run: bun run test:selection compiled-git-sources
+
       - name: Upload windows-x64 binary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1721,6 +1746,11 @@ jobs:
 
       - name: Verify compiled two-process native lock
         run: bun run test:selection compiled-native-lock
+
+      - name: Verify compiled Git sources without host Git
+        env:
+          LANDO_TEST_COMPILED_CLI: ./dist/lando-windows-arm64.exe
+        run: bun run test:selection compiled-git-sources
 
       - name: Upload windows-arm64 binary
         if: always()
