@@ -89,17 +89,22 @@ export class CapturingStdout extends EventEmitter {
   columns = 80;
   rows = 24;
 
-  constructor(private readonly writes: string[]) {
+  constructor(
+    private readonly writes: string[],
+    private readonly onWrite?: () => void,
+  ) {
     super();
   }
 
   write(chunk: string | Uint8Array): boolean {
     this.writes.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString());
+    this.onWrite?.();
     return true;
   }
 }
 
-export const createCapturingStdout = (writes: string[]): CapturingStdout => new CapturingStdout(writes);
+export const createCapturingStdout = (writes: string[], onWrite?: () => void): CapturingStdout =>
+  new CapturingStdout(writes, onWrite);
 
 export const createRecordingStdout = (
   columns = 80,
@@ -295,9 +300,10 @@ export const createTestLiveRegionController = async (
     width: 80,
     height: 24,
   },
+  onWrite?: () => void,
 ): Promise<LiveRegionController<FakeRenderer>> => {
   resetLiveRegionModuleCacheForTests();
-  const stdout = createCapturingStdout(fixture.writes);
+  const stdout = createCapturingStdout(fixture.writes, onWrite);
   stdout.columns = options.width;
   stdout.rows = options.height;
   fixture.stdout = stdout;

@@ -1,0 +1,8 @@
+name: python-presets
+services:
+  django_app:
+    type: python:3.12
+    framework: django
+  flask_app:
+    type: python:3.12
+    framework: flask

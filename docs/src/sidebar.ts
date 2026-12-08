@@ -92,8 +92,6 @@ export const sidebar = [
           { label: "Drupal multisite", slug: "guides/recipes/drupal-multisite" },
           { label: "Run Drupal tests with PHPUnit and Chrome", slug: "guides/recipes/drupal-testing" },
           { label: "Extend a recipe", slug: "guides/recipes/extending-recipes" },
-          { label: "Declare a recipe runs allowlist", slug: "guides/recipes/authoring-runs-allowlist" },
-          { label: "Declare a recipe fetch allowlist", slug: "guides/recipes/authoring-fetch-allowlist" },
           { label: "Write a programmatic recipe", slug: "guides/recipes/programmatic-recipe" },
         ],
       },
@@ -117,7 +115,7 @@ export const sidebar = [
         collapsed: true,
         items: [
           { label: "Everyday commands", slug: "guides/cli/everyday-commands" },
-          { label: "Reset service storage", slug: "guides/cli/storage" },
+          { label: "Inspect, reset, and prune storage", slug: "guides/cli/storage" },
           { label: "Check an app plan", slug: "guides/cli/cache-refresh" },
           { label: "Clean up the remote source cache", slug: "guides/cli/sources-gc" },
           { label: "See more CLI output", slug: "guides/cli/verbosity-and-debug" },

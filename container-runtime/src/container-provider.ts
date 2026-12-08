@@ -391,6 +391,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           const physicalPlan = yield* transformPlan(plan);
           const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
           const adoptionReceipts = yield* planState.ownership.prepare(physicalPlan, previousPhysicalPlan);
+          const completion = applyOptions.completionPlan ?? applyOptions.recordedPlan;
+          const completionPlan = completion === undefined ? physicalPlan : yield* transformPlan(completion);
           const result = yield* bringUp(physicalPlan, {
             adoptionReceipts,
             ...(applyOptions.executeReadinessAttempt === undefined
@@ -418,7 +420,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             reconcile: applyOptions.reconcile,
             onVolumeCreated: applyOptions.onVolumeCreated,
             continueHealthyDependency: applyOptions.continueHealthyDependency,
-            completionPlan: applyOptions.completionPlan ?? applyOptions.recordedPlan ?? plan,
+            completionPlan,
           });
           yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
           yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
@@ -525,6 +527,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   };
 };
 
+/** Planned-service inspects are independent reads; bound how many reach the engine at once. */
+const INVENTORY_INSPECT_CONCURRENCY = 8;
+
 export interface ListAppliedPlanServicesOptions {
   readonly api?: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
@@ -541,8 +546,12 @@ export const makeAppliedPlanServiceList = (
     const allPlans = yield* options.loadPlans;
     const inspected = filter.app === undefined ? allPlans : allPlans.filter((plan) => plan.id === filter.app);
     const apiOptions = options.api === undefined ? {} : { api: options.api };
-    const snapshots = (yield* Effect.forEach(inspected, (plan) =>
-      Effect.forEach(Object.values(plan.services), (service) =>
+    const targets = inspected.flatMap((plan) =>
+      Object.values(plan.services).map((service) => ({ plan, service })),
+    );
+    const snapshots = yield* Effect.forEach(
+      targets,
+      ({ plan, service }) =>
         inspect(plan, { app: plan.id, service: service.name }, { ...apiOptions, ctx: options.ctx }).pipe(
           // Inspected labels prove ownership; a row without a container keeps the plan's scratch identity.
           Effect.map((snapshot) => ({
@@ -552,8 +561,8 @@ export const makeAppliedPlanServiceList = (
             labels: snapshot.labels ?? scratchLabelsForPlan(plan),
           })),
         ),
-      ),
-    )).flat();
+      { concurrency: INVENTORY_INSPECT_CONCURRENCY },
+    );
 
     const shouldDiscover =
       filter.includeUnplanned === true || (options.probeWhenEmpty === true && snapshots.length === 0);

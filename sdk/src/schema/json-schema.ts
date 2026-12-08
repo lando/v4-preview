@@ -188,6 +188,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetResult,
   ToolingResult,
@@ -203,6 +205,7 @@ import {
   ProviderArtifactRef,
 } from "./artifacts.ts";
 import { BuildPlan, BuildStep } from "./build-plan.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
 import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
@@ -361,7 +364,6 @@ import {
   AppMountInput,
   CaInput,
   CertsInput,
-  CommandAliasesShape,
   EndpointInput,
   HealthcheckInput,
   IncludeEntry,
@@ -488,12 +490,7 @@ import {
   RouterPortSelection,
   RouterSchemeSelection,
 } from "./proxy.ts";
-import {
-  RecipeChoicesFrom,
-  RecipeManifest,
-  RecipeRegistryResolution,
-  RecipeRegistryResponse,
-} from "./recipe.ts";
+import { RecipeManifest, RecipeRegistryResolution, RecipeRegistryResponse } from "./recipe.ts";
 import { RecipeDecomposeInput, RecipeDecomposeResult } from "./recipe-decompose.ts";
 import {
   RecipeContentDigest,
@@ -597,6 +594,7 @@ import { SqliteTargetConfig } from "./sqlite.ts";
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
+import { ComposedTemplateFileStep, ComposedTemplateMessageStep } from "./template-steps.ts";
 import {
   NormalizedToolingArg,
   NormalizedToolingFlag,
@@ -1018,6 +1016,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   StorageResetApproval,
   StorageResetRequest,
   StorageResetResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
@@ -1064,7 +1064,6 @@ const basePublicSchemaRegistry = schemaRegistry({
   FileSyncSessionInfo,
   FileSyncEventChunk,
   FileSyncPlan,
-  RecipeChoicesFrom,
   FileSyncInfo,
   FileSyncPolicy,
   FileSyncPolicyInfo,
@@ -1074,6 +1073,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   RecipeRegistryResolution,
   RecipeRegistryResponse,
   TemplateRenderContext,
+  ComposedTemplateFileStep,
+  ComposedTemplateMessageStep,
   RecipeSource,
   RecipeSourceOption,
   RecipeSourcePrompt,
@@ -2367,7 +2368,6 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "PreStopEvent.scope",
   "PreStopEvent.timestamp",
   "PromptSpec.choices",
-  "PromptSpec.choicesFrom",
   "PromptSpec.default",
   "PromptSpec.message",
   "PromptSpec.name",
@@ -2419,19 +2419,13 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "PublicTranscript.variant",
   "ReadyEvent._tag",
   "ReadyEvent.timestamp",
-  "RecipeChoicesFrom.args",
-  "RecipeChoicesFrom.command",
-  "RecipeChoicesFrom.parse",
   "RecipeManifest.authors",
   "RecipeManifest.deprecated",
   "RecipeManifest.description",
   "RecipeManifest.extends",
-  "RecipeManifest.fetchAllowlist",
   "RecipeManifest.files",
-  "RecipeManifest.postInit",
   "RecipeManifest.prompts",
   "RecipeManifest.requires",
-  "RecipeManifest.runs",
   "RecipeManifest.tags",
   "RecipeManifest.title",
   "RecipeRegistryResolution.kind",

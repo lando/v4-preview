@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { StateStore } from "@lando/sdk/services";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, type Layer } from "effect";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../../src/cli/commands/app-config.ts";
-import { testStateStoreLayer } from "../../_support/landofile-layer.ts";
+import { appConfigWriteTestLayer } from "../../_support/landofile-layer.ts";
 
 let dir = "";
 beforeEach(async () => {
@@ -16,10 +15,10 @@ afterEach(async () => {
 });
 const file = () => join(dir, ".lando.yml");
 const write = (name: string, content: string) => writeFile(join(dir, name), content);
-const run = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(testStateStoreLayer)));
-const exit = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
-  Effect.runPromiseExit(effect.pipe(Effect.provide(testStateStoreLayer)));
+const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof appConfigWriteTestLayer>>>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(appConfigWriteTestLayer(dir))));
+const exit = <A, E>(effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof appConfigWriteTestLayer>>>) =>
+  Effect.runPromiseExit(effect.pipe(Effect.provide(appConfigWriteTestLayer(dir))));
 const tag = <A, E extends { readonly _tag: string }>(result: Exit.Exit<A, E>) =>
   Exit.isFailure(result)
     ? Cause.findErrorOption(result.cause).pipe((error) =>

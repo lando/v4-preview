@@ -22,7 +22,8 @@ const redirectStepId = (source: LogSource): string => `lando-log-redirect:${Stri
  * Reify `strategy: "redirect"` log sources as deterministic image-build steps.
  *
  * For each redirect source on a Lando-built service the daemon's log parent is
- * created before its path is symlinked to `/dev/stdout` (`stream: "stdout"`) or
+ * created, once per distinct parent and before the first redirect into it, and
+ * the path is then symlinked to `/dev/stdout` (`stream: "stdout"`) or
  * `/dev/stderr` (`stream: "stderr"`). Separate argv commands keep both steps
  * shell-free and idempotent across rebuilds. Both steps declare `user: "root"`
  * so a non-root service user cannot starve directory creation or linking under
@@ -37,23 +38,31 @@ export const redirectLogSourceBuildSteps = (
   input: RedirectLogSourceBuildStepsInput,
 ): ServiceBuildStepIntent[] => {
   if (input.base !== "lando") return [];
+  // Every step commits an image layer; a parent an earlier step created needs no second `mkdir -p`.
+  const created = new Set<string>();
   return input.logSources
     .filter((source) => source.strategy === "redirect")
     .sort((left, right) => String(left.id).localeCompare(String(right.id)))
-    .flatMap((source) => [
-      {
-        id: `lando-log-redirect-mkdir:${String(source.id)}`,
-        phase: "build" as const,
-        command: ["mkdir", "-p", posix.dirname(String(source.path))],
-        user: "root",
-      },
-      {
+    .flatMap((source) => {
+      const parent = posix.dirname(String(source.path));
+      const link: ServiceBuildStepIntent = {
         id: redirectStepId(source),
-        phase: "build" as const,
+        phase: "build",
         command: ["ln", "-sf", redirectTarget(source.stream), String(source.path)],
         user: "root",
-      },
-    ]);
+      };
+      if (created.has(parent)) return [link];
+      created.add(parent);
+      return [
+        {
+          id: `lando-log-redirect-mkdir:${String(source.id)}`,
+          phase: "build",
+          command: ["mkdir", "-p", parent],
+          user: "root",
+        },
+        link,
+      ];
+    });
 };
 
 /**

@@ -94,7 +94,7 @@ func superviseServiceRun(options serviceRunOptions, streams helperIO, probes ser
 		run.useFallback()
 	}
 
-	path, lookErr := execLookPath(options.argv[0])
+	path, lookErr := execLookPath(options.argv[0], os.Getenv("PATH"))
 	if lookErr != nil {
 		return execLaunchFailure(streams, options.argv[0], lookErr)
 	}

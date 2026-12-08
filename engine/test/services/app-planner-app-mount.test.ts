@@ -263,7 +263,13 @@ for (const type of ["php:8.3", "nginx", "apache", "static:nginx", "tomcat"]) {
       if (!Exit.isFailure(exit)) throw new Error("Expected planning failure");
       const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
       expect(error).toBeInstanceOf(LandofileValidationError);
-      expect(error?.message).toContain("is relative to the app mount, but appMount is false");
+      expect(error).toMatchObject({
+        issues: [
+          expect.objectContaining({
+            message: expect.stringContaining("is relative to the app mount, but appMount is false"),
+          }),
+        ],
+      });
     },
   );
 }

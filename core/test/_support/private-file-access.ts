@@ -9,6 +9,7 @@ import {
   appConfigTranslate,
 } from "../../src/cli/commands/app-config-translate.ts";
 import { type InitAppOptions, type InitAppResult, initApp } from "../../src/cli/commands/init.ts";
+import { type RecipeTsConsent, recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 
 export const ownerOnlyFileAccess: PrivateFileAccess = PrivateFileAccessService.of({
   enforce: (path) =>
@@ -29,20 +30,33 @@ export const ownerOnlyFileAccess: PrivateFileAccess = PrivateFileAccessService.o
     ),
 });
 
+/** Init options for tests; a local recipe.ts is refused unless the test passes a consent policy. */
+type TestInitOptions<Omitted extends keyof InitAppOptions = never> = Omit<
+  InitAppOptions,
+  Omitted | "recipeTsConsent"
+> & { readonly recipeTsConsent?: RecipeTsConsent };
+
+const withTestConsent = <Options extends { readonly recipeTsConsent?: RecipeTsConsent }>(
+  options: Options,
+) => ({
+  ...options,
+  recipeTsConsent: options.recipeTsConsent ?? recipeTsConsent.refuse("caller-not-authorized"),
+});
+
 export const initAppWithOwnerOnlyFileAccess = (
-  options: Omit<InitAppOptions, "privateFileAccess">,
+  options: TestInitOptions<"privateFileAccess">,
   runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer))),
 ): Promise<InitAppResult> =>
   Effect.runPromise(
-    initApp({ ...options, privateFileAccess: ownerOnlyFileAccess }).pipe(
+    initApp({ ...withTestConsent(options), privateFileAccess: ownerOnlyFileAccess }).pipe(
       Effect.provideService(ProcessRunner, runner),
       Effect.provideService(StateStore, makeTestStateStore().service),
     ),
   );
 
-export const initAppWithProcessRunner = (options: InitAppOptions): Promise<InitAppResult> =>
+export const initAppWithProcessRunner = (options: TestInitOptions): Promise<InitAppResult> =>
   Effect.runPromise(
-    initApp(options).pipe(
+    initApp(withTestConsent(options)).pipe(
       Effect.provide(BunProcessRunner.layer),
       Effect.provideService(StateStore, makeTestStateStore().service),
     ),

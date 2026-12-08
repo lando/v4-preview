@@ -123,13 +123,63 @@ describe("doctor regressions", () => {
         event: "doctor.check",
         payload: {
           status: "fail",
-          details: { _tag: "ConfigError", message: expect.stringContaining("hostEvents") },
+          details: {
+            _tag: "ConfigError",
+            issues: expect.arrayContaining([
+              expect.objectContaining({ path: ["hostEvents", "pre-start", 0] }),
+            ]),
+          },
         },
       });
       expect(frames.at(-1)?._tag).toBe("result");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test("doctor renders structured config issues without rescanning their composed paths", async () => {
+    const secret = "doctor-issue-secret-canary";
+    const report = makeDoctorReport({
+      checks: [
+        {
+          section: "global-config",
+          name: "global-config",
+          status: "fail",
+          severity: "error",
+          context: { message: "Invalid config file (1 issue)." },
+          solutions: [],
+          details: {
+            _tag: "ConfigError",
+            message: "Invalid config file (1 issue).",
+            remediation: "Fix the issue.",
+            issues: [
+              {
+                path: ["serviceDefaults", "labels", "API_TOKEN"],
+                message: `Expected string, not ${secret}.`,
+              },
+            ],
+          },
+        },
+      ],
+      skipped: [],
+    });
+    const io = createBufferedRendererIO();
+    await runWithRendererHandling(Effect.succeed(report), {
+      runtime: Layer.succeed(RedactionService, RedactionService.of(makeRedactionService())),
+      rendererMode: "plain",
+      resultFormat: "text",
+      command: "meta:doctor",
+      resultSchema: DoctorReportSchema,
+      extraRedactionTokens: [secret],
+      io,
+      render: (value, ctx) => metaDoctorSpec.render?.(value, {}, ctx),
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+    expect(
+      io.stdout().split("serviceDefaults.labels.API_TOKEN: Expected string, not [redacted]."),
+    ).toHaveLength(2);
+    expect(io.stdout()).not.toContain(secret);
   });
 
   test("text footer, ndjson summary, and completion agree for deprecation and app-config findings", () => {

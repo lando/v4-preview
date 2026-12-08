@@ -53,6 +53,26 @@ describe("@lando/template-mustache plugin exports", () => {
     expect(rendered).toBe("name: demo\nflag: a && b");
   });
 
+  test("only a Landofile render reads the host env; other scopes see just their vars", async () => {
+    const engine = templateEngines.get("mustache");
+    if (engine === undefined) throw new Error("mustache engine missing");
+    const compiled = await Effect.runPromise(
+      engine.compile({ id: "README.md.mustache", source: "[{{env.HOME}}][{{app.name}}]" }),
+    );
+    const env = { HOME: "/home/host-user" };
+    const vars = { app: { name: "demo" } };
+    const landofile = await Effect.runPromise(engine.render(compiled, { ...baseContext(env), vars }));
+    const recipe = await Effect.runPromise(
+      engine.render(compiled, { ...baseContext(env), vars, scope: "recipe" }),
+    );
+    const future = await Effect.runPromise(
+      engine.render(compiled, { ...baseContext(env), vars, scope: "mount" }),
+    );
+    expect(landofile).toBe("[/home/host-user][]");
+    expect(recipe).toBe("[][demo]");
+    expect(future).toBe("[][demo]");
+  });
+
   test("importing the plugin does not mutate the process-global Mustache.escape", () => {
     expect(Mustache.render("{{x}}", { x: "&" })).toBe("&amp;");
   });

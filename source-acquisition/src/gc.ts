@@ -48,7 +48,7 @@ export const gc = Effect.fn("SourceStore.gc")(function* (
     outcome: "failed",
     reason,
   });
-  for (const kind of ["git", "archive"] as const) {
+  for (const kind of ["git", "archive", "file"] as const) {
     const listed = yield* Effect.result(io(kind, () => names(containedPath(root, kind))));
     if (listed._tag === "Failure") {
       leftovers.push(failure(kind, detail(listed.failure)));

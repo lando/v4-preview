@@ -14,8 +14,6 @@ test/scenarios/generated/guides/**
 /plugins/service-lando/src/services/generated/tomcat-catalog.ts
 /plugins/service-lando/src/services/generated/node-releases.ts
 /core/src/cli/generated/
-/core/src/cli/allowlists/recipe-post-init.ts
-/docs/reference/recipe-post-init.mdx
 /docs/reference/service-types.mdx
 /docs/reference/service-listeners.mdx
 /docs/reference/config-lint-rules.mdx
@@ -27,6 +25,7 @@ test/scenarios/generated/guides/**
 /core/src/plugins/generated/
 /core/src/recipes/bundled.ts
 /core/src/recipes/generated/
+/scaffold/src/generated/
 /scripts/generated/opentui-native/
 
 # Dependencies (Bun-only)

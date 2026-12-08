@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { describeFailure } from "@lando/sdk/renderer";
 import { Effect } from "effect";
 import { decodeSourceIndex } from "../../src/templates/source-index";
 
@@ -225,7 +227,10 @@ describe("reviewed source index", () => {
     const memberError = await failure(document([{ ...gitEntry, [overlong]: true }]));
     expect(memberError.issues).toHaveLength(1);
     expect(memberError.issues[0]?.path).toEqual(["entries", 0]);
-    expect(memberError.message).toContain("at most 64 UTF-16 code units");
+    expect(memberError.issues[0]?.message).toContain("at most 64 UTF-16 code units");
+    expect(describeFailure(taggedErrorJson(memberError)).issueLines.join("\n")).toMatch(
+      /entries\[0\]:.*at most 64 UTF-16 code units/,
+    );
     expect(JSON.stringify(memberError)).not.toContain(overlong);
   });
 

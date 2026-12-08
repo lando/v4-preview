@@ -36,7 +36,7 @@ Use only `pass`, `fail`, `not run`, `blocked`, or `not applicable` for outcomes.
 
 Keep host OS and architecture separate from the compile target: cross-compiling on Linux proves a target build, not native execution on that target. Portable static checks, builds, relocated-binary smoke, and scenario guides on all six targets do not establish full native unit-suite or live-provider coverage.
 
-Complete these mandatory per-PR review requirements, with a row for each platform where required. These are broader acceptance requirements, not a claim that every selected CI profile executes them. The [CI tier table](#choose-the-ci-tier) describes automation: ordinary PRs run static checks on Linux x64; `guides` and higher profiles add the Linux x64 build and Linux/Windows x64 guide scenarios; `runtime` and higher add unit shards and performance gates; `providers` adds live Linux x64 provider integration. Broad CI adds all six builds, static cells, and guide platforms. Record policy-excluded CI jobs as skipped with their selection reason, but supply separate evidence for any broader mandatory requirement they leave untested. Changing the PR template selects `runtime`, even when the rest of the patch is documentation.
+Complete these mandatory per-PR review requirements, with a row for each platform where required. These are broader acceptance requirements, not a claim that every selected CI profile executes them. The [CI tier table](#choose-the-ci-tier) describes automation: ordinary PRs run static checks on Linux x64; `guides` and higher profiles add the Linux x64 build and Linux/Windows x64 guide scenarios; `runtime` and higher add unit shards and performance gates; `providers` adds live Linux x64 provider integration. In the merge queue, `guides` and higher also run Linux arm64 guide scenarios. Broad CI adds all six builds, static cells, and guide platforms. Record policy-excluded CI jobs as skipped with their selection reason, but supply separate evidence for any broader mandatory requirement they leave untested. Changing the PR template selects `runtime`, even when the rest of the patch is documentation.
 
 - [ ] Selected CI profile, selection reason, selected jobs, and required `ci` result recorded and passing.
 - [ ] Portable static gates, compiled builds, relocated-binary smoke, and scenario guides pass for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, and `windows-arm64`.
@@ -74,6 +74,8 @@ A documentation change that works around Lando behavior needs the same proof. Li
 
 Draft pull requests allocate no runners for `ci` or `provider-matrix`. Run `bun run gate:pr` and `bun run test:affected --run` from the repository root, then mark the PR ready with `gh pr ready`. That starts `ci` and, if the PR matches its path filters, `provider-matrix`.
 
+A change to CLI dispatch or routing (`core/src/cli/*router*`, `core/src/cli/invocation-owner.ts`, or `core/bin/lando.ts`) also needs `(cd core && bun run build)`, then `LANDO_TEST_COMPILED_CLI="$PWD/core/dist/lando" bun run test:selection compiled-host-execution` and `bun run scripts/test-reporters/run-guide-scenarios.ts --non-live`. Both suites spawn the CLI, so `test:affected` cannot see that they depend on it.
+
 Ready pull requests select the highest profile needed by their changed paths:
 
 | Profile | Changes | Work |
@@ -85,11 +87,15 @@ Ready pull requests select the highest profile needed by their changed paths:
 
 Mixed changes select the highest profile: `docs`, `guides`, `runtime`, then `providers`. An empty comparison selects `runtime`; unavailable comparison history selects `providers`. A Git command failure fails selection. Deleted and renamed paths count too. The path rules live in `scripts/ci-selection.ts`. `bun test --changed` is a local convenience, not the merge gate.
 
-The merge queue's `merge_group` event uses the same path selection as `pull_request`, comparing the merge group's base and head SHAs.
+The merge queue's `merge_group` event compares the merge group's base and head SHAs using the same path rules as `pull_request`, but caps `providers` at `runtime`, including when comparison history is unavailable. Lower profiles and broad coverage are unchanged. Live Linux x64 provider integration is the longest CI lane, so normal queue runs leave it to pull requests and pushes to `main`. The queue still checks combined changes through unit tests, guides, and schema compatibility. A live-only interaction between merged pull requests is caught by broad coverage on `main`.
+
+The queue also runs `container-helper-arm64` and `guide-scenarios-linux-arm64` whenever its profile is `guides` or `runtime`, so an arm64-only guide failure removes the entry from the queue instead of reaching `main`. Pull requests skip those two jobs, and the final `ci` check accepts that skip only outside the merge queue. The other arm64 and macOS guide platforms stay broad-only.
 
 Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, and the native libc binding module `engine/src/runtime/libc.ts`. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
 
 First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
+
+Nobody watches a push run on `main`, so its `report-failure` job files failures as an issue. It waits for every job the `ci` check validates, plus `ci` and `deploy-docs`, and reports any of them whose result is not `success` or `skipped`. It uses the same shared reporter as nightly and the maintenance workflows: it comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report. Only the reporter receives `issues: write` (with `actions: read` to quote job logs). A runner lost before its first step is reported too, even though CI reruns that attempt automatically.
 
 General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build on Ubuntu 24.04 for their older glibc baseline. The focused install/use/uninstall lifecycle also keeps Ubuntu 24.04 coverage without duplicating the broad test suite.
 
@@ -128,7 +134,7 @@ Name a suite for what it needs. A `*.test.ts` file runs without a live engine an
 Every other test a workflow step runs is a named selection in `scripts/test-selections.ts`. The provider acceptance matrix is the one exception: its checks live in `scripts/provider-matrix-plan.ts`, and its runner executes them from there. A workflow step runs a selection by ID, and the same command works locally:
 
 ```bash
-bun run test:selection providers-core-live
+bun run test:selection providers-core-live-2
 ```
 
 The runner starts Bun once with exact paths: listed files, the files a glob matches, and `./dir` for a tree so Bun keeps its own file order. To run a new integration suite in CI, add it to a selection, emit `bun run test:selection <id>` from the workflow generator, and run `bun run codegen`.
@@ -165,7 +171,49 @@ bun run test:unit:shard 3/4
 bun run test:unit:shard 4/4
 ```
 
-In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Before raising a test timeout, compare the file's timings on healthy runners to check whether the test itself got slower.
+In CI, each successful shard uploads `unit-test-timings-<shard>` with per-file wall-clock times and the tested commit. Failed shards use `unit-test-timings-failed-<shard>` when Bun was able to write timings. A shard warns when a file takes more than 30 seconds and more than twice its baseline. It names a potentially degraded runner when the median is above five times baseline across at least ten files with baselines of 100 ms or more. These warnings and timing upload errors do not fail the shard. Raise a test timeout only when comparable history on healthy runners shows that the test itself has become slower and the extra time is justified. If many comparable files slow down together, rerun the job or investigate runner capacity instead. A single slow file or a timeout alone does not establish the cause.
+
+### Inspect test history
+
+Use the CI timing report (#3162) to compare job-level queue and execution times. For individual tests, download the failed job's log and recent comparable successful job logs from GitHub Actions. If available, save each job's `unit-test-timings-<shard>` or `unit-test-timings-failed-<shard>` JSON artifact alongside its log.
+
+Put the inputs and a `manifest.json` in one local directory. Each manifest entry identifies one job, including its workflow run ID, attempt, job ID, tested commit and conclusion. For example, with illustrative IDs and SHA:
+
+```json
+{
+  "version": 1,
+  "jobs": [
+    {
+      "runId": 123,
+      "attempt": 1,
+      "jobId": 456,
+      "jobName": "unit-tests-linux-x64-shard (1, ubuntu-26.04)",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "runner": "example-runner",
+      "conclusion": "failure",
+      "log": "job-456.log",
+      "timings": "job-456-timings.json"
+    }
+  ]
+}
+```
+
+Use the actual IDs and SHA from the run. Add an entry for every job you want to compare, including previous attempts. Use a single job per log, not the combined workflow log. Omit `runner`, `log` or `timings` when that evidence is unavailable. Set `conclusion` to `null` for an unfinished job. Input paths are relative to the manifest directory.
+
+From the repository root, search for a test name (a case-insensitive literal substring) or a repository-relative test file:
+
+```bash
+bun run scripts/ci-test-history.ts "regenerates current MVP outputs idempotently" --input /path/to/manifest.json --runs 20 --baseline .bun-test-timings.json
+bun run scripts/ci-test-history.ts core/test/scripts/codegen.test.ts --input /path/to/manifest.json --runs 20 --baseline .bun-test-timings.json
+```
+
+The report retains run, attempt, job, SHA, job conclusion, test outcome and duration. It parses recognizable top-level Bun result lines from raw logs or timestamped GitHub logs, excluding nested fixture output and failure recaps. A file query also shows measured file wall times from the artifacts. Those wall times include file overhead and cannot be substituted for an individual test's duration or outcome. Missing durations and absent evidence are reported rather than treated as zero or success.
+
+The optional baseline uses the same comparison as the unit shard warning. Use the baseline from the relevant revision and compare like job and runner platforms. A median above five times baseline across at least ten comparable files is evidence of possible runner degradation, not proof. Historical logs without timing artifacts and library or recipe jobs without a file baseline cannot establish that ratio.
+
+The command is read-only and offline. It selects the latest supplied unique run IDs, not all runs in GitHub. It accepts up to 100 jobs, 100 runs, a 1 MiB manifest, 8 MiB per evidence file, 64 MiB total input and 5,000 matching rows; narrow the manifest or query if a limit is exceeded. It does not change CI gates, test timeouts or baseline files.
+
+### Refresh file timings
 
 The daily `test-timings-refresh` workflow replaces the serial nightly timing run. It reads the latest successful `main` push run of `ci.yml` and opens or updates one PR for `.bun-test-timings.json`. It skips the proposal if the measured commit is not the current `main` tip or if the artifacts do not cover every unit test file exactly once. The PR links the source run and records its commit in the timing file.
 
@@ -204,6 +252,8 @@ bun run test:affected --file sdk/src/schema/landofile.ts --file sdk/src/schema/j
 ```
 
 Even with `--file`, selection walks imports from every shard-eligible test. Its time and memory use depend on the repository graph and the machine.
+
+A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
 
 Guide selection is separate from unit selection and has its own count line:
 
@@ -301,6 +351,16 @@ After codegen, `bun run test:selection schema-snapshot-artifacts` checks the gen
 The checker creates a detached temporary worktree at that commit, installs its dependencies from `bun.lock` with `bun install --frozen-lockfile`, runs its codegen catalog to materialize the base schemas, then removes the worktree and underlying OS temp directory.
 
 Set `LANDO_SCHEMA_COMPATIBILITY_BASE_REF=<ref>` to compare against another base locally. There is no fallback to committed artifacts, so any failure materializing the base schemas fails the gate closed. The checker fails on unaccepted `breaking` or `unknown` findings. For findings that need review, it prints ready-to-paste exceptions for `sdk/compatibility-exceptions.json`, grouping the locations that embed the same changed subschema. Fill in each entry's `justification` and add it, or replace the existing entry if the fingerprint already exists. The `fingerprint` identifies the change kind and normalized before and after schema values, ignoring edits such as descriptions. The `locations` list the surfaces and paths that the exception accepts. A later change at the same path has a different fingerprint and needs its own review. Entries stop matching once their change is in the base ref and may be pruned then.
+
+Insert exceptions in `fingerprint` order, or run `bun run fix:compat-exceptions` from the repo root. In `scripts/guides/home-guides.ts`, insert each `HOME_GUIDES` row in `feature` order. The fix command sorts only the JSON file.
+
+An open PR that added entries before the registries were sorted can hit a one-time merge conflict. Start with the sorted files from `main`, then reapply only the exception entries and home-guide rows your branch added or edited. Place each guide row in feature order, then run:
+
+```bash
+bun run fix:compat-exceptions
+bun run check:schema-compatibility
+bun run check:guide-coverage
+```
 
 A family is skipped only when the base commit predates its generator (`scripts/build-schema-snapshot.ts` for SDK and command schemas, `scripts/build-persisted-schema-snapshot.ts` for internal stores). The summary reports per-family skip counts.
 
@@ -459,7 +519,7 @@ Verify the host-architecture helper on Linux:
 bun test core/test/container-helper/helper.integration.test.ts
 ```
 
-In CI, the `container-helper` job sets up Lando with the Docker provider and no router, builds both architectures, runs the integration suite on x64, and uploads the `container-helper` artifact. The `container-helper-arm64` job downloads it and runs the same suite on `ubuntu-24.04-arm` without Lando or Docker setup. The arm64 helper check runs in broad CI. A selected helper check must succeed; its expected exclusion from a smaller PR profile is not a failure. Every job that compiles `lando` or runs live provider tests downloads that artifact into `core/container-helper/dist`.
+In CI, the `container-helper` job sets up Lando with the Docker provider and no router, builds both architectures, runs the integration suite on x64, and uploads the `container-helper` artifact. The `container-helper-arm64` job downloads it and runs the same suite on `ubuntu-24.04-arm` without Lando or Docker setup. The arm64 helper check runs in broad CI and in merge-queue runs that select `guides` or a higher profile. A selected helper check must succeed; its expected exclusion from a smaller PR profile is not a failure. Every job that compiles `lando` or runs live provider tests downloads that artifact into `core/container-helper/dist`.
 
 ## Platform binary builds
 
@@ -512,7 +572,9 @@ Do not commit profile dumps or `*.metafile.md` artifacts.
 
 ## Startup and tooling perf budgets
 
-The `perf-budget-linux-x64` job runs for `runtime` and `providers` PRs and broad CI. It runs `bun run bench:opentui-startup -- --binary <binary>` and the tooling hot-path benchmark against the `build-linux-x64` binary artifact. The tracked budgets live in `scripts/bench-baselines.json`; deliberate changes to that file are reviewed like code. `openTuiStartup` keeps the 50 ms startup and first-output p95 budgets for `lando --version`. `ttyRendererOverhead` runs `lando version --renderer=lando` 20 times piped and 20 times under a Bun PTY, then requires the TTY median to stay within 150 ms of the piped median. The explicit renderer flag bypasses the app-free `version` fast path so every sample constructs the default renderer. This catches renderer work that keeps the process alive after output. The tooling gate checks its warm p95 baseline and regression budget separately.
+The `perf-budget-linux-x64` job runs for `runtime` and `providers` PRs and broad CI. It runs `bun run bench:opentui-startup -- --binary <binary>`, the tooling hot-path benchmark, and the command alias routing benchmark against the `build-linux-x64` binary artifact. The tracked budgets live in `scripts/bench-baselines.json`; deliberate changes to that file are reviewed like code. `openTuiStartup` keeps the 50 ms startup and first-output p95 budgets for `lando --version`. `ttyRendererOverhead` runs `lando version --renderer=lando` 20 times piped and 20 times under a Bun PTY, then requires the TTY median to stay within 150 ms of the piped median. The measurement starts before spawn, including PTY allocation, and ends at process exit. The explicit renderer flag bypasses the app-free `version` fast path so every sample constructs the default renderer. This catches renderer work that keeps the process alive after output. The report also includes median time to first output and from last observed output to process exit in both modes, plus the individual samples in JSON. These measurements diagnose where the time went; they do not add a deadline or change the existing gate. The tooling gate checks its warm p95 baseline and regression budget separately.
+
+The command alias routing benchmark (`bun run bench:command-alias-routing -- --binary <binary>`, budgets under `commandAliasRouting`) times alias routing off the fresh-index path in an app with isolated Lando roots: `lando version --help` with a fresh, stale, and missing command index, `lando help version` with a stale one, `lando stop --help` against `lando app:stop --help` with a stale one, and a custom alias that runs a built-in with a stale one. Each sample restores its index state first, fails unless the intended command ran, and fails if the index was rebuilt. Each case's warm p95 gets the same 25% allowance over its baseline.
 
 The tooling hot-path benchmark runs a host-only fixture with no provider exec. The CI gate enforces a 25% allowance over its current 900 ms warm p95 baseline (a 1,125 ms warm p95 ceiling); the listed 150 ms warm target is an optimization target, not the pass threshold. The separate live-tooling review budgets defined in [Record PR evidence](#record-pr-evidence), < 600 ms cold and < 250 ms hot including provider exec, are manual acceptance requirements, not thresholds enforced by this benchmark or the selected `ci` check. Separately measure a compiled tooling command against an actual running app through provider exec. Record same-toolchain cold and hot end-to-end timings, the app and provider, binary identity, provider request counts, timing method, and logs in the PR evidence table. A skipped or missing live measurement leaves broader acceptance unmet even when the selected `ci` check passes.
 
@@ -520,6 +582,7 @@ The tooling hot-path benchmark runs a host-only fixture with no provider exec. T
 bun run build
 bun run bench:opentui-startup -- --binary core/dist/lando
 bun run bench:tooling-hot-path -- --binary core/dist/lando
+bun run bench:command-alias-routing -- --binary core/dist/lando
 ```
 
 To compare two Linux x64 compiled binaries on the same host, pass the candidate to `--binary` and the reference to `--compare-binary`:
@@ -534,7 +597,9 @@ The JSON identifies each binary by path, byte size, and SHA-256 after timing fin
 
 ## Workflow performance history
 
-The `workflow-performance` workflow times real workflows end to end with the compiled binary on the `linux-x64` and `linux-arm64` managed-runtime readiness cells. Start-class lanes are cold first start, warm stop/start, and unchanged rebuild. Heavy lanes are MySQL and PostgreSQL import and snapshot restore, plus the Drupal and Rails journeys. Every sample gets fresh Lando roots and owned app identities. Its images are pre-pulled and the global services its app needs are started before timing, so cold start measures the app's own startup rather than image downloads or the one-time global service build. Timings are advisory. A failed command fails its sample, and the job exits nonzero after uploading the report.
+The `workflow-performance` workflow times real workflows end to end with the compiled binary on the `linux-x64` and `linux-arm64` managed-runtime readiness cells. Start-class lanes are cold first start, warm stop/start, no-op start (`noop-start`), and unchanged rebuild. Heavy lanes are MySQL and PostgreSQL import and snapshot restore, plus the Drupal and Rails journeys. Every sample gets fresh Lando roots and owned app identities. Its images are pre-pulled and the global services its app needs are started before timing, so cold start measures the app's own startup rather than image downloads or the one-time global service build.
+
+Each no-op start sample starts its Node app before timing, then measures a single `lando start` without stopping the app or changing its configuration. Like the other lanes, the report includes the median and 95th percentile of successful samples. Timings are advisory. A failed command fails its sample, and the job exits nonzero after uploading the report.
 
 The workflow runs nightly at 04:00 UTC. To check a branch, dispatch one sample per lane:
 
@@ -580,6 +645,8 @@ Provider integration tests intentionally stay serial because they share Docker/P
 
 `provider-integration-linux-x64-runner` prepares the default Lando provider through `lando setup`, never a manually started `podman system service`.
 
+The job's `suite` matrix splits the live suites across four cells whose test steps take similar time. `providers` runs the fake-engine parity suite, the first half of `core/test/live` (`providers-core-live-1`), and the SQL Server activation checks. `core-live` runs the rest of `core/test/live` (`providers-core-live-2`) and checks the private nginx route evidence. `engine` runs the provider, readiness, router, file-sync, SQLite, schedule, setup-elevation, and package-install suites. `services` runs `services-lando`. The first half is a fixed file list in `scripts/test-selections.ts`, ordered as the runner's directory walk orders it, because some live suites still depend on file order. A new `core/test/live` file joins the second half automatically.
+
 The managed runtime runs containers with the bundle's own `crun` and `conmon`, which its private `containers.conf` names, so a runner's older preinstalled `crun` does not affect container start.
 
 The job additionally provisions the rootless runtime prerequisites the Lando-managed Podman needs (`subuid`/`subgid` ranges, the `uidmap` package for `newuidmap`/`newgidmap`, `fuse-overlayfs` for rootless overlay storage on AppArmor-constrained Linux runners, cgroups v2 delegation, and unprivileged-port binding), downloads the current-commit runtime bundle that `runtime-bundle-linux-x64` assembled into `dist/cache/runtime-bundle/`, builds a `file://` manifest with `scripts/build-runtime-bundle.ts --local`, points `LANDO_RUNTIME_BUNDLE_MANIFEST` at it, sets `CONTAINERS_STORAGE_CONF` so Podman uses the bundled `fuse-overlayfs` helper instead of kernel overlay, and runs `dist/lando setup --yes --provider=lando`.
@@ -599,7 +666,8 @@ LANDO_PODMAN="$LANDO_USER_DATA_ROOT/runtime/bin/podman"
 LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
 "$LANDO_PODMAN" "${LANDO_PODMAN_ARGS[@]}" pull node:22-alpine
 export LANDO_TEST_PODMAN_SOCKET="$LANDO_USER_DATA_ROOT/runtime/run/podman.sock"
-bun run test:selection providers-core-live
+bun run test:selection providers-core-live-1
+bun run test:selection providers-core-live-2
 bun run test:selection providers-lando
 bun run test:selection services-lando
 bun run test:selection services-lando-package-installs
@@ -611,7 +679,7 @@ Any manual `podman` command against the managed runtime must join the service's 
 
 To run the nginx route, compensation failure, and service certificate suites against a Podman bridge, use a compiled CLI and leave Lando root overrides, `LANDO_TEST_USE_REAL_ROOTS`, and `LANDO_TEST_NGINX_PRIVATE` unset. If the bridge runs in another VM or WSL distro, set `TMPDIR` to a directory both sides can access at the same path so Podman can bind-mount the fixtures.
 
-Point `LANDO_TEST_PODMAN_SOCKET` at the answering bridge socket and run `bun run test:selection providers-core-live` from the repository root. The runner selects `podman` and [manages temporary roots](#test-root-isolation). The scanner and other managed-only suites remain disabled.
+Point `LANDO_TEST_PODMAN_SOCKET` at the answering bridge socket and run `bun run test:selection providers-core-live-1` and `bun run test:selection providers-core-live-2` from the repository root. The runner selects `podman` and [manages temporary roots](#test-root-isolation). The scanner and other managed-only suites remain disabled.
 
 ### Run the database journey spot checks
 
@@ -695,13 +763,13 @@ LANDO_SCENARIO_E2E_BINARY="$PWD/dist/lando" \
 bun test core/test/live/mcp-command-completion-live.integration.test.ts
 ```
 
-Require a positive passing test count. The journey covers final output with and
+Require a positive passing test count. The tests cover final output with and
 without progress subscriptions, exact exec arguments, process failure status,
 redaction, bounded output tails, and quiet log followers canceled through the
-protocol, stdin EOF, and SIGTERM. Missing prerequisites fail this explicitly
-requested run. Tests create and destroy only their uniquely named app; they do
-not run setup or reset the host. `LANDO_TEST_ARTIFACT_ROOT` also retains sanitized
-protocol and shutdown evidence for this journey.
+protocol or SIGTERM, or stopped with their result when stdin closes. Missing
+prerequisites fail this explicitly requested run. Tests create and destroy only
+their uniquely named app; they do not run setup or reset the host.
+`LANDO_TEST_ARTIFACT_ROOT` also retains sanitized protocol and shutdown evidence.
 
 `LANDO_TEST_PODMAN_SOCKET` rehearsal fallback: provider-port suites can target a
 different existing answering Podman socket with the override. This does not
@@ -794,7 +862,7 @@ It compares the merge base of `HEAD` and `origin/main` with the files on disk. T
 
 ## Guide e2e smoke subset
 
-The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64. Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs. Each job runs the full `bun run codegen` (there is no standalone guide-scenario codegen step; `core/test/build/ci-workflow.test.ts` asserts one is absent), validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the source-mapped guide scenario wrapper so failures annotate the MDX source.
+The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64; merge-queue runs of those profiles add Linux arm64. Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs. Each job runs the full `bun run codegen` (there is no standalone guide-scenario codegen step; `core/test/build/ci-workflow.test.ts` asserts one is absent), validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the source-mapped guide scenario wrapper so failures annotate the MDX source.
 
 The wrapper runs scenario-layer files in isolated Bun worker processes, using the available CPU count up to eight workers by default. Set `--parallel=N` to choose a worker count. For ordinary (non-live) runs every worker shares one wrapper-owned Lando root tree, removed after the child is reaped (see [test root isolation](#test-root-isolation)). Tests within a worker remain serial by default (`--max-concurrency=1`). Runs with `LANDO_GUIDE_E2E=1` or a test-name pattern containing `[e2e]` force one worker and one test at a time, including when concurrency flags are supplied, because those scenarios share a real Podman socket.
 
@@ -808,7 +876,15 @@ The live region exists so a hung job leaves evidence of where it stopped; see th
 
 `bun run check:public-transcripts` is also a standalone clean-tree gate. When `dist/transcripts/public/guides` is empty after `bun run clean` or on a fresh clone, the command deterministically emits the public transcript corpus before checking its inventory. Existing or partially populated corpora are checked without regeneration, so missing-artifact diagnostics remain actionable. The generated corpus is gitignored and must not be committed.
 
-The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its two shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers, then splits them by alternating sorted paths. It assigns the Drupal CMS docroot case to shard 1 and the Nuxt scaffold case to shard 2 to spread their runtime cost. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+The e2e `@smoke` scenarios run in `guide-e2e-linux-x64-runner`, so the generated-scenario job above does not wait for the binary or spend its time limit on them. Each of its three shards downloads the Linux x64 compiled binary, provisions the same managed Podman socket that provider integration uses, sets `LANDO_GUIDE_E2E=1`, and runs its assigned scenarios one at a time. The wrapper's `--smoke-e2e` flag selects those files from their generated headers. With `--shard=<i>/<n>`, it splits them the way the unit shards are split: longest first, by the median CI duration recorded in `.guide-e2e-timings.json`, each file going to the shard with the lowest estimated total. A scenario with no recorded duration uses the median of the recorded ones. The Laravel testing and Statamic scenarios stay on one shard, because Statamic reuses the Laravel recipe's PHP image and Composer cache and takes about twice as long without them. The wrapper refuses to shard if the timing file names a scenario that is not in the `@smoke` e2e set; regenerate guides or refresh the file. Nightly runs every `[e2e]` scenario, including those outside the smoke shards.
+
+Refresh `.guide-e2e-timings.json` from the guide e2e job logs of recent `ci.yml` runs (the last 30 by default), then commit it:
+
+```bash
+bun run scripts/update-guide-e2e-timings.ts --runs=30
+```
+
+The script needs an authenticated `gh` CLI. A scenario that no fetched log ran keeps its committed value. A unit test fails when either leg's recorded total, plus 4.5 minutes of provider setup, leaves less than a tenth of the job's 30-minute limit free; add a shard when that happens.
 
 With an explicit `LANDO_TEST_PODMAN_SOCKET`, guide runs with `LANDO_GUIDE_E2E=1` and test selections that opt into runner-owned Podman roots use one temporary directory for the data, config, cache, and system-plugin roots. An `[e2e]` name filter alone does not enable guide e2e or allocate roots. The runner allocates roots only if none of the four root variables is set and `LANDO_TEST_USE_REAL_ROOTS` is not `1`. Before allocating or purging, it checks that the compiled CLI (`core/dist/lando`, or `LANDO_SCENARIO_E2E_BINARY` when set) exists and is executable. If not, it stops with that path and `(cd core && bun run build)` on POSIX or `bun --cwd=core run build` on Windows, and the `retire` command exits 2 without touching the directory. Before the tests run, it runs `lando setup` in those roots for the Podman provider and the local CA tooling, so routed scenarios can issue certificates. It skips the router helper, shell integration, the file-sync engine, and trust-store changes, which belong to your installation. If that setup fails, the runner skips the tests and still retires the roots. Selections that need an existing managed installation use the job's or caller's roots instead. The runner never retires those roots. A fixture that supplies its own temporary roots retires them itself.
 
@@ -822,7 +898,7 @@ LANDO_TEST_PODMAN_SOCKET=<socket> bun scripts/live-test-roots.ts retire <directo
 
 Use the same `LANDO_SCENARIO_E2E_BINARY` if the original run did not use `core/dist/lando`. On `SIGINT` or `SIGTERM`, the runner forwards the signal, reaps the child, and attempts retirement before exiting with status 130 or 143, respectively. `SIGKILL` cannot be handled and can prevent cleanup.
 
-Run the whole subset locally, or add `--shard=1/2` to run the first CI shard:
+Run the whole subset locally, or add `--shard=1/3` to run the first CI shard:
 
 ```bash
 LANDO_GUIDE_E2E=1 \
@@ -1000,13 +1076,17 @@ The `docs-build` job runs on Linux x64 for every PR profile and broad CI. Its re
 ```bash
 bun run docs:check
 bun run docs:test
-bun run docs:build
+LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build
 test -f docs/dist/reference/schemas/app-plan/index.html
 ```
 
+The layout check renders representative built guides at 390px and desktop width, including the original overflow regression, and verifies that long code blocks scroll inside the guide rather than widening the page. Broad CI runs the same check against every built guide and recipe page. Use `LANDO_DOCS_CHECK_LAYOUT=all bun run docs:build` to reproduce broad coverage locally.
+
+The check uses the installed Google Chrome with its sandbox enabled and does not run guide commands. To use an installed Chromium instead, set `LANDO_DOCS_CHROMIUM` to its executable path.
+
 | Job | Commands |
 | --- | --- |
-| `docs-build` | `bun run docs:check`, `bun run docs:test`, `bun run docs:build`, then confirm `docs/dist/reference/schemas/app-plan/index.html` |
+| `docs-build` | `bun run docs:check`, `bun run docs:test`, `LANDO_DOCS_CHECK_LAYOUT=smoke bun run docs:build` (or `all` for broad CI), then confirm `docs/dist/reference/schemas/app-plan/index.html` |
 
 ## Branch protection
 
@@ -1018,7 +1098,7 @@ When adopting this workflow, replace any previous per-job required status checks
 
 The final `ci` job skips draft PRs and cancelled workflows. Otherwise it requires successful selection and every selected gate. Any other result fails `ci`, including a failure, a cancellation, an unexpected skip, or GitHub's undocumented `abandoned` result for a job whose runner was lost. The gate prints one `<job>: <result>` line per unsuccessful job. Only policy-excluded jobs may be skipped. The dependency-audit workflow and scheduled self-hosted evidence workflows are not PR merge gates.
 
-If GitHub loses a runner before it starts any steps and the only failure is the final `ci` validator reporting that loss, CI automatically reruns the failed jobs once. An independent failure, a timeout after a step starts, or a later attempt does not trigger another automatic rerun. This behavior only takes effect once the retry workflow is on `main`, because GitHub runs `workflow_run` workflows from the default branch.
+If GitHub loses a runner before it starts any steps and the only failure is the final `ci` validator reporting that loss, CI automatically reruns the failed jobs once. The `report-failure` job's result never counts: a failure to file the issue does not block that rerun. An independent failure, a timeout after a step starts, or a later attempt does not trigger another automatic rerun. This behavior only takes effect once the retry workflow is on `main`, because GitHub runs `workflow_run` workflows from the default branch.
 
 ## Effect upgrade checks
 
@@ -1036,7 +1116,7 @@ bun run dev:guides docs/guides/plugins/authoring-new-plugin.mdx --once
 
 Bootstrap regenerates the compiled decoders. The preset does not run guide scenarios or replace PR checks. The lockfile change selects the `runtime` CI profile.
 
-Check for stale pins with `git grep -n -F '<previous-version>'`, substituting the previous Effect version. Review the release notes for RPC, MCP, Stream, Layer, TestClock, and Schema changes. Check whether the release removes the need for workarounds tracked in [#2804](https://github.com/lando/v4-preview/issues/2804) ([Effect-TS/effect#11015](https://github.com/Effect-TS/effect/issues/11015)) and [#1835](https://github.com/lando/v4-preview/issues/1835) ([Effect-TS/effect#11016](https://github.com/Effect-TS/effect/issues/11016)).
+Check for stale pins with `git grep -n -F '<previous-version>'`, substituting the previous Effect version. Review the release notes for RPC, MCP, Stream, Layer, TestClock, and Schema changes. The real-pipe tests and the MCP guide check the `-32600` reply for JSON that isn't a JSON-RPC message ([#2804](https://github.com/lando/v4-preview/issues/2804)). Check whether the release removes the need for the close guard tracked in [#1835](https://github.com/lando/v4-preview/issues/1835) ([Effect-TS/effect#11016](https://github.com/Effect-TS/effect/issues/11016)), and whether it fixes request-id decoding tracked in [#3018](https://github.com/lando/v4-preview/issues/3018) ([Effect-TS/effect#11724](https://github.com/Effect-TS/effect/issues/11724)): integer ids beyond 2^53 - 1 lose precision, and `null` or boolean ids are not rejected with `-32600`. The MCP stdio session passes `onStdinEnd: "drain"` to `McpServer.layerStdio` explicitly and treats the end of its guarded stdout sink as the end of the drain, because Effect reports no other completion for a built `layerStdio` drain ([Effect-TS/effect#11725](https://github.com/Effect-TS/effect/issues/11725)). Check whether the release adds that signal or changes how stdout ends after the last response; the EOF rows in `mcp/test/stdio-real-pipe.test.ts` and the MCP guide's immediate-EOF step fail if it does.
 
 ## Bun upgrade smoke checks
 

@@ -1,6 +1,7 @@
 import { Record, Schema } from "effect";
 
 import type { ScanFailureCause } from "./networking.ts";
+import type { ValidationIssue } from "./validation-issue-schema.ts";
 
 // ============================================================================
 // Warning codes emitted by Lando and its bundled plugins
@@ -276,6 +277,19 @@ export const COMMAND_WARNING_CODES = {
       "Check permissions on files created by exec; restore a usable /bin/sh for umask compensation.",
     context: { service: "Service receiving the exec request." },
     owner: "@lando/container-runtime",
+  },
+  LANDO_FRAMEWORK_ENV_SHADOWED: {
+    summary:
+      "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",
+    remediation:
+      "Remove the variable from services.<name>.environment so the framework or test runner selects its own configuration, or configure a Symfony test database URL under when@test in config/packages/doctrine.yaml.",
+    context: {
+      service: "Service whose container environment shadows project or test defaults.",
+      issue: "Specific framework environment shadowing hazard detected.",
+      name: "Environment variable name involved.",
+      file: "Project file that conflicts with the container environment, when applicable.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_GLOBAL_VOLUMES_RETAINED: {
     summary: "A global mount changed; its replacement store does not inherit the old volume's data.",
@@ -553,13 +567,15 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_TOOLING_SHADOWED: {
     summary:
-      "A built-in command shadows a tooling task: it owns the task's app:<name> id, or one of its top-level aliases takes the task's name.",
+      "A tooling task does not answer to one of its spellings: a built-in owns its app:<name> id, or its bare name is a built-in id or active alias, `help` or a flag, a Lando namespace, a plugin command id, or a commandAliases.custom binding to another command.",
     remediation:
-      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), or, when only a built-in alias shadows it, map or disable that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
+      "Follow the warning's remediation: rename the task (for a service type's task, set `tooling.<name>: false` and define it under another name), run it by the spelling the warning names, or, when a built-in alias or custom binding takes the name, change that alias under `commandAliases`. Run `lando app:config:lint` to see every finding.",
     context: {
       path: "Tooling configuration source path.",
       task: "Shadowed task name.",
-      command: "Built-in command that runs instead of the task.",
+      command: "Command id that runs instead of the task, or the Lando token that keeps the name.",
+      reason:
+        "Why the task loses the spelling: built-in-command-id, built-in-alias, built-in-command-name, reserved-token, namespace-head, plugin-command-id, or custom-alias.",
     },
     owner: "@lando/engine",
   },
@@ -662,6 +678,7 @@ type ContextVariants = {
     | (OptionalKeys<ContextFor<"LANDO_SSH_AGENT_UNAVAILABLE">, "reason"> & { readonly phase: "setup" });
   LANDO_DATABASE_MISSING: LoginContext;
   LANDO_DATABASE_CREDENTIALS_REJECTED: LoginContext;
+  LANDO_FRAMEWORK_ENV_SHADOWED: OptionalKeys<ContextFor<"LANDO_FRAMEWORK_ENV_SHADOWED">, "file">;
   LANDO_CA_TRUST_INCOMPLETE: OptionalKeys<ContextFor<"LANDO_CA_TRUST_INCOMPLETE">, "reason" | "location">;
   LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED: OptionalKeys<
     ContextFor<"LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED">,
@@ -690,6 +707,7 @@ export type LandoCommandWarning = {
     readonly code: C;
     readonly message: string;
     readonly remediation?: string;
+    readonly issues?: readonly ValidationIssue[];
   } & (keyof ContextFor<C> extends never
     ? { readonly context?: never }
     : { readonly context: C extends keyof ContextVariants ? ContextVariants[C] : ContextFor<C> });

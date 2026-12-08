@@ -1,90 +1,172 @@
-/** Private acceptance map: each implemented planning claim names executable evidence and its limit. */
-export const planningCapabilities = Object.freeze([
+import { isMapping, isString } from "@actions/workflow-parser";
+import { isActionStep, isRunStep } from "@actions/workflow-parser/model/type-guards";
+import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/index";
+import type { LanguageSource } from "../language/errors.ts";
+import type { ParsedWorkflowLanguage } from "../language/parse.ts";
+import { tokenSource } from "../language/template.ts";
+import type { PlanningError } from "./errors.ts";
+import { jobMapping } from "./job-fields.ts";
+
+export type FeatureScope = "workflow" | "job" | "step";
+export interface FeatureSubject {
+  readonly parsed: ParsedWorkflowLanguage;
+  /** Resolved action metadata kind for a step, when verified metadata was supplied. */
+  readonly actionKind?: (jobId: string, stepIndex: number) => string | undefined;
+}
+export interface DetectedFeature {
+  readonly scope: FeatureScope;
+  readonly source: LanguageSource;
+  readonly jobId?: string;
+}
+interface FeatureEntry {
+  readonly feature: string;
+  readonly assessment: "unsupported";
+  readonly remediation: string;
+  readonly refusal: PlanningError["code"];
+  readonly detect: (subject: FeatureSubject) => readonly DetectedFeature[];
+}
+
+const rawJob = (parsed: ParsedWorkflowLanguage, id: string) => jobMapping(parsed.token, id);
+const workflowKey = (parsed: ParsedWorkflowLanguage, key: string): TemplateToken | undefined =>
+  isMapping(parsed.token) ? parsed.token.find(key) : undefined;
+const jobKeys = (key: string) => (subject: FeatureSubject) =>
+  subject.parsed.workflow.jobs.flatMap((job): DetectedFeature[] => {
+    const token = rawJob(subject.parsed, job.id.value)?.find(key);
+    return token === undefined
+      ? []
+      : [{ scope: "job", jobId: job.id.value, source: tokenSource(token, subject.parsed.source.file) }];
+  });
+// `write-all` grants `id-token: write`; any other explicit id-token grant except `none` requests a token.
+const oidcToken = (token: TemplateToken | undefined): TemplateToken | undefined => {
+  if (token === undefined) return undefined;
+  if (isString(token)) return token.value === "write-all" ? token : undefined;
+  const idToken = isMapping(token) ? token.find("id-token") : undefined;
+  return idToken !== undefined && (!isString(idToken) || idToken.value !== "none") ? idToken : undefined;
+};
+/** The one table of workflow features local planning and execution do not model. */
+export const featureRegistry = [
   {
-    field: "jobs.needs",
-    evaluator: "planning/graph.validateJobGraph",
-    fixture: "test/job-graph.test.ts",
-    assessment: "implemented",
-    limits: "256 jobs; unknown, self, duplicate identities and cycles rejected",
-  },
-  {
-    field: "jobs.if",
-    evaluator: "contexts.evaluateCondition",
-    fixture: "test/job-graph.test.ts",
-    assessment: "implemented",
-    limits: "before matrix; unavailable contexts deferred; status functions use supplied graph conclusions",
-  },
-  {
-    field: "strategy.matrix",
-    evaluator: "planning/matrix.expandMatrix",
-    fixture: "test/matrix.test.ts",
-    assessment: "implemented",
-    limits:
-      "256 pre-product and total workflow legs; 65536 comparison/work units; 10000 JSON nodes; depth20; 256KiB",
-  },
-  {
-    field: "strategy.max-parallel",
-    evaluator: "planning/plan.advancePlan",
-    fixture: "test/job-graph.test.ts",
-    assessment: "implemented",
-    limits: "four local slots; caller may narrow; supplied active cancellations retain slots",
-  },
-  {
-    field: "strategy.fail-fast",
-    evaluator: "planning/plan.advancePlan",
-    fixture: "test/job-graph.test.ts",
-    assessment: "implemented",
-    limits: "cancellation decisions require external completion; no workload execution",
-  },
-  {
-    field: "jobs.continue-on-error",
-    evaluator: "planning/plan.advancePlan",
-    fixture: "test/job-graph.test.ts",
-    assessment: "implemented",
-    limits: "outcome retained separately from conclusion",
-  },
-  {
-    field: "jobs.timeout-minutes",
-    evaluator: "planning/plan.advancePlan",
-    fixture: "test/job-graph.test.ts",
-    assessment: "implemented",
-    limits: "supplied elapsed milliseconds on active legs; cancellation request only",
-  },
-  {
-    field: "jobs.outputs",
-    evaluator: "planning/plan.advancePlan",
-    fixture: "test/job-graph.test.ts",
-    assessment: "deferred",
-    limits:
-      "externally resolved JOB output facts; declared outputs unavailable until supplied; matrix merge follows supplied completion order",
-  },
-  {
-    field: "steps.uses",
-    evaluator: "planning/plan.assessActions",
-    fixture: "test/planning-integration.test.ts",
-    assessment: "partial",
-    limits:
-      "actual metadata from opaque fixture-verified sources; missing metadata deferred; no action workload or lifecycle implementation",
-  },
-  {
-    field: "jobs.concurrency",
-    evaluator: "planning/plan.unsupported",
-    fixture: "test/job-graph.test.ts",
+    feature: "concurrency",
     assessment: "unsupported",
-    limits: "local/global group arbitration gated",
+    refusal: "unsupported-concurrency",
+    remediation: "Local planning does not model concurrency groups or cancellation of in-progress runs.",
+    detect: (subject) => {
+      const token = workflowKey(subject.parsed, "concurrency");
+      return [
+        ...(token === undefined
+          ? []
+          : [{ scope: "workflow" as const, source: tokenSource(token, subject.parsed.source.file) }]),
+        ...jobKeys("concurrency")(subject),
+      ];
+    },
   },
   {
-    field: "reuse/composite",
-    evaluator: "planning/plan.unsupported",
-    fixture: "test/job-graph.test.ts",
+    feature: "environment",
     assessment: "unsupported",
-    limits: "expansion/nesting/cycle runtime gated",
+    refusal: "unsupported-environment",
+    remediation:
+      "Local planning does not model deployment environments, their protection rules, or approvals.",
+    detect: jobKeys("environment"),
   },
   {
-    field: "execution",
-    evaluator: "planning/project.projectPlan",
-    fixture: "test/planning-integration.test.ts",
-    assessment: "execution-unassessed",
-    limits: "no process, provider, network or credentials",
+    feature: "snapshot",
+    assessment: "unsupported",
+    refusal: "unsupported-snapshot",
+    remediation: "Local planning does not model custom runner image snapshots.",
+    detect: jobKeys("snapshot"),
   },
-] as const);
+  {
+    feature: "oidc-token",
+    assessment: "unsupported",
+    refusal: "unsupported-oidc",
+    remediation: "This permission grants an OpenID Connect token, which only GitHub can issue.",
+    detect: (subject) => {
+      const file = subject.parsed.source.file;
+      const workflow = oidcToken(workflowKey(subject.parsed, "permissions"));
+      return [
+        ...(workflow === undefined
+          ? []
+          : [{ scope: "workflow" as const, source: tokenSource(workflow, file) }]),
+        ...subject.parsed.workflow.jobs.flatMap((job): DetectedFeature[] => {
+          const token = oidcToken(rawJob(subject.parsed, job.id.value)?.find("permissions"));
+          return token === undefined
+            ? []
+            : [{ scope: "job", jobId: job.id.value, source: tokenSource(token, file) }];
+        }),
+      ];
+    },
+  },
+  {
+    feature: "reusable-workflow",
+    assessment: "unsupported",
+    refusal: "unsupported-reusable-workflow",
+    remediation:
+      "Local planning does not fetch or expand reusable workflows; this job's own jobs are not shown.",
+    detect: (subject) =>
+      subject.parsed.workflow.jobs.flatMap((job): DetectedFeature[] =>
+        job.type === "reusableWorkflowJob"
+          ? [{ scope: "job", jobId: job.id.value, source: tokenSource(job.ref, subject.parsed.source.file) }]
+          : [],
+      ),
+  },
+  {
+    feature: "composite-action",
+    assessment: "unsupported",
+    refusal: "unsupported-composite-expansion",
+    remediation: "Local execution does not expand composite actions.",
+    detect: (subject) =>
+      subject.parsed.workflow.jobs.flatMap((job): DetectedFeature[] =>
+        job.type !== "job"
+          ? []
+          : job.steps.flatMap((step, index): DetectedFeature[] =>
+              isActionStep(step) && subject.actionKind?.(job.id.value, index) === "composite"
+                ? [
+                    {
+                      scope: "step",
+                      jobId: job.id.value,
+                      source: tokenSource(step.uses, subject.parsed.source.file),
+                    },
+                  ]
+                : [],
+            ),
+      ),
+  },
+  {
+    feature: "step-kind",
+    assessment: "unsupported",
+    refusal: "unsupported-step-kind",
+    remediation: "Only `run` and `uses` steps are modeled locally.",
+    detect: (subject) =>
+      subject.parsed.workflow.jobs.flatMap((job): DetectedFeature[] =>
+        job.type !== "job"
+          ? []
+          : job.steps.flatMap((step): DetectedFeature[] =>
+              isRunStep(step) || isActionStep(step)
+                ? []
+                : [
+                    {
+                      scope: "step",
+                      jobId: job.id.value,
+                      source: tokenSource(job.id, subject.parsed.source.file),
+                    },
+                  ],
+            ),
+      ),
+  },
+] as const satisfies readonly FeatureEntry[];
+export type FeatureId = (typeof featureRegistry)[number]["feature"];
+export interface Finding extends DetectedFeature {
+  readonly feature: FeatureId;
+  readonly refusal: PlanningError["code"];
+  readonly remediation: string;
+}
+
+export const detectFeatures = (subject: FeatureSubject): readonly Finding[] =>
+  featureRegistry.flatMap((entry) =>
+    entry.detect(subject).map((found) => ({
+      ...found,
+      feature: entry.feature,
+      refusal: entry.refusal,
+      remediation: entry.remediation,
+    })),
+  );

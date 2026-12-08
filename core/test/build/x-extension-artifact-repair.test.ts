@@ -55,6 +55,7 @@ import {
 import { evolveHistoricalPrimary, landofilePrimary } from "./x-extension-primary-proof.ts";
 import { evolveHistoricalProjectUser } from "./x-extension-project-user-proof.ts";
 import { evolveHistoricalReadiness } from "./x-extension-readiness-proof.ts";
+import { evolveHistoricalScheduleOverlap } from "./x-extension-schedule-overlap-proof.ts";
 import { evolveHistoricalSchedule } from "./x-extension-schedule-proof.ts";
 import { schemaDigest } from "./x-extension-schema-parity-edit.ts";
 import { evolveSchemaParity, parityContext } from "./x-extension-schema-parity-proof.ts";
@@ -143,11 +144,13 @@ const beforeSchemaParity = (): JsonSchema =>
   );
 
 const expectedLandofile = (): JsonSchema =>
-  evolveHistoricalPrimary(
-    evolveHistoricalMountCreateHostPath(
-      evolveHistoricalPackageCache(
-        evolveHistoricalDotenv(
-          evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+  evolveHistoricalScheduleOverlap(
+    evolveHistoricalPrimary(
+      evolveHistoricalMountCreateHostPath(
+        evolveHistoricalPackageCache(
+          evolveHistoricalDotenv(
+            evolveHistoricalRouteMembers(evolveSchemaParity(beforeSchemaParity(), "bare")),
+          ),
         ),
       ),
     ),

@@ -13,6 +13,7 @@ import { LandofileService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { toolingCatalogFromCache } from "../../src/cli/commands/meta/mcp-tooling-catalog.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
@@ -104,6 +105,7 @@ test.each([false, true])("exposes named script inputs only with tooling=%s", asy
     const registry = await project(root);
     // When
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       ...registry,
       effective: computeEffectiveAllowlist({ defaults: ["app:inspect"] }),
       options: { tooling },

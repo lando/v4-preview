@@ -12,7 +12,7 @@ import {
 const validInput: RecipeDecomposeInput = {
   producer: ISOLATED_RECIPE_PRODUCER,
   options: { php: "8.4", webroot: "public" },
-  secrets: { apiToken: { disposition: "postInit.secretEnv", name: "ISOLATED_API_TOKEN" } },
+  secrets: { apiToken: { disposition: "secret-store", reference: "${secret:isolated/token}" } },
 };
 const missingRecipeInput: RecipeDecomposeInput = {
   ...validInput,
@@ -32,12 +32,12 @@ const decomposer = isolatedInitDecomposer({
 });
 
 describe("isolated init recipe fixture", () => {
-  test("validates the single init-only secret environment binding", () => {
+  test("validates the stored-secret binding", () => {
     const result = validateRecipeSecretPrompts(isolatedInitManifest);
     expect(Result.getOrThrow(result)).toEqual([
       {
         promptName: "apiToken",
-        disposition: { kind: "init-only", sink: { kind: "secretEnv", name: "ISOLATED_API_TOKEN" } },
+        disposition: { kind: "secret-store", field: "services.appserver.environment.TOKEN" },
       },
     ]);
   });

@@ -1,6 +1,6 @@
 import type { Redactor } from "@lando/sdk/secrets";
-import type { HelpCatalogResult } from "./compiled-help";
 import { publishCommandDiagnostic, publishDiagnosticSummary } from "./diagnostic-publication";
+import type { HelpCatalogResult } from "./help-catalog";
 import type { HelpCommandTargetDescriptor } from "./help-command-descriptor";
 
 export const publishHelpDescriptor = <

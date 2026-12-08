@@ -264,7 +264,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
     mapFailures(mapProviderOrContractFailure("volume import via EphemeralRunSpec.stdinStream succeeds")),
   );
   const targetVolumes = yield* provider
-    .listVolumes({ app: TEST_APP_ID, store })
+    .listVolumes({ app: TEST_APP_ID, store }, { requireComplete: true })
     .pipe(mapFailures(mapProviderFailure("listVolumes succeeds")));
   const targetGeneration = targetVolumes.find((volume) => volume.ref.store === store)?.instanceId;
   if (targetGeneration === undefined) {

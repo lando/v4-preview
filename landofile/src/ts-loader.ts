@@ -57,12 +57,13 @@ const scanImports = (filePath: string, content: string): ReadonlyArray<ImportLik
   return scanned.imports.map((entry) => ({ path: entry.path, kind: entry.kind }));
 };
 
+/** Reject disallowed imports; on success, return the module's direct import specifiers in source order. */
 export const sandboxScan = (
   filePath: string,
   appRoot: string,
   content: string,
-): Effect.Effect<void, LandofileSandboxError | LandofileParseError> =>
-  Effect.suspend((): Effect.Effect<void, LandofileSandboxError | LandofileParseError> => {
+): Effect.Effect<readonly string[], LandofileSandboxError | LandofileParseError> =>
+  Effect.suspend((): Effect.Effect<readonly string[], LandofileSandboxError | LandofileParseError> => {
     let imports: ReadonlyArray<ImportLike>;
     try {
       imports = scanImports(filePath, content);
@@ -97,7 +98,7 @@ export const sandboxScan = (
       );
     }
 
-    return Effect.void;
+    return Effect.succeed([...new Set(imports.map(({ path }) => path))]);
   });
 
 export const resolveTimeoutMs = (env: Readonly<Record<string, string | undefined>> = process.env): number => {

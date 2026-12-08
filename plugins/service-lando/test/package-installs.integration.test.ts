@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
 import { buildKeyForService } from "@lando/engine/services/build-key";
-import { acquireBuildTrees } from "@lando/engine/services/build-source-store";
+import { acquireBuildInputs } from "@lando/engine/services/build-source-store";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { withRegistryBuildSources } from "@lando/engine/testing/build-source-store";
+import { buildArtifactWithSources, withRegistryBuildSources } from "@lando/engine/testing/build-source-store";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { layer as makeProviderLayer } from "@lando/provider-lando";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -184,18 +184,14 @@ describe("catalog package installs — live provider", () => {
       const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
 
       // When the artifact is built,
-      const artifact = await Effect.runPromise(
-        Effect.scoped(
-          provider.buildArtifact({
-            labels: liveBuildLabels(),
-            app: plan.id,
-            service: serviceName,
-            plan,
-            buildKey,
-            ref: `${BUILD_TEST_REF_PREFIX}${crypto.randomUUID()}-composer`,
-          }),
-        ),
-      );
+      const artifact = await buildArtifactWithSources(provider, {
+        labels: liveBuildLabels(),
+        app: plan.id,
+        service: serviceName,
+        plan,
+        buildKey,
+        ref: `${BUILD_TEST_REF_PREFIX}${crypto.randomUUID()}-composer`,
+      });
       const version = await runBuiltImage(socket.socketPath, artifact.ref, ["phpcs", "--version"]);
       const shown = await runBuiltImage(socket.socketPath, artifact.ref, [
         "sh",
@@ -261,25 +257,14 @@ const buildNodeArtifact = async (provider: LiveProvider, scenario: NodeManagerSc
     projectFiles: scenario.projectFiles,
   });
   const buildKey = await Effect.runPromise(buildKeyForService(provider, servicePlan));
-  return withRegistryBuildSources((store) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const contextTrees = yield* acquireBuildTrees(servicePlan, store, {
-          providerId,
-          redact: (text) => text,
-        });
-        return yield* provider.buildArtifact({
-          contextTrees,
-          labels: liveBuildLabels(),
-          app: appPlan.id,
-          service: serviceName,
-          plan: appPlan,
-          buildKey,
-          ref: `${BUILD_TEST_REF_PREFIX}${crypto.randomUUID()}${NODE_PM_ARTIFACT_REF_SUFFIX}`,
-        });
-      }),
-    ),
-  );
+  return buildArtifactWithSources(provider, {
+    labels: liveBuildLabels(),
+    app: appPlan.id,
+    service: serviceName,
+    plan: appPlan,
+    buildKey,
+    ref: `${BUILD_TEST_REF_PREFIX}${crypto.randomUUID()}${NODE_PM_ARTIFACT_REF_SUFFIX}`,
+  });
 };
 
 const runScenario = async (scenario: NodeManagerScenario) => {
@@ -556,7 +541,7 @@ describe("node packageManager provisioning — live provider", () => {
       });
       const result = await withRegistryBuildSources((store) =>
         Effect.result(
-          Effect.scoped(acquireBuildTrees(servicePlan, store, { providerId, redact: (text) => text })),
+          Effect.scoped(acquireBuildInputs(servicePlan, store, { providerId, redact: (text) => text })),
         ),
       );
       expect(result._tag).toBe("Failure");

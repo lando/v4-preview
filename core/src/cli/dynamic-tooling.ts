@@ -18,6 +18,7 @@ import {
   ToolingCompileError,
   ToolingExecError,
 } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type ToolingInputDeclaration, ToolingResult } from "@lando/sdk/schema";
 import { Effect, Layer } from "effect";
 import type { CliInvocationContext } from "../runtime/invocation-context";
@@ -34,7 +35,6 @@ import {
   runWithProcessAbortSignal,
   setActiveCommandId,
 } from "./compiled-runtime";
-import { escapeDiagnosticText } from "./diagnostic-text";
 import {
   attachToolingHostIo,
   resolveCliToolingHostIo,

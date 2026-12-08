@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { MissingLiveTestBinaryError, type TrackTestChild, runWithLiveTestRoots } from "../live-test-roots.ts";
 import { withRunnerOwnedTestRoots } from "../test-preload-roots.ts";
 import { rewriteScenarioSourceMappedOutput } from "./scenario-source-mapper.ts";
+import { GENERATED_GUIDES, selectSmokeE2eShard } from "./smoke-e2e-shards.ts";
 
 export const LIVE_OUTPUT_ENV = "LANDO_GUIDE_SCENARIO_LIVE_OUTPUT";
 export const LIVE_OUTPUT_BANNER =
@@ -17,7 +18,6 @@ export const liveOutputEnabled = (env: Readonly<Record<string, string | undefine
 export const SMOKE_E2E_FLAG = "--smoke-e2e";
 const NON_LIVE_FLAG = "--non-live";
 const SMOKE_E2E_TEST_NAME_PATTERN = "--test-name-pattern=@smoke.*\\[e2e\\]";
-const GENERATED_GUIDES = "test/scenarios/generated/guides";
 
 // scripts/guides/test-render.ts writes these header lines at the top of every generated scenario.
 export const isSmokeE2eScenario = (header: string): boolean =>
@@ -34,12 +34,22 @@ const hasExplicitE2eLayer = (prefix: string): boolean => {
   return layers.length === 1 && layers[0] === "// @layer: e2e";
 };
 
-// The two CI legs use Bun's sorted-path split with a whole-file swap. Keep
-// heavy recipe smoke suites balanced across both shards under the 30m cap.
-const smokeE2eShardOverrides: ReadonlyMap<string, number> = new Map([
-  [`./${GENERATED_GUIDES}/compose-service-block/paste-compose-service.test.ts`, 1],
-  [`./${GENERATED_GUIDES}/statamic-workflow/statamic-site.test.ts`, 2],
-]);
+const collectScenarioFiles = async (
+  root: string,
+  selected: (prefix: string) => boolean,
+): Promise<readonly string[]> => {
+  const files: string[] = [];
+  for await (const path of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
+    if (selected(await Bun.file(join(root, path)).slice(0, 2048).text())) files.push(path);
+  }
+  return files.sort();
+};
+
+export const collectSmokeE2eFiles = (root: string): Promise<readonly string[]> =>
+  collectScenarioFiles(root, isSmokeE2eScenario);
+
+const asPathArgs = (files: readonly string[]): readonly string[] => files.map((file) => `./${file}`);
+
 export const expandGuideSelection = async (
   args: ReadonlyArray<string>,
   root: string,
@@ -47,59 +57,45 @@ export const expandGuideSelection = async (
 ): Promise<ReadonlyArray<string>> => {
   const nonLive = args.includes(NON_LIVE_FLAG);
   if (!nonLive && !args.includes(SMOKE_E2E_FLAG)) return args;
-  if (nonLive && (args.length !== 1 || env.LANDO_GUIDE_E2E === "1")) {
-    throw new Error(
-      `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone without LANDO_GUIDE_E2E=1.`,
-    );
-  }
-  const files: string[] = [];
-  for await (const path of new Bun.Glob(`${GENERATED_GUIDES}/**/*.test.ts`).scan({ cwd: root })) {
-    const prefix = await Bun.file(join(root, path)).slice(0, 2048).text();
-    const selected = nonLive ? !hasExplicitE2eLayer(prefix) : isSmokeE2eScenario(prefix);
-    if (selected) files.push(`./${path}`);
-  }
-  files.sort();
   if (nonLive) {
+    if (args.length !== 1 || env.LANDO_GUIDE_E2E === "1") {
+      throw new Error(
+        `${NON_LIVE_FLAG} selects the complete non-live suite and must be used alone without LANDO_GUIDE_E2E=1.`,
+      );
+    }
+    const files = await collectScenarioFiles(root, (prefix) => !hasExplicitE2eLayer(prefix));
     if (files.length === 0) {
       throw new Error(
         `${NON_LIVE_FLAG} found no non-live scenarios under ${GENERATED_GUIDES}; run bun run codegen first.`,
       );
     }
-    return files;
+    return asPathArgs(files);
   }
   const shardFlags = args.filter((arg) => arg === "--shard" || arg.startsWith("--shard="));
-  const shardFlag = shardFlags[0] ?? "";
-  const ciShard = /^--shard=([12])\/2$/.exec(shardFlag)?.[1];
-  const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG);
-
-  if (ciShard !== undefined) {
-    if (shardFlags.length !== 1) throw new Error("Pass only one --shard for --smoke-e2e.");
-    const missing = [...smokeE2eShardOverrides.keys()].filter((file) => !files.includes(file));
-    if (missing.length > 0) {
-      throw new Error(
-        `Pinned scenarios missing from the @smoke [e2e] inventory: ${missing.join(", ")}. Regenerate guides or update the shard overrides.`,
-      );
-    }
-    const shard = Number(ciShard);
-    const selected = files.filter(
-      (file, index) => (smokeE2eShardOverrides.get(file) ?? (index % 2) + 1) === shard,
-    );
-    return [...selected, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs.filter((arg) => arg !== shardFlag)];
-  }
-
+  if (shardFlags.length > 1) throw new Error(`Pass only one --shard for ${SMOKE_E2E_FLAG}.`);
+  const shardFlag = shardFlags[0];
+  const bunArgs = args.filter((arg) => arg !== SMOKE_E2E_FLAG && arg !== shardFlag);
+  const files = await collectSmokeE2eFiles(root);
   if (files.length === 0) {
     throw new Error(
       `${SMOKE_E2E_FLAG} found no @smoke [e2e] scenarios under ${GENERATED_GUIDES}; run \`bun run codegen\` first`,
     );
   }
-  // Bun passes a shard that receives no files, so a shard count above the file count would hide a skipped leg.
-  const shardCount = Number(/^--shard=\d+\/(\d+)$/.exec(shardFlag)?.[1] ?? 1);
-  if (files.length < shardCount) {
+  if (shardFlag === undefined) return [...asPathArgs(files), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
+  const spec = /^--shard=([1-9]\d*)\/([1-9]\d*)$/.exec(shardFlag);
+  const index = Number(spec?.[1]);
+  const count = Number(spec?.[2]);
+  if (spec === null || index > count) {
+    throw new Error(`${SMOKE_E2E_FLAG} takes --shard=<i>/<n> with 1 <= i <= n; got ${shardFlag}`);
+  }
+  // A shard with no files would hide a skipped leg.
+  if (files.length < count) {
     throw new Error(
-      `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${shardCount} shards; lower the shard count`,
+      `${SMOKE_E2E_FLAG} found ${files.length} @smoke [e2e] scenarios for ${count} shards; lower the shard count`,
     );
   }
-  return [...files, SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
+  const selected = await selectSmokeE2eShard(files, root, { index, count });
+  return [...asPathArgs(selected), SMOKE_E2E_TEST_NAME_PATTERN, ...bunArgs];
 };
 
 // Response.text() owns the buffered read: a hand-rolled getReader() loop over a

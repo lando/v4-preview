@@ -82,8 +82,6 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-06 | US-128 | `apps:scratch:list` + `apps:scratch:info` | `docs/guides/scratch/list-and-info.mdx` | Shipped |
 | PRD-06 | US-129 | disposable tool runner (`apps:scratch:run`) | `docs/guides/scratch/disposable-tool-runner.mdx` | Shipped |
 | PRD-07 | US-129 | remote recipe sources (git, tarball, npm, registry) | `docs/guides/recipes/remote-sources.mdx` | Shipped |
-| PRD-07 | US-134 | `runs:` allowlist + ctx.run | `docs/guides/recipes/authoring-runs-allowlist.mdx` | Shipped |
-| PRD-07 | US-135 | `fetchAllowlist:` + ctx.fetch | `docs/guides/recipes/authoring-fetch-allowlist.mdx` | Shipped |
 | PRD-07 | US-136 | programmatic recipe.ts | `docs/guides/recipes/programmatic-recipe.mdx` | Shipped |
 | PRD-08 | US-139 | `includes:` + .lando.lock.yml | `docs/guides/landofile/includes-and-lockfile.mdx` | Shipped |
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
@@ -228,7 +226,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 |---|---|---|---|---|
 | - | - | Landofile intro: services, primary service, tooling, and proxy | `docs/guides/landofile/your-landofile.mdx` | Shipped |
 | - | - | everyday CLI loop map | `docs/guides/cli/everyday-commands.mdx` | Shipped |
-| - | - | reset selected service volumes | `docs/guides/cli/storage.mdx` | Shipped |
+| - | - | list app storage, reset selected service volumes, and prune unused volumes | `docs/guides/cli/storage.mdx` | Shipped |
 | - | - | import a SQL dump with exec plus client | `docs/guides/tooling/import-a-database.mdx` | Shipped |
 | - | - | develop against PlanetScale with local MySQL and DATABASE_URL | `docs/guides/tooling/planetscale.mdx` | Shipped |
 | - | - | `lando ssh` service shell and host keys | `docs/guides/cli/ssh.mdx` | Shipped |
@@ -248,7 +246,8 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | VS Code integration | `docs/guides/tooling/vscode.mdx` | Shipped |
 | - | - | install and run on WSL | `docs/guides/install/wsl.mdx` | Shipped |
 | - | - | GitHub Actions CI install and drive | `docs/guides/install/ci-github-actions.mdx` | Shipped |
-| - | - | optional `github-actions:list` offline workflow inspection via linked plugin | `docs/guides/plugins/github-actions-inspection.mdx` | Shipped |
+| - | - | `github-actions:list` offline workflow inspection (bundled plugin) | `docs/guides/plugins/github-actions-inspection.mdx` | Shipped |
+| - | - | `github-actions:plan` offline event planning (bundled plugin, MCP) | `docs/guides/plugins/github-actions-planning.mdx` | Shipped |
 | - | - | external access to app services | `docs/guides/subsystems/external-access.mdx` | Shipped |
 | - | - | Traefik host-port fallback when 80/443 are unavailable | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | how services find each other (service keys, .internal, *.lndo.site) | `docs/guides/subsystems/service-dns.mdx` | Shipped |

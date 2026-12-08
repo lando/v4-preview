@@ -124,8 +124,8 @@ describe("lamp decomposition", () => {
     // Given / When
     // Then
     expect<unknown>(manifest.files ?? []).toEqual([]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
+    expect<unknown>(manifest.messages).toEqual([
+      { text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
     ]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });

@@ -120,6 +120,17 @@ test("warm pinned load and verify stay offline without rewriting the lock", asyn
   expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);
 });
 
+test("a BOM-prefixed pinned fragment keeps the lock checksum of its decoded content", async () => {
+  const locked = await writeLock("main");
+  await seedCache(`\ufeff${CONTENT}`);
+  const input = { ...options("main"), deps: cloner([]) };
+  const loaded = await Effect.runPromise(resolveAuthoredDocument(input));
+  const verified = await Effect.runPromise(verifyAuthoredIncludes(input));
+  expect(loaded.services?.[ServiceName.make("web")]?.type).toBe("php");
+  expect(verified.ok).toBe(true);
+  expect(await Bun.file(join(root, ".lando.lock.yml")).text()).toBe(locked);
+});
+
 for (const returned of [SHA, NEW_SHA]) {
   test(`cold pinned load requests the locked SHA and ${returned === SHA ? "accepts it" : "rejects another SHA"}`, async () => {
     const locked = await writeLock();

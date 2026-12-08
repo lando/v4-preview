@@ -143,7 +143,6 @@ describe("node-ts recipe pipeline", () => {
           recipe: "lamp",
           name: "existing",
           nonInteractive: true,
-          runPostInit: false,
         }),
       ).rejects.toBeInstanceOf(InitTargetExistsError);
       expect(await Bun.file(join(destination, ".lando.yml")).exists()).toBe(false);
@@ -159,7 +158,6 @@ describe("node-ts recipe pipeline", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "demo-app" },
-        runPostInit: false,
       });
       expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
       expect(await Bun.file(join(result.directory, ".lando.ts")).exists()).toBe(false);
@@ -207,7 +205,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "node-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       expect(result.appName).toBe("node-ts-app");
@@ -224,21 +221,20 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "discovered-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: undefined, NODE_ENV: undefined }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
         const landofile = await discoverFrom(result.directory);
         expect(landofile.document.name).toBe("discovered-ts-app");
         const web = landofile.document.services?.[ServiceName.make("web")];
         expect(web).toBeDefined();
         expect(web?.type).toBe("node:lts");
-        expect(web?.environment).toEqual({ NODE_ENV: "development" });
+        expect(web?.environment).toEqual({ LOG_LEVEL: "info" });
       });
     });
   });
 
-  test("respects LANDO_NODE_VERSION at LandofileService load time", async () => {
+  test("respects LANDO_NODE_VERSION and LOG_LEVEL at LandofileService load time", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -246,14 +242,13 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "env-driven-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: "22", NODE_ENV: "production" }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: "22", LOG_LEVEL: "debug" }, async () => {
         const landofile = await discoverFrom(result.directory);
         const web = landofile.document.services?.[ServiceName.make("web")];
         expect(web?.type).toBe("node:22");
-        expect(web?.environment).toEqual({ NODE_ENV: "production" });
+        expect(web?.environment).toEqual({ LOG_LEVEL: "debug" });
       });
     });
   });
@@ -266,10 +261,9 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "plannable-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: undefined, NODE_ENV: undefined }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
         const landofile = await discoverFrom(result.directory);
         const appPlan = await planLandofile(landofile);
         expect(appPlan.name).toBe("plannable-ts-app");
@@ -300,7 +294,6 @@ describe("lando init — canonical Landofile (node-ts)", () => {
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "byte-parity-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const onDisk = await readFile(join(result.directory, ".lando.yml"), "utf8");

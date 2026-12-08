@@ -161,13 +161,12 @@ logsDir: /tmp/lando-cache/logs
 cacheDir: /tmp/lando-cache"
 `;
 
-exports[`human diagnostic goldens renders RecipePostInitError with actionable context 1`] = `
+exports[`human diagnostic goldens renders RecipeError with actionable context 1`] = `
 "The operation failed.
   ↳ Correct the configuration, then run lando start.
-code: RecipePostInitError
+code: RecipeError
 commandId: app:start
 recipe: drupal
-exitCode: 1
 logsDir: /tmp/lando-cache/logs
 cacheDir: /tmp/lando-cache"
 `;

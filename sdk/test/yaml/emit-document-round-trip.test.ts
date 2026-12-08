@@ -1,6 +1,38 @@
 import { expect, test } from "bun:test";
 import { yamlRoundTripCorpus, yamlRoundTripRecord } from "@lando/sdk/test";
 import { YamlEmitError, emitYamlDocument } from "@lando/sdk/yaml";
+import { parse } from "yaml";
+
+test("emitYamlDocument preserves YAML 1.1 strings, numbers, and oversized mapping keys", () => {
+  const plain = "A".repeat(1025);
+  const escaped = "\u0085".repeat(175);
+  const value = {
+    values: [
+      "off",
+      "On",
+      "yes",
+      "no",
+      "y",
+      "n",
+      "2026-12-01",
+      "2026-12-01T10:00:00.000Z",
+      "0b1",
+      "0b_",
+      "0X1F",
+      "0x_",
+      "1:30",
+      "e0",
+      "a\u007fb",
+      1e21,
+      1e-7,
+    ],
+    nested: [{ [plain]: { [escaped]: "value" }, sibling: true }],
+  };
+  const document = emitYamlDocument(value);
+  expect(parse(document, { version: "1.1" })).toEqual(value);
+  expect(parse(document)).toEqual(value);
+  expect(Bun.YAML.parse(document)).toEqual(value);
+});
 
 test("emitYamlDocument round-trips scalar, array, and record roots through Bun.YAML.parse", () => {
   // Given: every root shape and mixed nested values.

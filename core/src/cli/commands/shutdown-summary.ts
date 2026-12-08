@@ -1,14 +1,13 @@
 /** Exit details and stop request times for the stop/destroy summaries. */
 
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type {
   ContainerBringDownReceipt,
   LandoCommandWarning,
   ServiceShutdownObservation,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
-
-import { escapeDiagnosticText } from "../diagnostic-text";
 
 export type ShutdownObservations = ReadonlyArray<ServiceShutdownObservation>;
 

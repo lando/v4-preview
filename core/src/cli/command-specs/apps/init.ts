@@ -5,13 +5,16 @@ import type { InitAppOptions } from "../../commands/init";
 import { resolveInitDestination } from "../../commands/init-destination";
 import { parseInitSourceFlags } from "../../commands/init-source";
 import { InitAppResultSchema } from "../../commands/recipe-init-schemas";
+import { recipeTrustFlag } from "../../commands/recipe-ts-authorization";
 import { mergeAnswerSources, parseAnswerFlags, resolveNonInteractive } from "../../prompts/answer-flags";
 import type { LandoCommandSpec } from "../../spec/command-base";
 import { yesFlag } from "../../spec/confirmation-flag";
 import { booleanFlag, specArgsOf, specFlagsOf, stringArrayFlag, stringFlag } from "../../spec/input-coercion";
 import { Args, Flags } from "../../spec/metadata";
 
-type InitCommandOptions = Omit<InitAppOptions, "privateFileAccess">;
+type InitCommandOptions = Omit<InitAppOptions, "privateFileAccess" | "recipeTsConsent"> & {
+  readonly trust: boolean;
+};
 
 /**
  * `lando apps:init` — interactive scaffolding for new Lando apps.
@@ -38,6 +41,7 @@ export interface InitFlags {
   readonly interactive?: boolean;
   readonly "no-interactive"?: boolean;
   readonly yes?: boolean;
+  readonly trust?: boolean;
 }
 
 export const initOptionsFromInput = (input: unknown, context?: CliInvocationContext): InitCommandOptions => {
@@ -60,6 +64,7 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
     "agent-skills": booleanFlag(values, "agent-skills"),
     "git-credential-helper": booleanFlag(values, "git-credential-helper"),
     yes: booleanFlag(values, "yes"),
+    trust: booleanFlag(values, "trust"),
     interactive: booleanFlag(values, "interactive"),
     "no-interactive": booleanFlag(values, "no-interactive"),
   };
@@ -94,6 +99,7 @@ export const initOptionsFromInput = (input: unknown, context?: CliInvocationCont
     answers,
     ...(flags.answers === undefined ? {} : { answersFile: flags.answers }),
     yes: flags.yes === true,
+    trust: flags.trust === true,
     nonInteractive: resolveNonInteractive({
       interactive: flags.interactive === true,
       noInteractive: flags["no-interactive"] === true,
@@ -154,6 +160,7 @@ export const initSpec: LandoCommandSpec<typeof InitAppResultSchema.Type> = {
       description: "Install the Lando agent skill pack into the new app (off by default).",
       default: false,
     }),
+    trust: recipeTrustFlag(),
     yes: yesFlag("Accept every prompt's default without asking."),
     "no-interactive": Flags.boolean({
       aliases: ["non-interactive"],

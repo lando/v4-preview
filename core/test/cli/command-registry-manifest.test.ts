@@ -10,6 +10,7 @@ const repoRoot = resolve(import.meta.dirname, "../../..");
 const fixtureFiles = [
   "package.json",
   "biome.jsonc",
+  "scripts/biome/qualified-renderer-timers.grit",
   "core/package.json",
   "scripts/_codegen-output.ts",
   "scripts/build-command-registry-manifest.ts",
@@ -185,7 +186,6 @@ describe("embedded command registry manifest", () => {
     expect(reference).toContain("## `lando db:export`");
     expect(reference).toContain("Provided by `@lando/sql`.");
     expect(reference).toContain("| `--yes, -y` |");
-    expect(reference).not.toContain("## `lando github-actions:list`");
     expect(reference).toContain(
       "| `command` | Command argv after `--`. An optional service name may come first. |",
     );

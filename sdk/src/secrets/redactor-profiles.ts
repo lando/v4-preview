@@ -20,12 +20,13 @@
  *    bodies still mask. Registered values win in the value layer below.
  *
  *    The secret classes recognize `name=value` (spaced or not), an unquoted key
- *    with a colon and a quoted value anywhere in a line, a quoted-key member in
- *    JSON/Python/escaped-JSON spelling, and a block-mapping key at line start
- *    (whose bare value is the rest of the line). A quoted value may span
- *    newlines; an escaped opener closes at the next quote. `redactString` treats
- *    its input as complete text and masks an unterminated quoted value to the
- *    end, while `redactPrefix` leaves it as written for a stream holder.
+ *    followed by a colon, at least one space or tab, and a quoted value anywhere
+ *    in a line, a quoted-key member in JSON/Python/escaped-JSON spelling, and a
+ *    block-mapping key at line start (whose bare value is the rest of the line).
+ *    A quoted value may span newlines; an escaped opener closes at the next quote.
+ *    `redactString` treats its input as complete text and masks an
+ *    unterminated quoted value to the end, while `redactPrefix` leaves it as
+ *    written for a stream holder.
  *
  * Three profiles are published:
  *

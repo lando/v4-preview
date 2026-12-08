@@ -12,10 +12,12 @@ import type { Schema } from "effect";
 import type { Effect, Scope, Stream } from "effect";
 
 import type {
+  AppDataIdentityError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
   AppResolveError,
+  AppliedStateVersionError,
   BunShellScriptEmptyError,
   BunShellScriptFrontMatterError,
   CaError,
@@ -116,6 +118,8 @@ import type {
   ShareStopAppResult,
   StartAppResult,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetRequest,
   SyncResult,
@@ -146,6 +150,8 @@ export type {
   StartAppResult,
   StartedService,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetApproval,
   StorageResetRequest,
@@ -377,8 +383,37 @@ export interface ResetStorageOptions extends StorageResetRequest {
 }
 
 export type StorageResetAppError = StartAppError | AppResolveError | ServiceStorageResetError;
+export type StorageListError =
+  | AppPlanResolutionError
+  | AppliedStateVersionError
+  | AppPlacementError
+  | AppResolveError
+  | StateStoreError;
+
+export interface PruneStorageOptions {
+  /** Approval tokens from storage.list(). When omitted, freeze the current candidates without prompting. */
+  readonly approved?: readonly string[];
+  readonly signal?: AbortSignal;
+}
+
+export type StoragePruneError =
+  | AppPlanResolutionError
+  | EventError
+  | AppDataIdentityError
+  | AppLockTimeoutError
+  | AppPlacementError
+  | AppResolveError
+  | AppliedStateVersionError
+  | FileSyncStartError
+  | FileSyncStopError
+  | ProviderError
+  | StateStoreError;
 
 export interface AppStorageApi {
+  /** Read the desired stores and observe unused volumes without preparing the runtime. */
+  readonly list: () => Effect.Effect<StorageListResult, StorageListError>;
+  /** Remove unused volumes and their verified removed-service holders, without taking a snapshot. */
+  readonly prune: (options?: PruneStorageOptions) => Effect.Effect<StoragePruneResult, StoragePruneError>;
   /** Reset the selected stores without a snapshot, then start the affected services. */
   readonly reset: (
     options: ResetStorageOptions,

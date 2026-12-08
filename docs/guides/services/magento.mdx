@@ -212,7 +212,7 @@ The first run schedules work. Later runs execute jobs once their scheduled time 
 lando mariadb -e 'SELECT status, COUNT(*) AS jobs FROM cron_schedule GROUP BY status'
 ```
 
-Look for completed jobs with `success` status. Pending future jobs are normal. For failed or missed jobs, read the timed runs' output with `lando logs --service appserver-schedule-www-data`, then inspect `var/log/cron.log` and `var/log/exception.log` inside `appserver`. Runs missed while the app was stopped aren't replayed. See [Run scheduled jobs](./schedule.mdx) for the other `schedule:` options, and [Configure and run cron jobs](https://experienceleague.adobe.com/en/docs/commerce-operations/configuration-guide/cli/configure-cron-jobs) for a production setup.
+Look for completed jobs with `success` status. Pending future jobs are normal. For failed or missed jobs, run `lando schedule:list`: it shows `magento-cron`'s last run and, when that run failed, the last lines it wrote. Read the timed runs' full output with `lando logs --service appserver-schedule-www-data`, then inspect `var/log/cron.log` and `var/log/exception.log` inside `appserver`. Runs missed while the app was stopped aren't replayed. See [Run scheduled jobs](./schedule.mdx) for the other `schedule:` options, and [Configure and run cron jobs](https://experienceleague.adobe.com/en/docs/commerce-operations/configuration-guide/cli/configure-cron-jobs) for a production setup.
 
 ## Reindex and check search
 

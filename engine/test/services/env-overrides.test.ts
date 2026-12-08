@@ -77,7 +77,6 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
         LANDO_APP_LABELS: '{"com.example.old":"yes"}',
         LANDO_CONFIG__app_env: '{"FROM_GENERIC":"yes"}',
         LANDO_CONFIG__app_labels: '{"com.example.generic":"yes"}',
-        LANDO_CONFIG__service_defaults__environment__ENTRY: "per-entry",
       },
       async (dir) => {
         await writeConfig(dir, ["serviceDefaults:", "  environment:", "    FROM_FILE: yes"]);
@@ -218,6 +217,7 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
     await withEnv({ LANDO_CONFIG__user_conf_root: "" }, async (envRoot) => {
       const overlayRoot = await mkdtemp(join(tmpdir(), "lando-env-overrides-overlay-"));
       try {
+        delete process.env.LANDO_USER_CONF_ROOT;
         process.env.LANDO_CONFIG__user_conf_root = overlayRoot;
         await writeConfig(envRoot, ["defaultProviderId: docker"]);
         await writeConfig(overlayRoot, ["defaultProviderId: podman"]);
@@ -253,15 +253,15 @@ describe("notify environment overrides", () => {
     );
   });
 
-  test("canonical aliases override equivalent generic overlays", async () => {
+  test("notify aliases agreeing with generic overlays are accepted", async () => {
     await withEnv(
       {
         LANDO_NOTIFY_ENABLED: "false",
-        LANDO_CONFIG__notify__enabled: "true",
+        LANDO_CONFIG__notify__enabled: "false",
         LANDO_NOTIFY_THRESHOLD_MS: "0",
-        LANDO_CONFIG__notify__threshold_ms: "15000",
+        LANDO_CONFIG__notify__threshold_ms: "0",
         LANDO_NOTIFY_COMMANDS: '["app:logs"]',
-        LANDO_CONFIG__notify__commands: '["app:info"]',
+        LANDO_CONFIG__notify__commands: '["app:logs"]',
       },
       async () => {
         const config = await loadConfig();
@@ -318,19 +318,19 @@ describe("router environment overrides", () => {
     );
   });
 
-  test("canonical aliases override equivalent generic overlays", async () => {
+  test("router aliases agreeing with generic overlays are accepted", async () => {
     await withEnv(
       {
         LANDO_ROUTER_HTTP_PORT: "9080",
-        LANDO_CONFIG__router__http_port: "80",
+        LANDO_CONFIG__router__http_port: "9080",
         LANDO_ROUTER_HTTPS_PORT: "9443",
-        LANDO_CONFIG__router__https_port: "443",
+        LANDO_CONFIG__router__https_port: "9443",
         LANDO_ROUTER_BIND_ADDRESS: "0.0.0.0",
-        LANDO_CONFIG__router__bind_address: "127.0.0.1",
+        LANDO_CONFIG__router__bind_address: "0.0.0.0",
         LANDO_ROUTER_HTTP_FALLBACKS: "[9000,9001]",
-        LANDO_CONFIG__router__http_fallbacks: "[8080]",
+        LANDO_CONFIG__router__http_fallbacks: "[9000,9001]",
         LANDO_ROUTER_HTTPS_FALLBACKS: "[9444,9445]",
-        LANDO_CONFIG__router__https_fallbacks: "[8443]",
+        LANDO_CONFIG__router__https_fallbacks: "[9444,9445]",
       },
       async () => {
         // Given / When
@@ -423,12 +423,12 @@ describe("network inject environment overrides", () => {
       });
     });
 
-    test(`${name} overrides its equivalent generic overlay`, async () => {
+    test(`${name} agrees with its equivalent generic overlay`, async () => {
       const genericName =
         name === "LANDO_NETWORK_CA_INJECT_INTO_SERVICES"
           ? "LANDO_CONFIG__network__ca__inject_into_services"
           : "LANDO_CONFIG__network__proxy__inject_into_services";
-      await withEnv({ [genericName]: "false", [name]: "true" }, async () => {
+      await withEnv({ [genericName]: "true", [name]: "true" }, async () => {
         const config = await loadConfig();
 
         expect(select(config)).toBe(true);

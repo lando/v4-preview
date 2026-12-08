@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { RecipeSourceError } from "@lando/sdk/errors";
+import { InteractionCancelledError, RecipeSourceError } from "@lando/sdk/errors";
 import { compileRecipeSource } from "@lando/sdk/recipes";
 import { type SourceSession, displaySource } from "@lando/source-acquisition";
 import { Cause, Effect, Exit } from "effect";
@@ -8,26 +8,29 @@ import { parseInitSourceFlags } from "../cli/commands/init-source";
 import type { InteractionPrompter } from "../interaction/prompter";
 import { compileDiagnostic } from "./compile-diagnostics.ts";
 import { resolveGitRecipeSource } from "./git-source";
-import type { FlattenRecipeContext } from "./manifest/flatten";
+import type { FlattenRecipeOptions } from "./manifest/flatten";
 import { resolveNpmRecipeSource } from "./npm-source";
 import { resolveRegistryRecipeSource } from "./registry-source";
 import { resolveRecipeSource } from "./resolved-source";
 import { type ResolvedRecipe, resolveRecipeRef } from "./source";
 import { resolveTarballRecipeSource } from "./tarball-source";
 
-const unwrap = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
-  const exit = await Effect.runPromiseExit(effect);
+const unwrap = async <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> => {
+  const exit = await Effect.runPromiseExit(effect, signal === undefined ? undefined : { signal });
   if (Exit.isSuccess(exit)) return exit.value;
   const failure = Cause.findErrorOption(exit.cause);
   if (failure._tag === "Some") throw failure.value;
+  if (Cause.hasInterrupts(exit.cause)) {
+    throw new InteractionCancelledError({
+      message: "Recipe preparation cancelled.",
+      remediation: "Re-run the command when ready.",
+    });
+  }
   throw new Error(Cause.pretty(exit.cause));
 };
 
-export const parseResolvedRecipe = async (
-  resolved: ResolvedRecipe,
-  context: Partial<FlattenRecipeContext> = {},
-) => {
-  const resolution = await unwrap(resolveRecipeSource(resolved, context));
+export const parseResolvedRecipe = async (resolved: ResolvedRecipe, context: FlattenRecipeOptions) => {
+  const resolution = await unwrap(resolveRecipeSource(resolved, context), context.signal);
   const { files: _files, ...questionnaireSource } = resolution.source;
   const origin = resolution.sources.at(-1)?.origin;
   const questionnaire = await unwrap(
@@ -42,6 +45,7 @@ export const parseResolvedRecipe = async (
         configLayers: resolution.configLayers.map(({ value }) => value),
       }),
     ).pipe(mapFailures((error) => compileDiagnostic(resolution, error))),
+    context.signal,
   );
   return { resolved, resolution, questionnaire };
 };
@@ -65,12 +69,13 @@ export const acquireInitRecipe = async (
   };
 
   const flags = parseInitSourceFlags(options);
-  const onWarn = options.onWarn ?? options.postInitIO?.err;
+  const { onWarn } = options;
   const parse = (resolved: ResolvedRecipe) =>
     parseResolvedRecipe(resolved, {
       ...(sources === undefined ? {} : { sources }),
       ...(options.registryUrl === undefined ? {} : { registryUrl: options.registryUrl }),
       ...(onWarn === undefined ? {} : { onWarn }),
+      recipeTsConsent: options.recipeTsConsent,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   const path = flags.path === undefined ? {} : { path: flags.path };
@@ -136,7 +141,15 @@ export const acquireInitRecipe = async (
         }),
       );
     case undefined:
-      return parse(await unwrap(resolveRecipeRef(recipeRef, { cwd: options.cwd })));
+      return parse(
+        await unwrap(
+          resolveRecipeRef(recipeRef, {
+            cwd: options.cwd,
+            recipeTsConsent: options.recipeTsConsent,
+          }),
+          options.signal,
+        ),
+      );
     default:
       return flags.source satisfies never;
   }

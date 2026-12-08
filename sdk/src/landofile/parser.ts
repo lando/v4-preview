@@ -22,7 +22,6 @@ import { Effect } from "effect";
 
 import type { LandofileParseError } from "../errors/index.ts";
 import { LandofileParseError as LandofileParseErrorClass } from "../errors/index.ts";
-import { stripYamlLineComment } from "../yaml/line-comment.ts";
 import {
   YamlScalarSyntaxError,
   decodeYamlQuotedScalar,
@@ -39,6 +38,7 @@ import {
 } from "./mapping-entry.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
 import { type KeyPosition, type ParseCoordinates, parseError, yamlParseFailure } from "./parse-diagnostic.ts";
+import { ANCHOR_PREFIX_PATTERN, type ParsedLine, toLines } from "./source-lines.ts";
 import {
   YAML_REFERENCE_NAME_PATTERN,
   type YamlReferenceState,
@@ -72,13 +72,6 @@ export interface LandofileTagOccurrence {
   readonly column: number; // 1-based, column of the leading "!"
 }
 
-interface ParsedLine {
-  readonly indent: number;
-  readonly line: number;
-  readonly text: string;
-  readonly sourceLines: ReadonlyArray<string>;
-}
-
 const sequenceItem = (line: ParsedLine) => {
   const raw = line.text.slice(2);
   const value = raw.trimStart();
@@ -88,7 +81,6 @@ const sequenceItem = (line: ParsedLine) => {
 const DEFAULT_MAX_CONTENT_BYTES = 1024 * 1024;
 const DEFAULT_MAX_DEPTH = 64;
 
-const ANCHOR_PREFIX_PATTERN = new RegExp(`^&${YAML_REFERENCE_NAME_PATTERN.source}\\s+`);
 const ALIAS_PREFIX_PATTERN = new RegExp(`^\\*${YAML_REFERENCE_NAME_PATTERN.source}`);
 
 const assertContentSize = (content: string, filePath: string, maxContentBytes: number): void => {
@@ -114,21 +106,6 @@ const assertDepth = (filePath: string, line: number, depth: number, maxDepth: nu
       "Reduce block and flow nesting or raise the configured maximum depth.",
     );
   }
-};
-
-const stripComment = (line: string): string => {
-  const indent = line.match(/^ */)?.[0] ?? "";
-  const itemStart = indent.length + (line.slice(indent.length).match(/^- +/)?.[0].length ?? 0);
-  const entry = recognizeMappingEntry(line.slice(itemStart), {
-    compactValue: itemStart === indent.length,
-  });
-  const valueStart = entry === undefined ? itemStart : itemStart + entry.rawKey.length + 1;
-  const whitespace = line.slice(valueStart).match(/^\s*/)?.[0] ?? "";
-  const rawValue = line.slice(valueStart + whitespace.length);
-  const anchor = rawValue.match(ANCHOR_PREFIX_PATTERN)?.[0] ?? "";
-  const tag = rawValue.slice(anchor.length).match(/^!(?:override|reset)\s+/)?.[0] ?? "";
-  const offset = valueStart + whitespace.length + anchor.length + tag.length;
-  return line.slice(0, offset) + stripYamlLineComment(line.slice(offset));
 };
 
 interface FlowTokenContext {
@@ -393,23 +370,6 @@ const parseScalar = (
   return locatedScalar(() => resolveYamlPlainScalar(trimmed), filePath, position);
 };
 
-const toLines = (content: string, filePath: string): ReadonlyArray<ParsedLine> => {
-  const lines: ParsedLine[] = [];
-  const sourceLines = content.split(/\r?\n/);
-  for (const [index, rawLine] of sourceLines.entries()) {
-    if (rawLine.includes("\t")) {
-      throw parseError(filePath, `Tabs are not supported in Landofiles at line ${index + 1}`, index + 1);
-    }
-
-    const withoutComment = stripComment(rawLine);
-    const text = withoutComment.trim();
-    if (text === "" || text.startsWith("#")) continue;
-
-    lines.push({ indent: withoutComment.match(/^ */)?.[0].length ?? 0, line: index + 1, text, sourceLines });
-  }
-  return lines;
-};
-
 interface ValuePosition {
   readonly line: number;
   readonly column: number;
@@ -492,12 +452,12 @@ export const detectLandofileTags: (options: {
         occurrences.push(
           ...detectTagsInValue(sequenceEntry.rawValue, {
             line: line.line,
-            column: sequenceColumn + sequenceEntry.rawKey.length + 1,
+            column: line.valueColumn ?? sequenceColumn + sequenceEntry.rawKey.length + 1,
           }),
         );
         const indicator = parseMemberPrefix(sequenceEntry.rawValue, {
           line: line.line,
-          column: sequenceColumn + sequenceEntry.rawKey.length + 1,
+          column: line.valueColumn ?? sequenceColumn + sequenceEntry.rawKey.length + 1,
         }).raw;
         if (BLOCK_SCALAR_HEADER.test(indicator)) {
           const [, nextIndex] = parseBlockScalar(
@@ -525,12 +485,12 @@ export const detectLandofileTags: (options: {
     occurrences.push(
       ...detectTagsInValue(entry.rawValue, {
         line: line.line,
-        column: line.indent + entry.rawKey.length + 2,
+        column: line.valueColumn ?? line.indent + entry.rawKey.length + 2,
       }),
     );
     const indicator = parseMemberPrefix(entry.rawValue, {
       line: line.line,
-      column: line.indent + entry.rawKey.length + 2,
+      column: line.valueColumn ?? line.indent + entry.rawKey.length + 2,
     }).raw;
     if (BLOCK_SCALAR_HEADER.test(indicator)) {
       const [, nextIndex] = parseBlockScalar(lines, file, index, line, indicator);
@@ -862,10 +822,14 @@ const parseMember = (context: MemberContext, recognized: RawMappingEntry, mappin
     );
   const entry = {
     ...recognized,
-    key: locatedScalar(() => decodeMappingKey(rawKey), filePath, { line: line.line, column: indent + 1 }),
+    key: locatedScalar(
+      () => decodeMappingKey(rawKey),
+      filePath,
+      line.keyPosition ?? { line: line.line, column: indent + 1 },
+    ),
   };
-  claimMappingKey(mapping.keyPositions, entry, { line: line.line, column: indent + 1 });
-  const location = { line: line.line, column: indent + entry.rawKey.length + 2 };
+  claimMappingKey(mapping.keyPositions, entry, line.keyPosition ?? { line: line.line, column: indent + 1 });
+  const location = { line: line.line, column: line.valueColumn ?? indent + entry.rawKey.length + 2 };
   const { anchor, tag, raw } = parseMemberPrefix(entry.rawValue, location);
   if (anchor !== undefined) reserveYamlAnchor(references, anchor);
   const fail = (message: string): never => {

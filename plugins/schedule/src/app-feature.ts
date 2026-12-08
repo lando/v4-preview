@@ -1,25 +1,66 @@
+import { ServiceFeatureError } from "@lando/sdk/errors";
+import type { ScheduleJob } from "@lando/sdk/schema";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { scheduleExpression } from "./cadence.ts";
 import {
-  crontabInstallCommand,
-  everyToSupercronicSchedule,
-  supercronicInstallCommand,
-  timezoneDataInstallCommand,
-} from "./crontab.ts";
-import { scheduleSidecarGroups, scheduleTimezone } from "./jobs.ts";
+  SCHEDULE_FEATURE_ID,
+  isScheduleZoneName,
+  scheduleOverlap,
+  scheduleSidecarGroups,
+  scheduleTimezone,
+} from "./jobs.ts";
 import {
-  SCHEDULE_TIMEZONE_STEP_ID,
-  SUPERCRONIC_BIN,
-  SUPERCRONIC_CRONTAB,
-  SUPERCRONIC_CRONTAB_STEP_ID,
-  SUPERCRONIC_JOBS_DIRECTORY,
-  SUPERCRONIC_PINS,
-  SUPERCRONIC_STEP_ID,
-  supercronicCommand,
-} from "./supercronic.ts";
+  SCHEDULE_ARGV_MAX_BYTES,
+  SCHEDULE_JOB_JSON_MAX_BYTES,
+  type SchedulerJob,
+  argvBytes,
+  scheduleServeArgv,
+  scheduleStatePath,
+  schedulerJobJson,
+} from "./scheduler-argv.ts";
 
-export const SCHEDULE_FEATURE_ID = "schedule.compile" as const;
+const planningError = (input: {
+  readonly path: ReadonlyArray<string | number>;
+  readonly message: string;
+  readonly remediation: string;
+}) =>
+  new ServiceFeatureError({
+    feature: SCHEDULE_FEATURE_ID,
+    message: input.message,
+    issues: [{ path: [...input.path], message: input.message }],
+    remediation: input.remediation,
+  });
+
+/**
+ * One job in the scheduler's terms, or the planning error that keeps it out:
+ * a schedule with no six-field text (the schema already refuses those) or a
+ * job too large for one `--job` argument.
+ */
+const schedulerJob = (service: string, jobs: ReadonlyArray<ScheduleJob>, job: ScheduleJob) => {
+  const index = jobs.indexOf(job);
+  const schedule = scheduleExpression(job.every);
+  if (schedule === undefined)
+    return Effect.fail(
+      planningError({
+        path: ["schedule", index, "every"],
+        message: `Scheduled job ${service}.${job.name} has a schedule Lando cannot run: ${job.every}.`,
+        remediation: "Use a 5-field cron expression, a named schedule such as @hourly, or @every.",
+      }),
+    );
+  const entry: SchedulerJob = { name: job.name, schedule, run: job.run, overlap: scheduleOverlap(job) };
+  const bytes = new TextEncoder().encode(schedulerJobJson(entry)).byteLength;
+  return bytes <= SCHEDULE_JOB_JSON_MAX_BYTES
+    ? Effect.succeed(entry)
+    : Effect.fail(
+        planningError({
+          path: ["schedule", index, "run"],
+          message: `Scheduled job ${service}.${job.name} is ${bytes} bytes once encoded for the scheduler; the limit is ${SCHEDULE_JOB_JSON_MAX_BYTES}.`,
+          remediation: "Move the job's commands into a script in the app and run that script.",
+        }),
+      );
+};
 
 export const scheduleCompileFeature: AppFeatureDefinition = {
   id: SCHEDULE_FEATURE_ID,
@@ -29,62 +70,38 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
     for (const service of ctx.selected) {
       const jobs = service.normalizedConfig.schedule ?? [];
       if (jobs.length === 0) continue;
-      // Listing, the crontab, and the scheduler must agree on one zone, so the
-      // step always pins the sidecar's zone instead of inheriting the image's.
-      const timezone = scheduleTimezone(service.normalizedConfig.environment);
-      const timezoneData = timezoneDataInstallCommand({ service: service.serviceName, zone: timezone });
+      // Listing and the scheduler must agree on one zone, so the sidecar always
+      // names its zone instead of trusting the image's database.
+      const zone = scheduleTimezone(service.normalizedConfig.environment);
+      if (!isScheduleZoneName(zone))
+        return yield* planningError({
+          path: ["environment", "TZ"],
+          message: `Scheduled jobs for service ${service.serviceName} use TZ=${zone}, which is not a time zone name Lando knows, spelled as the zone database spells it.`,
+          remediation:
+            "Set TZ to an IANA zone name such as America/Chicago or UTC, with its exact capitalization.",
+        });
       for (const group of scheduleSidecarGroups(service.serviceName, jobs)) {
+        const entries = yield* Effect.forEach(group.jobs, (job) =>
+          schedulerJob(service.serviceName, jobs, job),
+        );
+        const command = scheduleServeArgv({
+          state: scheduleStatePath(ctx.appRoot, group.name),
+          zone,
+          jobs: entries,
+        });
+        const bytes = argvBytes(command);
+        if (bytes > SCHEDULE_ARGV_MAX_BYTES)
+          return yield* planningError({
+            path: ["schedule"],
+            message: `The scheduled jobs that ${group.name} runs need ${bytes} bytes of process arguments; the limit is ${SCHEDULE_ARGV_MAX_BYTES}.`,
+            remediation: "Move long job commands into scripts in the app and run those scripts.",
+          });
         ctx.addClonedService({
           from: service.serviceName,
           name: group.name,
           ...(group.user === undefined ? {} : { user: group.user }),
-          command: [...supercronicCommand()],
-          extraBuildSteps: [
-            {
-              id: SUPERCRONIC_STEP_ID,
-              phase: "build",
-              user: "root",
-              command: ["sh", "-c", supercronicInstallCommand()],
-              buildKeyInputs: { supercronic: SUPERCRONIC_PINS },
-            },
-            // Its own step, ahead of the job table, so editing a job reuses the layer.
-            ...(timezoneData === undefined
-              ? []
-              : [
-                  {
-                    id: SCHEDULE_TIMEZONE_STEP_ID,
-                    phase: "build",
-                    user: "root",
-                    command: ["sh", "-c", timezoneData],
-                  },
-                ]),
-            {
-              id: SUPERCRONIC_CRONTAB_STEP_ID,
-              phase: "build",
-              user: "root",
-              command: [
-                "sh",
-                "-c",
-                crontabInstallCommand(
-                  group.jobs,
-                  {
-                    crontab: SUPERCRONIC_CRONTAB,
-                    jobsDirectory: SUPERCRONIC_JOBS_DIRECTORY,
-                    scheduler: SUPERCRONIC_BIN,
-                  },
-                  { service: service.serviceName, zone: timezone },
-                ),
-              ],
-              buildKeyInputs: {
-                jobs: group.jobs.map((job) => ({
-                  name: job.name,
-                  schedule: everyToSupercronicSchedule(job.every) ?? job.every,
-                  run: job.run,
-                })),
-                timezone,
-              },
-            },
-          ],
+          command: [...command],
+          ...(group.jobs.some((job) => typeof job.run === "string") ? { requiresShell: true } : {}),
           omitConfigKeys: ["schedule"],
         });
       }

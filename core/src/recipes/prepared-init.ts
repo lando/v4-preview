@@ -1,27 +1,20 @@
-import { join, normalize, sep } from "node:path";
+import { join } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { LANDOFILE_NAME, LANDOFILE_TS_NAME } from "@lando/landofile/discovery";
 import { mapFailures } from "@lando/sdk/command-result";
+import { evaluateTemplateEither, parseExpressionEither } from "@lando/sdk/expressions";
 import {
   optionValueMatchesDescriptor,
   validateOptionValues,
   validateRecipeSecretPrompts,
 } from "@lando/sdk/recipes";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { AbsolutePath, ConfigTranslateSecretReference } from "@lando/sdk/schema";
+import { Effect, Result, Schema } from "effect";
 import { recipeAssetDigest } from "./builtin/snapshot-asset.ts";
 import { makeCompiledRecipeDecomposer } from "./compiled-decomposer.ts";
 import { encodeRecipeLandofile } from "./init-pipeline/encoding.ts";
 import { type RecipeInitBlockedError, blocked } from "./init-pipeline/errors.ts";
-import {
-  auxiliaryDestination,
-  inspectInitOutputPath,
-  observeInitDestinationAnchor,
-  renderAuxiliaryScaffold,
-} from "./init-pipeline/files.ts";
-import { postInitSemanticIssues } from "./manifest/action-semantics.ts";
-import { shouldRunPostInitAction } from "./post-init/authorization.ts";
-import { resolveCreateTemplate } from "./post-init/create-template.ts";
+import { inspectInitOutputPath, observeInitDestinationAnchor } from "./init-pipeline/files.ts";
 import type {
   PreparedRecipeInit,
   RecipeInitPreparationRequest,
@@ -29,6 +22,7 @@ import type {
 } from "./prepared-init-types.ts";
 import { snapshotRecipeInitData } from "./prepared-init-types.ts";
 import { parseSecretBindingField } from "./secret-binding-field.ts";
+import { planRecipeSupportFiles, renderRecipeSupportFiles } from "./support-files";
 
 export type {
   PreparedRecipeInit,
@@ -44,13 +38,9 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   PreparedRecipeInit | { readonly status: "requires-input"; readonly missing: readonly string[] },
   RecipeInitBlockedError
 > {
-  const request = {
-    ...input,
-    answers: snapshotRecipeInitData(input.answers),
-    ...(input.secretAnswers === undefined
-      ? {}
-      : { secretAnswers: snapshotRecipeInitData(input.secretAnswers) }),
-  };
+  const { secretAnswers: suppliedSecrets, ...inputWithoutSecrets } = input;
+  const request = { ...inputWithoutSecrets, answers: snapshotRecipeInitData(input.answers) };
+  const secretAnswers = snapshotRecipeInitData(suppliedSecrets ?? {});
   const { compiled } = request;
   const appRoot = yield* canonicalMissingAppRoot(request.appRoot).pipe(
     mapFailures(() => blocked("validate")),
@@ -64,54 +54,22 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   const secrets = yield* Effect.fromResult(validateRecipeSecretPrompts(manifest)).pipe(
     mapFailures(() => blocked("secret-prompts")),
   );
+  const secretNames = new Set(secrets.map(({ promptName }) => promptName));
+  for (const [name, reference] of Object.entries(secretAnswers)) {
+    if (
+      !secretNames.has(name) ||
+      !Schema.is(ConfigTranslateSecretReference)({
+        disposition: "secret-store",
+        reference,
+      })
+    )
+      return yield* Effect.fail(blocked("secret-prompts"));
+  }
   for (const { disposition } of secrets) {
-    if (disposition.kind !== "secret-store") continue;
     if (parseSecretBindingField(disposition.field) === undefined)
       return yield* Effect.fail(blocked("secret-prompts"));
   }
-  if (
-    compiled.files.some(({ value }) => value.when !== undefined || value.engine !== undefined) ||
-    compiled.postInit.some(({ value }) => postInitSemanticIssues(value, manifest.prompts).length > 0)
-  )
-    return yield* Effect.fail(blocked("validate"));
-  const staticFiles = yield* Effect.try({
-    try: () => {
-      const destinations = [
-        LANDOFILE_NAME,
-        LANDOFILE_TS_NAME,
-        ...compiled.files.map(({ value }) => normalize(value.dest)),
-      ];
-      for (const [index, destination] of destinations.entries()) {
-        auxiliaryDestination(appRoot, destination);
-        if (
-          destinations
-            .slice(index + 1)
-            .some(
-              (other) =>
-                other === destination ||
-                other.startsWith(`${destination}${sep}`) ||
-                destination.startsWith(`${other}${sep}`),
-            )
-        )
-          throw new RangeError("Conflicting output destinations.");
-      }
-      return compiled.files.map(({ value, content }) => {
-        const destination = normalize(value.dest);
-        const mode = value.mode === undefined ? 0o644 : Number.parseInt(value.mode, 8);
-        if (value.mode !== undefined && (!/^[0-7]{3,4}$/.test(value.mode) || mode > 0o777))
-          throw new RangeError("Unsafe output mode.");
-        return {
-          destination,
-          mode,
-          content:
-            value.template === true
-              ? new TextEncoder().encode(renderAuxiliaryScaffold(content, request.appName))
-              : content,
-        };
-      });
-    },
-    catch: () => blocked("validate"),
-  });
+  const supportFiles = yield* planRecipeSupportFiles(compiled.files, appRoot);
   const supplied = Object.fromEntries(Object.entries(request.answers).filter(([name]) => name !== "name"));
   const missing = Object.entries(snapshot.optionTypes)
     .filter(
@@ -121,9 +79,8 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
         !optionValueMatchesDescriptor(descriptor, undefined),
     )
     .map(([name]) => name);
-  for (const prompt of manifest.prompts ?? []) {
-    if (prompt.type === "secret" && request.secretAnswers?.[prompt.name] === undefined)
-      missing.push(prompt.name);
+  for (const name of secretNames) {
+    if (!Object.hasOwn(secretAnswers, name)) missing.push(name);
   }
   // Reject supplied bad/unknown options even when another answer is missing.
   const presentTypes = Object.fromEntries(
@@ -133,18 +90,40 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
     validateOptionValues(presentTypes, snapshot.defaults, supplied),
   ).pipe(mapFailures(() => blocked("validate")));
   if (missing.length > 0) return { status: "requires-input", missing } as const;
+  const evaluateWhen = (when: string | undefined): boolean => {
+    if (when === undefined) return true;
+    const parsed = parseExpressionEither(when.includes("{{") ? when : `{{ ${when} }}`, {
+      filePath: manifest.id,
+    });
+    if (Result.isFailure(parsed)) throw new RangeError("Invalid recipe condition.");
+    const result = evaluateTemplateEither(
+      parsed.success,
+      { options: answers },
+      {
+        budget: { maxSteps: 10000, maxDepth: 64, maxOutputBytes: 65536, maxCollectionSize: 1000 },
+      },
+    );
+    if (Result.isFailure(result) || typeof result.success !== "boolean")
+      throw new RangeError("Invalid recipe condition.");
+    return result.success;
+  };
+  const staticFiles = yield* renderRecipeSupportFiles({
+    plan: supportFiles,
+    appName: request.appName,
+    answers,
+    evaluateWhen,
+  });
   const encoded = yield* encodeRecipeLandofile({
     ...request,
     appRoot,
     manifest,
+    secretAnswers,
     answers,
     decomposer: makeCompiledRecipeDecomposer(manifest, {
       source: manifest.id,
       appRoot: AbsolutePath.make(appRoot),
     }),
   });
-  if (compiled.postInit.some(({ content }) => content !== undefined && encoded.containsSecret(content)))
-    return yield* Effect.fail(blocked("validate"));
   const outputs = yield* Effect.try({
     try: () => {
       const candidates = [
@@ -153,7 +132,6 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
       ];
       return Object.freeze(
         candidates.map((candidate) => {
-          if (encoded.containsSecret(candidate.content)) throw new RangeError("Invalid output inventory.");
           const bytes = candidate.content.slice();
           return Object.freeze({
             destination: candidate.destination,
@@ -184,18 +162,11 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   const skippedScaffold = existing.some((path) => path !== LANDOFILE_NAME && path !== LANDOFILE_TS_NAME)
     ? outputs.slice(1).map(({ destination }) => destination)
     : [];
-  const actions = yield* Effect.try({
+  const messages = yield* Effect.try({
     try: () =>
-      compiled.postInit.filter(({ value }, index) => {
-        if (
-          (skippedScaffold.length > 0 && value.type !== "message") ||
-          !shouldRunPostInitAction(value, { recipeId: manifest.id, answers }, index)
-        )
-          return false;
-        if (value.type === "bun" && value.verb === "create")
-          resolveCreateTemplate(value.template, index, { recipeId: manifest.id, answers });
-        return true;
-      }),
+      (manifest.messages ?? [])
+        .filter(({ when }) => evaluateWhen(when))
+        .map(({ text }) => encoded.redact(text)),
     catch: () => blocked("validate"),
   });
   const authorized = outputs.filter(({ destination }) => !skippedScaffold.includes(destination));
@@ -207,23 +178,19 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
       digest,
       bytes: byteLength,
     })),
-    actions: compiled.postInit.map((entry, index) => ({
-      index,
-      type: entry.value.type,
-      authorized: actions.includes(entry),
-    })),
+    messages,
     conflicts,
     skippedScaffold,
   });
   return Object.freeze({
-    ...request,
     appRoot,
+    appName: request.appName,
     source: encoded.source,
     destinationAnchor,
     answers: snapshotRecipeInitData(answers),
     status: "ready",
     outputs: Object.freeze(authorized),
-    actions: Object.freeze(actions),
+    messages: Object.freeze(messages),
     skippedScaffold: preview.skippedScaffold,
     conflicts: preview.conflicts,
     diagnostics: encoded.diagnostics,

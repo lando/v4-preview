@@ -972,9 +972,9 @@ export const plugin = definePlugin({
         declaredCapabilities: (platform, arch) =>
           declaredProviderLandoCapabilities(platform, arch, systemDelegatedScopeHost),
         resourceOwnership: (ctx, root) => makeResourceOwnershipStore("lando", ctx.stateStore).summary(root),
-        appliedStateInventory: (ctx) =>
+        appliedStateInventory: (ctx, scope) =>
           Effect.flatMap(PathsService, (paths) =>
-            listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME)),
+            listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME), scope),
           ),
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),

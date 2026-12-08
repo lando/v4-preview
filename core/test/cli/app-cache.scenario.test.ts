@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { refreshAppCache, renderAppCacheRefreshResult } from "@lando/core/cli/operations";
+import {
+  type AppCacheCapabilitySource,
+  refreshAppCache,
+  renderAppCacheRefreshResult,
+} from "@lando/core/cli/operations";
 import {
   AbsolutePath,
   AppId,
@@ -14,9 +18,14 @@ import {
 import { AppPlanner, LandofileService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
 import { appCommandCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
-import { CacheError } from "@lando/sdk/errors";
+import {
+  CacheError,
+  CapabilityError,
+  LandofileValidationError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import { ValidationIssue } from "@lando/sdk/schema";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Layer, Result, Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -96,6 +105,177 @@ const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResu
   return { exitCode, stdout, stderr };
 };
 
+const appProvider = ProviderId.make("app-engine");
+const declaredCapabilities: ProviderCapabilities = { ...capabilities, serviceHealth: "none" };
+const liveCapabilities: ProviderCapabilities = { ...capabilities, serviceHealth: "native" };
+
+interface CapabilityProbe {
+  readonly source: AppCacheCapabilitySource;
+  readonly declaration: ProviderCapabilities | undefined;
+  readonly declarationRefuses: boolean;
+  readonly provider: "reachable" | "unreachable";
+}
+
+/**
+ * Runs refresh for an app that names `app-engine` while the host default is `lando`. Planning with
+ * the declaration fails with a capability refusal when the probe says so; every other plan ends with
+ * a validation failure so the run stops right after planning.
+ */
+const probeCapabilitySource = (probe: CapabilityProbe) =>
+  withTempCwd(async (dir) => {
+    await writeFile(join(dir, ".lando.yml"), "name: capability-source\nprovider: app-engine\n");
+    const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
+    const declarationsAsked: ProviderId[] = [];
+    const selected: Array<ProviderId | undefined> = [];
+    const planned: ProviderCapabilities[] = [];
+    const refusal = new CapabilityError({
+      message:
+        "Service web uses preserved Compose path healthcheck.start_interval, which provider app-engine does not support.",
+      capability: "composeSpec",
+      providerId: appProvider,
+      remediation: "Start app-engine and rerun the command.",
+    });
+    const invalid = new LandofileValidationError({
+      message: "Landofile has invalid values.",
+      file: join(dir, ".lando.yml"),
+      issues: [],
+      remediation: "Fix the Landofile and retry.",
+    });
+    const unreachable = new ProviderUnavailableError({
+      providerId: appProvider,
+      operation: "select",
+      message: "app-engine is not running.",
+      remediation: "Start app-engine.",
+    });
+    const layer = Layer.mergeAll(
+      Layer.succeed(
+        LandofileService,
+        LandofileService.of({
+          discover: Effect.succeed(
+            literalLandofile({ name: "capability-source", provider: appProvider, services: {} }, dir),
+          ),
+        }),
+      ),
+      Layer.succeed(
+        AppPlanner,
+        AppPlanner.of({
+          plan: (_landofile, offered) => {
+            planned.push(offered);
+            return Effect.fail(
+              offered === declaredCapabilities && probe.declarationRefuses ? refusal : invalid,
+            );
+          },
+        }),
+      ),
+      Layer.succeed(
+        PluginRegistry,
+        PluginRegistry.of({
+          list: Effect.succeed([]),
+          declaredProviderCapabilities: (id) => {
+            declarationsAsked.push(id);
+            return probe.declaration;
+          },
+          load: () => Effect.die("plugin load must not run"),
+          loadServiceType: () => Effect.die("service type load must not run"),
+          loadServiceFeature: () => Effect.die("service feature load must not run"),
+          loadAppFeature: () => Effect.die("service feature load must not run"),
+        }),
+      ),
+      Layer.succeed(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([providerId, appProvider]),
+          capabilities: Effect.die("the host provider's live capabilities must not be read"),
+          select: (target) => {
+            selected.push(typeof target === "string" ? target : target?.provider);
+            return probe.provider === "reachable"
+              ? Effect.succeed({
+                  ...makeTestRuntimeProvider(),
+                  id: appProvider,
+                  capabilities: liveCapabilities,
+                })
+              : Effect.fail(unreachable);
+          },
+        }),
+      ),
+    );
+    try {
+      const failure = await Effect.runPromise(
+        Effect.flip(
+          refreshAppCache({ capabilities: probe.source, cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+        ),
+      );
+      return { failure, refusal, invalid, unreachable, declarationsAsked, selected, planned };
+    } finally {
+      await rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+describe("app cache refresh capability source", () => {
+  test("a declaration that settles planning never contacts the provider", async () => {
+    const run = await probeCapabilitySource({
+      source: "declared",
+      declaration: declaredCapabilities,
+      declarationRefuses: false,
+      provider: "reachable",
+    });
+    expect(run.failure).toBe(run.invalid);
+    expect(run.declarationsAsked).toEqual([appProvider]);
+    expect(run.planned).toEqual([declaredCapabilities]);
+    expect(run.selected).toEqual([]);
+  });
+
+  test("a declaration that refuses a capability defers to the provider's live capabilities", async () => {
+    const run = await probeCapabilitySource({
+      source: "declared",
+      declaration: declaredCapabilities,
+      declarationRefuses: true,
+      provider: "reachable",
+    });
+    expect(run.failure).toBe(run.invalid);
+    expect(run.selected).toEqual([appProvider]);
+    expect(run.planned).toEqual([declaredCapabilities, liveCapabilities]);
+  });
+
+  test("the declared refusal stands when the provider cannot be asked", async () => {
+    const run = await probeCapabilitySource({
+      source: "declared",
+      declaration: declaredCapabilities,
+      declarationRefuses: true,
+      provider: "unreachable",
+    });
+    expect(run.failure).toBe(run.refusal);
+    expect(run.selected).toEqual([appProvider]);
+    expect(run.planned).toEqual([declaredCapabilities]);
+  });
+
+  test("a provider that declares nothing is asked by the id the Landofile names", async () => {
+    const run = await probeCapabilitySource({
+      source: "declared",
+      declaration: undefined,
+      declarationRefuses: false,
+      provider: "unreachable",
+    });
+    expect(run.failure).toBe(run.unreachable);
+    expect(run.declarationsAsked).toEqual([appProvider]);
+    expect(run.selected).toEqual([appProvider]);
+    expect(run.planned).toEqual([]);
+  });
+
+  test("lifecycle refresh plans with live capabilities even when the declaration would refuse", async () => {
+    const run = await probeCapabilitySource({
+      source: "live",
+      declaration: declaredCapabilities,
+      declarationRefuses: true,
+      provider: "reachable",
+    });
+    expect(run.failure).toBe(run.invalid);
+    expect(run.declarationsAsked).toEqual([]);
+    expect(run.selected).toEqual([appProvider]);
+    expect(run.planned).toEqual([liveCapabilities]);
+  });
+});
+
 describe("lando app:cache:refresh", () => {
   test("rebuilds app and plugin command index without contacting the provider", async () => {
     await withTempCwd(async (dir) => {
@@ -164,6 +344,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -174,7 +355,7 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
+              capabilities: Effect.die("live provider capabilities must not be read"),
               select: () => {
                 selectCalls += 1;
                 return Effect.die("provider must not be selected");
@@ -184,7 +365,7 @@ describe("lando app:cache:refresh", () => {
         );
 
         const result = await Effect.runPromise(
-          refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          refreshAppCache({ capabilities: "declared", cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
         );
 
         expect(selectCalls).toBe(0);
@@ -252,6 +433,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -262,7 +444,7 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
+              capabilities: Effect.die("live provider capabilities must not be read"),
               select: () => Effect.die("provider must not be selected"),
             }),
           ),
@@ -273,7 +455,7 @@ describe("lando app:cache:refresh", () => {
         await writeFile(blockedPath, "not a directory");
 
         const exit = await Effect.runPromiseExit(
-          refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          refreshAppCache({ capabilities: "declared", cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
         );
 
         expect(exit._tag).toBe("Failure");
@@ -364,7 +546,7 @@ describe("node package-manager planning", () => {
         ],
       });
       expect(envelope.error.message).toStartWith("Landofile has invalid values");
-      expect(envelope.error.message).toContain("package.json packageManager pins pnpm@9.15.0");
+      expect(envelope.error.issues[0]?.message).toContain("package.json packageManager pins pnpm@9.15.0");
     });
   });
 });

@@ -18,8 +18,10 @@ import {
   ServiceName,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import type { StateBucket } from "@lando/sdk/services";
+import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
 import { AppliedPlan, AppliedPlans } from "../src/applied-state-codec.ts";
 import {
@@ -659,14 +661,13 @@ describe("applied plan records", () => {
             written.push(value);
           }),
         update: () => Effect.die("not used"),
-        mutate: () => Effect.die("this fixture does not support mutate"),
-        transition: () => Effect.die("this fixture does not support transition"),
-        modify: <B>(f: (cur: A | null) => readonly [B, A]) =>
-          Effect.sync(() => {
-            const [result, next] = f(null);
-            written.push(next);
-            return result;
+        mutate: <B, E>(f: (cur: A | null) => Effect.Effect<StateWrite<A, B>, E>) =>
+          Effect.map(f(null), (write) => {
+            if (write._tag === "Set") written.push(write.value);
+            return write.result;
           }),
+        transition: () => Effect.die("this fixture does not support transition"),
+        modify: () => Effect.die("not used"),
         remove: Effect.void,
         exists: Effect.succeed(false),
       }),
@@ -742,6 +743,54 @@ describe("applied plan records", () => {
 
     expect(written).toEqual([{ [plan.id]: record }]);
   });
+
+  /** A plan persisted once, whose stored envelope then names a different writer. */
+  const persistedOnce = async (layout: "per-app" | "record") => {
+    const state = makeTestStateStore({ writer: "lando-current" });
+    const pluginState = makePluginStateStore(state.service, AbsolutePath.make("/state"), {
+      enforce: async () => undefined,
+      verify: async () => undefined,
+    });
+    const store =
+      layout === "per-app"
+        ? makeAppliedPlanStore({ providerId: "lando", layout })
+        : makeAppliedPlanStore({ providerId: "podman", layout });
+    const path = AbsolutePath.make(await Effect.runPromise(store.persistAppliedPlan(pluginState, plan)));
+    const envelope = async (): Promise<{ readonly writtenBy?: string }> =>
+      JSON.parse(new TextDecoder().decode((await Effect.runPromise(state.readRaw(path))) ?? undefined));
+    await Effect.runPromise(
+      state.writeRaw(path, JSON.stringify({ ...(await envelope()), writtenBy: "lando-earlier" })),
+    );
+    return {
+      persist: (next: AppPlan) => Effect.runPromise(store.persistAppliedPlan(pluginState, next)),
+      writtenBy: async () => (await envelope()).writtenBy,
+    };
+  };
+
+  test.each(["per-app", "record"] as const)(
+    "%s persistence of an unchanged plan keeps the stored record",
+    async (layout) => {
+      const { persist, writtenBy } = await persistedOnce(layout);
+
+      await persist(plan);
+
+      expect(await writtenBy()).toBe("lando-earlier");
+    },
+  );
+
+  test.each(["per-app", "record"] as const)(
+    "%s persistence of a changed plan rewrites the record",
+    async (layout) => {
+      const { persist, writtenBy } = await persistedOnce(layout);
+
+      await persist({
+        ...plan,
+        metadata: { ...plan.metadata, resolvedAt: DateTime.makeUnsafe("2026-10-23T00:00:00Z") },
+      });
+
+      expect(await writtenBy()).toBe("lando-current");
+    },
+  );
 });
 
 test("reads a historical both route and absent backend TLS intent", () => {

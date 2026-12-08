@@ -27,6 +27,9 @@ export const CodeSnippetEvent = Schema.TaggedStruct("code.snippet", {
   ).annotate({
     description: "Optional 1-based line numbers to highlight.",
   }),
+}).annotate({
+  description:
+    "Request to present source text as a code snippet, with optional language, display path and line-number or highlight hints.",
 });
 export type CodeSnippetEvent = typeof CodeSnippetEvent.Type;
 
@@ -42,6 +45,9 @@ export const DiffRenderEvent = Schema.TaggedStruct("diff.render", {
   language: Schema.optional(Schema.String).annotate({
     description: "Optional language hint for future syntax-aware presentation.",
   }),
+}).annotate({
+  description:
+    "Request to present unified-diff text, with optional display path and language hint. The payload describes presentation, not application of the diff.",
 });
 export type DiffRenderEvent = typeof DiffRenderEvent.Type;
 
@@ -50,6 +56,8 @@ export type DiffRenderEvent = typeof DiffRenderEvent.Type;
  */
 export const MarkdownBlockEvent = Schema.TaggedStruct("markdown.block", {
   markdown: Schema.String.annotate({ description: "Markdown source to render or pass through." }),
+}).annotate({
+  description: "Request to present Markdown source, which a renderer may pass through as text.",
 });
 export type MarkdownBlockEvent = typeof MarkdownBlockEvent.Type;
 
@@ -63,5 +71,8 @@ export const RenderEvent = Schema.Union([
   DiffRenderEvent,
   MarkdownBlockEvent,
   NotifyDesktopEvent,
-]);
+]).annotate({
+  description:
+    "Closed vocabulary of plugin render requests for code snippets, unified diffs, Markdown blocks and desktop notifications.",
+});
 export type RenderEvent = typeof RenderEvent.Type;

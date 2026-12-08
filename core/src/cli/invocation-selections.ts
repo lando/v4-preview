@@ -21,6 +21,7 @@ import {
   setActiveRendererMode,
   setActiveResultFormat,
 } from "./compiled-runtime";
+import type { readConfigCliGlobals } from "./config-cli-globals";
 import { preCommandOutputMode, refusalOutputMode } from "./failure-output";
 import {
   DEFAULT_RESULT_FORMAT,
@@ -32,7 +33,7 @@ import {
 import { type LandoFlagMatch, failedLandoFlag, scanLandoFlags } from "./lando-flags";
 import { resolveLogLevel } from "./log-level-selection";
 import { resolveCliDeprecationWarnings, resolveCliRendererMode } from "./renderer-boundary";
-import { applyDebugRendererFlip, type readConfigCliGlobals } from "./renderer-mode-resolution";
+import { applyDebugRendererFlip } from "./renderer-mode-resolution";
 import { setActiveColorMode, setActiveLogLevel } from "./renderer-mode-state";
 import { renderPreCommandFailure } from "./spec/command-boundary";
 import { resolveTrace, setActiveTrace } from "./trace-selection";
@@ -194,6 +195,8 @@ export const applyInvocationSelections = async (
     readonly ownership?: { readonly taskName: string };
     /** Parsed argv requests the owner's stdout payload grant, so machine failures move to stderr. */
     readonly payloadStdout?: PayloadStdoutIntent;
+    /** Before routing, infer diagnostic output only if selection fails. */
+    readonly diagnosticOutputArgv?: () => Promise<ReadonlyArray<string>>;
   },
 ): Promise<boolean> => {
   let rendererSelected = false;
@@ -228,7 +231,7 @@ export const applyInvocationSelections = async (
         : error;
     setActiveCommandId(commandId);
     const output = preCommandOutputMode({
-      argv: globals,
+      argv: (await selection.diagnosticOutputArgv?.()) ?? globals,
       env: context.env,
       configRenderer: configGlobals.renderer,
     });

@@ -1,6 +1,8 @@
 import { Effect } from "effect";
 import {
   type AcquisitionDecision,
+  DEFAULT_BACKEND_HTTPS_TRY_LIST,
+  DEFAULT_BACKEND_HTTP_TRY_LIST,
   DESIRED_HTTPS_PORT,
   DESIRED_HTTP_PORT,
   type EngineVerdict,
@@ -16,6 +18,7 @@ import {
   pinDiffers,
   pinMismatch,
   preferredEacces,
+  probeCandidates,
   probeCurrent,
   resolveTryLists,
   stillOwnPersisted,
@@ -149,22 +152,73 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     );
   let helperInstalled =
     dependencies.socketProxy === undefined ? false : yield* isSocketProxyInstalled(dependencies.socketProxy);
-  const observed = yield* probeCurrent(dependencies, lists);
-  const { probed, speculative } = applyEngineVerdicts(observed, verdicts, options.engine?.rootless === false);
-  const trial = (
-    decision: AcquisitionDecision,
-    publishPorts: readonly number[],
-    routerServing: boolean,
-  ): PortAcquisition => ({
-    ...decision,
-    routerServing,
-    publishPorts,
-    speculative: publishPorts.filter((port) => speculative.has(port)),
-  });
+  const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
+  const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
+  const probeAt = (only?: ReadonlySet<number>) =>
+    probeCurrent(dependencies, lists, { holders: "occupied", ...(only === undefined ? {} : { only }) }).pipe(
+      Effect.map((observed) => ({
+        observed,
+        ...applyEngineVerdicts(observed, verdicts, options.engine?.rootless === false),
+      })),
+    );
   const linuxLike = dependencies.paths.platform === "linux" || dependencies.paths.platform === "wsl";
   const canUseHelper = options.useHelper !== false && linuxLike && lists.bindAddress === "127.0.0.1";
-  if (canUseHelper && helperInstalled && helperOwnsPreferred(observed)) {
-    const targets = yield* usableHelperHopTargets(dependencies, probed, lists.bindAddress, verdicts);
+  const reusableOwnedPair = (state: AcquisitionState | undefined): state is AcquisitionState =>
+    state !== undefined &&
+    options.rescan !== true &&
+    !engineChanged &&
+    (state.mode !== "socket-helper" || (canUseHelper && helperInstalled)) &&
+    compatibleOwnedPair(state, lists);
+  // Only choosing ports needs every candidate. While a persisted pair may be reused, probe just that
+  // pair, its helper hops, the preferred ports, and the 80/443 the helper decision reads; every path
+  // that chooses ports, including a failed reuse, walks them all.
+  const walk = yield* Effect.cached(probeAt());
+  const reusePair = reusableOwnedPair(previous) ? previous : undefined;
+  const current =
+    reusePair === undefined
+      ? yield* walk
+      : yield* probeAt(
+          new Set([
+            preferredHttp,
+            preferredHttps,
+            DESIRED_HTTP_PORT,
+            DESIRED_HTTPS_PORT,
+            reusePair.httpPort,
+            reusePair.httpsPort,
+            ...(reusePair.bindHttpPort === undefined ? [] : [reusePair.bindHttpPort]),
+            ...(reusePair.bindHttpsPort === undefined ? [] : [reusePair.bindHttpsPort]),
+          ]),
+        );
+  /** Under `ensure`, the helper decision only reads the backend candidates, so reuse probes just those. */
+  const withBackendCandidates = Effect.fnUntraced(function* () {
+    const backends = yield* probeCandidates(
+      dependencies,
+      lists,
+      new Set([...DEFAULT_BACKEND_HTTP_TRY_LIST, ...DEFAULT_BACKEND_HTTPS_TRY_LIST]),
+    );
+    const observed = {
+      ...current.observed,
+      httpBinds: { ...current.observed.httpBinds, ...backends.httpBinds },
+      httpsBinds: { ...current.observed.httpsBinds, ...backends.httpsBinds },
+    };
+    return { observed, ...applyEngineVerdicts(observed, verdicts, options.engine?.rootless === false) };
+  });
+  const trial =
+    ({ speculative }: { readonly speculative: ReadonlySet<number> }) =>
+    (
+      decision: AcquisitionDecision,
+      publishPorts: readonly number[],
+      routerServing: boolean,
+    ): PortAcquisition => ({
+      ...decision,
+      routerServing,
+      publishPorts,
+      speculative: publishPorts.filter((port) => speculative.has(port)),
+    });
+  if (canUseHelper && helperInstalled && helperOwnsPreferred(current.observed)) {
+    // Re-verifying the persisted helper hops needs no other candidate; adopting a helper does.
+    const full = reusePair !== undefined && reusePair.mode === "socket-helper" ? current : yield* walk;
+    const targets = yield* usableHelperHopTargets(dependencies, full.probed, lists.bindAddress, verdicts);
     if (targets !== undefined) {
       const decision = {
         mode: "socket-helper" as const,
@@ -181,7 +235,11 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         bindHttpPort: targets.httpTarget,
         bindHttpsPort: targets.httpsTarget,
       });
-      return trial(decision, [targets.httpTarget, targets.httpsTarget], targets.serving && !engineChanged);
+      return trial(full)(
+        decision,
+        [targets.httpTarget, targets.httpsTarget],
+        targets.serving && !engineChanged,
+      );
     }
   }
   const helperOwnership =
@@ -203,7 +261,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         ]
       : [];
   const ownedHelperOnOtherHops =
-    helperOwnership.kind === "owned" && helperInstalled && helperOwnsPreferred(probed);
+    helperOwnership.kind === "owned" && helperInstalled && helperOwnsPreferred(current.probed);
   // Only the approved helper change retargets it, in place, so only setup or `lando doctor --fix`
   // with that approval touches it. Anything else, `lando start` above all, leaves it serving and
   // keeps the fallback ports.
@@ -217,9 +275,14 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
   if (
     canUseHelper &&
     (!helperForeign || configureForeign) &&
-    (preferredEacces(probed) || repairOwnedHelper || configureForeign) &&
+    (preferredEacces(current.probed) || repairOwnedHelper || configureForeign) &&
     dependencies.socketProxy !== undefined
   ) {
+    const full =
+      reusePair !== undefined && dependencies.socketProxy.intent !== "configure"
+        ? yield* withBackendCandidates()
+        : yield* walk;
+    const { probed } = full;
     const backendOccupied = [...Object.entries(probed.httpBinds), ...Object.entries(probed.httpsBinds)]
       .filter(([, bind]) => bind.kind === "EADDRINUSE")
       .map(([port]) => Number(port));
@@ -259,13 +322,11 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
           bindHttpPort: hops.success.bindHttpPort,
           bindHttpsPort: hops.success.bindHttpsPort,
         });
-        return trial(decision, [hops.success.bindHttpPort, hops.success.bindHttpsPort], false);
+        return trial(full)(decision, [hops.success.bindHttpPort, hops.success.bindHttpsPort], false);
       }
       helperFallbackNotices = resolved.decision.notices;
     }
   }
-  const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
-  const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
   const selectionProbes = (observed: ProbedAcquisition, retained?: AcquisitionState) => {
     const http = { ...observed.http, bind: observed.httpBinds[preferredHttp] ?? observed.http.bind };
     const https = { ...observed.https, bind: observed.httpsBinds[preferredHttps] ?? observed.https.bind };
@@ -292,14 +353,8 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
       },
     };
   };
-  if (
-    options.rescan !== true &&
-    !engineChanged &&
-    previous !== undefined &&
-    previousPair !== undefined &&
-    (previous.mode !== "socket-helper" || (canUseHelper && helperInstalled)) &&
-    compatibleOwnedPair(previous, lists)
-  ) {
+  if (reusableOwnedPair(previous) && previousPair !== undefined) {
+    const { observed, probed } = current;
     const publishPorts = [
       previous.bindHttpPort ?? previous.httpPort,
       previous.bindHttpsPort ?? previous.httpsPort,
@@ -355,16 +410,17 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
               : { ...previous, ...refreshed, helperInstalled },
         );
       } else yield* invalidateStaleRoutingMarker(dependencies, previous);
-      return trial(
+      return trial(current)(
         { ...selection, notices },
         publishPorts,
         evidence !== undefined && publishPorts.every((port) => evidence.running.includes(port)),
       );
     }
   }
+  const full = yield* walk;
   const available = yield* reclaimRouterPorts(
     dependencies,
-    probed,
+    full.probed,
     { http: preferredHttp, https: preferredHttps },
     verdicts,
   );
@@ -393,5 +449,5 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     helperInstalled,
     socketsActive: false,
   });
-  return trial(decision, [decision.httpPort, decision.httpsPort], false);
+  return trial(full)(decision, [decision.httpPort, decision.httpsPort], false);
 });

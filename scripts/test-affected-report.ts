@@ -47,6 +47,11 @@ export const printUnitSelection = (input: {
   );
   console.log("[test-affected] coverage is static/heuristic and partial; CI runs full selected shards.");
   if (result.broadReason) console.log(`[test-affected] broad selection: ${result.broadReason}`);
+  else
+    for (const [manifest, fields] of result.manifestFields)
+      console.log(
+        `[test-affected] ${manifest}: changed ${fields.join(", ") || "formatting only"}; selected only tests that read it or import a changed export`,
+      );
   for (const test of result.selected) {
     const label = result.fixtureTests.includes(test) ? " (fixture reference heuristic)" : "";
     const prior = result.priorTests.includes(test) ? " (includes base edge)" : "";

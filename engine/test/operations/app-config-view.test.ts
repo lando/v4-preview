@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { LandofileShape } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { type AppConfigViewOptions, appConfigView } from "../../src/operations/app-config-view.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 
@@ -122,4 +122,49 @@ test("selects encoded endpoint kind from the resolved Landofile tree", async () 
   expect(kind).toMatchObject({ path: "services.web.endpoints[0].kind", value: "internal" });
   expect(JSON.stringify(parent)).not.toContain('"_tag"');
   expect(JSON.stringify(kind)).not.toContain('"_tag"');
+});
+
+test("selects an entry by a field of the resolved tree, where endpoint shorthand has its name", async () => {
+  // Given an endpoint authored as shorthand, which the resolved tree spells as a mapping.
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({
+    name: "inspection",
+    services: {
+      web: {
+        type: "compose",
+        image: "nginx:alpine",
+        endpoints: ["ui=http:8080", { name: "api", kind: "internal", protocol: "tcp", port: 9000 }],
+      },
+    },
+  });
+
+  // When each endpoint is selected by name.
+  const ui = await Effect.runPromise(inspect(landofile, { path: "services.web.endpoints[name=ui].port" }));
+  const api = await Effect.runPromise(
+    inspect(landofile, { subcommand: "get", key: "services.web.endpoints[name=api].port" }),
+  );
+
+  // Then both resolve against the resolved tree.
+  expect(ui).toMatchObject({ path: "services.web.endpoints[name=ui].port", value: 8080 });
+  expect(api).toMatchObject({ key: "services.web.endpoints[name=api].port", value: 9000 });
+});
+
+test("refuses a resolved read when two entries share the selected field", async () => {
+  // Given two extension entries with the same name.
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({
+    name: "inspection",
+    "x-jobs": [{ name: "a" }, { name: "a" }],
+  });
+
+  // When the shared name selects an entry.
+  const result = await Effect.runPromise(
+    Effect.result(inspect(landofile, { subcommand: "get", key: "x-jobs[name=a]" })),
+  );
+
+  // Then the read is refused with every matching index.
+  expect(Result.isFailure(result) && result.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: ["x-jobs"], reason: "ambiguous-selector" }],
+    remediation:
+      "Address one entry by index (`x-jobs[0]`, `x-jobs[1]`), or give the entries distinct `name` values.",
+  });
 });

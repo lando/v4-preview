@@ -67,15 +67,7 @@ Host `.bun.sh` scripts support the same nested input declarations in their comme
 
 Each key under `flags:` is one `--flag`. Every option is optional; an empty object still declares the flag.
 
-| Key | What it does |
-| --- | --- |
-| `alias` | Short form, so `-n` means `--name` |
-| `default` | Value used when the flag isn't passed |
-| `choices` | Allowed values; anything else is rejected |
-| `required` | Fails the run when the flag is missing and there's no default |
-| `boolean` | Boolean input: `--flag` means `true`; `--flag=true` and `--flag=false` set it explicitly |
-| `description` | Help text for `lando <task> --help` |
-| `sensitive` | `true` protects supplied values in Lando output, errors, events, and traces |
+See the [tooling flag fields](../../reference/schemas/tooling-flag-shape.mdx) for the available options. An alias such as `n` lets you use `-n` instead of `--name`. When a required flag has no default, omitting it fails the run.
 
 Use `-n team`, `-n=team`, or `-nteam`. You can combine single-letter aliases for declared inputs; a value-taking alias consumes the rest of the token as its value. A declared multi-letter alias takes precedence over a bundle. If any option in a bundle is unknown, the declared task refuses the whole token with `ToolingInputError`.
 
@@ -113,7 +105,7 @@ args:
     default: latest
 ```
 
-`choices`, `default`, `required`, `description`, and `sensitive` behave the same as they do for flags. A few layout rules apply on top:
+See the [tooling argument fields](../../reference/schemas/tooling-arg-shape.mdx) for the available options. A few layout rules apply on top:
 
 - Either every arg declares `order` or none do. Leave them all out and the order follows the YAML key order; mix the two and Lando refuses the task.
 - Two args can't share an `order`. Gaps are fine: `0` and `5` work, `0` and `0` don't.
@@ -627,7 +619,7 @@ expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCo
 expect(lastRun.exitCode).toBe(1);
 const path = ["services", "web", "command"];
 expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "LandofileValidationError", issues: [{ path, reason: "launcher-undeclared-marker", source: { file: join(context.testDir, ".lando.yml"), layer: "canonical", path } }] });`} displayCode={`lando app:cache:refresh --format=json`} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "services\\.web\\.command: Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
     </Step>
     <Step name="accept-declared-marker">
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n");`} />

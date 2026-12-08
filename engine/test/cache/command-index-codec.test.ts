@@ -393,6 +393,16 @@ test.each([{ names: ["B", "A"] }, { names: ["A", "A"] }, { names: ["A", "A", "B"
   },
 );
 
+test.each([{}, { enabled: false }, { disabled: [] }, { custom: { ship: "deploy" } }])(
+  "keeps a partial alias policy's absent fields absent %#",
+  (aliasPolicy) => {
+    // An absent field inherits the global policy at use time; a default filled in here would mask it.
+    expect(decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, aliasPolicy }))?.aliasPolicy).toEqual(
+      aliasPolicy,
+    );
+  },
+);
+
 test.each([
   ...["appName", "sourceFile", "sourceMtimeMs", "sourceSize"].map((key) => without(app, key)),
   ...[
@@ -412,7 +422,6 @@ test.each([
     { versionConstraints: [null] },
     { versionConstraints: {} },
     { aliasPolicy: null },
-    { aliasPolicy: {} },
     ...[
       { enabled: "true" },
       { disabled: null },
@@ -421,7 +430,6 @@ test.each([
       { custom: [] },
       { custom: { ship: 0 } },
     ].map((patch) => ({ aliasPolicy: { ...app.aliasPolicy, ...patch } })),
-    ...["enabled", "disabled", "custom"].map((key) => ({ aliasPolicy: without(app.aliasPolicy, key) })),
     ...["absolutePath", "size", "mtimeMs", "sha256"].map((key) => ({
       sourceReferencedFiles: app.sourceReferencedFiles.map((file) => without(file, key)),
     })),

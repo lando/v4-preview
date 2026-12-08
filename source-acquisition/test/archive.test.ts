@@ -124,4 +124,33 @@ describe("source-acquisition archive", () => {
       }),
     );
   });
+
+  test("strips quoted credentials from checksum-mismatch errors and published entry.json (#2997)", async () => {
+    const archive = makeFakeArchiveTransport();
+    const bytes = makeTarGz([{ name: "q.txt", bytes: new TextEncoder().encode("ok\n") }]);
+    const sha256 = sha256Of(bytes);
+    const url = "https://deploy:s3cr'et@files.example.test/recipe.tgz";
+    archive.set(url, bytes);
+
+    await withTestSources({ archive: archive.transport }, ({ session, root }) =>
+      Effect.gen(function* () {
+        const mismatch = yield* Effect.result(session.acquireArchive({ url, sha256: "0".repeat(64) }));
+        expect(mismatch._tag).toBe("Failure");
+        if (mismatch._tag === "Failure") {
+          expect(mismatch.failure.kind).toBe("checksum-mismatch");
+          expect(mismatch.failure.source).toBe("https://files.example.test/recipe.tgz");
+          expect(mismatch.failure.message).not.toContain("s3cr");
+        }
+
+        yield* session.acquireArchive({ url, sha256 });
+        const entryRaw = yield* Effect.promise(() =>
+          readFile(join(root, "archive", sha256, "entry.json"), "utf8"),
+        );
+        expect(entryRaw).not.toContain("s3cr");
+        expect(entryRaw).not.toContain("deploy");
+        const entry = JSON.parse(entryRaw) as { provenance: { source: string } };
+        expect(entry.provenance.source).toBe("https://files.example.test/recipe.tgz");
+      }),
+    );
+  });
 });

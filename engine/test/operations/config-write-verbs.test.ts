@@ -26,7 +26,7 @@ const fixture = () => {
         return "name: app\nport: 80\n";
       }),
       parse: parseMinimalYaml,
-      editCommand: "lando config edit",
+      configCommand: "lando config",
       decode,
       writeText: (file: string, text: string) =>
         Effect.sync(() => {
@@ -172,6 +172,34 @@ describe("config write verbs", () => {
     if (Result.isFailure(result))
       expect(result.failure.remediation).toBe(
         "`router.httpPort` takes an integer from 1 to 65535. Fix the reported issue(s), then retry the write. The file was left unchanged.",
+      );
+  });
+
+  test("leads with a semantic check's own fix instead of the key's type summary", async () => {
+    // Given a value the schema accepts (text) that a check past the decoder rejects
+    const { io } = fixture();
+    const issue = {
+      path: ["commandAliases", "custom", "hi"],
+      message: "Global alias hi targets app:greet, which is not a built-in or plugin command id.",
+      suggestion: "Choose a built-in or installed plugin command id such as app:start.",
+    } as const;
+    const result = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          schema: "GlobalConfig",
+          decode: () => Result.fail([issue]),
+          key: "commandAliases.custom.hi",
+          raw: "app:greet",
+          dryRun: true,
+        }),
+      ),
+    );
+    // Then the remediation names what fits, not that the key "takes text"
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result))
+      expect(result.failure.remediation).toBe(
+        "Choose a built-in or installed plugin command id such as app:start. Fix the reported issue(s), then retry the write. The file was left unchanged.",
       );
   });
 

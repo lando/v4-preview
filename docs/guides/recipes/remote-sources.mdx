@@ -39,7 +39,6 @@ config:
 files:
   - src: README.tmpl
     dest: README.md
-    template: true
   - src: banner.txt
     dest: banner.txt
 ```
@@ -58,7 +57,7 @@ Run `lando start`, then `lando exec tools -- busybox --help`.
 Static files are copied byte for byte, so {{ app.name }} stays literal here.
 ```
 
-`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a static file is copied byte for byte, and a `template: true` file is decoded as strict UTF-8 with only `{{ app.name }}` replaced. Lando computes each file's digest at init time, so edit `README.tmpl` freely.
+`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a plain file copies byte for byte. A `.tmpl` file is decoded as UTF-8 and rendered with the Lando engine. Use `app.name` for the new app name and `options` for its recipe answers. A file with `when: "{{ options.<name> }}"` is included only when that boolean option is true.
 
 The recipe parser is restricted to block YAML: write mappings as block mappings, never inline `{ ... }`. Leave `options:` out when the recipe has none.
 
@@ -95,16 +94,16 @@ Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal 
 <Guide>
   <Scenario id="init-from-local-snapshot-recipe" render>
     <Step name="validate-before-init">
-      <UseFixture name="yaml-recipe" />
+      <UseFixture name="tool-runner-recipes" />
       <Run command="lando meta recipes validate ./tool-runner --format=json" />
       <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
       <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*true" } }} />
     </Step>
     <Step name="init-from-directory">
       <Run command="lando init --recipe=./tool-runner --name=demo-app --yes" />
-      <Verify file="yaml-recipe/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
-      <Verify file="yaml-recipe/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
-      <Verify file="yaml-recipe/demo-app/banner.txt" expect={{ regex: "\\{\\{ app\\.name \\}\\} stays literal" }} />
+      <Verify file="tool-runner-recipes/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/banner.txt" expect={{ regex: "\\{\\{ app\\.name \\}\\} stays literal" }} />
     </Step>
     <Step name="read-generated-config">
       <Run command="lando app:config --format=json" />

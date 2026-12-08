@@ -1,6 +1,6 @@
 import { NotImplementedError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { CliInvocation } from "../../../../runtime/invocation-context";
+import { recipeInspectionFlags, recipeInspectionOptions } from "../../../commands/recipe-ts-authorization";
 import {
   type RecipesDescribeResult,
   RecipesDescribeResultSchema,
@@ -16,7 +16,7 @@ export const metaRecipesDescribeSpec: LandoCommandSpec<RecipesDescribeResult> = 
   id: "meta:recipes:describe",
   onlineAcquisition: true,
   mcpAllowed: true,
-  summary: "Print a recipe's prompts and metadata without running it.",
+  summary: "Print a recipe's prompts and metadata.",
   namespace: "meta",
   topLevelAlias: "recipes:describe",
   aliases: ["recipes:describe"],
@@ -24,6 +24,7 @@ export const metaRecipesDescribeSpec: LandoCommandSpec<RecipesDescribeResult> = 
   args: {
     ref: Args.string({ description: "Recipe ref: a bundled recipe id or a local path.", required: true }),
   },
+  flags: recipeInspectionFlags(),
   run: (input) => {
     const ref = recipeRefFromInput(input);
     if (ref === "") {
@@ -35,7 +36,7 @@ export const metaRecipesDescribeSpec: LandoCommandSpec<RecipesDescribeResult> = 
         }),
       );
     }
-    return Effect.flatMap(CliInvocation, ({ cwd }) => recipesDescribe(ref, { cwd }));
+    return Effect.flatMap(recipeInspectionOptions(input), (options) => recipesDescribe(ref, options));
   },
   render: (result) => renderRecipesDescribeResult(result),
 };

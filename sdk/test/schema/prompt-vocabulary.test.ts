@@ -1,16 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
   PromptValidationError,
-  RecipeChoicesError,
   RecipeMissingAnswerError,
   RecipePromptValidationError,
 } from "@lando/sdk/errors";
 import {
-  ChoicesFrom,
   InteractionServiceContribution,
   PluginManifest,
   PromptAnswer,
@@ -18,7 +15,6 @@ import {
   PromptSpec,
   PromptType,
   PromptValidate,
-  RecipeChoicesFrom,
   RecipePrompt,
   RecipePromptChoice,
   RecipePromptType,
@@ -51,17 +47,15 @@ describe("PromptSpec vocabulary", () => {
     expect(decoded.name).toBe("notes");
   });
 
-  test("PromptSpec decodes a select prompt with choices and choicesFrom", () => {
+  test("PromptSpec decodes a select prompt with static choices", () => {
     const decoded = Schema.decodeUnknownSync(PromptSpec)({
       name: "port",
       type: "select",
       message: "Pick a port",
       choices: [80, { value: 443, label: "https" }],
-      choicesFrom: { command: "lando", args: ["x"], parse: "json" },
       validate: { min: 1 },
     });
     expect(decoded.choices?.length).toBe(2);
-    expect(decoded.choicesFrom?.parse).toBe("json");
   });
 
   test("PromptAnswer admits scalars and arrays", () => {
@@ -71,10 +65,9 @@ describe("PromptSpec vocabulary", () => {
     expect(Schema.decodeUnknownSync(PromptAnswer)(["a", "b"])).toEqual(["a", "b"]);
   });
 
-  test("PromptChoice / PromptValidate / ChoicesFrom decode standalone", () => {
+  test("PromptChoice / PromptValidate decode standalone", () => {
     expect(Schema.decodeUnknownSync(PromptChoice)("x")).toBe("x");
     expect(Schema.decodeUnknownSync(PromptValidate)({ pattern: "^x$" }).pattern).toBe("^x$");
-    expect(Schema.decodeUnknownSync(ChoicesFrom)({ command: "c", parse: "lines" }).parse).toBe("lines");
   });
 });
 
@@ -83,7 +76,6 @@ describe("RecipePrompt is PromptSpec + recipe-only fields with unchanged seriali
     expect(RecipePromptType).toBe(PromptType);
     expect(RecipePromptChoice).toBe(PromptChoice);
     expect(RecipePromptValidate).toBe(PromptValidate);
-    expect(RecipeChoicesFrom).toBe(ChoicesFrom);
   });
 
   test("RecipePrompt decodes recipe-only when/deprecated fields", () => {
@@ -116,15 +108,6 @@ describe("generalized interaction errors", () => {
       new InteractionCancelledError({ message: "m", remediation: "Run lando init and complete its prompts." })
         ._tag,
     ).toBe("InteractionCancelledError");
-    expect(
-      new ChoicesUnavailableError({
-        message: "m",
-        promptName: "p",
-        command: "c",
-        kind: "empty",
-        remediation: "r",
-      })._tag,
-    ).toBe("ChoicesUnavailableError");
     expect(new InteractionUnavailableError({ message: "m", remediation: "r" })._tag).toBe(
       "InteractionUnavailableError",
     );
@@ -143,15 +126,6 @@ describe("generalized interaction errors", () => {
         remediation: "r",
       })._tag,
     ).toBe("RecipePromptValidationError");
-    expect(
-      new RecipeChoicesError({
-        message: "m",
-        promptName: "p",
-        command: "c",
-        kind: "command-failed",
-        remediation: "r",
-      })._tag,
-    ).toBe("RecipeChoicesError");
   });
 });
 

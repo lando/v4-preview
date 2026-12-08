@@ -8,7 +8,7 @@ tags: [docs, provider-lando, setup, windows]
 
 # Use the managed Lando runtime on Windows
 
-[Install Lando on Windows](../install/windows-installer.mdx) with the installer, or download `lando-windows-x64.exe` or `lando-windows-arm64.exe` from the GitHub release and [put the binary on PATH](../install/path-and-setup.mdx). Then run `lando setup` followed by `lando doctor` in PowerShell. Check that doctor reports the `lando` provider before starting an app. The managed path creates a Lando-owned Podman machine without system Docker or Podman.
+[Install Lando on Windows](../install/windows-installer.mdx) with the installer, or download `lando-windows-x64.exe` or `lando-windows-arm64.exe` from the GitHub release and [put the binary on PATH](../install/path-and-setup.mdx). Then run `lando setup` followed by `lando doctor` in PowerShell. Check that doctor reports the `lando` provider before starting an app. The managed path creates a Lando-owned Podman machine without system Docker or Podman. Before following other guides, see [which shell to use](../install/windows-installer.mdx#choose-a-shell-for-the-guides).
 
 Lando talks to that machine over the named pipe `\\.\pipe\podman-lando`, not a Unix socket. Bind mounts are VM-mediated, so `bindMountPerformance` reports `slow`.
 

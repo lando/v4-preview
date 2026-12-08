@@ -28,10 +28,12 @@ test("the guard filters blank frames and forwards content with original line end
         terminal,
       );
       const frames = yield* Stream.runCollect(guard.stdio.stdin);
-      yield* Deferred.await(terminal);
+      // Clean EOF only reports that input ended; draining owns the terminal outcome.
+      expect(yield* Deferred.isDone(guard.inputEnded)).toBe(true);
+      expect(yield* Deferred.isDone(terminal)).toBe(false);
       const decoder = new TextDecoder();
       return frames.map((frame) => decoder.decode(frame));
-    }),
+    }).pipe(Effect.scoped),
   );
   expect(lines).toEqual(["{bad}\r\n", '{"a":1}\n']);
   expect(writes).toBe(0);

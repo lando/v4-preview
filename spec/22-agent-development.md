@@ -30,7 +30,7 @@ The normative contract for `services.<name>.profiles`, Compose `profiles` normal
 
 #### 24.3.1 `AgentProvider` plugin contract
 
-`AgentProvider` is a replaceable plugin abstraction registered under manifest `provides.agentProviders` (§4.2, §9.4, §9.5). Core bundles **no default `AgentProvider`**.
+`AgentProvider` is a replaceable plugin abstraction registered under manifest `contributes.agentProviders` (§4.2, §9.4, §9.5). Core bundles **no default `AgentProvider`**.
 
 Each contribution descriptor declares `{ id, module, summary, capabilities, deprecated? }` (no `defaultFor` matcher: coding-agent preference is explicit user/project choice, not platform detection). `capabilities` (`AgentProviderCapabilities`) MUST truthfully declare:
 
@@ -174,7 +174,7 @@ Web-development agents need a real browser to verify rendered pages, capture scr
 Rather than adding a separate monitoring daemon, Lando extends existing bounded, read-only surfaces:
 
 - **Structured log queries (`app:logs`):** Extends `app:logs` with `--level <error|warn|info|debug>` (best-effort classifier over JSON/logfmt/common prefix lines; unclassified lines retain `level: undefined`; it extends the single §6.7 `log-severity` classifier), `--grep <pattern>` (literal substring match by default; any regex mode MUST use a linear-time engine to prevent ReDoS), and existing `--tail`, `--since`, `--service`, and `--source` (including `--source egress` for sandbox `EgressProxy` diagnostics). Under `--format json` and MCP, returns schema-defined `LogQueryResult` (`{ entries: LogEntry[], truncated: boolean }`, where `LogEntry` is `{ timestamp?, service, source, stream, level?, line }`) within the §10.14 128 KiB capture budget and full `RedactionService` masking.
-- **App-scoped captured-mail inspection (`MailCaptureInspector`, `app:mail:list`, `app:mail:read`):** `MailCaptureInspector` is a pluggable read-only abstraction (`provides.mailCaptureInspectors`, §4.2, §9.4, §9.5; default realized by `@lando/service-mailpit` over `HttpClient`, §10.3.2).
+- **App-scoped captured-mail inspection (`MailCaptureInspector`, `app:mail:list`, `app:mail:read`):** `MailCaptureInspector` is a pluggable read-only abstraction (`contributes.mailCaptureInspectors`, §4.2, §9.4, §9.5; default realized by `@lando/service-mailpit` over `HttpClient`, §10.3.2).
   - **App isolation:** When inspecting a shared global mail capture (such as global Mailpit), queries MUST filter strictly to the target app (using an app-identifying header such as `X-Lando-App` injected by the mail app-feature, or an app-local Mailpit service). When app-scoped filtering cannot be proven, an app-pinned sandbox MCP bridge MUST refuse mail reads rather than leak another app's messages.
   - **Redaction with usable local links:** `app:mail:list` (`--to`, `--subject`, `--limit`, `--format json`) returns bounded summaries; `app:mail:read <id>` (`--format json`) returns bounded headers, text body, extracted links, and attachment metadata (never raw binary attachments). Registered host/app secrets pass `RedactionService` (§3.7), while query tokens in URLs targeting the app's own local routes (`*.lndo.site` / configured app hostnames) are preserved so agents can verify signup/password-reset flows end-to-end.
 - **Verification gate (`app:check`):** `app:check --format json` (§8.2.7, §10.5.2) is default-allowed in MCP as the structured verification gate (stated exception in §10.14; host-targeting `command` checks require §7.9 approval).

@@ -20,6 +20,7 @@
       "http-client",
       "managed-file",
       "source-acquisition",
+      "scaffold",
       "data-mover",
       "telemetry",
       "renderer",
@@ -29,7 +30,7 @@
       "plugins/*"
     ],
     "catalog": {
-      "effect": "4.1.7"
+      "effect": "4.2.1"
     }
   },
   "engines": {
@@ -55,6 +56,7 @@
     "test:unit:update-timings": "bun run scripts/update-test-timings.ts",
     "test:changed": "bun test --changed",
     "bench:tooling-hot-path": "bun run scripts/bench-tooling-hot-path.ts",
+    "bench:command-alias-routing": "bun run scripts/bench-command-alias-routing.ts",
     "bench:landofile-load": "bun run scripts/bench-landofile-load.ts",
     "bench:redaction": "bun run scripts/bench-redaction.ts",
     "bench:opentui-startup": "bun run scripts/bench-opentui-startup.ts",
@@ -66,6 +68,7 @@
     "prune": "bun prune",
     "format": "biome format --write .",
     "fix": "biome check --write .",
+    "fix:compat-exceptions": "bun run scripts/schema-compatibility/exceptions.ts",
     "clean": "bun run --filter='*' clean && rm -rf dist .tsbuildinfo",
     "codegen": "bun run scripts/codegen.ts",
     "codegen:check": "bun run codegen && bun run check:codegen-drift",

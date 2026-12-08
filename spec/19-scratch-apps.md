@@ -101,7 +101,7 @@ Retained runtimes and calls dispatched through SDK, event, nested command, or MC
 
 #### 21.4.2 Scratch mode
 
-`apps:scratch:start --from <recipe-ref>` materializes through the standard recipe pipeline (§8.8). `<recipe-ref>` is a `SourceLocator` (§23.3).
+`apps:scratch:start --from <recipe-ref>` materializes through the standard recipe pipeline (§8.8). `<recipe-ref>` is a `SourceLocator` (§23.3); a local path resolves against the invocation's working directory, never the scratch root. A local `recipe.ts` follows the §8.8.14 consent rule, so `--trust` applies to `apps:scratch:start` and `apps:scratch:run`.
 
 Recipe resolution, prompt precedence, validation, fragments, and assets follow §8.8. Missing non-interactive answers fail through the recipe error contract and follow acquisition-failure cleanup (§21.10.1). The generated Landofile uses the scratch id. Scratch mode defaults to `baked` isolation (§21.7).
 
@@ -244,11 +244,11 @@ Every command uses `scratch` bootstrap. `apps:list --include-scratch` adds runni
 
 #### 21.10.1 `apps:scratch:start` flags
 
-Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--detach`, `--keep-volumes`, and `--keep-on-failure`.
+Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--trust`, `--detach`, `--keep-volumes`, and `--keep-on-failure`.
 
 `--exclude` is repeatable, takes one pattern per occurrence, adds to the rules in `.lando/fork-ignore`, and is valid only for a full fork (§21.4.1). An occurrence with no value is a usage error from the flag parser. An explicitly empty value (`--exclude=`) reaches the shared check and fails with `ScratchAppError`, operation `acquire`, and exit code 1.
 
-Foreground mode owns the scratch in the command scope and blocks until exit or interruption. Detached mode records the identity, source, isolation, policy, owner, and start state in `<userDataRoot>/scratch/registry.bin` and returns. `--keep-volumes` applies to foreground and explicit stop cleanup but MUST NOT prevent `apps:poweroff` cleanup. `--keep-on-failure` retains failed state for explicit inspection and destruction.
+Foreground mode owns the scratch in the command scope and blocks until exit, interruption, or a `CommandStop` request (§8.3), such as MCP's at client EOF. A stop ends only that wait, never acquisition: a stop requested earlier lets acquisition finish, and the command scope then destroys the scratch and the command returns its foreground result. Detached mode records the identity, source, isolation, policy, owner, and start state in `<userDataRoot>/scratch/registry.bin` and returns. `--keep-volumes` applies to foreground and explicit stop cleanup but MUST NOT prevent `apps:poweroff` cleanup. `--keep-on-failure` retains failed state for explicit inspection and destruction.
 
 Scratch startup MUST pass the shared §6.7 readiness barrier before reporting success, returning a started handle, marking the registry running, or executing `apps:scratch:run` tooling. One interruption-safe compensation boundary covers acquisition after registry registration through `mark-running`. Before resources can exist, compensation removes only the scratch root and registry entry, with the usual lifecycle events but no provider or router work. After that point it also attempts to reap any routes, containers, and applicable volumes created during acquisition. Cleanup MUST NOT remove the scratch source root. `--keep-on-failure` skips compensation and adds `scratchId` to a primary `ScratchAppError`; it does not retain a scratch rejected by a version constraint or by a changed fork-ignore file (§21.4.1).
 
