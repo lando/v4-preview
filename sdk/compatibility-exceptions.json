@@ -882,33 +882,6 @@
     "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning. Separately, a registered safe whole-file suffix opts a recipe support file into rendering, so plain sources copy byte-for-byte without a template flag."
   },
   {
-    "fingerprint": "sha256:3c918e69d104d1c32f3f0d018ffea7e29c7cab3ba60752d091b4724cadad96e7",
-    "changeKind": "unsupported-construct",
-    "locations": [
-      {
-        "surface": "command:meta:global:config",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:meta:global:config:edit",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:meta:global:config:set",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:meta:global:config:unset",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:meta:global:config:validate",
-        "path": "$.anyOf"
-      }
-    ],
-    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
-  },
-  {
     "fingerprint": "sha256:3d4c11136494b13c88a84e02f723ca8e563197856c8a31bb97a17f672a54737f",
     "changeKind": "property-removed",
     "locations": [
@@ -1978,6 +1951,33 @@
     "justification": "Unreleased. Translator fragments and inputs embed the authored service config, which gains the optional dotenv object as one union arm per fragment. Previously captured fragments remain valid and an omitted dotenv changes nothing."
   },
   {
+    "fingerprint": "sha256:9369158660ff37ec2a3ad5560a7f3d24d877777c721908d1a90372bd57e43866",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:meta:global:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:meta:global:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key, and config edit results gain the output-only merged boolean. Only a document with an = in an environment name or an empty scheduled run stops decoding."
+  },
+  {
     "fingerprint": "sha256:971842038fa691cb5fcbc1db7c5dc0999ee259dcdaa4456d1067002ccd822bf7",
     "changeKind": "unsupported-construct",
     "locations": [
@@ -2248,33 +2248,6 @@
       }
     ],
     "justification": "Unreleased. Environment map keys now reject names containing = (#3046): the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name. Service environment, tooling and tooling-default env, and every input that embeds them gain one propertyNames pattern. Only a document with such a key stops decoding; dotted or hyphenated names and values containing = still decode."
-  },
-  {
-    "fingerprint": "sha256:9dfc543208d176e2952e982e1664bf8da6529f2a5c9f634ff1aa92056ff9583b",
-    "changeKind": "unsupported-construct",
-    "locations": [
-      {
-        "surface": "command:app:config",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:app:config:edit",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:app:config:set",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:app:config:unset",
-        "path": "$.anyOf"
-      },
-      {
-        "surface": "command:app:config:validate",
-        "path": "$.anyOf"
-      }
-    ],
-    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:9e030d323d2e4e41c74809352495d0e3d612db30f6b872e29dab361090782837",
@@ -2603,6 +2576,33 @@
       }
     ],
     "justification": "Unreleased. The config-lint rule registry gains `service.rails-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a Rails service with a database configuration hazard reports the new warning."
+  },
+  {
+    "fingerprint": "sha256:b94cf161c1c409599b05006ecd4188d39165d52d242dc2fc4affc1a5690dff44",
+    "changeKind": "unsupported-construct",
+    "locations": [
+      {
+        "surface": "command:app:config",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:edit",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:set",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:unset",
+        "path": "$.anyOf"
+      },
+      {
+        "surface": "command:app:config:validate",
+        "path": "$.anyOf"
+      }
+    ],
+    "justification": "Unreleased. Two reviewed changes meet in this union: environment map keys now reject names containing = (#3046), because the runtime receives each variable as NAME=value and splits at the first =, so such a name never reached a container under its authored name; and, already on main, a scheduled job's run rejects an empty command and gains the optional overlap key, and config edit results gain the output-only merged boolean. Only a document with an = in an environment name or an empty scheduled run stops decoding."
   },
   {
     "fingerprint": "sha256:c19085596235bb598224f12a8b7519198903d80d5da8e9c8cebfde576c27ed26",
