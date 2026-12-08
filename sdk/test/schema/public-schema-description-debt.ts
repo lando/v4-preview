@@ -160,8 +160,6 @@ export const GRANDFATHERED_SCHEMA_DESCRIPTION_IDS: ReadonlySet<string> = new Set
   "CliCommandInitEvent",
   "CliCommandRunEvent",
   "CliCommandErrorEvent",
-  "TaskDetailEvent",
-  "NotifyDesktopEvent",
   "CommandInvocationCorrelation",
   "KeymapConflictError",
   "SubscriberSelector",

@@ -34,5 +34,8 @@ export const NotifyDesktopEvent = Schema.TaggedStruct("notify.desktop", {
   urgency: Schema.optional(Schema.Literals(["info", "success", "failure"])).annotate({
     description: "Optional urgency hint for presentation consumers.",
   }),
+}).annotate({
+  description:
+    "Request to show a desktop notification. Publishers redact the title and body before publishing. Delivery depends on the renderer's notification support.",
 });
 export type NotifyDesktopEvent = typeof NotifyDesktopEvent.Type;
