@@ -1,0 +1,363 @@
+---
+id: php-settings
+provider: test
+timeout: 120000
+tags: [docs, php, service, ini, settings]
+---
+
+# Change PHP settings
+
+Set php.ini directives under `ini:` on a PHP service. Lando writes them to a file PHP reads after every other ini file, and `lando restart` applies a change without rebuilding the image.
+
+Run the commands from the app directory on your host. The examples use a PHP service named `appserver`.
+
+## Set a value
+
+Add `ini:` to the PHP service in `.lando.yml`. Each key is the directive name exactly as php.ini spells it, dots included:
+
+```yaml fixture="php-ini/.lando.yml"
+name: php-settings
+services:
+  appserver:
+    type: php:8.4
+    ini:
+      upload_max_filesize: 256M
+      post_max_size: 300M
+      date.timezone: America/New_York
+      display_errors: true
+```
+
+Or set one value at a time from the command line:
+
+```sh
+lando app:config:set services.appserver.ini.memory_limit 1G
+lando app:config:set 'services.appserver.ini["date.timezone"]' UTC
+```
+
+A directive with a dot in its name needs the bracket form, quoted for your shell. Without it, `ini.date.timezone` reads as a map named `date`, and Lando refuses the write.
+
+Then restart the app:
+
+```sh
+lando restart
+```
+
+On an app you haven't started yet, run `lando start` instead.
+
+## Check the value
+
+Ask PHP inside the service:
+
+```sh
+lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'
+```
+
+After the two commands above and a restart, that prints `1G 256M UTC`. Web requests get the same values as the command line.
+
+## Write text, booleans, and lists
+
+| You write | PHP gets |
+| --- | --- |
+| Text, such as `256M` or `America/New_York` | That exact text |
+| A number, such as `5000` | The number |
+| `true` or `false` | `On` or `Off` |
+| A list, for `extension` and `zend_extension` only | One line per item |
+
+Text always arrives as you wrote it. PHP's own ini files replace a bare word that names a constant with that constant's value, and Lando quotes the value so that can't happen. Set `user_agent: PHP_OS` and check it:
+
+```sh
+lando exec appserver -- php -r 'echo ini_get("user_agent"), PHP_EOL;'
+```
+
+It prints `PHP_OS`, not `Linux`.
+
+`error_reporting` is the one exception, because its value is normally a constant expression. Write it the way php.ini does:
+
+```sh
+lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'
+```
+
+`lando app:config:set` stores a value under `ini:` as text unless you say otherwise. Add `--type boolean` for `true` and `false`:
+
+```sh
+lando app:config:set services.appserver.ini.display_errors false --type boolean
+```
+
+## Read the file Lando writes
+
+Lando mounts `ini:` as a read-only file in the service:
+
+```sh
+lando exec appserver -- cat /usr/local/etc/php/conf.d/zzz-landofile.ini
+```
+
+For the Landofile at the top of this page, the file is:
+
+```ini
+; Lando writes this file from the ini: settings of this service in the Landofile.
+; Change them there, then run lando restart.
+date.timezone = 'America/New_York'
+display_errors = On
+post_max_size = 300M
+upload_max_filesize = 256M
+```
+
+Edit the Landofile to change these settings.
+
+## Know which setting wins
+
+PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last file to set a directive wins. From first to last:
+
+1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, and a 128M post size.
+2. Lando's own `zz-lando-xdebug.ini` and `zz-lando-mailpit.ini`, when you use those features.
+3. A file you mount yourself, such as `zz-custom.ini`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
+4. `zzz-landofile.ini`, your `ini:` settings.
+
+So `ini:` overrides the baseline and a mounted file on any directive they share. The mounted file still supplies every directive `ini:` doesn't mention.
+
+Anything that sets a value after PHP starts still wins over all four, as on any PHP install: `php -d memory_limit=64M` on a command line, or `ini_set()` in your code.
+
+## Change Xdebug settings
+
+Any `xdebug.*` directive goes under `ini:` like the rest, with three exceptions. While `xdebug:` is on, Lando owns `xdebug.mode`, `xdebug.client_host`, and `xdebug.client_port`, and refuses them under `ini:`. Choose the mode with `xdebug:` and switch it with `lando xdebug on` or `lando xdebug off`. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx).
+
+```yaml
+services:
+  appserver:
+    type: php:8.4
+    xdebug: debug
+    ini:
+      xdebug.start_with_request: yes
+```
+
+Lando reads a bare `yes` in a Landofile as text, so Xdebug gets the word `yes`.
+
+## Use `ini:` with your own image
+
+`ini:` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm` or `-bullseye` images, such as `image: php:8.4-fpm-bookworm`. These images read `/usr/local/etc/php/conf.d/`.
+
+Lando refuses `ini:` on any other `image:`, and on a service that builds its own image from a `build.context`, because it can't tell which directory that PHP reads. Mount your own `.ini` file into your image's scan directory with `mounts:`, or bake the settings into the image.
+
+`ini:` is for PHP services. On another service type, remove it or mount a file.
+
+## Pass settings to build steps
+
+`ini:` reaches the running service only. A `build.artifact` step runs while Lando builds the image, before the file exists, so PHP there sees the image's own settings. When a build step needs a different value, pass it on that command with `php -d`. Replace `warm-cache.php` with your script:
+
+```yaml
+services:
+  appserver:
+    type: php:8.4
+    build:
+      artifact:
+        - "php -d memory_limit=3G warm-cache.php"
+```
+
+## Fix a refused setting
+
+Lando checks `ini:` before it starts anything. Run the check yourself:
+
+```sh
+lando app:config:lint
+```
+
+`lando start` and `lando restart` refuse the same settings before they change anything.
+
+| Message | Fix |
+| --- | --- |
+| `ini keys are flat php.ini directive names, so date.timezone is one key, not a nested map.` | Write the dotted name as one key, `date.timezone: UTC`, or use the bracket form with `lando app:config:set` |
+| `"memory.limit!" is not a php.ini directive name.` | Use letters, digits, `_`, and `-`, with dots between segments |
+| `memory_limit takes one value; the target program keeps only the last of repeated lines.` | Give one value. Only `extension` and `zend_extension` take a list |
+| `error_reporting takes an integer or a constant expression such as E_ALL & ~E_DEPRECATED.` | Use constant names, integers, parentheses, and bitwise operators only |
+| `Service web sets ini, but its type does not render INI settings.` | Remove `ini:` from that service, or mount your own file with `mounts:` |
+| `ini sets xdebug.mode, which Lando manages while xdebug: is enabled.` | Set the mode with `xdebug:`. To own these settings, set `xdebug: false` and install Xdebug in your own image |
+| `An authored mount at /usr/local/etc/php/conf.d would replace /usr/local/etc/php/conf.d/zzz-landofile.ini, where Lando writes this service's ini: settings.` | Mount single files into that directory instead of the whole directory, or move the settings into your mounted file and remove `ini:` |
+| `This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image` | Mount your own `.ini` file into your image's scan directory, or remove `image:` to use Lando's PHP image |
+| `This PHP service builds its own image` | The same: mount your own file, or remove the build context |
+
+One value has no literal php.ini spelling: text that holds both a single quote and `${`. Lando refuses it; drop one of the two.
+
+If a value doesn't change after a restart, look for a later override. Run `lando exec appserver -- php --ini` to list the files PHP loaded, and check your code for `ini_set()`.
+
+<Guide>
+  <Scenario id="ini-plan" render={false} reason="The page's Landofile lints clean, and app:config:set writes flat ini keys, including the bracket form and typed values">
+    <Step name="landofile">
+      <UseFixture name="php-ini" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ini\":\\s*\\{\"upload_max_filesize\":\\s*\"256M\",\\s*\"post_max_size\":\\s*\"300M\",\\s*\"date\\.timezone\":\\s*\"America/New_York\",\\s*\"display_errors\":\\s*true\\}" } }} />
+    </Step>
+    <Step name="set-values">
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 1G" />
+      <Run command={`lando app:config:set 'services.appserver.ini["date.timezone"]' UTC`} />
+      <Run command="lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'" />
+      <Run command="lando app:config:set services.appserver.ini.display_errors false --type boolean" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"date\\.timezone\":\\s*\"UTC\",\\s*\"display_errors\":\\s*false,\\s*\"memory_limit\":\\s*\"1G\",\\s*\"error_reporting\":\\s*\"E_ALL & ~E_DEPRECATED\"" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Hidden reason="A dotted selector without brackets is refused with the bracket form, and the Landofile is left alone">
+      <Step name="dotted-selector-refused">
+        <Verify command="lando app:config:set services.appserver.ini.session.name APP --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.nested-map\"[\\s\\S]*session\\.name is one key, not a nested map[\\s\\S]*lando app:config:set 'services\\.<service>\\.ini\\[\\\\\"session\\.name\\\\\"\\]' <value>" } }} />
+        <Verify file="php-ini/.lando.yml" expect={{ not: { regex: "session" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A key that is not a directive name is refused at write time">
+      <Step name="bad-key-refused">
+        <Verify command={`lando app:config:set 'services.appserver.ini["memory.limit!"]' 1G --format=json`} expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.key\"[\\s\\S]*is not a php\\.ini directive name" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="extension takes a list, and a number stays valid">
+      <Step name="list-and-number">
+        <Run command={`lando app:config:set services.appserver.ini.extension '["a.so","b.so"]' --type json`} />
+        <Run command="lando app:config:set services.appserver.ini.max_input_vars 5000 --type number" />
+        <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="nested-map-lint" render={false} reason="A nested map authored under ini is a lint error that names the dotted key and the bracket selector">
+    <Step name="lint">
+      <UseFixture name="nested-ini" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.nested-map\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"services\",\\s*\"appserver\",\\s*\"ini\",\\s*\"date\"\\],\\s*\"message\":\\s*\"ini keys are flat php\\.ini directive names, so date\\.timezone is one key, not a nested map\\." } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="value-errors" render={false} reason="A list on a single-value directive and a non-expression error_reporting are lint and planning errors">
+    <Step name="lint">
+      <UseFixture name="php-ini" />
+      <Run command="lando app:config:set services.appserver.ini.error_reporting 'E_ALL and stuff'" />
+      <Run command={`lando app:config:set services.appserver.ini.memory_limit '["1G","2G"]' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.value\"[^}]*\"message\":\\s*\"error_reporting takes an integer or a constant expression such as E_ALL & ~E_DEPRECATED\\.\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.not-repeatable\"[^}]*\"message\":\\s*\"memory_limit takes one value; the target program keeps only the last of repeated lines\\.\"" } }} />
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "invalid values" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="non-php-type" render={false} reason="ini on a service type that renders no INI settings is refused with the mounts remediation">
+    <Step name="lint">
+      <UseFixture name="php-ini" />
+      <Run command="lando app:config:set services.web.type nginx" />
+      <Run command="lando app:config:set services.web.ini.memory_limit 1G" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"services\",\\s*\"web\",\\s*\"ini\"\\],\\s*\"message\":\\s*\"Service web sets ini, but its type does not render INI settings\\.\",\\s*\"suggestion\":\\s*\"Remove ini, or mount your own file with mounts:\\.\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="xdebug-managed-keys" render={false} reason="With xdebug on, other xdebug directives pass and the three managed ones are refused at their key">
+    <Step name="ordinary-key">
+      <UseFixture name="php-ini" />
+      <Run command="lando app:config:set services.appserver.xdebug debug" />
+      <Run command={`lando app:config:set 'services.appserver.ini["xdebug.start_with_request"]' yes`} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="managed-keys">
+      <Run command={`lando app:config:set 'services.appserver.ini["xdebug.mode"]' develop`} />
+      <Run command={`lando app:config:set 'services.appserver.ini["xdebug.client_host"]' 10.0.0.1`} />
+      <Run command={`lando app:config:set 'services.appserver.ini["xdebug.client_port"]' 9000`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.managed-key") | .path | join("/")] | join(",")'`} expectExit={1} expect={{ stdout: "services/appserver/ini/xdebug.client_host,services/appserver/ini/xdebug.client_port,services/appserver/ini/xdebug.mode\n" }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"message\":\\s*\"ini sets xdebug\\.mode, which Lando manages while xdebug: is enabled\\.\",\\s*\"suggestion\":\\s*\"Choose the mode with xdebug: " } }} />
+    </Step>
+    <Hidden reason="With xdebug off the same keys are ordinary directives">
+      <Step name="xdebug-off">
+        <Run command="lando app:config:set services.appserver.xdebug false --type boolean" />
+        <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="reserved-mount" render={false} reason="A mount over the conf.d directory or the generated file is refused; a sibling file mount is fine">
+    <Step name="sibling-file">
+      <UseFixture name="php-ini" />
+      <Run command={`lando app:config:set 'services.appserver.mounts[+]' '{"source":"./custom.ini","target":"/usr/local/etc/php/conf.d/zz-custom.ini","readOnly":true}' --type json`} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="directory">
+      <Run command={`lando app:config:set 'services.appserver.mounts[+]' '{"source":"./conf.d","target":"/usr/local/etc/php/conf.d"}' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.reserved-mount\"[^}]*\"path\":\\s*\\[\"services\",\\s*\"appserver\",\\s*\"ini\"\\],\\s*\"message\":\\s*\"An authored mount at /usr/local/etc/php/conf\\.d would replace /usr/local/etc/php/conf\\.d/zzz-landofile\\.ini, where Lando writes this service's ini: settings\\.\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="custom-image" render={false} reason="ini is refused on an image or build Lando cannot prove official, and accepted on an official PHP image">
+    <Step name="unproven-image">
+      <UseFixture name="php-ini" />
+      <Run command="lando app:config:set services.appserver.image ghcr.io/acme/php:8.4" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.unproven-runtime\"[^}]*\"message\":\\s*\"This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image[^\"]*\",\\s*\"suggestion\":\\s*\"Mount your own \\.ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image\\.\"" } }} />
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "invalid values" }} />
+    </Step>
+    <Step name="official-image">
+      <Run command="lando app:config:set services.appserver.image php:8.4-fpm-bookworm" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="own-build" render={false} reason="ini is refused on a PHP service that builds its own image from a context">
+    <Step name="lint">
+      <UseFixture name="php-ini" />
+      <Run command={`lando app:config:set services.appserver.build '{"context":"."}' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"settings\\.unproven-runtime\"[^}]*\"message\":\\s*\"This PHP service builds its own image" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ini-restart" layer="e2e" timeout={600000} tags={["@smoke"]} render={false} reason="A stock PHP service starts with its ini values, and a restart applies changed ones">
+    <Step name="start">
+      <UseFixture name="php-ini" />
+      <Run command="lando start" />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)512M 256M America/New_York\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- cat /usr/local/etc/php/conf.d/zzz-landofile.ini" expect={{ stdout: { regex: "; Change them there, then run lando restart\\.\\r?\\ndate\\.timezone = 'America/New_York'\\r?\\ndisplay_errors = On\\r?\\npost_max_size = 300M\\r?\\nupload_max_filesize = 256M\\r?\\n" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 1G" />
+      <Run command={`lando app:config:set 'services.appserver.ini["date.timezone"]' UTC`} />
+      <Run command="lando app:config:set services.appserver.ini.user_agent PHP_OS" />
+      <Run command="lando restart" />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("upload_max_filesize"), " ", ini_get("date.timezone"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)1G 256M UTC\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("user_agent"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)PHP_OS\\r?\\n" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ini-precedence" layer="e2e" timeout={900000} render={false} reason="ini beats the baseline and a mounted drop-in, build steps do not see it, and an ini change keeps the built image">
+    <Step name="start">
+      <UseFixture name="php-ini-build" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="file-order">
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("max_input_vars"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)1G 5000 128M\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- php --ini" expect={{ stdout: { regex: "10-lando-baseline\\.ini[\\s\\S]*zz-custom\\.ini[\\s\\S]*zzz-landofile\\.ini" } }} />
+      <Verify command="lando exec appserver -- curl -s http://localhost/ini-probe.php" expect={{ stdout: { regex: "(?:^|\\n)1G 5000\\r?\\n" } }} />
+    </Step>
+    <Step name="runtime-overrides">
+      <Verify command={`lando exec appserver -- php -d memory_limit=64M -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)64M\\r?\\n" } }} />
+      <Verify command={`lando exec appserver -- php -r 'ini_set("memory_limit", "96M"); echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)96M\\r?\\n" } }} />
+    </Step>
+    <Step name="read-only-file">
+      <Verify command="lando exec appserver -- sh -c 'echo x >> /usr/local/etc/php/conf.d/zzz-landofile.ini || echo refused'" expect={{ stdout: { regex: "refused" } }} />
+    </Step>
+    <Step name="build-steps-do-not-see-ini">
+      <Verify command="lando exec appserver -- cat /opt/build-memory-limit" expect={{ stdout: { regex: "memory_limit => \\d+M => \\d+M" } }} />
+      <Verify command="lando exec appserver -- cat /opt/build-memory-limit-d" expect={{ stdout: { regex: "memory_limit => 3G => 3G" } }} />
+    </Step>
+    <Step name="change-keeps-image">
+      <Run command="lando exec appserver -- cp /opt/lando-built-at /app/built-at.before" />
+      <Run command="lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'" />
+      <Run command="lando app:config:set services.appserver.ini.display_errors true --type boolean" />
+      <Run command="lando app:config:set services.appserver.ini.memory_limit 768M" />
+      <Run command="lando restart" />
+      <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("display_errors"), " ", var_export(error_reporting() === (E_ALL & ~E_DEPRECATED), true), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)768M 1 true\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- sh -c 'cmp /opt/lando-built-at /app/built-at.before && echo same-image'" expect={{ stdout: { regex: "same-image" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Customize PHP](./php-customization.mdx) for extensions, a whole php.ini file, or your own image
+- [Change upload size limits](./php-upload-limits.mdx)
+- [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)

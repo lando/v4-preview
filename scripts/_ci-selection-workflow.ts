@@ -2,7 +2,7 @@ import { setupBunAction } from "./_bun-workflow.ts";
 import { allowReadyPullRequest } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
 import { LINUX_X64_TEST_RUNNER } from "./ci-platforms.ts";
-import { CI_JOB_TIERS, jobCondition, jobSelected } from "./ci-selection.ts";
+import { CI_JOB_TIERS, jobCondition, tierImplies } from "./ci-selection.ts";
 
 const setup = `      - uses: ${pinnedAction("actions/checkout")}
         with:
@@ -16,9 +16,17 @@ ${setup}
         env:
           CI_PROFILE: \${{ needs.selection.outputs.profile }}
           CI_BROAD: \${{ needs.selection.outputs.broad }}
+          CI_MERGE_QUEUE: \${{ needs.selection.outputs.merge_queue }}
+          CI_ARM64_PLANNING_CHANGES: \${{ needs.selection.outputs.arm64_planning_changes }}
           CI_NEEDS: \${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
 `;
+
+/** Every job the terminal `ci` gate validates; the isolated-install experiment may fail. */
+export const CI_GATE_NEEDS: readonly string[] = [
+  "selection",
+  ...Object.keys(CI_JOB_TIERS).filter((id) => id !== "bun-install-isolated-experiment"),
+];
 
 export const applyCiSelection = (workflow: string): string => {
   const start = workflow.indexOf("jobs:\n") + "jobs:\n".length;
@@ -42,7 +50,7 @@ export const applyCiSelection = (workflow: string): string => {
         if (!needTier) throw new TypeError(`CI prerequisite has no selection tier: ${need}`);
         const result = `needs['${need}'].result`;
         const success = `${result} == 'success'`;
-        if (tier === "broad" || jobSelected(needTier, { broad: false, profile: tier })) return success;
+        if (tierImplies(tier, needTier)) return success;
         return `(${success} || (${result} == 'skipped' && !(${jobCondition(needTier)})))`;
       });
       const body = block.replace(/^ {4}needs: .+\n/m, "").replace(/^ {4}if: .+\n/m, "");
@@ -62,6 +70,8 @@ export const applyCiSelection = (workflow: string): string => {
       broad: \${{ steps.select.outputs.broad }}
       reason: \${{ steps.select.outputs.reason }}
       provider_changes: \${{ steps.select.outputs.provider_changes }}
+      merge_queue: \${{ steps.select.outputs.merge_queue }}
+      arm64_planning_changes: \${{ steps.select.outputs.arm64_planning_changes }}
     steps:
 ${setup}
       - name: Select CI profile
@@ -72,9 +82,7 @@ ${setup}
         run: bun run scripts/select-ci.ts
 ${selected}
   ci:
-    needs: [selection, ${Object.keys(CI_JOB_TIERS)
-      .filter((id) => id !== "bun-install-isolated-experiment")
-      .join(", ")}]
+    needs: [${CI_GATE_NEEDS.join(", ")}]
     if: \${{ !cancelled() && (${allowReadyPullRequest}) }}
     runs-on: ${LINUX_X64_TEST_RUNNER}
     timeout-minutes: 5

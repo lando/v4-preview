@@ -1,0 +1,4 @@
+name: quiet-progress-demo
+services:
+  web:
+    type: nginx

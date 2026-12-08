@@ -6,6 +6,7 @@ import { compileRecipeSource, renderRecipeSnapshot } from "@lando/sdk/recipes";
 import { Effect, Result } from "effect";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source";
 import { resolveRecipeRef } from "../../src/recipes/source";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
 
 const withRoot = async (run: (root: string) => Promise<void>) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "recipe-extends-")));
@@ -17,8 +18,13 @@ const withRoot = async (run: (root: string) => Promise<void>) => {
 };
 const yaml = (id: string, extra = "") =>
   `id: ${id}\ntitle: ${id}\ndescription: Inheritance\nversion: 1.0.0\nconfig:\n${extra}`;
+const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 const resolve = (root: string, id: string) =>
-  Effect.runPromise(resolveRecipeRef(`./${id}`, { cwd: root }).pipe(Effect.flatMap(resolveRecipeSource)));
+  Effect.runPromise(
+    resolveRecipeRef(`./${id}`, { cwd: root, recipeTsConsent: refuseRecipeTs }).pipe(
+      Effect.flatMap((resolved) => resolveRecipeSource(resolved, { recipeTsConsent: refuseRecipeTs })),
+    ),
+  );
 
 test.each([false, true])(
   "composes actual parent config before child variants when enabled is %s",
@@ -73,7 +79,7 @@ variants:
           sourceKind: "local",
           packageName: "child",
           assets: [],
-          configLayers: resolution.configLayers,
+          configLayers: resolution.configLayers.map(({ value }) => value),
         }),
       );
       const output = Result.getOrThrow(renderRecipeSnapshot(manifest.snapshot, { enabled }));

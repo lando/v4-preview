@@ -3,10 +3,10 @@ import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { appsScratchDestroySpec } from "../../src/cli/command-specs/apps/scratch/destroy.ts";
+import { splitCommandTokens } from "../../src/cli/command-tokens.ts";
 import { flagDefinitionsForCommand } from "../../src/cli/compiled-argv.ts";
 import { specOwnerPolicy } from "../../src/cli/flag-claims.ts";
 import { validateCommandCliFlags } from "../../src/cli/flag-value-validation.ts";
-import { splitCommandTokens } from "../../src/cli/invocation.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 import {
   pluginFlagDefinitions,
@@ -145,7 +145,7 @@ describe("confirmation argv and help", () => {
       const spec = appsScratchDestroySpec;
       // When
       const error = validateCommandCliFlags({
-        argv: ["scratch-id", flag],
+        tokens: { argv: ["scratch-id", flag], tailStart: 2 },
         definitions: flagDefinitionsForCommand(spec),
         allowUnknownFlags: spec.strict === false,
       });

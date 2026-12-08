@@ -1,0 +1,22 @@
+id: two-mistakes
+title: Two mistakes
+description: An invalid service field and a misspelled option in one recipe.
+version: 1.0.0
+options:
+  worker:
+    type:
+      kind: boolean
+    default: false
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      webroot: false
+variants:
+  - when: options.wroker
+    config:
+      services:
+        worker:
+          type: lando
+          image: busybox:1.37

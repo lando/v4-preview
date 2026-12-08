@@ -173,7 +173,6 @@ const run = (landofile: LandofileShape, failOn?: string) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("test")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

@@ -1,5 +1,5 @@
-import { AmbiguousConfigFile } from "@lando/paths/config-sources";
-import { ConfigError } from "@lando/sdk/errors";
+import { configRootFailure } from "@lando/engine/config/roots";
+import type { ConfigError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
 import {
@@ -40,9 +40,8 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError |
       Effect.try({
         try: () => renderShellenv(shellenvShellFromInput(input), shellenvDataRoot(invocation.env)),
         catch: (error) => {
-          if (error instanceof AmbiguousConfigFile) return new ConfigError(error);
           if (error instanceof ShellenvInstallRecordError) return error;
-          throw error;
+          return configRootFailure(error);
         },
       }),
     ),

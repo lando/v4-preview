@@ -1,0 +1,6 @@
+services:
+  appserver:
+    schedule: !override
+      - name: nightly
+        every: "@daily"
+        run: "echo nightly"

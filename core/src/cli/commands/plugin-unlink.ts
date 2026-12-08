@@ -3,7 +3,7 @@ import { isPluginUnlinkNotLinkedCause, revertPluginLink } from "@lando/engine/op
 import { type LandoCommandError, NotImplementedError, PluginManifestError } from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { resolvePluginsRoot } from "./plugin-roots";
+import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
 export class PluginUnlinkNotLinkedError extends Schema.TaggedError<PluginUnlinkNotLinkedError>()(
   "PluginUnlinkNotLinkedError",
@@ -73,9 +73,7 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
       });
     },
   });
-  yield* invalidateAppToolingCaches({
-    ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-  });
+  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot) });
   return revertedResult;
 });
 

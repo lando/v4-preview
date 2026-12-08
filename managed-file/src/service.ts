@@ -76,15 +76,16 @@ export type { LedgerEntry, LedgerState } from "./ledger.ts";
 
 // ----- Backend seam (disk vs in-memory) -----------------------------------
 
-/** Commit-time precondition for an ensured-block write. */
-export interface CommitGuard {
-  /** Bytes the decision was computed from. */
-  readonly observed: string | null;
+/** Commit-time precondition for a guarded write. */
+export type CommitGuard = {
   /** Resolved base the relative path must still stay inside. */
   readonly base: string;
   /** Relative path re-resolved for containment at commit. */
   readonly relPath: string;
-}
+} & (
+  | { readonly observed: string | null; readonly createOnly?: never }
+  | { readonly observed: null; readonly createOnly: true }
+);
 
 /**
  * The IO + ledger seam the service is built over. The disk `Live` backend and
@@ -122,9 +123,8 @@ export interface ManagedFileBackend {
   ) => Effect.Effect<number | undefined, ManagedFileError>;
   /**
    * Atomic, interrupt-safe write; `mode` pins exact POSIX perms (e.g. `0o600`
-   * backups). A `guard` revalidates containment and re-reads the target after
-   * staging, immediately before the rename; `stale` means the bytes changed and
-   * nothing was committed.
+   * backups). A `guard` revalidates containment after staging and checks the
+   * target at publication; `stale` means the precondition failed and nothing was committed.
    */
   readonly writeAtomic: (
     abs: string,
@@ -298,7 +298,7 @@ const buildEntry = Effect.fnUntraced(function* (
   marker: string,
   lastWrittenChecksum: string,
   sourceHash: string,
-  operation: "manage" | "detect-adoption",
+  operation: "create" | "manage" | "detect-adoption",
   existing: LedgerEntry | undefined,
   backup?: string,
 ): Effect.fn.Return<LedgerEntry | undefined, ManagedFileError> {
@@ -354,17 +354,17 @@ const decideFile = (
         const desiredFile = composeFileContent(mf.format, marker, body);
         const desiredChecksum = sha256Hex(desiredFile);
 
-        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
-          return { action: "skip-adopted", relPath, abs };
         if (disk === null) {
           return {
             action: "create",
             relPath,
             abs,
             write: desiredFile,
-            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredChecksum, sourceHash, "manage", entry),
+            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredChecksum, sourceHash, "create", entry),
           };
         }
+        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
+          return { action: "skip-adopted", relPath, abs };
 
         const markerPresent = hasFileMarker(mf.format, disk, marker);
         if (!markerPresent) {
@@ -513,9 +513,6 @@ const decideBlock = (
             ? { found: false, slice: "", before: "", after: "" }
             : findBlock(prefix, marker, disk);
 
-        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
-          return { action: "skip-adopted", relPath, abs };
-
         if (disk === null) {
           const newContent = insertBlock(disk, desiredBlock);
           return {
@@ -523,9 +520,11 @@ const decideBlock = (
             relPath,
             abs,
             write: newContent,
-            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredSliceHash, sourceHash, "manage", entry),
+            ledgerNext: yield* buildEntry(mf, relPath, marker, desiredSliceHash, sourceHash, "create", entry),
           };
         }
+        if (ledgerTransitions.step("manage", entry?.state ?? "absent")._tag === "Settled")
+          return { action: "skip-adopted", relPath, abs };
 
         if (!location.found) {
           if (entry) {
@@ -996,15 +995,23 @@ export const makeManagedFileService = (
             // An ensured block keeps the mode of the file it edits; a new file takes the default.
             const mode =
               decision.ensure === undefined ? undefined : yield* backend.modeOf(decision.abs, "apply");
-            if (decision.ensure !== undefined) {
-              // The guard revalidates containment and re-reads the target after staging,
-              // immediately before the rename, so an edit landing during the write wins.
+            const createOnly = decision.action === "create" && decision.ensure === undefined;
+            if (decision.ensure !== undefined || createOnly) {
               const committed = yield* backend.writeAtomic(decision.abs, write, "apply", mode, {
-                observed: decision.ensure.observed,
+                ...(createOnly
+                  ? { observed: null, createOnly: true }
+                  : { observed: decision.ensure?.observed ?? null }),
                 base,
                 relPath: mf.path,
               });
               if (committed === "stale") {
+                const changed = (current: Decision) => {
+                  const remediation = `${current.relPath} changed while Lando was updating it; run the command again.`;
+                  return publishLifecycle("managed-file-conflict-detected", mf, current).pipe(
+                    Effect.andThen(fail("conflict", "apply", { path: current.relPath, remediation })),
+                  );
+                };
+                if (createOnly) return yield* changed(decision);
                 const fresh = yield* backend.readRawMaybe(decision.abs, "apply");
                 const retried = yield* decideOne(
                   backend,
@@ -1015,13 +1022,7 @@ export const makeManagedFileService = (
                   new Map([[decision.abs, fresh]]),
                   scope.defaultBase,
                 );
-                const changed = () => {
-                  const remediation = `${retried.relPath} changed while Lando was updating it; run the command again.`;
-                  return publishLifecycle("managed-file-conflict-detected", mf, retried).pipe(
-                    Effect.andThen(fail("conflict", "apply", { path: retried.relPath, remediation })),
-                  );
-                };
-                if (retried.failConflict) return yield* changed();
+                if (retried.failConflict) return yield* changed(retried);
                 if (retried.write === undefined) {
                   record(mf, retried);
                   yield* publishLifecycle("managed-file-skipped", mf, retried);
@@ -1035,7 +1036,7 @@ export const makeManagedFileService = (
                   base,
                   relPath: mf.path,
                 });
-                if (second === "stale") return yield* changed();
+                if (second === "stale") return yield* changed(retried);
               }
             } else {
               yield* backend.writeAtomic(decision.abs, write, "apply", mode);
@@ -1310,6 +1311,8 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
   readonly privateFileAccess: PrivateFileAccess;
   /** Test seam: runs inside the commit guard's window, after staging and before the re-read. */
   readonly beforeCommitCheck?: () => Promise<void> | void;
+  /** Test seam for filesystem publication and cleanup failures. */
+  readonly atomicWrite?: typeof writeFileAtomicScoped;
 }): Effect.fn.Return<ManagedFileBackend> {
   const stateStore = makeStateStore({ privateFileAccess: options.privateFileAccess });
 
@@ -1455,14 +1458,22 @@ export const makeDiskBackend = Effect.fnUntraced(function* (options: {
           }),
       }),
     writeAtomic: (abs, content, operation, mode, guard) =>
-      writeFileAtomicScoped(abs, content, {
+      (options.atomicWrite ?? writeFileAtomicScoped)(abs, content, {
         ...(mode === undefined ? {} : { mode }),
         privateFileAccess: options.privateFileAccess.enforce,
         ...(guard === undefined
           ? {}
           : {
+              createOnly: guard.createOnly === true,
               beforeCommit: async () => {
                 await options.beforeCommitCheck?.();
+                if (guard.createOnly) {
+                  // Check the parent without resolving a leaf that the no-replace
+                  // publication must treat as an occupied name, even if dangling.
+                  const parent = await resolveContained(guard.base, dirname(guard.relPath));
+                  if (parent !== dirname(abs)) throw containmentError(operation, guard.relPath);
+                  return;
+                }
                 const resolved = await resolveContained(guard.base, guard.relPath);
                 if (resolved === null || resolved !== abs) throw containmentError(operation, guard.relPath);
                 const read = await readRawFile(abs);

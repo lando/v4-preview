@@ -1,6 +1,6 @@
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { BUNDLED_RECIPES } from "../bundled.ts";
 import {
   type CompiledRecipeDecomposerFactory,
   makeCompiledRecipeDecomposer,

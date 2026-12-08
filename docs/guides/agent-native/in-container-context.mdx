@@ -105,8 +105,13 @@ Every connection carries:
 | `state` | `active`, `inactive`, or `unknown`. `active` means the service is running and, for a `host` address, Lando saw the port actually published. It never means the service is healthy |
 
 Every `assigned` connection also carries `port`, a copyable `url` without any
-password, and `alternateUrls` for the same address under another scheme. A
-`pending` connection has none of those. It's a configured host port that the
+password, and `alternateUrls` for the same address under another scheme. The
+one exception is a database that no URI can name exactly, such as a PostgreSQL
+database called `.` or `..`: URL parsers drop those names from the path, so the
+URL would connect to a different database. That connection has no `url` or
+`alternateUrls`. It carries the exact `database` and `user` instead, and you
+pass `host`, `port`, `database`, and `user` to your client as separate settings.
+A `pending` connection has none of those. It's a configured host port that the
 provider hasn't assigned. Lando doesn't invent a port for it, and its `state` is
 only ever `inactive` or `unknown`.
 

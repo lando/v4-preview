@@ -11,9 +11,22 @@ export const InspectState = Schema.Struct({
   Restarting: Schema.optionalKey(Schema.Boolean),
 });
 
+/** The container-inspect `Mounts` fields that prove a creation-time bind. Engines omit `Source` and `RW` on tmpfs and some volume entries. */
+export const InspectMounts = Schema.Array(
+  Schema.Struct({
+    Source: Schema.optionalKey(Schema.String),
+    Destination: Schema.String,
+    RW: Schema.optionalKey(Schema.Boolean),
+  }),
+);
+
 const decodeInspectedContainer = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ Id: Schema.optionalKey(Schema.String), State: Schema.optionalKey(InspectState) }),
+    Schema.Struct({
+      Id: Schema.optionalKey(Schema.String),
+      State: Schema.optionalKey(InspectState),
+      Mounts: Schema.optionalKey(InspectMounts),
+    }),
   ),
 );
 
@@ -41,11 +54,16 @@ export const notRunningState = (status: ServiceRunObservation["status"]): NotRun
 /**
  * Whether a container can take an exec, judged from one inspection. `not-running` means starting
  * the app is the remedy; `inconclusive` covers a running, paused, or restarting container and any
- * inspection that failed or could not be decoded, and keeps the inspected id when there was one.
+ * inspection that failed or could not be decoded, and keeps the inspected id and mounts when there
+ * were some.
  */
 export type ExecTargetObservation =
   | { readonly _tag: "not-running"; readonly containerState: "absent" | NotRunningState }
-  | { readonly _tag: "inconclusive"; readonly containerId?: string };
+  | {
+      readonly _tag: "inconclusive";
+      readonly containerId?: string;
+      readonly mounts?: typeof InspectMounts.Type;
+    };
 
 const INCONCLUSIVE: ExecTargetObservation = { _tag: "inconclusive" };
 
@@ -59,8 +77,10 @@ const observationFromInspect = (response: {
   if (Option.isNone(decoded)) return INCONCLUSIVE;
   const state = notRunningState(runObservationFromInspectState(decoded.value.State).status);
   if (state !== undefined) return { _tag: "not-running", containerState: state };
-  const id = decoded.value.Id;
-  return id === undefined || id.length === 0 ? INCONCLUSIVE : { _tag: "inconclusive", containerId: id };
+  const { Id: id, Mounts: mounts } = decoded.value;
+  return id === undefined || id.length === 0
+    ? INCONCLUSIVE
+    : { _tag: "inconclusive", containerId: id, ...(mounts === undefined ? {} : { mounts }) };
 };
 
 /**

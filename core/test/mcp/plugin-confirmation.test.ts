@@ -6,6 +6,7 @@ import { RedactionService } from "@lando/redaction/service";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Effect, Layer, Schema } from "effect";
 import { mcpRegistryWithPlugins } from "../../src/cli/commands/meta/mcp-plugins";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { CommandConfirmationError } from "../../src/cli/require-confirmation";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { pluginFixtureGraph } from "./plugin-fixture";
@@ -37,6 +38,7 @@ const fixture = () => {
         serviceLayer.pipe(
           Layer.provide(
             Layer.succeed(McpRuntimeConfig, {
+              builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
               cwd: process.cwd(),
               env: { ...process.env },
               commandEntries: registry.commandEntries,

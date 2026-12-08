@@ -86,6 +86,8 @@ services:
     stop_grace_period: 30s
 ```
 
+Lando applies both settings when it creates the container. To see the values a service's container has now, read `services[].stop` in `lando info --format=json`, as shown in [Check the stop signal and grace period](../tutorial/app-lifecycle.mdx#check-the-stop-signal-and-grace-period).
+
 Set `stop_signal` yourself even when your image declares one. Lando doesn't use the image's stop signal for a `command:` you set. You can't use `SIGCHLD` or `SIGURG`, because Lando uses them itself. Lando rejects either one before it starts a container.
 
 ## What supervision covers

@@ -65,7 +65,6 @@ describe("agent relay worker runtime", () => {
         const registry = Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            capabilities: Effect.succeed(provider.capabilities),
             select: (plan) => {
               selected.push(plan);
               return Effect.succeed(provider);
@@ -221,7 +220,6 @@ describe("agent relay worker runtime", () => {
           Effect.provideService(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              capabilities: Effect.succeed(provider.capabilities),
               select: () => Effect.succeed(provider),
             }),
           ),
@@ -275,7 +273,6 @@ describe("agent relay worker runtime", () => {
           return Layer.succeed(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              capabilities: Effect.succeed(runtimeProviderService.capabilities),
               select: () => Effect.succeed(runtimeProviderService),
             }),
           );
@@ -335,7 +332,6 @@ describe("agent relay worker runtime", () => {
           return Layer.succeed(
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
-              capabilities: Effect.succeed(runtimeProviderService.capabilities),
               select: () => Effect.succeed(runtimeProviderService),
             }),
           );

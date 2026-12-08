@@ -10,11 +10,9 @@ import {
   normalizeHostPlatform,
   resolveLandoRoots,
 } from "@lando/paths";
-import { AmbiguousConfigFile } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction";
-
 import {
-  ConfigError,
+  type ConfigError,
   type HostChangeFailedError,
   type PrivilegeError,
   causeMessage,
@@ -36,6 +34,7 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { makeStateStore } from "@lando/state-store/service";
 import { type Context, DateTime, Effect, Option, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
+import { configRootFailure } from "../config/roots.ts";
 import { defaultPosixShellProfilePath } from "../host/shell-profile";
 import { hostChangeStepRunner } from "../host-changes/apply.ts";
 import { privilegePurpose } from "../host-changes/plan.ts";
@@ -1665,10 +1664,7 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
 > {
   const roots = yield* Effect.try({
     try: () => uninstallRoots(options),
-    catch: (error) => {
-      if (error instanceof AmbiguousConfigFile) return new ConfigError(error);
-      throw error;
-    },
+    catch: configRootFailure,
   });
   const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
   const privilege = yield* Effect.serviceOption(PrivilegeService);

@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt";
 import { CommandWarnings, makeCommandWarnings } from "@lando/engine/services/command-warnings";
-import { LandofileParseError } from "@lando/sdk/errors";
-import { LandofileService } from "@lando/sdk/services";
+import { LandofileParseError, LandofileValidationError } from "@lando/sdk/errors";
+import { AppPlanner, LandofileService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
 import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild";
 import { restartSpec } from "../../src/cli/command-specs/app/restart";
 import { startSpec } from "../../src/cli/command-specs/app/start";
+import { storageResetSpec } from "../../src/cli/command-specs/app/storage/reset";
 import { type AppRuntimeServices, makeLandoRuntime } from "../../src/runtime/layer";
+import { literalLandofile } from "../_support/value-contracts.ts";
 
 describe("start-like command preflight notices", () => {
   for (const spec of [startSpec, restartSpec, rebuildSpec]) {
@@ -48,7 +53,7 @@ describe("start-like command preflight notices", () => {
     const warnings = makeCommandWarnings({ failureNotices: true });
     const runtime = Layer.mergeAll(
       makeLandoRuntime({ bootstrap: "app", telemetry: false }),
-      Layer.succeed(ConfirmationPrompt, { confirm: () => Effect.succeed("declined") }),
+      Layer.succeed(ConfirmationPrompt, { canPresent: true, confirm: () => Effect.succeed("declined") }),
       Layer.succeed(LandofileService, { discover: Effect.die("Unexpected app discovery") }),
     );
 
@@ -66,4 +71,52 @@ describe("start-like command preflight notices", () => {
     });
     expect(await Effect.runPromise(warnings.failureNotices)).toEqual([]);
   });
+  for (const [spec, flags] of [
+    [startSpec, {}],
+    [restartSpec, {}],
+    [rebuildSpec, { yes: true }],
+    [storageResetSpec, { yes: true, service: ["web"] }],
+  ] as const) {
+    test(`${spec.id} plans with live provider capabilities`, async () => {
+      // Given: an app whose planning is stopped once the planner records the capability source asked for.
+      const root = await realpath(await mkdtemp(join(tmpdir(), "lando-start-capabilities-")));
+      const planned: unknown[] = [];
+      const stop = new LandofileValidationError({
+        message: "Stop after planning.",
+        file: join(root, ".lando.yml"),
+        issues: [],
+        remediation: "None.",
+      });
+      const runtime = Layer.mergeAll(
+        makeLandoRuntime({ bootstrap: "app", telemetry: false }),
+        Layer.succeed(
+          LandofileService,
+          LandofileService.of({
+            discover: Effect.succeed(literalLandofile({ name: "start-capabilities", services: {} }, root)),
+          }),
+        ),
+        Layer.succeed(
+          AppPlanner,
+          AppPlanner.of({
+            plan: (_landofile, options) => {
+              planned.push(options?.capabilities);
+              return Effect.fail(stop);
+            },
+          }),
+        ),
+      );
+      const command: Effect.Effect<unknown, unknown, AppRuntimeServices> = spec.run({ flags });
+
+      try {
+        // When: the command runs its refresh preflight.
+        const error = await Effect.runPromise(command.pipe(Effect.provide(runtime), Effect.flip));
+
+        // Then: planning asked for the live capabilities of the app's provider.
+        expect(error).toBe(stop);
+        expect(planned).toEqual(["live"]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
 });

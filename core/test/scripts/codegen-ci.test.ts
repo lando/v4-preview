@@ -438,7 +438,7 @@ describe("ci workflow codegen", () => {
         "run: git diff --exit-code -- plugins/file-sync-mutagen/mutagen-versions.json",
       );
       expect(workflow).not.toContain(
-        "git diff --exit-code -- core/src/plugins/generated core/src/recipes/bundled.ts",
+        "git diff --exit-code -- core/src/plugins/generated scaffold/src/generated/bundled-recipes.ts",
       );
       expect(workflow).toContain(
         "needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]",
@@ -643,7 +643,7 @@ describe("ci workflow codegen", () => {
       expect(workflow).toContain("name: lando-linux-x64");
       expect(workflow).toContain('LANDO_GUIDE_E2E: "1"');
       expect(workflow).toContain(
-        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/2',
+        'run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --shard=${{ matrix.shard }}/3',
       );
       expect(workflow).toContain(
         "name: guide-scenario-transcripts-${{ github.run_id }}-${{ matrix.runs-on }}-shard${{ matrix.shard }}.zip",

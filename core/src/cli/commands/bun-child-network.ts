@@ -1,3 +1,4 @@
+import { withConfigRootResolution } from "@lando/engine/config/roots";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import {
@@ -59,7 +60,10 @@ export const projectBunChildNetwork = Effect.fn("BunChildNetwork.project")(funct
         ? suppliedFs.value
         : yield* FileSystem.pipe(Effect.provide(BunFileSystem.layer));
     const paths = yield* Effect.serviceOption(PathsService);
-    const resolved = paths._tag === "Some" ? paths.value : makeLandoPaths({ env: input.env });
+    const resolved =
+      paths._tag === "Some"
+        ? paths.value
+        : yield* withConfigRootResolution(() => makeLandoPaths({ env: input.env }));
     const cas = yield* loadBunCaCertificates(caPaths, fs);
     bundle = yield* ensureNetworkTrustCaBundle({
       userCacheRoot: resolved.roots.userCacheRoot,

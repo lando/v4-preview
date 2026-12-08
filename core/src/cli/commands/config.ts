@@ -37,6 +37,7 @@ export const renderConfigResult = (result: ConfigResult): string => {
     value: result.value,
     changed: result.changed,
     dryRun: result.dryRun,
+    merged: result.merged,
     editSavedLabel: "config",
   });
   if (writeResult !== undefined) return writeResult;

@@ -33,10 +33,13 @@ export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (inpu
   const options = rebuildOptionsFromInput(input);
   const yes = booleanFlag(flags, "yes");
   yield* requireConfirmation({ yes, message: confirmationMessage(options.services) });
-  return yield* withIncompleteStartNotice(Effect.andThen(refreshAppCache(), rebuildApp(options)), {
-    verb: "rebuild",
-    ...(options.services === undefined ? {} : { services: options.services }),
-  });
+  return yield* withIncompleteStartNotice(
+    Effect.andThen(refreshAppCache({ capabilities: "live" }), rebuildApp(options)),
+    {
+      verb: "rebuild",
+      ...(options.services === undefined ? {} : { services: options.services }),
+    },
+  );
 });
 
 export const rebuildSpec = {

@@ -12,6 +12,7 @@ import {
 import {
   type AppPlan,
   type EnvironmentValue,
+  LANDO_DOCS_URL,
   ServiceName,
   type ServicePlan,
   type ServiceState,
@@ -272,7 +273,7 @@ export const checkDatabaseCredentials = Effect.fn("DatabaseCredentials.check")(f
 });
 
 export const databaseCredentialGuide = (family: DatabaseFamily): string =>
-  `https://docs.lando.dev/guides/services/${family}#recover-when-credentials-dont-match`;
+  `${LANDO_DOCS_URL}guides/services/${family}/#recover-when-credentials-dont-match`;
 
 /** Doctor observes an already applied app; activation advises retrying the current selection. */
 export const databaseCredentialRemediation = (

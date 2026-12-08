@@ -116,7 +116,7 @@ export const withProviderErrorRedaction = (
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
       options?: { readonly beforeCommit?: Effect.Effect<void, E> },
     ) => effect(runtime.restoreVolume(spec, options)),
-    listVolumes: (filter) => effect(runtime.listVolumes(filter)),
+    listVolumes: (filter, options) => effect(runtime.listVolumes(filter, options)),
     locateVolume: (ref, options) => effect(runtime.locateVolume(ref, options)),
     volumeHolders: (ref, lookup) => effect(runtime.volumeHolders(ref, lookup)),
     ...(adoptDataRoot === undefined

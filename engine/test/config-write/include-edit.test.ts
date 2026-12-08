@@ -33,10 +33,14 @@ test("appends after a commented block list, keeping indentation, CRLF, and final
 
 test.each([
   ["name: demo # root\n", "name: demo # root\nincludes:\n  - .lando/new.yml\n"],
-  ["includes: [] # list\n", "includes: [.lando/new.yml] # list\n"],
+  [
+    "name: demo\nx-notes: |\n  notes\n  # note\n# outside\n",
+    "name: demo\nx-notes: |\n  notes\n  # note\nincludes:\n  - .lando/new.yml\n# outside\n",
+  ],
+  ["includes: [] # list\n", "includes: # list\n  - .lando/new.yml\n"],
   [
     "includes: [] # list\nservices: !override {} # authored directive\n",
-    "includes: [.lando/new.yml] # list\nservices: !override {} # authored directive\n",
+    "includes: # list\n  - .lando/new.yml\nservices: !override {} # authored directive\n",
   ],
   [
     'includes: [".lando/one # two.yml", ] # list\n',
@@ -54,8 +58,16 @@ test.each([
   "includes: [./.lando/new.yml] # existing\n",
   "includes:\n  - source: .lando/new.yml\n    kind: landofile\n    when: true\n",
   "includes: [sub/../.lando/new.yml] # lexical alias\n",
+  "includes: [/app/.lando/new.yml] # absolute\n",
+  "includes: [../app/.lando/new.yml] # parent-relative\n",
 ])("recognizes the same unconditional native include in %s", async (source) => {
   expect(await prepare(source)).toEqual(Result.succeed({ kind: "duplicate" }));
+});
+
+test.skipIf(process.platform !== "win32")("recognizes a native Windows absolute include", async () => {
+  expect(
+    await prepare("includes: ['C:\\app\\.lando\\new.yml']\n", ".lando/new.yml", "C:\\app\\.lando.yml"),
+  ).toEqual(Result.succeed({ kind: "duplicate" }));
 });
 
 test.each([
@@ -105,6 +117,9 @@ test.each([
   ["includes:\n  - source: .lando/new.yml\n    kind: compose\n  - .lando/new.yml\n", ["includes", 0, "kind"]],
   ["includes:\n  - source: .lando/new.yml\n    optional: true\n", ["includes", 0]],
   ["include: [./.lando/new.yml]\nincludes: [.lando/new.yml]\n", ["include", 0]],
+  ["include: [/app/.lando/new.yml]\n", ["include", 0]],
+  ["include: [../app/.lando/new.yml]\n", ["include", 0]],
+  ["toolingIncludes:\n  example:\n    file: /app/.lando/new.yml\n", ["toolingIncludes", "example", "file"]],
   ["toolingIncludes:\n  example:\n    file: .lando/new.yml\n", ["toolingIncludes", "example", "file"]],
   [
     "toolingIncludes:\n  example:\n    file: !override .lando/new.yml\n",

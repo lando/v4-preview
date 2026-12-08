@@ -9,10 +9,8 @@ services:
       artifact:
         - "apt-get update && apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev && rm -rf /var/lib/apt/lists/*"
         - "docker-php-ext-install -j\"$(nproc)\" ftp soap sockets xsl"
-    mounts:
-      - source: ./php.ini
-        target: /usr/local/etc/php/conf.d/zz-magento.ini
-        readOnly: true
+    ini:
+      memory_limit: 2G
     schedule:
       - name: magento-cron
         every: "* * * * *"

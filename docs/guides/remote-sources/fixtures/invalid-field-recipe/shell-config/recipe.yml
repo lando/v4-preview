@@ -1,0 +1,11 @@
+id: shell-config
+title: Shell config
+description: A service command uses shell syntax Lando does not expand.
+version: 1.0.0
+config:
+  runtime: 4
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: echo ${HOME}

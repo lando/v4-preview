@@ -142,9 +142,10 @@ describe("podman Compose runtime knob value coercion", () => {
 
   test("Given null, numeric, and boolean sysctls, when realized, then each is stringified", () => {
     expect(
-      realize({ sysctls: { "net.ipv4.ip_forward": 1, "kernel.shm": null, "net.debug": true } }).hostConfig,
+      realize({ sysctls: { "net.ipv4.ip_forward": 1, "kernel.shm": null, "net.debug": true, decimal: 1e-7 } })
+        .hostConfig,
     ).toEqual({
-      Sysctls: { "net.ipv4.ip_forward": "1", "kernel.shm": "", "net.debug": "true" },
+      Sysctls: { "net.ipv4.ip_forward": "1", "kernel.shm": "", "net.debug": "true", decimal: "0.0000001" },
     });
   });
 

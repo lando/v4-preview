@@ -145,7 +145,6 @@ export const makeScenarioProvider = (faults: ScenarioProps["faults"] = []) => {
         ),
       ),
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: (target) =>
       Effect.succeed({
         ...provider,

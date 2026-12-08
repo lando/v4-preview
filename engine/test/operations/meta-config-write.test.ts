@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
+import { EventService } from "@lando/sdk/services";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
 import { type EditorRunner, config } from "../../src/operations/config.ts";
 import { GlobalConfigSources } from "../../src/services/config.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 let dir = "";
 const configPath = (): string => join(dir, "config.yml");
@@ -23,7 +27,7 @@ afterEach(async () => {
 const configInputs = () => ({
   env: {},
   sources: { user: true, env: false },
-  rootOverrides: { userConfRoot: dir },
+  rootOverrides: { userConfRoot: dir, userDataRoot: join(dir, "data") },
 });
 const run = <A, E>(effect: Effect.Effect<A, E, GlobalConfigSources>): Promise<A> =>
   Effect.runPromise(effect.pipe(Effect.provideService(GlobalConfigSources, configInputs())));
@@ -286,6 +290,237 @@ describe("meta config edit via injected editor seam", () => {
     expect(Exit.isFailure(result)).toBe(true);
     expect(await readConfig()).toBe(before);
   });
+
+  const recoveryDir = () => join(dir, "data", "config-recovery");
+  const recoveredBuffers = async () => {
+    const names = await readdir(recoveryDir()).catch(() => []);
+    return Promise.all(
+      names.map(async (name) => ({
+        name,
+        mode: (await lstat(join(recoveryDir(), name))).mode & 0o777,
+        content: await readFile(join(recoveryDir(), name), "utf8"),
+      })),
+    );
+  };
+  const editDuringChange = (verb: "set" | "unset", buffer: (content: string) => string, dryRun = false) =>
+    config({
+      subcommand: "edit",
+      configPath: configPath(),
+      dryRun,
+      editorRunner: async ({ content }) => {
+        const change = await run(
+          config({ subcommand: verb, key: "renderer", value: "plain", configPath: configPath() }),
+        );
+        expect(change.changed).toBe(true);
+        return { kind: "edited", content: buffer(content) };
+      },
+    });
+
+  test.each([
+    ["set", "renderer: plain\nlogLevel: debug\ndefaultProviderId: null\n"],
+    ["unset", "logLevel: debug\ndefaultProviderId: null\n"],
+  ] as const)("merges a buffer with a separate change made by config %s", async (verb, merged) => {
+    await seed("renderer: json\nlogLevel: debug\n");
+    const result = await run(editDuringChange(verb, (content) => `${content}defaultProviderId: null\n`));
+    expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: false });
+    expect(await readConfig()).toBe(merged);
+    expect(await recoveredBuffers()).toEqual([]);
+  });
+
+  test("keeps an overlapping buffer in a recovery file and leaves the other change", async () => {
+    const buffer = "renderer: json\ndefaultProviderId: null\n";
+    const result = await run(editDuringChange("set", () => buffer).pipe(Effect.result));
+    const kept = await recoveredBuffers();
+    expect(kept).toEqual([{ name: expect.stringMatching(/-config\.yml$/u), mode: 0o600, content: buffer }]);
+    const recoveryFile = join(recoveryDir(), kept[0]?.name ?? "");
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ConfigWriteConflictError",
+        recoveryFile,
+        message:
+          "Your edits overlap changes made to the global config while the editor was open, so nothing was saved.",
+        remediation: `Your edits are saved at ${recoveryFile}. Run \`lando config edit\` again and apply them to the current file.`,
+      },
+    });
+    expect(await readConfig()).toBe("renderer: plain\n");
+  });
+
+  test("keeps the buffer when the other save left config.yml unparseable", async () => {
+    // Roots come from config.yml and the environment here, so the broken save can't name the data root.
+    const env = { XDG_DATA_HOME: join(dir, "xdg"), HOME: dir };
+    const recovery = join(dir, "xdg", "lando", "config-recovery");
+    await seed("renderer: json\n");
+    const broken = "renderer: [json\n";
+    const buffer = "renderer: plain\n";
+    const result = await Effect.runPromise(
+      config({
+        subcommand: "edit",
+        configPath: configPath(),
+        editorRunner: async () => {
+          await writeFile(configPath(), broken);
+          return { kind: "edited", content: buffer };
+        },
+      }).pipe(
+        Effect.result,
+        Effect.provideService(GlobalConfigSources, {
+          env,
+          sources: { user: true, env: true },
+          rootOverrides: { userConfRoot: dir },
+        }),
+      ),
+    );
+    const names = await readdir(recovery);
+    expect(names).toEqual([expect.stringMatching(/-config\.yml$/u)]);
+    expect(await readFile(join(recovery, names[0] ?? ""), "utf8")).toBe(buffer);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ConfigWriteConflictError", recoveryFile: join(recovery, names[0] ?? "") },
+    });
+    expect(await readConfig()).toBe(broken);
+  });
+
+  test("keeps the buffer when a clean line merge produces a duplicate key", async () => {
+    await seed("renderer: json\nlogLevel: warn\n");
+    const external = "renderer: json\nlogLevel: warn\ncolor: never\n";
+    const buffer = "color: always\nrenderer: json\nlogLevel: warn\n";
+    const result = await run(
+      config({
+        subcommand: "edit",
+        configPath: configPath(),
+        editorRunner: async () => {
+          await writeFile(configPath(), external);
+          return { kind: "edited", content: buffer };
+        },
+      }).pipe(Effect.result),
+    );
+    const kept = await recoveredBuffers();
+    expect(kept).toEqual([{ name: expect.stringMatching(/-config\.yml$/u), mode: 0o600, content: buffer }]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ConfigWriteConflictError",
+        recoveryFile: join(recoveryDir(), kept[0]?.name ?? ""),
+        message: expect.stringContaining("combine into an invalid file"),
+      },
+    });
+    expect(await readConfig()).toBe(external);
+  });
+
+  test("a dry run reports the merge and writes nothing", async () => {
+    await seed("renderer: json\nlogLevel: debug\n");
+    const result = await run(
+      editDuringChange("set", (content) => `${content}defaultProviderId: null\n`, true),
+    );
+    expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: true });
+    expect(await readConfig()).toBe("renderer: plain\nlogLevel: debug\n");
+    expect(await recoveredBuffers()).toEqual([]);
+  });
+});
+
+describe("meta config symlinked config.yml", () => {
+  test("set and edit refuse to replace the link", async () => {
+    const target = join(dir, "dotfiles.yml");
+    await writeFile(target, "renderer: json\n");
+    await symlink(target, configPath());
+    const set = await run(
+      Effect.result(config({ subcommand: "set", key: "renderer", value: "plain", configPath: configPath() })),
+    );
+    const edit = await run(
+      Effect.result(
+        config({
+          subcommand: "edit",
+          configPath: configPath(),
+          editorRunner: async () => {
+            throw new Error("The editor must not open on a symlinked config.yml.");
+          },
+        }),
+      ),
+    );
+    for (const [outcome, verb] of [
+      [set, "set"],
+      [edit, "edit"],
+    ] as const)
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "NotImplementedError",
+          message: `\`lando config ${verb}\` does not write through the symbolic link at ${configPath()}.`,
+        },
+      });
+    expect((await lstat(configPath())).isSymbolicLink()).toBe(true);
+    expect(await readFile(target, "utf8")).toBe("renderer: json\n");
+  });
+});
+
+describe("meta config writer lock", () => {
+  test.each(["set", "unset"] as const)(
+    "config %s reads the file after the lock holder releases",
+    async (verb) => {
+      await seed("renderer: json\n");
+      const afterHolder = "renderer: json\nlogLevel: debug\n";
+      const held = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const owner = Effect.runPromise(
+        PrivateFileAccessService.pipe(
+          Effect.flatMap((access) =>
+            withAdvisoryLockUsing(access)(
+              configPath(),
+              "test-holder",
+              Effect.promise(async () => {
+                held.resolve();
+                await release.promise;
+                await writeFile(configPath(), afterHolder);
+              }),
+            ),
+          ),
+          Effect.provide(PrivateFileAccessService.layer),
+        ),
+      );
+      let queued: Promise<{ readonly changed?: boolean }> | undefined;
+      try {
+        await Promise.race([held.promise, owner]);
+        queued = run(
+          Effect.gen(function* () {
+            const events = yield* EventService;
+            return yield* config({
+              subcommand: verb,
+              key: "renderer",
+              value: "plain",
+              configPath: configPath(),
+            }).pipe(
+              Effect.provideService(EventService, {
+                ...events,
+                publish: (event) =>
+                  events.publish(event).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        if (event._tag === "lock.wait") waiting.resolve();
+                      }),
+                    ),
+                  ),
+              }),
+            );
+          }).pipe(Effect.provide(Events.layerRuntime)),
+        );
+        await Promise.race([
+          waiting.promise,
+          queued.then(() => {
+            throw new Error("The config writer completed before the lock holder released.");
+          }),
+        ]);
+      } finally {
+        release.resolve();
+        await owner;
+        await queued;
+      }
+      expect((await queued)?.changed).toBe(true);
+      expect(await readConfig()).toBe(
+        verb === "set" ? "renderer: plain\nlogLevel: debug\n" : "logLevel: debug\n",
+      );
+    },
+  );
 });
 
 describe("meta config hostEvents hand-edit", () => {

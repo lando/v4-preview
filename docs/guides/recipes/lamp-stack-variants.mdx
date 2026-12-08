@@ -111,7 +111,7 @@ services:
 
 ## Bind-mount PHP and database config
 
-There is no recipe shorthand for a custom `php.ini`. Lando mounts Compose `configs:` grants read-only. You can also mount host files with `volumes:`, as shown below. Create the files in your app's `config/` directory before starting the app. To check the planned mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each target under `services[].mounts`.
+To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). There is no recipe shorthand for a whole custom `php.ini` file. Lando mounts Compose `configs:` grants read-only. You can also mount host files with `volumes:`, as shown below. Create the files in your app's `config/` directory before starting the app. To check the planned mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each target under `services[].mounts`.
 
 ```yaml
 services:

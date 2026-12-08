@@ -14,6 +14,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  ComposeDurationSecondsField,
   GlobalConfig,
   LandofileShape,
   LogSource,
@@ -36,8 +37,13 @@ import {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, References, Schema, Tracer } from "effect";
+import {
+  TestFileSyncEngine,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Predicate, References, Schema, Tracer } from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
@@ -840,7 +846,6 @@ describe("AppPlannerLayer.layer", () => {
         "service-lando.apache:ssl-module",
         "lando-log-redirect-mkdir:access",
         "lando-log-redirect:access",
-        "lando-log-redirect-mkdir:error",
         "lando-log-redirect:error",
       ]);
       expect(buildSteps?.slice(2)).toEqual([
@@ -854,12 +859,6 @@ describe("AppPlannerLayer.layer", () => {
           id: "lando-log-redirect:access",
           phase: "build",
           command: ["ln", "-sf", "/dev/stdout", "/usr/local/apache2/logs/access_log"],
-          user: "root",
-        },
-        {
-          id: "lando-log-redirect-mkdir:error",
-          phase: "build",
-          command: ["mkdir", "-p", "/usr/local/apache2/logs"],
           user: "root",
         },
         {
@@ -1497,7 +1496,6 @@ describe("AppPlannerLayer.layer", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([appPlan.provider]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         });
         // When
@@ -1711,7 +1709,7 @@ describe("AppPlannerLayer.layer", () => {
 
       // When
       const appPlan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, providerLandoCapabilities)).pipe(
+        planWithCapabilities(landofile, providerLandoCapabilities).pipe(
           Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
           Effect.provide(PluginRegistryLayer.layer),
           Effect.provide(BunFileSystem.layer),
@@ -1748,8 +1746,9 @@ describe("AppPlannerLayer.layer", () => {
       // Then
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
-      expect(String(failure)).toContain("missing.env");
-      expect(String(failure)).toContain("Create a readable env file");
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues[0]?.message).toContain("missing.env");
+      expect(failure.issues[0]?.message).toContain("Create a readable env file");
     });
   });
 
@@ -1767,7 +1766,11 @@ describe("AppPlannerLayer.layer", () => {
     // Then
     const failure = expectSomeFailure(exit);
     expect(failure).toBeInstanceOf(LandofileValidationError);
-    expect(String(failure)).toContain("FileSystem service is unavailable");
+    expect(failure).toMatchObject({
+      issues: [
+        expect.objectContaining({ message: expect.stringContaining("FileSystem service is unavailable") }),
+      ],
+    });
   });
 
   test("applies a service env_file only to its owning service", async () => {
@@ -1817,8 +1820,9 @@ describe("AppPlannerLayer.layer", () => {
       // Then
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
-      expect(String(failure)).toContain(`${join(appRoot, "broken.env")}:2`);
-      expect(String(failure)).toContain("Use KEY=VALUE entries");
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues[0]?.message).toContain(`${join(appRoot, "broken.env")}:2`);
+      expect(failure.issues[0]?.message).toContain("Use KEY=VALUE entries");
     });
   });
 
@@ -1897,8 +1901,9 @@ describe("AppPlannerLayer.layer", () => {
       // Then
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
-      expect(String(failure)).toContain(join(appRoot, "missing.env"));
-      expect(String(failure)).toContain("Create a readable env file");
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      expect(failure.issues[0]?.message).toContain(join(appRoot, "missing.env"));
+      expect(failure.issues[0]?.message).toContain("Create a readable env file");
     });
   });
 
@@ -3145,7 +3150,7 @@ describe("AppPlannerLayer.layer", () => {
   test.each([
     [
       { type: "node:22.11.0" },
-      /services.web.type: Unsupported service type node:22\.11\.0 for service web\. Supported alternatives: node:22, node:24, node:26, node:lts\./,
+      /Unsupported service type node:22\.11\.0 for service web\. Supported alternatives: node:22, node:24, node:26, node:lts\./,
     ],
     [{ type: "node", image: "node:22" }, /cannot combine bare type: node inference with image/i],
     [
@@ -3171,7 +3176,11 @@ describe("AppPlannerLayer.layer", () => {
           (cause: unknown) => cause,
         );
         expect(failure).toBeDefined();
-        expect(String(failure)).toMatch(pattern);
+        expect(failure).toBeInstanceOf(LandofileValidationError);
+        if (!(failure instanceof LandofileValidationError)) throw failure;
+        expect(failure.issues[0]?.message).toMatch(pattern);
+        if (service.type === "node:22.11.0")
+          expect(failure.issues[0]?.path).toEqual(["services", "web", "type"]);
       });
     },
   );
@@ -3188,7 +3197,12 @@ describe("AppPlannerLayer.layer", () => {
         (cause: unknown) => cause,
       );
 
-      expect(String(failure)).toMatch(/exceeds the 1048576-byte read limit/i);
+      expect(failure).toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({ message: expect.stringMatching(/exceeds the 1048576-byte read limit/i) }),
+        ],
+      });
     });
   });
 
@@ -3205,7 +3219,10 @@ describe("AppPlannerLayer.layer", () => {
         (cause: unknown) => cause,
       );
 
-      expect(String(failure)).toMatch(/\.nvmrc is a symbolic link/i);
+      expect(failure).toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [expect.objectContaining({ message: expect.stringMatching(/\.nvmrc is a symbolic link/i) })],
+      });
     });
   });
 
@@ -3787,8 +3804,8 @@ describe("AppPlannerLayer.layer", () => {
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(LandofileValidationError);
       if (failure instanceof LandofileValidationError) {
-        expect(failure.message).toContain("kind: cache");
-        expect(failure.message).toContain("scope: service");
+        expect(failure.issues[0]?.message).toContain("kind: cache");
+        expect(failure.issues[0]?.message).toContain("scope: service");
         expect(failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
           "services.web.storage[0].scope",
         );
@@ -4435,35 +4452,44 @@ describe("AppPlannerLayer.layer", () => {
     expect(servicePlan?.healthcheck).not.toHaveProperty("startIntervalSeconds");
   });
 
-  test("retains Lando startIntervalSeconds in the plan and emits native start_interval", async () => {
-    // Given
-    const landofile = Schema.decodeUnknownSync(LandofileShape)({
-      name: "lando-start-interval-seconds",
-      runtime: 4,
-      services: {
-        web: {
-          image: "node:lts",
-          home: false,
-          healthcheck: {
-            command: ["true"],
-            startIntervalSeconds: 2,
+  test.each([2, 0.0015])(
+    "retains Lando startIntervalSeconds %p in the plan and emits a native start_interval of the same duration",
+    async (startIntervalSeconds) => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "lando-start-interval-seconds",
+        runtime: 4,
+        services: {
+          web: {
+            image: "node:lts",
+            home: false,
+            healthcheck: {
+              command: ["true"],
+              startIntervalSeconds,
+            },
           },
         },
-      },
-    });
+      });
 
-    // When
-    const appPlan = await plan(landofile, composePreservedPathCapabilities);
+      // When
+      const appPlan = await plan(landofile, composePreservedPathCapabilities);
 
-    // Then the Lando timing and native lowering remain separate.
-    const servicePlan = appPlan.services[ServiceName.make("web")];
-    expect(servicePlan?.extensions).toMatchObject({
-      compose: { healthcheck: { start_interval: "2s" } },
-    });
-    expect(servicePlan?.healthcheck).not.toHaveProperty("startInterval");
-    expect(servicePlan?.healthcheck?.startIntervalSeconds).toBe(2);
-    expect(servicePlan?.healthcheck).not.toHaveProperty("start_interval");
-  });
+      // Then the Lando timing and native lowering remain separate, and the native value
+      // decodes to the authored duration rather than to unparseable exponent notation.
+      const servicePlan = appPlan.services[ServiceName.make("web")];
+      const compose = servicePlan?.extensions.compose;
+      const nativeStartInterval =
+        Predicate.isObject(compose) && Predicate.isObject(compose.healthcheck)
+          ? compose.healthcheck.start_interval
+          : undefined;
+      expect(Schema.decodeUnknownSync(ComposeDurationSecondsField)(nativeStartInterval)).toBe(
+        startIntervalSeconds,
+      );
+      expect(servicePlan?.healthcheck).not.toHaveProperty("startInterval");
+      expect(servicePlan?.healthcheck?.startIntervalSeconds).toBe(startIntervalSeconds);
+      expect(servicePlan?.healthcheck).not.toHaveProperty("start_interval");
+    },
+  );
 
   test("does not emit readiness startIntervalSeconds as native start_interval", async () => {
     // Given readiness is Lando-run, not a container healthcheck.
@@ -5034,7 +5060,7 @@ describe("AppPlannerLayer.layer", () => {
           expect(failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toEqual([
             "services.db.type",
           ]);
-          expect(failure.message).toContain("Supported versions: 10.11, 11.4, 11.8");
+          expect(failure.issues[0]?.message).toContain("Supported versions: 10.11, 11.4, 11.8");
         }
       });
     });
@@ -5300,7 +5326,8 @@ describe("AppPlannerLayer.layer", () => {
         );
         const missingArtifactFailure = expectSomeFailure(missingArtifact);
         expect(missingArtifactFailure).toBeInstanceOf(LandofileValidationError);
-        expect((missingArtifactFailure as LandofileValidationError).message).toContain(
+        if (!(missingArtifactFailure instanceof LandofileValidationError)) throw missingArtifactFailure;
+        expect(missingArtifactFailure.issues[0]?.message).toContain(
           "does not publish an artifact for supported version 2.0",
         );
 
@@ -5322,7 +5349,8 @@ describe("AppPlannerLayer.layer", () => {
         );
         const failure = expectSomeFailure(unsupported);
         expect(failure).toBeInstanceOf(LandofileValidationError);
-        expect((failure as LandofileValidationError).message).toContain("unsupported version");
+        if (!(failure instanceof LandofileValidationError)) throw failure;
+        expect(failure.issues[0]?.message).toContain("unsupported version");
       });
     });
   });

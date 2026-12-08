@@ -1,3 +1,4 @@
+import type { ColorMode } from "@lando/sdk/schema";
 import type { RendererIO } from "./io.ts";
 
 export interface BufferedRendererIO extends RendererIO {
@@ -14,7 +15,7 @@ export interface BufferedRendererIO extends RendererIO {
 export interface BufferedRendererIOOptions {
   readonly stdin?: string | Uint8Array;
   readonly stdinIsTTY?: boolean;
-  readonly noColor?: boolean;
+  readonly colorMode?: ColorMode;
   readonly stdoutIsTTY?: boolean;
   readonly stdoutColumns?: number | undefined;
   readonly isTTY?: boolean;
@@ -76,7 +77,7 @@ export const createBufferedRendererIO = (options: BufferedRendererIOOptions = {}
     stdoutLines: () => splitLines(new TextDecoder().decode(concatBytes(stdoutChunks))),
     stderrLines: () => splitLines(new TextDecoder().decode(concatBytes(stderrChunks))),
     ...(options.isTTY === undefined ? {} : { isTTY: options.isTTY }),
-    ...(options.noColor === undefined ? {} : { noColor: options.noColor }),
+    ...(options.colorMode === undefined ? {} : { colorMode: options.colorMode }),
     ...(options.stdoutIsTTY === undefined ? {} : { stdoutIsTTY: options.stdoutIsTTY }),
     stdoutColumns: options.stdoutColumns,
     terminalColumns: options.terminalColumns,

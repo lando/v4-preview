@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { setupBunStep, setupBunSteps } from "./_bun-workflow.ts";
 import { podmanImagePullCommands, podmanPullFunctionCommands } from "./_ci-podman-images.ts";
-import { applyCiSelection } from "./_ci-selection-workflow.ts";
+import { CI_GATE_NEEDS, applyCiSelection } from "./_ci-selection-workflow.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
 import {
   CONTAINER_HELPER_ARM64_JOB_ID,
@@ -10,6 +10,7 @@ import {
   renderContainerHelperArm64Job,
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
 import { pullRequestActivities } from "./_pull-request-workflow.ts";
 import { pinnedAction } from "./action-pins.ts";
@@ -318,6 +319,8 @@ ${codegenStep}
         run: ${testSelectionCommand("docs")}
 
       - name: Build docs
+        env:
+          LANDO_DOCS_CHECK_LAYOUT: \${{ needs.selection.outputs.broad == 'true' && 'all' || 'smoke' }}
         run: bun run docs:build
 
       - name: Confirm generated schema reference is published
@@ -373,6 +376,9 @@ ${setupBunSteps}
 
       - name: Run tooling hot-path benchmark
         run: bun run bench:tooling-hot-path -- --binary dist/lando
+
+      - name: Run command alias routing benchmark
+        run: bun run bench:command-alias-routing -- --binary dist/lando
 
 ${timingNoticeStep("perf-budget-linux-x64", 10)}
 `;
@@ -523,15 +529,16 @@ const laneRun = (id: TestSelectionId, log: string): string =>
   `              ${testSelectionCommand(id)} 2>&1 | tee /tmp/lando-provider-test-logs/${log}.log || status=$?`;
 const laneRuns = (runs: readonly (readonly [TestSelectionId, string])[]): string =>
   runs.map(([id, log]) => laneRun(id, log)).join("\n");
-// `core/test/live` alone takes about 20 minutes, so the suites that drive the engine
-// directly get their own lane to keep each lane under its timeout cap.
-const providerLaneRuns =
-  laneRuns([
-    ["providers-engine-parity", "engine-parity"],
-    ["providers-core-live", "core-live"],
-  ]) +
+// `core/test/live` alone takes about 38 minutes, so its two halves get their own cells and the
+// suites that drive the engine directly get a third, keeping each cell near 20 minutes.
+const providerLaneRuns = laneRuns([
+  ["providers-engine-parity", "engine-parity"],
+  ["providers-core-live-1", "core-live-1"],
+]);
+const coreLiveLaneRuns =
+  laneRun("providers-core-live-2", "core-live-2") +
   `
-              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live.log; then
+              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live-2.log; then
                 echo "Missing private nginx route test evidence" >&2
                 status=1
               fi`;
@@ -542,6 +549,7 @@ const engineLaneRuns = laneRuns([
   ["providers-ephemeral-data", "ephemeral-data-helpers"],
   ["providers-host-reachability", "host-reachability"],
   ["providers-listener-observation", "listener-observation"],
+  ["providers-create-roundtrip", "create-roundtrip"],
   ["proxy-traefik-certificate-live", "proxy-traefik-certificate-live"],
   ["file-sync-mutagen-live", "file-sync-mutagen-live"],
   ["providers-sqlite-integrity", "sqlite-integrity"],
@@ -565,6 +573,9 @@ const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests
           case "$LANDO_PROVIDER_TEST_SUITE" in
             providers)
 ${providerLaneRuns}
+              ;;
+            core-live)
+${coreLiveLaneRuns}
               ;;
             engine)
 ${engineLaneRuns}
@@ -754,7 +765,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        suite: [providers, engine, services]
+        suite: [providers, core-live, engine, services]
 `
     : "";
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;
@@ -808,7 +819,7 @@ ${timingNoticeStep(timingLabel, platform.providerTimeoutMinutes)}
 
 // The @smoke [e2e] scenarios run serially against one real provider, so they are split across
 // shards that each start their own provider instead of sharing the generated-scenario job's clock.
-const GUIDE_E2E_SHARD_COUNT = 2;
+const GUIDE_E2E_SHARD_COUNT = 3;
 
 const guideScenarioRunner = "bun run scripts/test-reporters/run-guide-scenarios.ts";
 const guideScenarioLiveOutputEnv = `          LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"`;
@@ -983,7 +994,7 @@ export const renderCiWorkflow = (): string => {
   const providerIntegrationJobs = CI_PLATFORMS.map(renderProviderIntegrationJob).join("\n");
   const guideScenarioJobs = CI_PLATFORMS.map(renderGuideScenariosJob).join("\n");
 
-  return applyCiSelection(`${GENERATED_HEADER}
+  const workflow = applyCiSelection(`${GENERATED_HEADER}
 name: ci
 
 on:
@@ -1126,6 +1137,14 @@ ${linuxRuntimeBundleJob("linux-arm64")}
 ${windowsRuntimeBundleJob}
 ${perfBudgetJob}
 ${providerIntegrationJobs}`);
+  // Post-merge pushes are the only runs nobody watches; file their failures as an issue.
+  return `${workflow}
+${renderFailureReportJob({
+  needs: [...CI_GATE_NEEDS, "deploy-docs", "ci"],
+  condition: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  issue: { title: "main CI failure", assignee: "AaronFeledy" },
+})}
+`;
 };
 
 const main = async (): Promise<void> => {

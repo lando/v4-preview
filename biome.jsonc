@@ -172,6 +172,83 @@
   },
   "overrides": [
     {
+      "includes": [
+        "container-runtime/src/**",
+        "core/bin/**",
+        "core/src/**",
+        "data-mover/src/**",
+        "engine/src/**",
+        "http-client/src/**",
+        "landofile/src/**",
+        "managed-file/src/**",
+        "mcp/src/**",
+        "paths/src/**",
+        "plugins/*/src/**",
+        "redaction/src/**",
+        "renderer/src/**",
+        "scaffold/src/**",
+        "sdk/src/**",
+        "source-acquisition/src/**",
+        "state-store/src/**",
+        "telemetry/src/**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:vm": "The compiled binary refuses code generation from strings; template engines must interpret, not compile.",
+                  "vm": "The compiled binary refuses code generation from strings; template engines must interpret, not compile."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "core/src/cli/*renderer*.ts",
+        "core/src/cli/renderer/**/*.ts",
+        "renderer/src/**/*.ts",
+        "plugins/renderer-*/src/**/*.ts",
+        "!plugins/renderer-lando/src/paint-timer.ts"
+      ],
+      // noRestrictedGlobals covers bare names; the plugin covers qualified property references.
+      "plugins": ["./scripts/biome/qualified-renderer-timers.grit"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "setTimeout": "Use scoped Effect timing or an unreferenced paint timer.",
+                  "setInterval": "Use scoped Effect timing or an unreferenced paint timer."
+                }
+              }
+            },
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                // This override replaces the shipped-source paths, so retain the VM restrictions here.
+                "paths": {
+                  "node:timers": "Use scoped Effect timing or an unreferenced paint timer.",
+                  "timers": "Use scoped Effect timing or an unreferenced paint timer.",
+                  "node:timers/promises": "Use scoped Effect timing.",
+                  "timers/promises": "Use scoped Effect timing.",
+                  "node:vm": "The compiled binary refuses code generation from strings; template engines must interpret, not compile.",
+                  "vm": "The compiled binary refuses code generation from strings; template engines must interpret, not compile."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/package.json"],
       "json": {
         "formatter": {

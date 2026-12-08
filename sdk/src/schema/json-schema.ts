@@ -188,6 +188,8 @@ import {
   StartAppResult,
   StopAppOutcome,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   StorageResetResult,
   ToolingResult,
@@ -202,7 +204,9 @@ import {
   BuildScript,
   ProviderArtifactRef,
 } from "./artifacts.ts";
+import { BindAddress } from "./bind-address.ts";
 import { BuildPlan, BuildStep } from "./build-plan.ts";
+import { CommandAliasesShape } from "./command-aliases.ts";
 import { CommandContribution } from "./command-contribution.ts";
 import { CommandTrace, CommandTraceSpan } from "./command-trace.ts";
 import { CommandWarningCode, CommandWarningDescriptor } from "./command-warning-codes.ts";
@@ -291,7 +295,6 @@ import {
 } from "./downloader.ts";
 import { EmbeddingPluginPolicy } from "./embedding-plugin-policy.ts";
 import {
-  BindAddress,
   EndpointDeclaration,
   EndpointRef,
   EndpointScan,
@@ -361,7 +364,6 @@ import {
   AppMountInput,
   CaInput,
   CertsInput,
-  CommandAliasesShape,
   EndpointInput,
   HealthcheckInput,
   IncludeEntry,
@@ -414,6 +416,7 @@ import { McpCatalog, McpCatalogOptions, McpServeOptions, McpToolDescriptor } fro
 import {
   BindMountPlan,
   DataStorePlan,
+  InlineMountPlan,
   MountOrigin,
   MountPlan,
   StorageScope,
@@ -488,12 +491,7 @@ import {
   RouterPortSelection,
   RouterSchemeSelection,
 } from "./proxy.ts";
-import {
-  RecipeChoicesFrom,
-  RecipeManifest,
-  RecipeRegistryResolution,
-  RecipeRegistryResponse,
-} from "./recipe.ts";
+import { RecipeManifest, RecipeRegistryResolution, RecipeRegistryResponse } from "./recipe.ts";
 import { RecipeDecomposeInput, RecipeDecomposeResult } from "./recipe-decompose.ts";
 import {
   RecipeContentDigest,
@@ -597,6 +595,7 @@ import { SqliteTargetConfig } from "./sqlite.ts";
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { PublishedGlobalConfigKey, SubscriberManifestEntry, SubscriberSelector } from "./subscriber.ts";
 import { TemplateRenderContext } from "./template.ts";
+import { ComposedTemplateFileStep, ComposedTemplateMessageStep } from "./template-steps.ts";
 import {
   NormalizedToolingArg,
   NormalizedToolingFlag,
@@ -795,6 +794,7 @@ const basePublicSchemaRegistry = schemaRegistry({
   BindMountPlan,
   VolumeMountPlan,
   TmpfsMountPlan,
+  InlineMountPlan,
   MountOrigin,
   StorageInput,
   CertsInput,
@@ -1018,6 +1018,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   StorageResetApproval,
   StorageResetRequest,
   StorageResetResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
   DestroyAppResult,
   BuiltImageCleanup,
@@ -1064,7 +1066,6 @@ const basePublicSchemaRegistry = schemaRegistry({
   FileSyncSessionInfo,
   FileSyncEventChunk,
   FileSyncPlan,
-  RecipeChoicesFrom,
   FileSyncInfo,
   FileSyncPolicy,
   FileSyncPolicyInfo,
@@ -1074,6 +1075,8 @@ const basePublicSchemaRegistry = schemaRegistry({
   RecipeRegistryResolution,
   RecipeRegistryResponse,
   TemplateRenderContext,
+  ComposedTemplateFileStep,
+  ComposedTemplateMessageStep,
   RecipeSource,
   RecipeSourceOption,
   RecipeSourcePrompt,
@@ -1315,10 +1318,11 @@ const PUBLIC_SCHEMA_DESCRIPTIONS = {
   MountObservation: "Runtime container mount observation evidence.",
   ObservedMount: "Provider-neutral observed container mount.",
   ServiceInfoMount: "User-facing mount observation and storage lifetime.",
-  MountPlan: "One planned container mount: a host bind, a named data store, or a tmpfs.",
+  MountPlan: "One planned container mount: a host bind, a named data store, a tmpfs, or an inline file.",
   BindMountPlan: "Planned host path bind, including the app-source mount and its excludes.",
   VolumeMountPlan: "Planned mount of a named data store.",
   TmpfsMountPlan: "Planned memory-backed filesystem that lives as long as the container.",
+  InlineMountPlan: "Planned read-only file whose content the plan carries; providers bind a private copy.",
   BindAddress: "Validated host IP address for explicit endpoint publication.",
   PortNumber: "Integer network port in the inclusive range 1 through 65535.",
   InternalEndpoint: "Service-facing endpoint that is never published on the host.",
@@ -2367,7 +2371,6 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "PreStopEvent.scope",
   "PreStopEvent.timestamp",
   "PromptSpec.choices",
-  "PromptSpec.choicesFrom",
   "PromptSpec.default",
   "PromptSpec.message",
   "PromptSpec.name",
@@ -2419,19 +2422,13 @@ const PUBLIC_FIELD_DESCRIPTION_EXEMPTIONS = new Set([
   "PublicTranscript.variant",
   "ReadyEvent._tag",
   "ReadyEvent.timestamp",
-  "RecipeChoicesFrom.args",
-  "RecipeChoicesFrom.command",
-  "RecipeChoicesFrom.parse",
   "RecipeManifest.authors",
   "RecipeManifest.deprecated",
   "RecipeManifest.description",
   "RecipeManifest.extends",
-  "RecipeManifest.fetchAllowlist",
   "RecipeManifest.files",
-  "RecipeManifest.postInit",
   "RecipeManifest.prompts",
   "RecipeManifest.requires",
-  "RecipeManifest.runs",
   "RecipeManifest.tags",
   "RecipeManifest.title",
   "RecipeRegistryResolution.kind",

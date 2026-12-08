@@ -3,7 +3,6 @@ import {
   installSupervisedExecFixture,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import {
@@ -87,7 +86,6 @@ const makeFakeApi = () => {
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };

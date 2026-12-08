@@ -32,7 +32,6 @@ const globalApp = {
 
 const registry = makeTestRuntimeProviderRegistry({
   list: Effect.succeed([]),
-  capabilities: Effect.die("unexpected capability lookup"),
   appliedPlansFor: () => Effect.succeed([]),
   select: () => Effect.die("unexpected provider selection"),
   resolveAppliedPlan: () => Effect.succeed(undefined),

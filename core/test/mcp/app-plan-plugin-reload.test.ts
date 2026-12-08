@@ -8,9 +8,10 @@ import { writeAtomicCacheFile } from "@lando/engine/cache/atomic";
 import { appPlanCachePath } from "@lando/engine/cache/paths";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, CacheService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, Effect, Layer, Queue, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -20,7 +21,7 @@ import { makeLandoGenerationRuntime } from "../../src/runtime/layer";
 import { fixtureRoot, writeFixtureApp } from "./app-fixture";
 
 const planIn = (context: Context.Context<unknown>, root: string) =>
-  Context.get(context, AppPlanner).plan(
+  planWithCapabilities(
     LoadScopedLandofile.make({
       stage: "load-scoped",
       document: Schema.decodeUnknownSync(LandofileShape)({
@@ -32,7 +33,7 @@ const planIn = (context: Context.Context<unknown>, root: string) =>
       context: { appRoot: AbsolutePath.make(root), env: {} },
     }),
     TestRuntimeProvider.capabilities,
-  );
+  ).pipe(Effect.provideService(AppPlanner, Context.get(context, AppPlanner)));
 
 test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan never rewrites the cache", async () => {
   const parent = await fixtureRoot("plan-reload");
@@ -69,7 +70,7 @@ test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan
                 Effect.tap(() => (path === cache ? Queue.offer(writes, undefined) : Effect.void)),
               ),
           });
-          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost, sessionIds: new Set() });
+          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost });
           const plan = Effect.scoped(
             withAppDiscovery(
               app.root,
@@ -162,7 +163,7 @@ test("planning a service whose plugin failed to import reports that import error
             }),
           );
           const host = yield* Layer.build(runtime.host);
-          const apps = yield* makeMcpAppGenerations({ runtime, host, sessionIds: new Set() });
+          const apps = yield* makeMcpAppGenerations({ runtime, host });
           const planned = yield* Effect.scoped(
             withAppDiscovery(
               app.root,
@@ -174,11 +175,13 @@ test("planning a service whose plugin failed to import reports that import error
           ).pipe(Effect.flip);
           expect(planned._tag).toBe("LandofileValidationError");
           // The service issue carries the plugin's own import error and its repair step.
-          expect(planned.message).toContain(
-            "services.web: Failed to import plugin @example/app-a entry index.ts: BuildMessage: Unexpected ;",
+          if (!(planned instanceof LandofileValidationError)) throw planned;
+          expect(planned.issues[0]?.path).toEqual(["services", "web"]);
+          expect(planned.issues[0]?.message).toContain(
+            "Failed to import plugin @example/app-a entry index.ts: BuildMessage: Unexpected ;",
           );
-          expect(planned.message).toContain(`Repair ${app.entry} for plugin @example/app-a.`);
-          expect(planned.message).not.toContain("Unsupported service type");
+          expect(planned.issues[0]?.suggestion).toContain(`Repair ${app.entry} for plugin @example/app-a.`);
+          expect(planned.issues[0]?.message).not.toContain("Unsupported service type");
           const cache = appPlanCachePath(
             Context.get(host, PathsService).roots.userCacheRoot,
             "implementation-cache",

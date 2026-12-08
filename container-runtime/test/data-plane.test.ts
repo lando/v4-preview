@@ -1071,12 +1071,62 @@ describe("provider data plane", () => {
     expect(volumes[0]?.provenance).toBe("known");
   });
 
+  test.each([
+    ["", "Failure"],
+    ["{", "Failure"],
+    ["{}", "Failure"],
+    ['{"Volumes":[{}]}', "Failure"],
+    ['{"Volumes":null}', "Success"],
+    ['{"Volumes":[]}', "Success"],
+    ["[]", "Success"],
+  ] as const)("distinguishes an empty inventory from an invalid response: %j", async (body, tag) => {
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      api: { request: () => Effect.succeed({ status: 200, body }) },
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+    });
+    const result = await Effect.runPromise(Effect.result(provider.listVolumes({ app: AppId.make("app") })));
+    expect(result).toMatchObject(
+      tag === "Success"
+        ? { _tag: "Success", success: [] }
+        : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "listVolumes" } },
+    );
+  });
+
+  test.each([
+    { body: { Volumes: null, Warnings: ["volume plugin unavailable"] }, complete: false, strict: true },
+    { body: { Volumes: [], Warnings: ["volume plugin unavailable"] }, complete: true, strict: false },
+    { body: { Volumes: [], Warnings: [] }, complete: true, strict: true },
+    { body: { Volumes: null, Warnings: null }, complete: true, strict: true },
+    { body: [], complete: true, strict: true },
+  ])(
+    "fails an incomplete volume list only when the caller requires completeness: %j",
+    async ({ body, complete, strict }) => {
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        api: { request: () => Effect.succeed({ status: 200, body: JSON.stringify(body) }) },
+        capabilities: { volumeSnapshot: "none" },
+        redactor: passthroughRedactor,
+      });
+      const outcome = await Effect.runPromise(
+        Effect.result(provider.listVolumes({ app: appId }, strict ? { requireComplete: true } : undefined)),
+      );
+      expect(outcome).toMatchObject(
+        complete
+          ? { _tag: "Success", success: [] }
+          : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "listVolumes" } },
+      );
+    },
+  );
+
   test("reads Podman bare-array volume listings", async () => {
     const engine = new FakeEngine();
     engine.assets.volumeListFormat = "podman";
     for (const volume of [
       {
         Name: "app-data",
+        CreatedAt: "2026-10-01T12:00:00.123456789+02:00",
         Labels: {
           "dev.lando.app": "app",
           "dev.lando.scope": "app",
@@ -1098,6 +1148,7 @@ describe("provider data plane", () => {
 
     expect(volumes[0]?.instanceId).toBe("volume-instance-1");
     expect(volumes[0]?.provenance).toBe("known");
+    expect(volumes[0]?.createdAt?.epochMilliseconds).toBe(Date.UTC(2026, 9, 1, 10, 0, 0, 123));
   });
 
   test("includes legacy unlabeled volumes for exact app and store lookups", async () => {

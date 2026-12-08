@@ -89,6 +89,12 @@ describe("drupal decomposition", () => {
           cmd: [":drupal-local", "drush"],
           wrapper: true,
         },
+        dr: {
+          service: "appserver",
+          description: "Run dr inside the appserver service.",
+          cmd: [":drupal-local", "dr"],
+          wrapper: true,
+        },
         composer: {
           service: "appserver",
           description: "Run Composer inside the appserver service.",
@@ -175,9 +181,9 @@ describe("drupal decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 

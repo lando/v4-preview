@@ -66,6 +66,9 @@ describe("secret-bearing lines", () => {
   for (const entry of secretLines) {
     test(`${entry.group}: ${entry.input}`, () => {
       expect(redactor.redactString(entry.input), `${entry.group} (string)`).toBe(entry.expected);
+      expect(redactor.redactStringBounded?.(entry.input, 4096), `${entry.group} (bounded)`).toBe(
+        entry.expected,
+      );
       expect(redactLineText(scope, entry.input), `${entry.group} (line-stream)`).toBe(entry.expected);
     });
   }

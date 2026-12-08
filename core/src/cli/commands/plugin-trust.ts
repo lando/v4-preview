@@ -4,6 +4,7 @@ import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-wr
 import { type ConfigError, NotImplementedError } from "@lando/sdk/errors";
 import { PluginTrustStore } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { resolvePluginToolingCacheRoot } from "./plugin-roots";
 
 const REGISTRY_NAME_RE = /^(@[^/]+\/)?[a-z0-9][a-z0-9._-]*$/i;
 
@@ -71,9 +72,7 @@ export const pluginTrust = Effect.fn("PluginTrust.trust")(function* (input: {
   }
   const store = yield* PluginTrustStore;
   yield* store.trustPlugin(name);
-  yield* invalidateAppToolingCaches({
-    ...(input.cacheRoot === undefined ? {} : { cacheRoot: input.cacheRoot }),
-  });
+  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(input.cacheRoot) });
   return { kind: "plugin", pluginName: name };
 });
 
@@ -94,9 +93,7 @@ export const pluginTrustAuthoringRoot = Effect.fn("PluginTrust.trustAuthoringRoo
   const resolved = resolve(path);
   const store = yield* PluginTrustStore;
   yield* store.trustAuthoringRoot(resolved);
-  yield* invalidateAppToolingCaches({
-    ...(input.cacheRoot === undefined ? {} : { cacheRoot: input.cacheRoot }),
-  });
+  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(input.cacheRoot) });
   return { kind: "authoring-root", path: resolved };
 });
 
@@ -130,9 +127,7 @@ export const pluginTrustRevoke = Effect.fn("PluginTrust.revoke")(function* (inpu
   }
   const store = yield* PluginTrustStore;
   yield* store.untrustPlugin(name);
-  yield* invalidateAppToolingCaches({
-    ...(input.cacheRoot === undefined ? {} : { cacheRoot: input.cacheRoot }),
-  });
+  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(input.cacheRoot) });
   return { kind: "revoke", pluginName: name };
 });
 

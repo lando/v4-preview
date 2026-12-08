@@ -68,7 +68,7 @@ export const flowMappingRemediation = (
   const parentKey = options.parentKey;
   let indent = "";
   if (parentKey !== undefined) {
-    const keyText = yamlMappingKeyText(parentKey);
+    const keyText = yamlMappingKeyText(parentKey, "");
     if (/^[A-Za-z0-9_-]+$/.test(parentKey) && keyText !== parentKey) return GENERIC_FLOW_MAPPING_REMEDIATION;
     lines.push(`${keyText}:`);
     indent = "  ";

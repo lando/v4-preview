@@ -241,7 +241,6 @@ const makeLayer = (options: {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(options.provider),
       }),
     ),
@@ -254,7 +253,7 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
     { argv: ["--service", "database", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["database", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["database", "psql"], service: "database", command: ["psql"] },
-    { argv: ["-s", "database", "web", "--", "psql"], service: "database", command: ["web", "psql"] },
+    { argv: ["-s", "database", "web", "--", "psql"], service: "database", command: ["web", "--", "psql"] },
     { argv: ["database", "--user", "root", "--", "psql"], service: "database", command: ["psql"] },
     { argv: ["web", "--", "-tool"], service: "web", command: ["-tool"] },
     { argv: ["-s", "web", "--", "-tool"], service: "web", command: ["-tool"] },
@@ -700,7 +699,6 @@ describe("execApp — provider-exec scenarios (US-022)", () => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () =>
           Effect.fail(
             new ProviderUnavailableError({

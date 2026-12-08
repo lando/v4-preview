@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { discoverChanges } from "../../../scripts/git-changes.ts";
 import {
   affectedGuideRunPlan,
@@ -10,39 +10,25 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
+import { formatSourceOwnershipReport, printUnitSelection } from "../../../scripts/test-affected-report.ts";
 import {
   affectedRunOutcome,
   affectedTestCommand,
   nothingExecutedReport,
   unitTestEnvironment,
 } from "../../../scripts/test-affected-run.ts";
+import type { Selection } from "../../../scripts/test-affected-selection.ts";
 import { selectAffectedTests } from "../../../scripts/test-affected-selection.ts";
 import { collectShardedTestFiles } from "../../../scripts/test-shards.ts";
+import { commitBase, git, put } from "./support/test-affected-repo.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-const put = async (root: string, path: string, content: string): Promise<void> => {
-  const target = join(root, path);
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, content);
-};
-
-const git = async (root: string, ...args: string[]): Promise<string> => {
-  const child = Bun.spawn(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  const [out, error, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(error);
-  return out;
-};
-
-const fixture = async (): Promise<string> => {
-  const root = await mkdtemp(join(tmpdir(), "test-affected-"));
+const fixture = async (parent = tmpdir()): Promise<string> => {
+  const root = await mkdtemp(join(parent, "test-affected-"));
   roots.push(root);
   await put(root, "package.json", JSON.stringify({ workspaces: ["pkg", "lib"] }));
   await put(
@@ -307,6 +293,259 @@ test("recovers removed barrel edges and deleted paths from the base commit", asy
   expect(onlyDeleted.uncertain.some((entry) => entry.includes("omitted rewritten importers"))).toBe(true);
 });
 
+const exportsFixture = async (parent?: string): Promise<string> => {
+  const root = await fixture(parent);
+  const exports = { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./gone": "./src/gone.ts" };
+  await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
+  for (const name of ["feature", "other", "other-next", "gone"])
+    await put(root, `lib/src/${name}.ts`, "export {};\n");
+  await put(root, "pkg/src/feature-user.ts", 'import "@demo/lib/feature";\n');
+  await put(root, "pkg/src/other-user.ts", 'import "@demo/lib/other";\n');
+  await put(root, "pkg/src/gone-user.ts", 'import "@demo/lib/gone";\n');
+  await put(root, "pkg/test/feature.test.ts", 'import "../src/feature-user";\n');
+  await put(root, "pkg/test/other.test.ts", 'import "../src/other-user";\n');
+  await put(root, "pkg/test/gone.test.ts", 'import "../src/gone-user";\n');
+  await put(root, "pkg/test/manifest.test.ts", 'void Bun.file("lib/package.json");\n');
+  await commitBase(root);
+  return root;
+};
+
+const exportsEligible = [
+  "pkg/test/feature.test.ts",
+  "pkg/test/gone.test.ts",
+  "pkg/test/manifest.test.ts",
+  "pkg/test/other.test.ts",
+];
+
+test("attributes an exports-only workspace manifest change to importers of the changed subpaths", async () => {
+  const root = await exportsFixture();
+  const exports = {
+    "./feature": "./src/feature.ts",
+    "./other": "./src/other-next.ts",
+    "./added": "./src/x.ts",
+  };
+  await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: exportsEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "pkg/test/gone.test.ts",
+    "pkg/test/manifest.test.ts",
+    "pkg/test/other.test.ts",
+  ]);
+  expect(result.witnesses.get("pkg/test/other.test.ts")).toEqual([
+    "lib/package.json",
+    "pkg/src/other-user.ts",
+    "pkg/test/other.test.ts",
+  ]);
+  expect(result.fixtureTests).toEqual(["pkg/test/manifest.test.ts"]);
+});
+
+test("an exports-only manifest change skips data importers that read only other manifest fields", async () => {
+  const root = await exportsFixture();
+  await put(
+    root,
+    "lib/src/version.ts",
+    'import lib from "../package.json";\nexport const version = lib.name;\n',
+  );
+  await put(
+    root,
+    "lib/src/inventory.ts",
+    'import lib from "../package.json";\nexport const keys = lib.exports;\n',
+  );
+  await put(root, "lib/src/whole.ts", 'import lib from "../package.json";\nexport const manifest = lib;\n');
+  for (const name of ["version", "inventory", "whole"])
+    await put(root, `pkg/test/${name}.test.ts`, `import "../../lib/src/${name}";\n`);
+  await commitBase(root);
+  const exports = {
+    "./feature": "./src/feature.ts",
+    "./other": "./src/other.ts",
+    "./gone": "./src/gone.ts",
+    "./x": "./src/x.ts",
+  };
+  await put(root, "lib/package.json", JSON.stringify({ name: "@demo/lib", exports, dependencies: {} }));
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: [
+      ...exportsEligible,
+      "pkg/test/inventory.test.ts",
+      "pkg/test/version.test.ts",
+      "pkg/test/whole.test.ts",
+    ],
+    baseRef: "HEAD",
+  });
+  expect(result.selected).toEqual([
+    "pkg/test/inventory.test.ts",
+    "pkg/test/manifest.test.ts",
+    "pkg/test/whole.test.ts",
+  ]);
+});
+
+const metadataFixture = async (parent?: string): Promise<string> => {
+  const root = await exportsFixture(parent);
+  await put(
+    root,
+    "lib/src/about.ts",
+    'import lib from "../package.json";\nexport const about = lib.description;\n',
+  );
+  await put(root, "lib/src/named.ts", 'import lib from "../package.json";\nexport const named = lib.name;\n');
+  await put(root, "pkg/test/about.test.ts", 'import "../../lib/src/about";\n');
+  await put(root, "pkg/test/named.test.ts", 'import "../../lib/src/named";\n');
+  await put(
+    root,
+    "pkg/test/every-manifest.test.ts",
+    'for (const dir of ["pkg", "lib"]) void Bun.file(`${dir}/package.json`);\n',
+  );
+  await put(root, "lib/src/fixture-writer.ts", 'export const name = "package.json";\n');
+  await put(root, "pkg/test/writer.test.ts", 'import "../../lib/src/fixture-writer";\n');
+  await commitBase(root);
+  return root;
+};
+
+const metadataEligible = [
+  ...exportsEligible,
+  "pkg/test/about.test.ts",
+  "pkg/test/every-manifest.test.ts",
+  "pkg/test/named.test.ts",
+  "pkg/test/writer.test.ts",
+].sort();
+
+const libExports = {
+  "./feature": "./src/feature.ts",
+  "./other": "./src/other.ts",
+  "./gone": "./src/gone.ts",
+};
+
+test("a metadata-only manifest change selects only modules that read the changed fields", async () => {
+  const root = await metadataFixture();
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({ name: "@demo/lib", description: "new", exports: libExports, dependencies: {} }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: metadataEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "pkg/test/about.test.ts",
+    "pkg/test/every-manifest.test.ts",
+    "pkg/test/manifest.test.ts",
+  ]);
+  expect(result.manifestFields).toEqual(new Map([["lib/package.json", ["description"]]]));
+});
+
+test("judges manifest scanners by their repository path, not the checkout's parent directories", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "test-affected-parent-"));
+  roots.push(parent);
+  await mkdir(join(parent, "test", "scripts"), { recursive: true });
+  const root = await metadataFixture(join(parent, "test", "scripts"));
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({ name: "@demo/lib", description: "new", exports: libExports, dependencies: {} }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: metadataEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.selected).toEqual([
+    "pkg/test/about.test.ts",
+    "pkg/test/every-manifest.test.ts",
+    "pkg/test/manifest.test.ts",
+  ]);
+});
+
+test("a manifest change to exports and metadata selects export importers and metadata readers", async () => {
+  const root = await metadataFixture();
+  const exports = { ...libExports, "./other": "./src/other-next.ts" };
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({ name: "@demo/lib", license: "MIT", description: "new", exports, dependencies: {} }),
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: metadataEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "pkg/test/about.test.ts",
+    "pkg/test/every-manifest.test.ts",
+    "pkg/test/manifest.test.ts",
+    "pkg/test/other.test.ts",
+  ]);
+});
+
+test("keeps a broad selection for workspace manifest changes it cannot attribute to exports", async () => {
+  const cases: readonly { readonly name: string; readonly manifest: string; readonly baseRef?: string }[] = [
+    {
+      name: "dependency added",
+      manifest: JSON.stringify({
+        name: "@demo/lib",
+        exports: { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./gone": "./src/gone.ts" },
+        dependencies: { effect: "1.0.0" },
+      }),
+      baseRef: "HEAD",
+    },
+    {
+      name: "subpath pattern changed",
+      manifest: JSON.stringify({
+        name: "@demo/lib",
+        exports: { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./*": "./src/*.ts" },
+        dependencies: {},
+      }),
+      baseRef: "HEAD",
+    },
+    ...(
+      [
+        ["name", "@demo/renamed"],
+        ["scripts", { build: "tsc -b" }],
+        ["files", ["./src"]],
+        ["version", "1.0.0"],
+        ["landoPlugin", { name: "@demo/lib", description: "new" }],
+        ["sideEffects", false],
+        ["unknownField", true],
+      ] as const
+    ).map(([field, value]) => ({
+      name: `${field} changed`,
+      manifest: JSON.stringify({ name: "@demo/lib", exports: libExports, dependencies: {}, [field]: value }),
+      baseRef: "HEAD",
+    })),
+    {
+      name: "no base to compare",
+      manifest: JSON.stringify({ name: "@demo/lib", exports: { "./feature": "./src/feature.ts" } }),
+    },
+  ];
+  for (const entry of cases) {
+    const root = await exportsFixture();
+    await put(root, "lib/package.json", entry.manifest);
+    const result = await selectAffectedTests({
+      root,
+      changed: ["lib/package.json"],
+      eligible: exportsEligible,
+      ...(entry.baseRef === undefined ? {} : { baseRef: entry.baseRef }),
+    });
+    expect({ name: entry.name, broad: result.broadReason, selected: result.selected }).toEqual({
+      name: entry.name,
+      broad: "configuration or workspace mapping changed",
+      selected: exportsEligible,
+    });
+  }
+});
+
 test("uses fixture references in imported helpers for sibling include files", async () => {
   const root = await fixture();
   await put(root, "pkg/test/fixture.test.ts", 'import "./helper";\n');
@@ -342,6 +581,55 @@ test("reports shadowed computed calls as uncertain, with stable zero selection",
 
 test("forms exact test paths for Bun so similarly named suites cannot match", () => {
   expect(affectedTestCommand(["pkg/test/one.test.ts"]).slice(-1)).toEqual(["./pkg/test/one.test.ts"]);
+});
+
+const printedUnitSelection = (changed: readonly string[]): readonly string[] => {
+  const selection: Selection = {
+    changed,
+    eligibleCount: 0,
+    selected: [],
+    witnesses: new Map(),
+    fixtureTests: [],
+    priorTests: [],
+    sharedPreloadTests: [],
+    preloadGlobalTests: [],
+    unmatched: [],
+    uncertain: [],
+    manifestFields: new Map(),
+  };
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: readonly unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    printUnitSelection({
+      result: selection,
+      base: "origin/main",
+      explicitPaths: false,
+      guideSelectedPaths: new Set(),
+    });
+  } finally {
+    console.log = original;
+  }
+  return lines;
+};
+
+test("names the schema-contracts preset when a schema path changed", () => {
+  for (const path of [
+    "sdk/src/schema/landofile.ts",
+    "sdk/compatibility-exceptions/port-removal.json",
+    "scripts/schema-compatibility/internal-stores.ts",
+  ]) {
+    const hint = printedUnitSelection([path]).find((line) => line.includes("schema-contracts"));
+    expect(hint ?? "", path).toContain("bun run test:selection schema-contracts");
+    expect(hint ?? "", path).toContain("bun run codegen");
+  }
+});
+
+test("prints no schema-contracts hint for a change outside the schema paths", () => {
+  const lines = printedUnitSelection(["core/src/cli/run.ts"]);
+  expect(lines.some((line) => line.includes("schema-contracts"))).toBe(false);
 });
 
 test("reports unresolved workspace exports", async () => {
@@ -546,8 +834,8 @@ ${step("run")}
 
 const demoEntries: readonly HomeGuideEntry[] = [
   { feature: "demo", guide: "docs/guides/demo.mdx", sources: ["pkg/src/covered.ts"] },
-  { feature: "variant-demo", guide: "docs/guides/variant-demo.mdx", sources: ["pkg/src/uncovered.ts"] },
   { feature: "live-demo", guide: "docs/guides/live-demo.mdx", sources: ["pkg/src/live.ts"] },
+  { feature: "variant-demo", guide: "docs/guides/variant-demo.mdx", sources: ["pkg/src/uncovered.ts"] },
 ];
 
 const guideIdsFor = async (root: string, changed: readonly string[]): Promise<readonly string[]> => {
@@ -566,6 +854,120 @@ test("a covered source, a guide page, and a fixture each select their guide", as
   expect(await guideIdsFor(root, ["pkg/src/covered.ts"])).toEqual(["demo"]);
   expect(await guideIdsFor(root, ["docs/guides/variant-demo.mdx"])).toEqual(["variant-demo"]);
   expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/app/.lando.yml"])).toEqual(["demo"]);
+});
+
+test("source ownership includes unit-selected unmapped paths and explicit owners", async () => {
+  const root = await guideRepository();
+  await put(root, "pkg/src/shared.ts", "export const value = 1;\n");
+  await put(root, "pkg/test/shared.test.ts", 'import "../src/shared";\n');
+  const unit = await selectAffectedTests({
+    root,
+    changed: ["pkg/src/shared.ts", "pkg/src/covered.ts"],
+    eligible: ["pkg/test/covered.test.ts", "pkg/test/shared.test.ts"],
+  });
+  expect(unit.selected).toEqual(["pkg/test/covered.test.ts", "pkg/test/shared.test.ts"]);
+  expect(unit.unmatched).toEqual([]);
+  const selection = await selectAffectedGuides({ root, changed: unit.changed, entries: demoEntries });
+  expect(selection.sourceOwnership).toEqual([
+    { path: "pkg/src/covered.ts", owners: [{ feature: "demo", guide: "docs/guides/demo.mdx" }] },
+    { path: "pkg/src/shared.ts", owners: [] },
+  ]);
+  expect(selection.guides.map(({ guideId }) => guideId)).toEqual(["demo"]);
+  expect(selection.selectedPaths).toEqual(["pkg/src/covered.ts"]);
+  expect(formatSourceOwnershipReport(selection)).toBe(
+    "[test-affected] source ownership (advisory): mapped=1 unmapped=1\n" +
+      "  pkg/src/covered.ts -> demo: docs/guides/demo.mdx\n" +
+      "  pkg/src/shared.ts -> no explicit home-guide source owner",
+  );
+});
+
+test("source ownership retains both rename names and an unmapped deletion", async () => {
+  const root = await guideRepository();
+  await git(root, "mv", "pkg/src/covered.ts", "pkg/src/covered-new.ts");
+  await rm(resolve(root, "pkg/src/uncovered.ts"));
+  const changed = await discoverChanges(root, { kind: "working-tree", baseRef: "HEAD" });
+  const selection = await selectAffectedGuides({
+    root,
+    changed: changed.paths,
+    entries: [{ feature: "demo", guide: "docs/guides/demo.mdx", sources: ["pkg/src/covered*.ts"] }],
+  });
+  expect(selection.diagnostics).toEqual([]);
+  expect(selection.sourceOwnership).toEqual([
+    { path: "pkg/src/covered-new.ts", owners: [{ feature: "demo", guide: "docs/guides/demo.mdx" }] },
+    { path: "pkg/src/covered.ts", owners: [{ feature: "demo", guide: "docs/guides/demo.mdx" }] },
+    { path: "pkg/src/uncovered.ts", owners: [] },
+  ]);
+});
+
+test("source ownership preserves exact-path deletion validation before and after staging", async () => {
+  const root = await guideRepository();
+  await rm(resolve(root, "pkg/src/covered.ts"));
+  const options = { root, changed: ["pkg/src/covered.ts"], entries: demoEntries };
+  const unstaged = await selectAffectedGuides(options);
+  expect(unstaged.sourceOwnership[0]?.owners).toEqual([{ feature: "demo", guide: "docs/guides/demo.mdx" }]);
+  await git(root, "add", "-A");
+  const staged = await selectAffectedGuides(options);
+  expect(staged.diagnostics.map(({ code }) => code)).toContain("registry.unmatched-source");
+  expect(staged.sourceOwnership).toEqual([]);
+  expect(staged.guides).toEqual([]);
+  expect(formatSourceOwnershipReport(staged)).toBe(
+    "[test-affected] source ownership (advisory): unavailable (see home-guide diagnostics)",
+  );
+});
+
+test("a shared fixture selects all discovered consumers, including unmapped guides and recipe READMEs", async () => {
+  const root = await guideRepository();
+  const consumer = (id: string) =>
+    guideFile(
+      id,
+      `<Scenario id="uses-fixture"><Step name="fixture"><UseFixture name="shared" /><Run command="version" /></Step></Scenario>`,
+    );
+  await put(root, "docs/guides/demo.mdx", consumer("demo"));
+  await put(root, "docs/guides/unmapped.mdx", consumer("unmapped"));
+  await put(root, "recipes/example/README.mdx", consumer("recipe-example"));
+  await put(root, "docs/guides/invalid.mdx", "---\nid: [broken\n---\n");
+  const changed = "docs/guides/fixtures/shared/deleted.txt";
+  await put(root, changed, "removed fixture file\n");
+  await rm(resolve(root, changed));
+  const selection = await selectAffectedGuides({ root, changed: [changed], entries: demoEntries });
+  expect(selection.diagnostics).toEqual([]);
+  expect(selection.guides.map((guide) => guide.guideId)).toEqual(["demo", "unmapped", "recipe-example"]);
+  expect(selection.selectedPaths).toEqual([changed]);
+  expect(selection.sourceOwnership).toEqual([{ path: changed, owners: [] }]);
+
+  await put(root, "docs/guides/demo/fixtures/shared/local.txt", "local fixture\n");
+  expect(await guideIdsFor(root, [changed])).toEqual(["unmapped", "recipe-example"]);
+  expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/shared/local.txt"])).toEqual(["demo"]);
+});
+
+test("shared fixture selection keeps directory boundaries and excludes case files", async () => {
+  const root = await guideRepository();
+  await put(
+    root,
+    "docs/guides/demo.mdx",
+    guideFile(
+      "demo",
+      '<Scenario id="uses"><Step name="fixture"><UseFixture name="shared" /><Run command="version" /></Step></Scenario>',
+    ),
+  );
+  for (const changed of [
+    "docs/guides/fixtures/shared-sibling/file.txt",
+    "docs/guides/fixtures/shared/example.cases.ts",
+    "docs/guides/fixtures/unreferenced/file.txt",
+  ]) {
+    expect(await guideIdsFor(root, [changed])).toEqual([]);
+  }
+});
+
+test("a guide page under the shared fixture root is not itself a fixture dependency", async () => {
+  const root = await guideRepository();
+  const changed = "docs/guides/fixtures/nested.mdx";
+  await put(root, changed, guideFile("nested", scenario("runs")));
+  const result = await selectAffectedGuides({ root, changed: [changed], entries: demoEntries });
+  expect(result.diagnostics).toEqual([]);
+  expect(result.guides.map((guide) => [guide.guideId, guide.reasons])).toEqual([
+    ["nested", [`${changed} guide changed`]],
+  ]);
 });
 
 test("a case file and an uncovered source select no guide", async () => {
@@ -835,8 +1237,8 @@ test("a deleted path that matches two features' globs selects both guides", asyn
     changed: ["pkg/src/x.ts"],
     hostPlatform: "linux",
     entries: [
-      { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["pkg/**/x.ts"] },
       { feature: "flat-sources", guide: "docs/guides/other.mdx", sources: ["pkg/src/*.ts"] },
+      { feature: "nested-sources", guide: "docs/guides/demo.mdx", sources: ["pkg/**/x.ts"] },
     ],
   });
   expect(selection.diagnostics).toEqual([]);

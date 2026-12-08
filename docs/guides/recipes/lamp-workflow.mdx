@@ -53,7 +53,7 @@ lando mariadb -e 'SELECT 1 AS ok;'
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: none`, port `80`, webroot `.`, `allowOverride: true`, Composer 2, HTTP and HTTPS routes, depends on `database` |
 | `database` | `type: mariadb:11.4` |
-| Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site on the LAMP recipe](./craft-workflow.mdx) shows `create-project` installing a project. |
+| Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. Other init answers: `database=mysql:8.0`, `composer=2.7.7` or `composer=false`, and `webroot=public`.
 
@@ -166,7 +166,7 @@ Init answers set the first Landofile. After that, edit `.lando.yml` and start. S
 
 ## Next
 
-- [Run a Craft CMS site on the LAMP recipe](./craft-workflow.mdx)
+- [Run a Craft CMS site](./craft-workflow.mdx)
 - [LAMP recipe](../../../recipes/lamp/)
 - [Change a LAMP stack after init](../lamp-stack-variants/)
 - [Run a TYPO3 site on the LAMP recipe](./typo3-workflow.mdx)

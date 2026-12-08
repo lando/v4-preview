@@ -1,11 +1,12 @@
 import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
 import {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
   type RendererCapabilities,
   renderJsonLine,
   renderPlainLine,
   renderVerboseLine,
+  streamStyle,
 } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
 import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
@@ -122,10 +123,10 @@ const makeOutputChannel = (io: RendererIO) => ({
     Effect.sync(() => io.writeStderr(chunk)).pipe(Effect.andThen(waitForRendererOutput(io, "stderr"))),
 });
 
-const capabilitiesForFallback = (id: "plain" | "json" | "verbose", io: RendererIO): RendererCapabilities => {
-  if (id === "verbose" && io.isTTY === true && io.noColor !== true) return RENDERER_CAPABILITIES_VERBOSE_TTY;
-  return RENDERER_CAPABILITIES_NONE;
-};
+const capabilitiesForFallback = (id: "plain" | "json" | "verbose", io: RendererIO): RendererCapabilities =>
+  id === "verbose" && streamStyle(io.isTTY === true, io.colorMode).color
+    ? RENDERER_CAPABILITIES_COLOR
+    : RENDERER_CAPABILITIES_NONE;
 
 export const makePlainRenderer = (io: RendererIO) =>
   Renderer.of({

@@ -14,7 +14,7 @@ import {
 import { AppPlanner, LandofileService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
 import { appCommandCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
-import { CacheError } from "@lando/sdk/errors";
+import { CacheError, LandofileValidationError } from "@lando/sdk/errors";
 import { ValidationIssue } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Layer, Result, Schema } from "effect";
@@ -96,6 +96,64 @@ const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResu
   return { exitCode, stdout, stderr };
 };
 
+describe("app cache refresh capability source", () => {
+  test.each(["declared-first", "live"] as const)("plans with the %s capability source", async (source) => {
+    await withTempCwd(async (dir) => {
+      // Given a planner that records the source it is asked for and then stops refresh
+      await writeFile(join(dir, ".lando.yml"), "name: capability-source\n");
+      const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
+      const asked: unknown[] = [];
+      const invalid = new LandofileValidationError({
+        message: "Landofile has invalid values.",
+        file: join(dir, ".lando.yml"),
+        issues: [],
+        remediation: "Fix the Landofile and retry.",
+      });
+      const layer = Layer.mergeAll(
+        Layer.succeed(
+          LandofileService,
+          LandofileService.of({
+            discover: Effect.succeed(literalLandofile({ name: "capability-source", services: {} }, dir)),
+          }),
+        ),
+        Layer.succeed(
+          AppPlanner,
+          AppPlanner.of({
+            plan: (_landofile, options) => {
+              asked.push(options?.capabilities);
+              return Effect.fail(invalid);
+            },
+          }),
+        ),
+        Layer.succeed(
+          PluginRegistry,
+          PluginRegistry.of({
+            list: Effect.succeed([]),
+            load: () => Effect.die("plugin load must not run"),
+            loadServiceType: () => Effect.die("service type load must not run"),
+            loadServiceFeature: () => Effect.die("service feature load must not run"),
+            loadAppFeature: () => Effect.die("service feature load must not run"),
+          }),
+        ),
+        Layer.succeed(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
+      );
+      try {
+        // When
+        const failure = await Effect.runPromise(
+          Effect.flip(
+            refreshAppCache({ capabilities: source, cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          ),
+        );
+        // Then
+        expect(failure).toBe(invalid);
+        expect(asked).toEqual([source]);
+      } finally {
+        await rm(cacheRoot, { recursive: true, force: true });
+      }
+    });
+  });
+});
+
 describe("lando app:cache:refresh", () => {
   test("rebuilds app and plugin command index without contacting the provider", async () => {
     await withTempCwd(async (dir) => {
@@ -164,6 +222,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -174,7 +233,6 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
               select: () => {
                 selectCalls += 1;
                 return Effect.die("provider must not be selected");
@@ -184,7 +242,9 @@ describe("lando app:cache:refresh", () => {
         );
 
         const result = await Effect.runPromise(
-          refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          refreshAppCache({ capabilities: "declared-first", cwd: dir, cacheRoot }).pipe(
+            Effect.provide(layer),
+          ),
         );
 
         expect(selectCalls).toBe(0);
@@ -252,6 +312,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -262,7 +323,6 @@ describe("lando app:cache:refresh", () => {
             RuntimeProviderRegistry,
             makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
               select: () => Effect.die("provider must not be selected"),
             }),
           ),
@@ -273,7 +333,9 @@ describe("lando app:cache:refresh", () => {
         await writeFile(blockedPath, "not a directory");
 
         const exit = await Effect.runPromiseExit(
-          refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          refreshAppCache({ capabilities: "declared-first", cwd: dir, cacheRoot }).pipe(
+            Effect.provide(layer),
+          ),
         );
 
         expect(exit._tag).toBe("Failure");
@@ -364,7 +426,7 @@ describe("node package-manager planning", () => {
         ],
       });
       expect(envelope.error.message).toStartWith("Landofile has invalid values");
-      expect(envelope.error.message).toContain("package.json packageManager pins pnpm@9.15.0");
+      expect(envelope.error.issues[0]?.message).toContain("package.json packageManager pins pnpm@9.15.0");
     });
   });
 });

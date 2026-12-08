@@ -78,7 +78,6 @@ const layerWithFakeGlobalService = (modulePath: string) => {
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(provider.id)]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -265,7 +264,6 @@ describe("global configuration reconciliation", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-            capabilities: Effect.succeed(dockerProvider.capabilities),
             select: (plan) => {
               const id = typeof plan === "string" ? plan : plan?.provider;
               selected.push(id);

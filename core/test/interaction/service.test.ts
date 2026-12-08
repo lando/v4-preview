@@ -3,7 +3,6 @@ import { Readable, Writable } from "node:stream";
 import { ReadStream } from "node:tty";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
-import { ChoicesUnavailableError } from "@lando/sdk/errors";
 import { Logger, Renderer } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Redacted, type Scope } from "effect";
 import { landoRenderer } from "../../src/cli/renderer/bundled-renderers.ts";
@@ -274,71 +273,6 @@ describe("InteractionServiceLive — answer-source precedence", () => {
     );
 
     expect(answers).toEqual({ app: "from-cwd" });
-  });
-
-  test("promptAll forwards the runs allowlist to dynamic choicesFrom prompts", async () => {
-    let invoked = 0;
-    const service = makeInteractionService({
-      stdin: neverStdin(),
-      choicesRunner: async () => {
-        invoked += 1;
-        return { exitCode: 0, stdout: "8.3\n", stderr: "" };
-      },
-    });
-
-    const exit = await runScopedExit(
-      service.promptAll(
-        [
-          {
-            name: "phpVersion",
-            type: "select",
-            message: "PHP version?",
-            choicesFrom: { command: "services:list", args: ["--type=php"], parse: "lines" },
-          },
-        ],
-        { interactive: false, runs: ["git"] },
-      ),
-    );
-
-    expect(Exit.isFailure(exit)).toBe(true);
-    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
-    expect(Option.isSome(failure) ? failure.value : undefined).toBeInstanceOf(ChoicesUnavailableError);
-    if (Option.isSome(failure) && failure.value instanceof ChoicesUnavailableError) {
-      expect(failure.value.command).toBe("services:list");
-      expect(failure.value.message).toContain("runs: allowlist");
-    }
-    expect(invoked).toBe(0);
-  });
-
-  test("promptAll accepts a batch-scoped choicesRunner override", async () => {
-    let invoked = 0;
-    const service = makeInteractionService({
-      stdin: scriptedStdin(["8.3"]),
-      stdout: capturingWritable().stream,
-    });
-
-    const answers = await runScoped(
-      service.promptAll(
-        [
-          {
-            name: "phpVersion",
-            type: "select",
-            message: "PHP version?",
-            choicesFrom: { command: "services:list", args: ["--type=php"], parse: "lines" },
-          },
-        ],
-        {
-          interactive: true,
-          choicesRunner: async () => {
-            invoked += 1;
-            return { exitCode: 0, stdout: "8.2\n8.3\n", stderr: "" };
-          },
-        } as Parameters<typeof service.promptAll>[1] & { choicesRunner: unknown },
-      ),
-    );
-
-    expect(answers).toEqual({ phpVersion: "8.3" });
-    expect(invoked).toBe(1);
   });
 });
 

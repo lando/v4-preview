@@ -8,8 +8,8 @@ import { lintLandofileSnapshot } from "@lando/engine/services/landofile-live";
 import * as Planner from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import type { ProviderCapabilities, ProviderId } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry } from "@lando/sdk/services";
-import { makeTestCertificateAuthority } from "@lando/sdk/test";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { makeTestCertificateAuthority, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
 import { expectInvalidReason } from "../../../scripts/guides/fixture-marker.ts";
 import { classifyFixtureLandofileName } from "../../../scripts/lint-guides-yaml-fixtures.ts";
@@ -91,8 +91,7 @@ for (const fixture of fixtures) {
             const capabilities = declaration?.capabilities;
             if (capabilities === undefined)
               throw new Error(`${fixture}: valid lint has no captured capabilities`);
-            const planner = yield* AppPlanner;
-            return yield* planner.plan(snapshot.resolved, capabilities).pipe(Effect.result);
+            return yield* planWithCapabilities(snapshot.resolved, capabilities).pipe(Effect.result);
           }).pipe(
             Effect.provide(
               Planner.layer.pipe(

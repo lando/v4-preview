@@ -130,7 +130,7 @@ const recordNoHelperSelection = Effect.fnUntraced(function* (
   const { fileSystem, paths } = dependencies;
   const prior = yield* readAcquisitionState(fileSystem, paths);
   const lists = resolveTryLists(dependencies);
-  const { http, https } = yield* probeCurrent(dependencies, lists);
+  const { http, https } = yield* probeCurrent(dependencies, lists, { holders: "occupied" });
   const retainedRefusal = (scheme: "http" | "https", preferred: number | undefined) => {
     const reason = prior?.fallbackReasons?.[scheme];
     const helperPort = preferred === DESIRED_HTTP_PORT || preferred === DESIRED_HTTPS_PORT;

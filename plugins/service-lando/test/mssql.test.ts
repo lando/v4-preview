@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceTypeError } from "@lando/sdk/errors";
-import { LandofileShape, type ProviderCapabilities, ServiceName } from "@lando/sdk/schema";
+import { CapabilityError } from "@lando/sdk/errors";
+import { LandofileShape, type ProviderCapabilities, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { MssqlServiceConfig } from "@lando/sdk/schema/services/mssql";
 import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceType, ServiceTypeHostFacts } from "@lando/sdk/services";
@@ -112,7 +112,9 @@ const resolveMssqlService = (
       appName: "myapp",
       metadata,
       host,
-      ...(capabilities === undefined ? {} : { capabilities }),
+      ...(capabilities === undefined
+        ? {}
+        : { placement: { provider: ProviderId.make("lando"), capabilities } }),
     }),
   );
 
@@ -349,7 +351,7 @@ describe("mssql ServiceType", () => {
     expect(result.success.tooling?.sqlcmd?.cmd).toEqual([SQLCMD, "-S", "localhost,1433", "-U", "sa", "-C"]);
   });
 
-  test("arm64 with architectureEmulation false fails closed in resolve", async () => {
+  test("arm64 with architectureEmulation false refuses the missing capability", async () => {
     const result = await Effect.runPromise(
       mssqlServiceType
         .resolve({
@@ -359,21 +361,22 @@ describe("mssql ServiceType", () => {
           appName: "myapp",
           metadata,
           host: hostFacts("arm64"),
-          capabilities: providerCapabilities(false),
+          placement: { provider: ProviderId.make("lando"), capabilities: providerCapabilities(false) },
         })
         .pipe(Effect.result),
     );
 
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") throw new Error("expected arm64 without emulation to fail");
-    expect(result.failure).toBeInstanceOf(ServiceTypeError);
-    expect(result.failure.issues).toEqual([
-      {
-        path: ["type"],
-        message: "Upstream SQL Server images are amd64-only.",
-        suggestion: "Use an amd64 host or a provider with architecture emulation.",
-      },
-    ]);
+    expect(result.failure).toBeInstanceOf(CapabilityError);
+    expect(result.failure).toMatchObject({
+      message: "Upstream SQL Server images are amd64-only.",
+      service: "database",
+      key: "type",
+      capability: "architectureEmulation",
+      providerId: "lando",
+      remediation: "Use an amd64 host or a provider with architecture emulation.",
+    });
   });
 
   test("a password-only creds block keeps the default database and mirrors the admin password", async () => {

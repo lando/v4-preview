@@ -16,7 +16,7 @@ lando app:config:translate
 
 Lando detects the source files, picks a translator, and prints the canonical v4 Landofile it would produce. Nothing is written. No `.lando.yml.canonical` appears next to your file.
 
-The bundled `lando4` translator ships with Lando, so a v4 Landofile round-trips out of the box. Other translators come from plugins.
+The bundled `lando4` translator ships with Lando, so a v4 Landofile round-trips out of the box. Other translators come from plugins. If you author a recipe, declare its Landofile under `config`; `lando init` no longer runs commands from a recipe to generate it.
 
 ## Preview the result
 

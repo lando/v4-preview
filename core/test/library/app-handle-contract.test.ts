@@ -433,7 +433,6 @@ describe("@lando/core App-handle library contract", () => {
                   RuntimeProviderRegistry,
                   makeTestRuntimeProviderRegistry({
                     list: Effect.succeed([ProviderId.make(acceleratedProvider.id)]),
-                    capabilities: Effect.succeed(acceleratedProvider.capabilities),
                     select: () => Effect.succeed(acceleratedProvider),
                   }),
                 ),

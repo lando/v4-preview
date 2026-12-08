@@ -73,9 +73,11 @@ A system database can't be the app's database: `template0` and `template1` on Po
 
 A service that requires a Lando-managed catalog database with `condition: service_healthy` waits for two checks. The usual readiness probe runs first. Then Lando verifies or applies the database's `creds` before it starts or replaces the waiting service. Its first connection at boot can use the configured user, password, and database, as `client` does in the example above.
 
+A database can pass its readiness probe and still refuse logins for a few seconds while it finishes starting or recovering. SQL Server does this most often, for example when the start after `lando db:creds:apply` replaces its container. Lando keeps retrying its read-only credential checks during that time, up to its first change to the database. It never repeats a change that may have reached the database.
+
 If credential preparation fails for a required dependency, the error names the database and the service that was waiting. That check stops Lando from starting or replacing the waiting service at this point. It doesn't undo any work already done by the command. With `required: false`, a credential refusal doesn't block the waiting service.
 
-If the error says a write may have taken effect, inspect the database before you try again. Fix the issue named in the error, then retry the same command with the same service selection. Don't delete the database volume to retry.
+If the error says a write may have taken effect, inspect the database before you try again. If the error or the `LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED` warning says the database did not accept connections in time, the database never started accepting logins while Lando was retrying. Check why in its logs, for example with `lando logs --service db`. Fix the issue named in the error, then retry the same command with the same service selection. Don't delete the database volume to retry.
 
 Lando doesn't restart a waiting service that's already running and isn't being replaced. If no required edge blocks the command, it can finish with a warning even when Lando couldn't verify or apply the database credentials. For catalog SQL Server, the startup result also reports that database service as `unhealthy`, even if the server is running.
 
@@ -251,6 +253,12 @@ Lando uses its own `lando_admin` account for routine changes. If the warning say
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*LANDO_DATABASE_CREATED_ON_EXISTING_STORAGE)(?=[\\s\\S]*\"changedMembers\":\\s*\\[\\s*\"password\",\\s*\"database\",\\s*\"rootPassword\"\\s*\\])" } }} />
       <Verify command="lando exec client -- cat /tmp/boot-select" expect={{ stdout: { regex: "^\\s*credential_empty\\s+boot-select status=0\\s*$" } }} />
       <Verify command={`lando sqlcmd -b -h -1 -d credential_empty -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.tables; SELECT id FROM credential_demo.dbo.creds_marker;"`} expect={{ stdout: { regex: "^\\s*0\\s+2457\\s*$" } }} />
+    </Step>
+    <Step name="apply-then-start-on-replaced-container">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("renamed-database.lando.local.yml"))'`} />
+      <Verify command="lando db:creds:apply --service db --yes --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"applied\"" } }} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      <Verify command="lando exec client -- cat /tmp/boot-select" expect={{ stdout: { regex: "^\\s*credential_other\\s+boot-select status=0\\s*$" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

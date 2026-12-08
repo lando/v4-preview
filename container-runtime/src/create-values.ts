@@ -3,9 +3,11 @@ import {
   ComposeDurationSecondsField,
   ServiceName,
   type ServicePlan,
+  nativeHealthcheckDurationNs,
   probeTargetError,
 } from "@lando/sdk/schema";
 import { Predicate, Result, Schema } from "effect";
+import { ContainerPlanError } from "./container-plan-error.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
 export const normalizeCommand = (
@@ -24,15 +26,41 @@ export const normalizeEntrypoint = (
   return [...entrypoint];
 };
 
+type HealthcheckDurationField = "interval" | "timeout" | "start_period" | "start_interval";
+
+// Backstop for plugin-contributed probes that bypass authored-duration validation.
+const healthcheckDurationNs = (field: HealthcheckDurationField, seconds: number): number => {
+  const nanoseconds = nativeHealthcheckDurationNs(seconds);
+  if (Result.isSuccess(nanoseconds)) return nanoseconds.success;
+  switch (nanoseconds.failure) {
+    case "out-of-range":
+      throw new ContainerPlanError(
+        `Healthcheck ${field} of ${seconds} seconds is outside the range a container engine accepts.`,
+        { field, seconds },
+      );
+    case "below-minimum":
+      throw new ContainerPlanError(
+        `Healthcheck ${field} of ${seconds} seconds is below the 1 ms container engines accept; use 0 or at least 1ms.`,
+        { field, seconds },
+      );
+    default:
+      return nanoseconds.failure satisfies never;
+  }
+};
+
 /** Native StartInterval nanoseconds from the healthcheck compose extension only. */
 export const nativeStartIntervalNs = (service?: Pick<ServicePlan, "extensions">): number | undefined => {
   const compose = service?.extensions.compose;
   if (!Predicate.isObject(compose)) return undefined;
   const healthcheck = compose.healthcheck;
-  if (!Predicate.isObject(healthcheck) || typeof healthcheck.start_interval !== "string") return undefined;
+  if (!Predicate.isObject(healthcheck) || healthcheck.start_interval === undefined) return undefined;
   const decoded = Schema.decodeUnknownResult(ComposeDurationSecondsField)(healthcheck.start_interval);
-  if (Result.isFailure(decoded)) return undefined;
-  return decoded.success * 1_000_000_000;
+  if (Result.isFailure(decoded))
+    throw new ContainerPlanError("Healthcheck start_interval is not a duration a container engine accepts.", {
+      field: "start_interval",
+      value: healthcheck.start_interval,
+    });
+  return healthcheckDurationNs("start_interval", decoded.success);
 };
 
 export const containerHealthcheck = (
@@ -54,12 +82,12 @@ export const containerHealthcheck = (
       if (command === undefined) return undefined;
       return {
         Test: ["CMD", ...command],
-        Interval: healthcheck.intervalSeconds * 1_000_000_000,
-        Timeout: healthcheck.timeoutSeconds * 1_000_000_000,
+        Interval: healthcheckDurationNs("interval", healthcheck.intervalSeconds),
+        Timeout: healthcheckDurationNs("timeout", healthcheck.timeoutSeconds),
         Retries: healthcheck.retries,
         ...(healthcheck.startPeriodSeconds === undefined
           ? {}
-          : { StartPeriod: healthcheck.startPeriodSeconds * 1_000_000_000 }),
+          : { StartPeriod: healthcheckDurationNs("start_period", healthcheck.startPeriodSeconds) }),
         ...(startInterval === undefined ? {} : { StartInterval: startInterval }),
       };
     }

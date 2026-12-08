@@ -2,8 +2,7 @@ import type { RendererIO } from "@lando/renderer/io";
 import { Effect, Layer, Schema } from "effect";
 import type { CliInvocationContext } from "../../runtime/invocation-context";
 import { type RendererMode, formatBugReport } from "../bug-report";
-import { type ResultFormat, isMachineResultFormat } from "../format-flags";
-import { scanLandoFlags } from "../lando-flags";
+import type { ResultFormat } from "../format-flags";
 import { runWithRendererHandling } from "../renderer-boundary";
 
 const EmptyPreCommandResultSchema = Schema.Struct({});
@@ -68,37 +67,4 @@ export const renderPreCommandFailure = async (input: PreCommandFailureInput): Pr
       }),
     formatErrorAlreadyRedacted: true,
   });
-};
-
-export const preCommandOutputMode = (input: {
-  readonly argv: ReadonlyArray<string>;
-  readonly env: Readonly<Record<string, string | undefined>>;
-}): { readonly rendererMode: RendererMode; readonly resultFormat: ResultFormat } => {
-  // An explicit --format wins, last spelling first, so a pre-command failure is
-  // serialized in the format the user asked for rather than always as JSON.
-  let explicitFormat: ResultFormat | undefined;
-  let machineRequested = false;
-  scanLandoFlags(input.argv, {
-    "--format": (match) => {
-      const value = match.value;
-      if (value !== undefined && isMachineResultFormat(value)) explicitFormat = value;
-    },
-    "--json": () => {
-      machineRequested = true;
-    },
-    "-j": () => {
-      machineRequested = true;
-    },
-    "--jq": () => {
-      machineRequested = true;
-    },
-    "--renderer": (match) => {
-      if (match.value === "json") machineRequested = true;
-    },
-  });
-  if (explicitFormat !== undefined) return { rendererMode: "json", resultFormat: explicitFormat };
-  if (machineRequested || input.env.LANDO_RENDERER === "json") {
-    return { rendererMode: "json", resultFormat: "json" };
-  }
-  return { rendererMode: "plain", resultFormat: "text" };
 };

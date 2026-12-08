@@ -72,6 +72,10 @@ export const source = {
         ...drupalTool("drush", "Run Drush for the scaffolded Drupal site in /app."),
         ...contribToolingDir,
       },
+      dr: {
+        ...drupalTool("dr", "Run dr for the scaffolded Drupal site in /app."),
+        ...contribToolingDir,
+      },
       composer: {
         ...composerTool,
         description: "Run Composer for the scaffolded Drupal site in /app.",
@@ -103,9 +107,8 @@ export const source = {
       },
     },
   ],
-  postInit: [
+  messages: [
     {
-      type: "message",
       text: "Run 'lando start' from the extension root. The first start builds the Drupal site around your extension, which takes a few minutes.",
     },
   ],

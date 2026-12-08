@@ -68,6 +68,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store", "@lando/redaction"],
     devDependencies: [],
   },
+  "@lando/scaffold": { dependencies: ["@lando/sdk"], devDependencies: [] },
   "@lando/source-acquisition": {
     dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store"],
     devDependencies: [],
@@ -164,6 +165,8 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     dependencies: ["@lando/sdk"],
     // The verified-source cache test proves quarantine against the real TestStateStore backend.
     devDependencies: ["@lando/state-store"],
+    // The git comparison suite drives host git through the engine's argv-precise ProcessRunner.
+    testTargets: ["@lando/sdk", "@lando/state-store", ...PLUGIN_TEST_TARGETS],
   },
   "@lando/sql": {
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover"],
@@ -171,7 +174,8 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: ["@lando/paths", "@lando/state-store"],
   },
   "@lando/schedule": {
-    dependencies: PLUGIN_RUNTIME_TARGETS,
+    // Run-output tails read from a sidecar are redacted with the runtime's redactor before display.
+    dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction"],
     devDependencies: PLUGIN_TEST_TARGETS,
   },
   "@lando/provider-docker": {

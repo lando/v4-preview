@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName, landoNetworkingPlan } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import { normalizeNetworks } from "../../src/planner/networks.ts";
 import * as PluginRegistry from "../../src/plugins/registry.ts";
@@ -80,12 +79,10 @@ test("the full planner normalizes attachments without preserving Compose records
     },
   });
   const plan = await Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, process.cwd()), {
-        ...TestRuntimeProvider.capabilities,
-        composeServiceFields: { supported: [] },
-      }),
-    ).pipe(
+    planWithCapabilities(literalTestLandofile(landofile, process.cwd()), {
+      ...TestRuntimeProvider.capabilities,
+      composeServiceFields: { supported: [] },
+    }).pipe(
       Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provide(PluginRegistry.layer),
     ),

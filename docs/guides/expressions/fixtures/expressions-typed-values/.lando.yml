@@ -16,7 +16,7 @@ services:
   app:
     type: "node:22"
     packageCache: "{{ recipe.packageCache }}"
-    environment: "{{ { NODE_ENV: recipe.mode } }}"
+    environment: "{{ { APP_MODE: recipe.mode } }}"
   worker:
     type: "node:22"
     packageCache: "{{ boolean(default(env.LANDO_EXPRESSIONS_UNSET_XDEBUG, 'on')) }}"

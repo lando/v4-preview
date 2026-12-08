@@ -277,7 +277,6 @@ describe("BunDataMover.layer call-time provider", () => {
             ? [ProviderId.make("selected")]
             : [ProviderId.make("broken"), ProviderId.make("selected")],
         ),
-        capabilities: Effect.succeed(selected.capabilities),
         appliedPlansFor: () => Effect.succeed([plan]),
         appliedStateInventory: (id) =>
           Effect.sync(() => {

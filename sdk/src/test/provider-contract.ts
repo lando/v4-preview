@@ -239,7 +239,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
     provider.listVolumes,
   );
   yield* requireContract(
-    Effect.isEffect(provider.listVolumes({ app: TEST_APP_ID })),
+    Effect.isEffect(provider.listVolumes({ app: TEST_APP_ID }, { requireComplete: true })),
     "listVolumes is Effect-typed",
   );
   yield* requireContract(typeof provider.volumeHolders === "function", "volumeHolders is callable");

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { type FlattenRecipeContext, flattenRecipe } from "./manifest/flatten";
+import { type FlattenRecipeOptions, flattenRecipe } from "./manifest/flatten";
 import { parseRecipeYaml } from "./manifest/parser";
 import type { ResolvedRecipe } from "./source";
 import { resolveRecipeDeclarationPath } from "./source-declaration-path";
@@ -7,7 +7,7 @@ import { recipeTransportEvidence } from "./source-support";
 
 export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
   resolved: ResolvedRecipe,
-  context: Partial<FlattenRecipeContext> = {},
+  context: FlattenRecipeOptions,
 ) {
   const parsed =
     resolved.authoredSource ??
@@ -28,12 +28,9 @@ export const resolveRecipeSource = Effect.fn("RecipeSource.resolve")(function* (
           jailRoot: resolved.acquisitionRoot,
         }),
   });
-  for (const { value, origin } of resolution.files) {
-    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, value.src);
-  }
-  for (const { value, origin } of resolution.postInit) {
-    if (origin.kind === "directory" && value.type === "bun" && value.verb === "script")
-      yield* resolveRecipeDeclarationPath(origin, value.script);
+  for (const { value, origin, prefix } of resolution.files) {
+    if (origin.kind === "directory")
+      yield* resolveRecipeDeclarationPath(origin, value.src, [...prefix, "src"]);
   }
   return resolution;
 });

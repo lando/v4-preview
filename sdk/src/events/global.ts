@@ -31,6 +31,9 @@ export const PreGlobalStartEvent = Schema.TaggedStruct("pre-global-start", {
   ensuringServices: Schema.Array(Schema.String),
   cached: Schema.Boolean,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Opening event for a global-app start, with the resolved global plan, trigger, services being ensured and whether the start is a cached no-op.",
 });
 export type PreGlobalStartEvent = typeof PreGlobalStartEvent.Type;
 
@@ -40,6 +43,9 @@ export const PostGlobalStartEvent = Schema.TaggedStruct("post-global-start", {
   plan: AppPlan,
   cached: Schema.Boolean,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Completion event for a global-app start, with its resolved plan and a cached flag that identifies a warm no-op.",
 });
 export type PostGlobalStartEvent = typeof PostGlobalStartEvent.Type;
 
@@ -48,6 +54,9 @@ export const PreGlobalStopEvent = Schema.TaggedStruct("pre-global-stop", {
   app: AppRef,
   triggeredBy: GlobalStopTriggeredBy,
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Opening event for a global-app stop, identifying the global app and the trigger for the stop.",
 });
 export type PreGlobalStopEvent = typeof PreGlobalStopEvent.Type;
 
@@ -55,6 +64,8 @@ export const PostGlobalStopEvent = Schema.TaggedStruct("post-global-stop", {
   scope: Schema.Literal("global"),
   app: AppRef,
   timestamp: Timestamp,
+}).annotate({
+  description: "Completion event for a global-app stop, identifying the global app and completion time.",
 });
 export type PostGlobalStopEvent = typeof PostGlobalStopEvent.Type;
 
@@ -108,6 +119,8 @@ export const PreGlobalRebuildEvent = Schema.TaggedStruct("pre-global-rebuild", {
   app: AppRef,
   plan: AppPlan,
   timestamp: Timestamp,
+}).annotate({
+  description: "Opening event for rebuilding the global app, carrying its identity and resolved plan.",
 });
 export type PreGlobalRebuildEvent = typeof PreGlobalRebuildEvent.Type;
 
@@ -117,5 +130,8 @@ export const PostGlobalRebuildEvent = Schema.TaggedStruct("post-global-rebuild",
   plan: AppPlan,
   services: Schema.Array(Schema.String),
   timestamp: Timestamp,
+}).annotate({
+  description:
+    "Completion event for rebuilding the global app, carrying its identity, resolved plan and service list.",
 });
 export type PostGlobalRebuildEvent = typeof PostGlobalRebuildEvent.Type;

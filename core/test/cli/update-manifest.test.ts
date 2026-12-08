@@ -625,6 +625,34 @@ describe("update signed manifest", () => {
     }
   });
 
+  test("malformed global config prevents selecting the default replay state path", async () => {
+    const root = await makeTempRoot("lando-manifest-invalid-config-");
+    const path = join(root, "config.yml");
+    await writeFile(path, "notes: |\n  not a root\n");
+    const previousConf = process.env.LANDO_USER_CONF_ROOT;
+    const previousData = process.env.LANDO_USER_DATA_ROOT;
+    process.env.LANDO_USER_CONF_ROOT = root;
+    delete process.env.LANDO_USER_DATA_ROOT;
+    try {
+      const result = await failureValue(
+        update({ dryRun: true }).pipe(
+          Effect.provideService(ProcessRunner, noopProcessRunner),
+          Effect.provideService(Telemetry, noopTelemetry),
+        ),
+      );
+      expect(result).toMatchObject({
+        _tag: "ConfigError",
+        path,
+        remediation: expect.stringContaining("Edit"),
+      });
+    } finally {
+      if (previousConf === undefined) delete process.env.LANDO_USER_CONF_ROOT;
+      else process.env.LANDO_USER_CONF_ROOT = previousConf;
+      if (previousData === undefined) delete process.env.LANDO_USER_DATA_ROOT;
+      else process.env.LANDO_USER_DATA_ROOT = previousData;
+    }
+  });
+
   test("dry-run verifies the signed manifest without persisting replay state", async () => {
     const updateStatePath = join(updateStateRoot, "dry-run-state.json");
 

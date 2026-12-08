@@ -1,0 +1,580 @@
+import type { AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
+import type { LogFileAccess } from "@lando/sdk/log-follow";
+import type { PluginStateStore } from "@lando/sdk/plugins";
+import type {
+  AppId,
+  AppPlan,
+  AppliedAppPlan,
+  EngineIdentity,
+  HostPlatform,
+  ProviderCapabilities,
+  ProviderId,
+} from "@lando/sdk/schema";
+import type {
+  ApplyOptions,
+  ApplyResult,
+  CommandSpec,
+  ExecChunk,
+  ExecResult,
+  ExecTarget,
+  LogChunk,
+  ProviderError,
+  RuntimeProviderShape,
+  ServiceRuntimeInfo,
+  ServiceSelector,
+} from "@lando/sdk/services";
+import { Effect, type Scope, Stream } from "effect";
+import type { AppliedPlanCacheOptions } from "./applied-plan-cache.ts";
+import type { ProviderDataPlaneOptions } from "./data-plane.ts";
+import type { LifecycleDialect, PullDialect, WaitDialect } from "./dialect.ts";
+import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import { validateHealthcheckExecution } from "./healthcheck-attempt.ts";
+import { buildContainerArtifact } from "./image-build.ts";
+import { makeEnsureImage } from "./image-ensure.ts";
+import { listContainerArtifacts } from "./image-list.ts";
+import { pullImage } from "./image-pull.ts";
+import { removeContainerArtifact } from "./image-remove.ts";
+import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
+import { serviceContainerName } from "./plan.ts";
+import { type BringUpOptions, bringUp, scratchLabelsForPlan } from "./podman/bring-up.ts";
+import { discoverLabeledContainers, mergeDiscoveredContainers } from "./podman/discover.ts";
+import { exec, execStream } from "./podman/exec.ts";
+import { inspect } from "./podman/inspect.ts";
+import { containerConsoleLogs, logs } from "./podman/logs.ts";
+import {
+  bindResolvedProviderOps,
+  makeProviderPlanState,
+  notImplementedError,
+  rememberAppliedPlan,
+} from "./provider-assembly.ts";
+import { redactorFor } from "./redact.ts";
+import { inspectEngineResourceNames } from "./resource-names.ts";
+import { type ResolvedProviderOpsInput, readAppEnvironment } from "./runtime-provider.ts";
+import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
+import { waitForExit } from "./wait-for-exit.ts";
+
+export type CachedPlanResolver = (
+  app: AppId,
+) => Effect.Effect<AppliedAppPlan | undefined, ProviderUnavailableError | AppliedStateVersionError>;
+
+export interface ContainerProviderDialectConfig {
+  readonly lifecycle?: LifecycleDialect;
+  readonly pull: PullDialect;
+  readonly wait: WaitDialect;
+  readonly volumeCreationLabels: NonNullable<ProviderDataPlaneOptions["volumeCreationLabels"]>;
+  readonly ensureImage?: BringUpOptions["ensureImage"];
+  readonly retryCreateOnMissingImage?: boolean;
+  readonly startFailureRemediation?: BringUpOptions["startFailureRemediation"];
+}
+
+export interface ContainerProviderAppliedStateConfig {
+  readonly store?: PluginStateStore;
+  readonly sanitize?: (plan: AppPlan) => AppPlan;
+  readonly load: AppliedPlanCacheOptions["load"];
+  readonly persist: AppliedPlanCacheOptions["persist"];
+  readonly remove: AppliedPlanCacheOptions["remove"];
+  readonly noPlanError: (app: AppId, operation: string) => ProviderError;
+}
+
+export interface ContainerProviderLifecycleHooks {
+  readonly beforeOperation?: ResolvedProviderOpsInput["before"];
+  readonly beforeArtifactWrite?: <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | ProviderError, R>;
+  readonly prepareApplyPlan?: (plan: AppPlan) => Effect.Effect<void, ProviderError>;
+  readonly transformPlan?: (plan: AppPlan) => Effect.Effect<AppPlan, ProviderError>;
+  /** Lock wrapper applied uniformly to `apply`, `bringDown`, `bringDownObserved`, `restart`, `resume`, and `suspend`. */
+  readonly wrap?: <A, E>(
+    appId: string,
+    operation: string,
+    body: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E | ProviderUnavailableError>;
+  readonly beforeRestart?: (
+    plan: AppPlan,
+    target: ServiceSelector,
+    helpers: { readonly resolvePlan: CachedPlanResolver },
+  ) => Effect.Effect<AppPlan, ProviderError>;
+  readonly afterRestart?: (
+    activePlan: AppPlan,
+    target: ServiceSelector,
+  ) => Effect.Effect<void, ProviderError>;
+  readonly afterApply?: (physicalPlan: AppPlan) => Effect.Effect<void, ProviderError>;
+  readonly afterBringDown?: (physicalPlan: AppPlan) => Effect.Effect<unknown>;
+  readonly afterBringDownObserved?: (observed: ServiceRuntimeInfo) => Effect.Effect<unknown>;
+  readonly resolveBringDownPlan?: (
+    target: Parameters<RuntimeProviderShape["bringDown"]>[0],
+    helpers: { readonly resolvePlan: CachedPlanResolver },
+  ) => Effect.Effect<{ readonly plan: AppPlan | undefined; readonly recordedPlan?: AppPlan }, ProviderError>;
+}
+
+export interface ContainerProviderServiceOverrides {
+  readonly exec?: (
+    base: (
+      plan: AppPlan,
+      target: ExecTarget,
+      command: CommandSpec,
+    ) => Effect.Effect<ExecResult, ProviderError>,
+  ) => (plan: AppPlan, target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
+  readonly execStream?: (
+    base: (
+      plan: AppPlan,
+      target: ExecTarget,
+      command: CommandSpec,
+    ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>,
+  ) => (
+    plan: AppPlan,
+    target: ExecTarget,
+    command: CommandSpec,
+  ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+}
+
+export interface ContainerProviderAssemblyOptions {
+  readonly providerId: ProviderId;
+  readonly providerName: string;
+  readonly platform: HostPlatform;
+  readonly ctx: ProviderErrorContext;
+  readonly api?: EngineHttpApi;
+  readonly capabilities: ProviderCapabilities;
+  readonly dialect: ContainerProviderDialectConfig;
+  readonly appliedState: ContainerProviderAppliedStateConfig;
+  readonly endpointNamespace?: string;
+  readonly daemonUrl?: string;
+  readonly engineIdentity?: EngineIdentity;
+  readonly userDataRoot?: string | undefined;
+  readonly fileModeStagingRoot?: string | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly eventService?: BringUpOptions["eventService"];
+  readonly logFileAccess?: LogFileAccess;
+  readonly resolveContainerHelper?: ResolveContainerHelper;
+  readonly crunExecDenied?: boolean;
+  readonly serviceLogSources?: (bindingSupported: boolean, base: ProviderCapabilities) => boolean;
+  readonly lifecycle?: ContainerProviderLifecycleHooks;
+  readonly serviceOverrides?: ContainerProviderServiceOverrides;
+  readonly fallbackLogs?: (
+    target: Parameters<RuntimeProviderShape["logs"]>[0],
+    logOptions: Parameters<RuntimeProviderShape["logs"]>[1],
+  ) => Stream.Stream<LogChunk, ProviderError>;
+}
+
+export const assembleContainerRuntimeProvider = (options: ContainerProviderAssemblyOptions) => {
+  const { api, appliedState, ctx, dialect, lifecycle, platform, providerId } = options;
+  const apiOptions = api === undefined ? {} : { api };
+  const logSourceBinding = makeProviderLogSourceBinding({
+    ...(ctx.redactor === undefined ? {} : { redactor: ctx.redactor }),
+    sourceEnv: ctx.env,
+    providerId: ctx.providerId,
+    logFileAccess: options.logFileAccess,
+    helperTarget: options.capabilities.hostProxy?.containerTargets[0],
+    resolveHelper: options.resolveContainerHelper,
+  });
+  const capabilities: ProviderCapabilities = {
+    ...options.capabilities,
+    serviceLogSources:
+      options.serviceLogSources === undefined
+        ? logSourceBinding.supported
+        : options.serviceLogSources(logSourceBinding.supported, options.capabilities),
+  };
+  const execHelper = {
+    resolveContainerHelper: options.resolveContainerHelper,
+    helperTarget: capabilities.hostProxy?.containerTargets[0],
+    ...(options.crunExecDenied === undefined ? {} : { crunExecDenied: options.crunExecDenied }),
+  };
+
+  const planState = makeProviderPlanState({
+    ctx,
+    userDataRoot: options.userDataRoot,
+    providerId,
+    providerName: options.providerName,
+    capabilities,
+    redactor: redactorFor(ctx),
+    volumeCreationLabels: dialect.volumeCreationLabels,
+    ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
+    ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
+    ...(api === undefined
+      ? {}
+      : {
+          api,
+          pullHelperImage: (ref) =>
+            pullImage(api, ref, {
+              ctx,
+              dialect: dialect.pull,
+              policy: "missing",
+            }),
+        }),
+    ...(appliedState.store === undefined ? {} : { appliedPlanState: appliedState.store }),
+    ...(appliedState.sanitize === undefined ? {} : { sanitizeAppliedPlan: appliedState.sanitize }),
+    load: appliedState.load,
+    persist: appliedState.persist,
+    remove: appliedState.remove,
+  });
+
+  const providerBringDown = planState.bringDownWith({
+    ...apiOptions,
+    ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+  });
+  const { appliedPlans } = planState;
+  const planHelpers = { resolvePlan: appliedPlans.resolvePlan };
+
+  const transformPlan = lifecycle?.transformPlan ?? ((plan: AppPlan) => Effect.succeed(plan));
+  const wrapLifecycle =
+    lifecycle?.wrap ?? (<A, E>(_appId: string, _operation: string, body: Effect.Effect<A, E>) => body);
+  const beforeArtifactWrite =
+    lifecycle?.beforeArtifactWrite ?? (<A, E, R>(effect: Effect.Effect<A, E, R>) => effect);
+  const unavailable = (operation: string) => notImplementedError(ctx.providerId, operation);
+
+  const baseRestart = (plan: AppPlan, target: ServiceSelector) =>
+    postServiceLifecycle(plan, target, "restart", { ...apiOptions, ctx });
+  const baseExec = (plan: AppPlan, target: ExecTarget, command: CommandSpec) =>
+    exec(plan, target, command, { ...apiOptions, ctx, ...execHelper });
+  const baseExecStream = (plan: AppPlan, target: ExecTarget, command: CommandSpec) =>
+    execStream(plan, target, command, { ...apiOptions, ctx, ...execHelper });
+
+  const resolvedOps = bindResolvedProviderOps(planState, {
+    readAppEnvironment: (target, names) => readAppEnvironment(target, names, { api, ctx }),
+    ctx,
+    noPlanError: appliedState.noPlanError,
+    ...(lifecycle?.beforeOperation === undefined ? {} : { before: lifecycle.beforeOperation }),
+    service: {
+      restart: (plan, target) =>
+        wrapLifecycle(
+          String(plan.id),
+          "restart",
+          Effect.gen(function* () {
+            const activePlan =
+              lifecycle?.beforeRestart === undefined
+                ? plan
+                : yield* lifecycle.beforeRestart(plan, target, planHelpers);
+            yield* baseRestart(activePlan, target);
+            if (lifecycle?.afterRestart !== undefined) {
+              yield* lifecycle.afterRestart(activePlan, target);
+            }
+          }),
+        ),
+      resume: (target, identity) =>
+        wrapLifecycle(
+          String(target.app),
+          "resume",
+          Effect.suspend(() => postExactServiceLifecycle(target, identity, "start", { ...apiOptions, ctx })),
+        ),
+      suspend: (target, identity) =>
+        wrapLifecycle(
+          String(target.app),
+          "suspend",
+          Effect.suspend(() => postExactServiceLifecycle(target, identity, "stop", { ...apiOptions, ctx })),
+        ),
+      waitForExit: (plan, target, waitOptions) =>
+        waitForExit(plan, target, {
+          ...apiOptions,
+          ctx,
+          dialect: dialect.wait,
+          ...(waitOptions?.signal === undefined ? {} : { signal: waitOptions.signal }),
+        }),
+      exec: options.serviceOverrides?.exec === undefined ? baseExec : options.serviceOverrides.exec(baseExec),
+      execStream:
+        options.serviceOverrides?.execStream === undefined
+          ? baseExecStream
+          : options.serviceOverrides.execStream(baseExecStream),
+      inspect: Effect.fnUntraced(function* (plan, target) {
+        const physical = yield* transformPlan(plan);
+        return yield* inspect(physical, target, { ...apiOptions, ctx });
+      }),
+    },
+  });
+
+  const publishPullEvent = (
+    event: Parameters<NonNullable<NonNullable<BringUpOptions["eventService"]>["publish"]>>[0],
+  ) => options.eventService?.publish(event).pipe(Effect.catch(() => Effect.void)) ?? Effect.void;
+
+  const defaultFallbackLogs = (
+    target: Parameters<RuntimeProviderShape["logs"]>[0],
+    logOptions: Parameters<RuntimeProviderShape["logs"]>[1],
+  ): Stream.Stream<LogChunk, ProviderError> => {
+    if (api?.request === undefined) return Stream.fail(appliedState.noPlanError(target.app, "logs"));
+    return Stream.fromEffect(discoverLabeledContainers(api, ctx)).pipe(
+      Stream.flatMap((containers) => {
+        const container = containers.find(
+          (entry) => entry.app === target.app && entry.service === target.service,
+        );
+        return container?.containerId === undefined
+          ? Stream.fail(appliedState.noPlanError(target.app, "logs"))
+          : containerConsoleLogs(api, ctx, container.containerId, target.service, logOptions);
+      }),
+    );
+  };
+  const fallbackLogs = options.fallbackLogs ?? defaultFallbackLogs;
+
+  const ensureImage =
+    dialect.ensureImage ??
+    (api === undefined ? undefined : makeEnsureImage(api, { ctx, dialect: dialect.pull }));
+  const effectiveUserDataRoot =
+    options.userDataRoot ?? options.fileModeStagingRoot ?? options.env?.LANDO_USER_DATA_ROOT;
+
+  const operations = {
+    ...resolvedOps,
+    ...(api === undefined
+      ? {}
+      : {
+          inspectResourceNames: Effect.fn("RuntimeProvider.inspectResourceNames")(
+            (query: Parameters<NonNullable<RuntimeProviderShape["inspectResourceNames"]>>[0]) =>
+              inspectEngineResourceNames(api, query, ctx),
+          ),
+        }),
+    buildArtifact: Effect.fn("RuntimeProvider.buildArtifact")(
+      (spec: Parameters<RuntimeProviderShape["buildArtifact"]>[0]) =>
+        api === undefined
+          ? Effect.fail(unavailable("buildArtifact"))
+          : beforeArtifactWrite(
+              buildContainerArtifact(spec, {
+                providerId: ctx.providerId,
+                api,
+                sourceEnv: ctx.env,
+              }),
+            ),
+    ),
+    pullArtifact: Effect.fn("RuntimeProvider.pullArtifact")(
+      (
+        spec: Parameters<RuntimeProviderShape["pullArtifact"]>[0],
+      ): ReturnType<RuntimeProviderShape["pullArtifact"]> =>
+        api === undefined
+          ? Effect.fail(unavailable("pullArtifact"))
+          : beforeArtifactWrite(
+              pullImage(api, spec.ref, {
+                ctx,
+                dialect: dialect.pull,
+                ...(spec.policy === undefined ? {} : { policy: spec.policy }),
+                ...(spec.platform === undefined ? {} : { platform: spec.platform }),
+                publish: publishPullEvent,
+              }).pipe(
+                Effect.map((result) => ({
+                  providerId,
+                  ref: result.ref,
+                  ...(result.digest === undefined ? {} : { digest: result.digest }),
+                })),
+              ),
+            ),
+    ),
+    removeArtifact: (request: Parameters<RuntimeProviderShape["removeArtifact"]>[0]) =>
+      api === undefined
+        ? Effect.fail(unavailable("removeArtifact"))
+        : removeContainerArtifact(api, request, ctx),
+    listArtifacts: (selector: Parameters<RuntimeProviderShape["listArtifacts"]>[0]) =>
+      api === undefined
+        ? Effect.fail(unavailable("listArtifacts"))
+        : listContainerArtifacts(api, selector, ctx),
+    adoptDataRoot: Effect.fn("RuntimeProvider.adoptDataRoot")(function* (
+      plan: AppPlan,
+      witness: Parameters<NonNullable<RuntimeProviderShape["adoptDataRoot"]>>[1],
+    ): Effect.fn.Return<void, ProviderError> {
+      if (plan.identity?.dataRoot === undefined) return;
+      const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
+      if (previous === undefined || previous.identity?.dataRoot !== undefined) return;
+      yield* planState.ownership.adopt(yield* transformPlan(plan), yield* transformPlan(previous), witness);
+    }),
+    healthyDependencyContinuation: true as const,
+    apply: Effect.fn("RuntimeProvider.apply")(function* (
+      plan: AppPlan,
+      applyOptions: ApplyOptions,
+    ): Effect.fn.Return<ApplyResult, ProviderError> {
+      yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
+      const preflightPrevious = yield* appliedPlans.resolveMutationPlan(plan.id);
+      if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(plan);
+      const afterApply = lifecycle?.afterApply;
+      return yield* wrapLifecycle(
+        String(plan.id),
+        "apply",
+        Effect.gen(function* () {
+          // Re-read under `wrap` so concurrent serialized applies see the latest persisted plan.
+          const previous =
+            lifecycle?.wrap === undefined
+              ? preflightPrevious
+              : yield* appliedPlans.resolveMutationPlan(plan.id);
+          const physicalPlan = yield* transformPlan(plan);
+          const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
+          const adoptionReceipts = yield* planState.ownership.prepare(physicalPlan, previousPhysicalPlan);
+          const completion = applyOptions.completionPlan ?? applyOptions.recordedPlan;
+          const completionPlan = completion === undefined ? physicalPlan : yield* transformPlan(completion);
+          const result = yield* bringUp(physicalPlan, {
+            adoptionReceipts,
+            ...(applyOptions.executeReadinessAttempt === undefined
+              ? {}
+              : { executeReadinessAttempt: applyOptions.executeReadinessAttempt }),
+            ...apiOptions,
+            ...(ensureImage === undefined ? {} : { ensureImage }),
+            ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+            ...(dialect.retryCreateOnMissingImage === undefined
+              ? {}
+              : { retryCreateOnMissingImage: dialect.retryCreateOnMissingImage }),
+            ...(dialect.startFailureRemediation === undefined
+              ? {}
+              : { startFailureRemediation: dialect.startFailureRemediation }),
+            ctx,
+            ...execHelper,
+            platform,
+            ...(options.daemonUrl === undefined ? {} : { daemonUrl: options.daemonUrl }),
+            userDataRoot: effectiveUserDataRoot,
+            ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
+            ...(applyOptions.signal === undefined ? {} : { signal: applyOptions.signal }),
+            ...(applyOptions.resolveServiceEnvironment === undefined
+              ? {}
+              : { resolveServiceEnvironment: applyOptions.resolveServiceEnvironment }),
+            reconcile: applyOptions.reconcile,
+            onVolumeCreated: applyOptions.onVolumeCreated,
+            continueHealthyDependency: applyOptions.continueHealthyDependency,
+            completionPlan,
+          });
+          yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
+          yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
+          if (afterApply !== undefined) yield* afterApply(physicalPlan);
+          return result;
+        }),
+      );
+    }),
+    cleanupOwnedResources: planState.cleanupOwnedResources,
+    bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (
+      target: Parameters<RuntimeProviderShape["bringDown"]>[0],
+      bringDownOptions: Parameters<RuntimeProviderShape["bringDown"]>[1],
+    ) {
+      return yield* wrapLifecycle(
+        String(target.app),
+        "bringDown",
+        Effect.gen(function* () {
+          let plan: AppPlan | undefined;
+          let recordedPlan: AppPlan | undefined;
+          if (lifecycle?.resolveBringDownPlan !== undefined) {
+            const resolved = yield* lifecycle.resolveBringDownPlan(target, planHelpers);
+            plan = resolved.plan;
+            recordedPlan = resolved.recordedPlan;
+          } else {
+            const previous = yield* appliedPlans.resolveMutationPlan(target.app);
+            plan = target.plan ?? previous;
+            recordedPlan = previous;
+          }
+          if (plan === undefined) return BRING_DOWN_NO_OP;
+          const physicalPlan = yield* transformPlan(plan);
+          const physicalRecorded =
+            recordedPlan === undefined ? undefined : yield* transformPlan(recordedPlan);
+          return yield* providerBringDown.app(
+            {
+              app: target.app,
+              plan: physicalPlan,
+              options: bringDownOptions,
+              ...(physicalRecorded === undefined ? {} : { recordedPlan: physicalRecorded }),
+            },
+            lifecycle?.afterBringDown === undefined ? Effect.void : lifecycle.afterBringDown(physicalPlan),
+          );
+        }),
+      );
+    }),
+    bringDownObserved: (
+      observed: Parameters<RuntimeProviderShape["bringDownObserved"]>[0],
+      containers: Parameters<RuntimeProviderShape["bringDownObserved"]>[1],
+    ) => {
+      const afterBringDownObserved = lifecycle?.afterBringDownObserved;
+      return wrapLifecycle(
+        String(observed.app),
+        "bringDownObserved",
+        afterBringDownObserved === undefined
+          ? providerBringDown.observed(observed, containers)
+          : providerBringDown
+              .observed(observed, containers)
+              .pipe(Effect.tap(() => afterBringDownObserved(observed))),
+      );
+    },
+    logs: (
+      target: Parameters<RuntimeProviderShape["logs"]>[0],
+      logOptions: Parameters<RuntimeProviderShape["logs"]>[1],
+    ) =>
+      Stream.unwrap(
+        appliedPlans.resolvePlan(target.app).pipe(
+          Effect.map((recorded) => target.plan ?? recorded),
+          Effect.map((plan) => {
+            if (plan !== undefined) {
+              const service = plan.services[target.service];
+              return logs(plan, target, logOptions, {
+                ...apiOptions,
+                ctx,
+                ...logSourceBinding.bind(
+                  api,
+                  service === undefined ? undefined : serviceContainerName(plan, service.name),
+                ),
+              });
+            }
+            return fallbackLogs(target, logOptions);
+          }),
+        ),
+      ),
+  } satisfies Pick<
+    RuntimeProviderShape,
+    | Exclude<keyof typeof resolvedOps, "exactVolumeTeardown">
+    | "inspectResourceNames"
+    | "buildArtifact"
+    | "pullArtifact"
+    | "removeArtifact"
+    | "listArtifacts"
+    | "adoptDataRoot"
+    | "healthyDependencyContinuation"
+    | "apply"
+    | "cleanupOwnedResources"
+    | "bringDown"
+    | "bringDownObserved"
+    | "logs"
+  > & { readonly exactVolumeTeardown: boolean };
+
+  return {
+    capabilities,
+    planState,
+    operations,
+  };
+};
+
+/** Planned-service inspects are independent reads; bound how many reach the engine at once. */
+const INVENTORY_INSPECT_CONCURRENCY = 8;
+
+export interface ListAppliedPlanServicesOptions {
+  readonly api?: EngineHttpApi;
+  readonly ctx: ProviderErrorContext;
+  readonly providerId?: ProviderId;
+  readonly loadPlans: Effect.Effect<ReadonlyArray<AppliedAppPlan>, ProviderError>;
+  /** Probe `discoverLabeledContainers` on an empty list to surface daemon unavailability. */
+  readonly probeWhenEmpty?: boolean;
+}
+
+export const makeAppliedPlanServiceList = (
+  options: ListAppliedPlanServicesOptions,
+): RuntimeProviderShape["list"] =>
+  Effect.fn("RuntimeProvider.list")(function* (filter) {
+    const allPlans = yield* options.loadPlans;
+    const inspected = filter.app === undefined ? allPlans : allPlans.filter((plan) => plan.id === filter.app);
+    const apiOptions = options.api === undefined ? {} : { api: options.api };
+    const targets = inspected.flatMap((plan) =>
+      Object.values(plan.services).map((service) => ({ plan, service })),
+    );
+    const snapshots = yield* Effect.forEach(
+      targets,
+      ({ plan, service }) =>
+        inspect(plan, { app: plan.id, service: service.name }, { ...apiOptions, ctx: options.ctx }).pipe(
+          // Inspected labels prove ownership; a row without a container keeps the plan's scratch identity.
+          Effect.map((snapshot) => ({
+            ...snapshot,
+            appRoot: plan.root,
+            ...(options.providerId === undefined ? {} : { providerId: options.providerId }),
+            labels: snapshot.labels ?? scratchLabelsForPlan(plan),
+          })),
+        ),
+      { concurrency: INVENTORY_INSPECT_CONCURRENCY },
+    );
+
+    const shouldDiscover =
+      filter.includeUnplanned === true || (options.probeWhenEmpty === true && snapshots.length === 0);
+    const merged = shouldDiscover
+      ? yield* discoverLabeledContainers(options.api, options.ctx).pipe(
+          Effect.map((discovered) =>
+            filter.includeUnplanned === true
+              ? mergeDiscoveredContainers(snapshots, discovered, filter.includeScratch === true)
+              : snapshots,
+          ),
+        )
+      : snapshots;
+
+    return filter.app === undefined ? merged : merged.filter((snapshot) => snapshot.app === filter.app);
+  });

@@ -16,7 +16,7 @@ import {
 import { opentuiNativeCatalog } from "../../../scripts/generated/opentui-native/catalog.generated.ts";
 import { stubContainerHelperDir } from "./fixtures/container-helper-stubs.ts";
 
-const STRICT_CODEGEN_EXEC_ARGV = ["--disallow-code-generation-from-strings=strict"];
+const CODEGEN_EXEC_ARGV = ["--disallow-code-generation-from-strings"];
 const PROJECT_AUTOLOAD = {
   autoloadPackageJson: true,
   autoloadDotenv: false,
@@ -94,7 +94,7 @@ describe("compiled binary OpenTUI native pruning", () => {
       "linux-x64",
     );
 
-    // Then: compile, strict code-generation hardening, bytecode, minification, sourcemap, define, and exactly one pruning plugin are preserved.
+    // Then: compile, code-generation hardening, bytecode, minification, sourcemap, define, and exactly one pruning plugin are preserved.
     expect(received).toMatchObject({
       target: "bun",
       format: "esm",
@@ -112,7 +112,7 @@ describe("compiled binary OpenTUI native pruning", () => {
       target: `bun-${target}`,
       outfile: `./dist/lando-${target}`,
       ...PROJECT_AUTOLOAD,
-      execArgv: STRICT_CODEGEN_EXEC_ARGV,
+      execArgv: CODEGEN_EXEC_ARGV,
     });
     expect(received?.plugins).toHaveLength(1);
     expect(received?.plugins?.[0]?.name).toBe("opentui-native-pruning");
@@ -174,7 +174,7 @@ describe("compiled binary OpenTUI native pruning", () => {
       target: `bun-${target}`,
       outfile: "./dist/lando.exe",
       ...PROJECT_AUTOLOAD,
-      execArgv: STRICT_CODEGEN_EXEC_ARGV,
+      execArgv: CODEGEN_EXEC_ARGV,
     });
   });
 
@@ -196,7 +196,7 @@ describe("compiled binary OpenTUI native pruning", () => {
       target: "bun-linux-x64",
       outfile: "./dist/lando",
       ...PROJECT_AUTOLOAD,
-      execArgv: STRICT_CODEGEN_EXEC_ARGV,
+      execArgv: CODEGEN_EXEC_ARGV,
     });
   });
 

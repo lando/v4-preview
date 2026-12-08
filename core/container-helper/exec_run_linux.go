@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 )
@@ -25,18 +24,10 @@ func runExecRunWithScan(args []string, streams helperIO, scan func() ([]int, err
 		}
 		args = args[2:]
 	}
-	if len(args) >= 2 && args[0] == "--umask" {
-		mask, err := strconv.ParseUint(args[1], 8, 9)
-		if err != nil || len(args[1]) != 4 {
-			return 64
-		}
-		syscall.Umask(int(mask))
-		args = args[2:]
-	}
-	if len(args) < 2 || args[0] != "--" {
+	argv, ok := applyUmaskAndCommandArgs(args)
+	if !ok {
 		return 64
 	}
-	argv := args[1:]
 	outFile, outOK := streams.stdout.(*os.File)
 	errFile, errOK := streams.stderr.(*os.File)
 	inFile, inOK := streams.stdin.(*os.File)
@@ -61,7 +52,7 @@ func runExecRunWithScan(args []string, streams helperIO, scan func() ([]int, err
 		return 125
 	}
 
-	path, lookErr := execLookPath(argv[0])
+	path, lookErr := execLookPath(argv[0], os.Getenv("PATH"))
 	if lookErr != nil {
 		stdinR.Close()
 		stdinW.Close()

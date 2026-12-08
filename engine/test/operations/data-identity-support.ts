@@ -41,7 +41,7 @@ export const identityRegistry = (
   });
 export const identityPlanner = (plan: AppPlan) =>
   AppPlanner.of({
-    plan: (_landofile, _caps, options) =>
+    plan: (_landofile, options) =>
       Effect.succeed({
         ...plan,
         identity: { ...identity, dataName: options?.dataName ?? plan.name },

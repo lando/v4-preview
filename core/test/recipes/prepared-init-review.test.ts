@@ -42,14 +42,11 @@ test("review retains typed expression ASTs and detaches every public nested valu
   attack(review);
   attack(prepared.preview);
   attack(prepared.source);
-  attack(prepared.actions);
+  attack(prepared.messages);
   attack(prepared.answers);
-  const result = await Effect.runPromise(
-    runRecipeInitPipeline({ ...f.publication, prepared, postInitEnabled: false }),
-  );
+  const result = await Effect.runPromise(runRecipeInitPipeline({ ...f.publication, prepared }));
   // Then
   expect(Object.keys(review).sort()).toEqual([
-    "actions",
     "appName",
     "appRoot",
     "diagnostics",
@@ -138,18 +135,20 @@ test("snapshot preserves symbol-keyed directives without freezing the original d
   attack(copy);
 });
 
-test("raw init-only answers never enter the allowlisted review", async () => {
+test("secret answer fields never enter the allowlisted review", async () => {
   // Given
   const f = await fixture();
-  const secret = "PRIVATE_REVIEW_CANARY_43f8";
+  const secret = "${secret:PRIVATE_REVIEW_CANARY_43f8}";
   const { compileTestSource, testSource } = await import("./fixtures/prepared-source.ts");
   const compiled = await compileTestSource(
     {
       ...testSource,
       options: {
-        token: { type: { kind: "secret" }, disposition: { kind: "init-only", sink: { kind: "stdin" } } },
+        token: {
+          type: { kind: "secret" },
+          disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
+        },
       },
-      postInit: [{ type: "bun", verb: "install", stdin: { prompt: "token" } }],
     },
     f.root,
   );
@@ -160,8 +159,7 @@ test("raw init-only answers never enter the allowlisted review", async () => {
   if (prepared.status !== "ready") throw new Error("Missing fixture answers");
   const review = recipeInitReview(prepared);
   // Then
-  expect(JSON.stringify(review)).not.toContain(secret);
-  expect(review.actions).toEqual([{ index: 0, type: "bun", authorized: true }]);
+  expect(JSON.stringify(review)).toContain(secret);
   expect(Object.hasOwn(review, "secretAnswers")).toBe(false);
   expect(Object.hasOwn(review, "compiled")).toBe(false);
   expect(Object.hasOwn(review, "preview")).toBe(false);

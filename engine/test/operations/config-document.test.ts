@@ -17,7 +17,7 @@ const fixture = (source = "name: app\nport: 80\n") => {
       parsed.push(text);
       return parseMinimalYaml(text);
     },
-    editCommand: "lando config edit",
+    configCommand: "lando config",
     decode: (tree: unknown) =>
       Schema.decodeUnknownResult(
         Schema.Struct({ name: Schema.String, port: Schema.optionalKey(Schema.Number) }),

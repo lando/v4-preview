@@ -87,7 +87,6 @@ export const runInfo = async (
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
       list: Effect.succeed([selectedPlan.provider]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () =>
         Effect.sync(() => {
           calls.push("select");

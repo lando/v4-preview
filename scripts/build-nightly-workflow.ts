@@ -6,8 +6,8 @@ import {
   containerHelperDownloadStep,
   renderContainerHelperJob,
 } from "./_container-helper-workflow.ts";
+import { renderFailureReportJob } from "./_failure-issue-workflow.ts";
 import { isolateLandoRootsStep } from "./_lando-roots-workflow.ts";
-import { renderNightlyFailureJob } from "./_nightly-failure-workflow.ts";
 import { serviceListenerMatrixNightlyJob } from "./_service-listener-matrix-nightly.ts";
 import { serviceListenerNightlyJob } from "./_service-listener-nightly.ts";
 import { pinnedAction } from "./action-pins.ts";
@@ -580,7 +580,12 @@ permissions:
 
 jobs:
 ${jobsYaml}
-${renderNightlyFailureJob(jobsYaml)}
+
+${renderFailureReportJob({
+  needs: [...jobsYaml.matchAll(/^ {2}([\w-]+):$/gm)].flatMap((match) => match.slice(1)),
+  condition: "!cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'",
+  issue: { title: "nightly automation failure", assignee: "AaronFeledy" },
+})}
 `;
 };
 

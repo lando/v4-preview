@@ -54,6 +54,22 @@ test("malformed paths use the shared config path failure", async () => {
   });
 });
 
+test("an entry selected by a field describes an item of its list, named as selected", async () => {
+  const [selected, indexed] = await Promise.all([
+    Effect.runPromise(describeConfigKey("app", "services.web.schedule[name=report]")),
+    Effect.runPromise(describeConfigKey("app", "services.web.schedule[0]")),
+  ]);
+  expect(selected).toEqual({
+    ...indexed,
+    key: "services.web.schedule[name=report]",
+    keys: (indexed.keys ?? []).map((child) => ({
+      ...child,
+      key: child.key.replace("services.web.schedule[0]", "services.web.schedule[name=report]"),
+    })),
+  });
+  expect(selected.keys?.map((child) => child.key)).toContain("services.web.schedule[name=report].every");
+});
+
 test("set remediation can query summaries without loading config", () => {
   expect(configKeySummary("GlobalConfig", ["router", "httpPort"])).toBe("an integer from 1 to 65535");
   expect(configKeySummary("GlobalConfig", ["router", "nope"])).toBeUndefined();

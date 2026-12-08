@@ -31,15 +31,13 @@ export const source = {
     },
   },
   files: [
-    { src: "assets/hugo.toml", dest: "hugo.toml", template: true },
-    { src: "assets/archetypes/default.md", dest: "archetypes/default.md", template: false },
-    { src: "assets/content/_index.md", dest: "content/_index.md", template: false },
-    { src: "assets/layouts/baseof.html", dest: "layouts/baseof.html", template: false },
-    { src: "assets/layouts/home.html", dest: "layouts/home.html", template: false },
-    { src: "assets/layouts/single.html", dest: "layouts/single.html", template: false },
-    { src: "assets/layouts/list.html", dest: "layouts/list.html", template: false },
+    { src: "assets/hugo.toml.tmpl", dest: "hugo.toml" },
+    { src: "assets/archetypes/default.md", dest: "archetypes/default.md" },
+    { src: "assets/content/_index.md", dest: "content/_index.md" },
+    { src: "assets/layouts/baseof.html", dest: "layouts/baseof.html" },
+    { src: "assets/layouts/home.html", dest: "layouts/home.html" },
+    { src: "assets/layouts/single.html", dest: "layouts/single.html" },
+    { src: "assets/layouts/list.html", dest: "layouts/list.html" },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to serve the Hugo site." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to serve the Hugo site." }],
 } as const satisfies RecipeSource;

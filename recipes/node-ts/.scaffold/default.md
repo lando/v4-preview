@@ -1,6 +1,6 @@
 # Start a Node app with environment expressions
 
-Create a `.lando.yml` with one Node service whose Node version and `NODE_ENV`
+Create a `.lando.yml` with one Node service whose Node version and `LOG_LEVEL`
 are resolved from your environment when Lando loads the app. The recipe has no
 options beyond the app name.
 
@@ -21,7 +21,7 @@ The generated Landofile reads two environment variables at load time:
 | Variable | Used for | Fallback |
 | --- | --- | --- |
 | `LANDO_NODE_VERSION` | the `web` service type, `node:<value>`: `lts`, `22`, `24`, or `26` | `lts`, Lando's current Node LTS major |
-| `NODE_ENV` | `NODE_ENV` inside the `web` service | `development` |
+| `LOG_LEVEL` | `LOG_LEVEL` inside the `web` service | `info` |
 
 Set either one in your shell before `lando start` and the app picks it up on the next load. You do not need to regenerate the Landofile or add another config file. A version Lando doesn't ship fails before any container starts and lists the supported values.
 

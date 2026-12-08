@@ -1,4 +1,6 @@
 import { suggestionForUnknownKey } from "@lando/sdk/schema";
+import { unmovableAliasFindings } from "../commands/unmovable-aliases.ts";
+import { builtInCommandFacts } from "../composition.ts";
 import { reservedToolingNameConflict } from "../operations/reserved-aliases.ts";
 import { reservedEventCollisions, validEventNames } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
@@ -7,12 +9,30 @@ import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.
 import { enabledToolingEntries } from "./tooling-composition.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
+/** `commandAliases` entries no alias setting moves, which the Landofile may not name even under `enabled: false`. */
+const unmovableCommandAliasIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> =>
+  // Read the host's built-in aliases only for an entry that could name one: a planner without
+  // installed composition still plans a Landofile that sets no `commandAliases`.
+  unmovableAliasFindings(resolution.landofile.commandAliases, {
+    get aliases() {
+      return builtInCommandFacts().aliases;
+    },
+  }).map((finding) =>
+    attributePlannerIssue(resolution.provenance, {
+      rule: "landofile.tooling",
+      reason: finding.rule,
+      path: finding.path,
+      message: finding.message,
+      suggestion: finding.remediation,
+    }),
+  );
+
 export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> => {
   const { landofile } = resolution;
   const { blocked } = resolution;
   const { tasks: effectiveTooling, provenance, internalNames } = resolution.toolingResolution;
   const internal = new Set(internalNames);
-  const issues: PlannerIssue[] = [];
+  const issues: PlannerIssue[] = [...unmovableCommandAliasIssues(resolution)];
   for (const [name] of enabledToolingEntries(effectiveTooling)) {
     if (internal.has(name) || pathIsBlocked(blocked, ["tooling", name])) continue;
     const serviceTypeId = provenance[name]?.serviceTypeId;

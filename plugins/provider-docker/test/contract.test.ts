@@ -7,14 +7,12 @@ import path from "node:path";
 import {
   fixtureHelperCommandMounts,
   fixtureHelperMount,
-  fixtureHelperOptions,
   fixtureHelperOptionsFor,
   fixtureHelperProfileStubBind,
   installSupervisedExecFixture,
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
-import { installNonCompensatingExecUmask } from "@lando/container-runtime/testing/exec-umask";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import {
   inspectNamedVolumeBinds,
@@ -24,18 +22,15 @@ import {
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
-import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore, withTestVolumeLocks } from "@lando/engine/testing/state-store";
 import {
   type DockerApiClient,
   type DockerHttpRequest,
   type DockerHttpResponse,
-  emitCompose,
   linuxDockerCapabilities,
   makeDockerApiClient,
   persistAppliedPlan,
   layer as providerLayer,
-  renderCompose,
   makeRuntimeProvider as runtimeProviderFactory,
 } from "@lando/provider-docker";
 import { ServiceCopyError, type ServiceStartError } from "@lando/sdk/errors";
@@ -48,7 +43,7 @@ import {
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { FileSystem, RuntimeProvider } from "@lando/sdk/services";
+import { RuntimeProvider } from "@lando/sdk/services";
 import {
   runProviderContract,
   runProviderContractMatrix,
@@ -490,7 +485,6 @@ const makeFakeApi = () => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -815,7 +809,6 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls };
 };
@@ -1036,7 +1029,6 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
     },
   };
 
-  installNonCompensatingExecUmask(api);
   installSupervisedExecFixture(api);
   return { api, calls, running, existing, volumes, volumeLabels, containerIds, retentionHooks };
 };
@@ -1626,108 +1618,6 @@ describe("provider-docker RuntimeProvider contract", () => {
     expect(provider.capabilities.sharedCrossAppNetwork).toBe(true);
   });
 
-  test("emits a compose document for provider-owned orchestration state", () => {
-    const compose = renderCompose(makePlan());
-
-    expect(compose).toContain('image: "node:22-alpine"');
-    expect(compose).toContain('"127.0.0.1:31080:31080"');
-    expect(compose).toContain('  lando-myapp:\n    driver: "bridge"');
-  });
-
-  test("omits the TCP suffix but preserves UDP when exporting published ports", () => {
-    // Given
-    const plan = makePlan({
-      ...makeService(),
-      endpoints: [
-        { kind: "published", port: 31080, protocol: "tcp", publication: { hostPort: 31080 } },
-        { kind: "published", port: 31081, protocol: "udp", publication: { hostPort: 31081 } },
-      ],
-    });
-    // When
-    const compose = renderCompose(plan);
-    // Then
-    expect(compose).toContain('"127.0.0.1:31080:31080"');
-    expect(compose).toContain('"127.0.0.1:31081:31081/udp"');
-  });
-
-  test("exports a bridge driver without an explicit name when the network is per-app", () => {
-    // Given
-    const plan = makePlan();
-    // When
-    const compose = renderCompose(plan);
-    // Then
-    expect(compose).toContain('  lando-myapp:\n    driver: "bridge"');
-    expect(compose).not.toContain('name: "lando-myapp"');
-    expect(compose).toContain(
-      '  lando_bridge_network:\n    external: true\n    name: "lando_bridge_network"',
-    );
-  });
-
-  test("throws a tagged Docker provider error when the artifact reference is missing", () => {
-    // Given
-    const { artifact: _artifact, ...service } = makeService();
-    const plan = makePlan(service);
-    // When
-    const result = Effect.runSync(
-      Effect.result(
-        Effect.try({
-          try: () => renderCompose(plan),
-          catch: (error) => error,
-        }),
-      ),
-    );
-    // Then
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "ProviderInternalError", providerId: "docker" },
-    });
-  });
-
-  test("exports under apps and the app ID using FileSystem mkdir and writeAtomic", async () => {
-    // Given: ID deliberately differs from slug.
-    const userDataRoot = await mkdtemp(path.join(tmpdir(), "lando-docker-compose-"));
-    const plan = { ...makePlan(), id: AppId.make("compose-id"), slug: "compose-slug" };
-    const fileSystem = await Effect.runPromise(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
-    const calls: string[] = [];
-    try {
-      // When
-      const result = await Effect.runPromise(
-        emitCompose(plan, { userDataRoot, ...fixtureHelperOptions }).pipe(
-          Effect.provideService(FileSystem, {
-            ...fileSystem,
-            mkdir: (target) =>
-              fileSystem.mkdir(target).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    calls.push(`mkdir:${target}`);
-                  }),
-                ),
-              ),
-            writeAtomic: (target, content) =>
-              fileSystem.writeAtomic(target, content).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    calls.push(`writeAtomic:${target}`);
-                  }),
-                ),
-              ),
-          }),
-        ),
-      );
-      // Then
-      const expectedPath = path.join(userDataRoot, "apps", "compose-id", "compose.yml");
-      expect(result.path).toBe(expectedPath);
-      expect(calls).toEqual([
-        `mkdir:${path.join(userDataRoot, "apps")}`,
-        `mkdir:${path.join(userDataRoot, "apps", "compose-id")}`,
-        `writeAtomic:${expectedPath}`,
-      ]);
-      expect(await Bun.file(expectedPath).text()).toBe(result.content);
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true });
-    }
-  });
-
   test("runtime YAML-bypass canary: apply sends raw environment and secret labels through the HTTP API", async () => {
     // Given
     const fake = makeFakeApi();
@@ -1811,39 +1701,6 @@ describe("provider-docker RuntimeProvider contract", () => {
       (containerCreate?.body as { HostConfig?: { Binds?: ReadonlyArray<string> } } | undefined)?.HostConfig
         ?.Binds,
     ).toContain("lando-cache-npm:/home/node/.npm");
-  });
-
-  test("emits compose networks from typed NetworkingPlan", () => {
-    const compose = renderCompose({
-      ...makePlan(),
-      networking: {
-        perAppBridge: { name: "custom-app-net", driver: "bridge" },
-        sharedNetworkMembership: {
-          name: "custom-shared-net",
-          aliases: { [serviceName]: ["web.custom.internal"] },
-        },
-      },
-    });
-
-    expect(compose).toContain("      custom-app-net:");
-    expect(compose).toContain(
-      '      custom-shared-net:\n        aliases:\n          - "web.myapp.internal"\n          - "web.custom.internal"',
-    );
-    expect(compose).toContain('  custom-app-net:\n    driver: "bridge"');
-    expect(compose).toContain('  custom-shared-net:\n    external: true\n    name: "custom-shared-net"');
-    expect(compose).not.toContain("lando_bridge_network");
-  });
-
-  test("omits the shared compose network for per-app-only NetworkingPlan", () => {
-    const compose = renderCompose({
-      ...makePlan(),
-      networking: { perAppBridge: { name: "custom-app-net", driver: "bridge" } },
-    });
-
-    expect(compose).toContain("      custom-app-net:");
-    expect(compose).toContain('  custom-app-net:\n    driver: "bridge"');
-    expect(compose).toContain("aliases:");
-    expect(compose).not.toContain("lando_bridge_network");
   });
 
   test("covers Windows Docker Desktop apply, inspect, exec, logs, and destroy with a fake client", async () => {

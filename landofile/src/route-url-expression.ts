@@ -50,7 +50,7 @@ export const routeUrlSiteError = (
   template: ExpressionTemplate,
   source: NonNullable<LandofileValidationError["issues"]>[number]["source"],
 ): LandofileValidationError | undefined => {
-  if (source === undefined || !("file" in source)) return undefined;
+  if (source === undefined || !("file" in source) || source.layer === "recipe") return undefined;
   const { path } = source;
   if (isServiceEnvironmentValuePath(path)) return undefined;
   const where = path.join(".");

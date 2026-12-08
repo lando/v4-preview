@@ -4,9 +4,19 @@ import type { SupportedPhpVersion } from "./default-images.ts";
 export const PHP_BASELINE_STEP_ID = "service-lando.php:baseline" as const;
 export const PHP_BASELINE_INI_PATH = "/usr/local/etc/php/conf.d/10-lando-baseline.ini";
 
-export interface PhpSecurityBaselineEntry {
+interface PhpIniSetting {
   readonly setting: string;
   readonly value: string;
+}
+
+/** post_max_size exceeds upload_max_filesize to fit form fields; memory_limit exceeds post_max_size. */
+export const PHP_DEVELOPMENT_DEFAULTS: ReadonlyArray<PhpIniSetting> = [
+  { setting: "memory_limit", value: "512M" },
+  { setting: "post_max_size", value: "128M" },
+  { setting: "upload_max_filesize", value: "100M" },
+];
+
+export interface PhpSecurityBaselineEntry extends PhpIniSetting {
   readonly advisoryUrl: string;
   /**
    * Catalog versions whose stock base lacks the fix. Apply to every catalog version:
@@ -46,13 +56,14 @@ const valueSafe = (value: string): string => {
   return value;
 };
 
-export const renderPhpBaselineIni = (
-  entries: ReadonlyArray<PhpSecurityBaselineEntry> = PHP_SECURITY_BASELINE,
-): string => {
-  const lines: Array<string> = ["; Lando-managed PHP security baseline"];
-  for (const entry of entries) {
+const iniLine = ({ setting, value }: PhpIniSetting): string =>
+  `${settingSafe(setting)} = ${valueSafe(value)}`;
+
+export const renderPhpBaselineIni = (): string => {
+  const lines: Array<string> = ["; Lando-managed PHP baseline", ...PHP_DEVELOPMENT_DEFAULTS.map(iniLine)];
+  for (const entry of PHP_SECURITY_BASELINE) {
     lines.push(`; Advisory: ${commentSafe(entry.advisoryUrl)}`);
-    lines.push(`${settingSafe(entry.setting)} = ${valueSafe(entry.value)}`);
+    lines.push(iniLine(entry));
   }
   return `${lines.join("\n")}\n`;
 };
@@ -69,11 +80,8 @@ export const phpBaselineIniCommand = (content: string, path = PHP_BASELINE_INI_P
   return `printf '%s\\n' ${lines.map(shellSingleQuote).join(" ")} > ${path}`;
 };
 
-export const phpBaselineBuildStep = (
-  entries: ReadonlyArray<PhpSecurityBaselineEntry> = PHP_SECURITY_BASELINE,
-): ServiceBuildStepIntent | undefined => {
-  if (entries.length === 0) return undefined;
-  const content = renderPhpBaselineIni(entries);
+export const phpBaselineBuildStep = (): ServiceBuildStepIntent => {
+  const content = renderPhpBaselineIni();
   return {
     id: PHP_BASELINE_STEP_ID,
     phase: "build",

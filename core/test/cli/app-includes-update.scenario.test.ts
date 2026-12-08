@@ -11,7 +11,6 @@ import { Cause, Effect, Exit, Schema } from "effect";
 import { appIncludesUpdateSpec } from "../../src/cli/command-specs/app/includes/update.ts";
 import { appIncludesUpdate } from "../../src/cli/commands/app-includes-update.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
-import { invocationParityError } from "../../src/cli/compiled-invocation-parity.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -19,7 +18,6 @@ const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
 test("includes update accepts multiple sources with a trailing check flag", () => {
   const argv = ["a", "b", "--check"];
-  expect(invocationParityError(appIncludesUpdateSpec.id, argv)).toBeUndefined();
   const input = compiledCommandInputFromArgv(appIncludesUpdateSpec.id, argv);
   expect(input.args.source).toEqual(["a", "b"]);
   expect(input.flags.check).toBe(true);

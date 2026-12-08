@@ -76,7 +76,6 @@ const makeHarness = (root: string) => {
             appliedPlan !== undefined && appliedPlan.identity?.appRoot === root ? [appliedPlan] : [],
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
         resolveAppliedPlan: () => Effect.sync(() => appliedPlan),
       }),

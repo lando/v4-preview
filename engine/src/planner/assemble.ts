@@ -1,9 +1,7 @@
-import { resolveNetworkTrustPlan } from "@lando/http-client/network-trust";
 import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -12,20 +10,16 @@ import {
   type CurrentExecutableAppPlan,
   LANDO_HOST_EVENT_ENV,
   type LoadScopedLandofile,
-  type ProviderCapabilities,
   type ServicePlan,
   defaultRouteHostname,
   landoNativeAppSlug,
   normalizeAppSlug,
-  validationIssue,
 } from "@lando/sdk/schema";
 import {
   type AppPlannerError,
   CacheService,
-  ConfigService,
-  FileSystem,
-  PathsService,
-  PluginRegistry,
+  type PluginRegistry,
+  type ProviderSelectionError,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import { deriveAppPlanCacheKey, readAppPlanSourceFingerprint, readCachedAppPlan } from "../cache/app-plan.ts";
@@ -42,7 +36,7 @@ import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-pol
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
-import { loadGlobalSecurityCas, resolveSecurityFeature } from "../services/network-inject.ts";
+import { resolveSecurityFeature } from "../services/network-inject.ts";
 import { certificateLeafLocation, resolveCertsFeature } from "../services/service-certs.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY, resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import {
@@ -60,6 +54,7 @@ import * as AppDefaults from "./app-defaults.ts";
 import { appFeatureError } from "./app-feature-error.ts";
 import { planServiceDrafts } from "./authored.ts";
 import { withCommittedLiteralDigests } from "./authored-literals.ts";
+import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
 import {
   appFeatureCapabilityError,
@@ -76,10 +71,17 @@ import { compileEffectiveEvents } from "./effective-events.ts";
 import { attachResolutionTooling } from "./effective-tooling.ts";
 import { finalizeServices } from "./endpoints.ts";
 import { environmentCacheInput } from "./environment-cache-input.ts";
-import { type ResolvedLandofile, resolveKnownEventSet } from "./event-set.ts";
+import {
+  type KnownEventSetResolution,
+  type PlacedLandofile,
+  knownEventSetOf,
+  plannerServices,
+  resolveKnownEventSet,
+} from "./event-set.ts";
 import { verifyComposedExtraArgs } from "./extra-args.ts";
 import { attributePlanningFailure } from "./failure-attribution.ts";
 import { fileSyncCacheInput } from "./file-sync-cache-input.ts";
+import { planGlobalNetworkTrust } from "./global-network-trust.ts";
 import { checkHostEventsShell } from "./host-shell-issues.ts";
 import { attachCompiledInvocationPlan, compilePlanInvocationSites } from "./invocation-authority.ts";
 import { planNetworking } from "./networks.ts";
@@ -100,28 +102,35 @@ import { resolveServiceConfigSources } from "./service-config-files.ts";
 import { validateServiceProbes } from "./service-probes.ts";
 import { type ResolvedService, resolveHostFacts, resolvedServiceCacheInput } from "./service-types.ts";
 import { authoredStorageScopes } from "./storage.ts";
-export interface PlanAppInput {
+
+interface AssembleInput {
   readonly identity?: AppIdentity;
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
-  readonly providerCapabilities: ProviderCapabilities;
   readonly appRoot: string;
   readonly mode?: "validate";
-  readonly resolution?: ResolvedLandofile;
+  readonly readOnly?: boolean;
 }
+export interface PlanAppInput extends AssembleInput {
+  /** Capabilities of the provider planning settles on, asked once. */
+  readonly placement: PlacementFor<ProviderSelectionError>;
+}
+/** Assembly of an already resolved Landofile, which never asks a provider. */
+export interface ResolvedPlanAppInput extends AssembleInput {
+  readonly resolution: PlacedLandofile;
+}
+
 function* assemblePlan(
-  input: PlanAppInput,
+  input: AssembleInput,
+  known: KnownEventSetResolution,
 ): Effect.fn.Return<CurrentExecutableAppPlan, AppPlannerError, PluginRegistry | FileSyncPolicy> {
-  const { landofile: authoredLandofile, providerCapabilities, appRoot: knownAppRoot, kind, mode } = input;
-  const pluginRegistry = yield* PluginRegistry;
+  const { landofile: authoredLandofile, kind, mode } = input;
+  const { pluginRegistry, fileSystem, pathsService } = yield* plannerServices;
   const contributionGraph = Option.getOrUndefined(yield* Effect.serviceOption(PluginContributionGraph));
   const plugins = loadedPluginImplementations(contributionGraph);
   const policyOwner = yield* FileSyncPolicy;
   const cacheService = Option.getOrUndefined(yield* Effect.serviceOption(CacheService));
-  const configService = Option.getOrUndefined(yield* Effect.serviceOption(ConfigService));
-  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem));
-  const pathsService = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
   const {
     landofile,
     appSlug,
@@ -138,25 +147,14 @@ function* assemblePlan(
     appDefaults,
     provider,
     hostProvider,
+    placement,
     manifests,
     topLevelEnvFiles,
     routes: resolvedRoutes,
     endpointProjection,
     primaryElection: { primary },
-  } = yield* resolveKnownEventSet(
-    {
-      pluginRegistry,
-      configService,
-      fileSystem,
-      pathsService,
-      identity: input.identity,
-      landofile: authoredLandofile,
-      ...(input.dataName === undefined ? {} : { dataName: input.dataName }),
-      capabilities: providerCapabilities,
-      ...(knownAppRoot === undefined ? {} : { appRoot: knownAppRoot }),
-    },
-    input.resolution,
-  );
+  } = known;
+  const providerCapabilities = placement.capabilities;
   const nativeIdentity = { slug: appSlug, identity: input.identity };
   const nativeSlug = landoNativeAppSlug(nativeIdentity);
   const nativeDataSlug = landoNativeAppSlug({
@@ -183,22 +181,11 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
-  const networkPlan = yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network: globalConfig?.network }, process.env),
-    catch: (cause) =>
-      new LandofileValidationError({
-        message: `Global network trust configuration is invalid: ${causeMessage(cause)}`,
-        remediation: "Correct the global network trust configuration and retry planning.",
-        file: landofilePath,
-        issues: [
-          validationIssue(
-            ["network"],
-            `Global network trust configuration is invalid: ${causeMessage(cause)}`,
-          ),
-        ],
-      }),
+  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
+    network: globalConfig?.network,
+    appRoot,
+    landofilePath,
   });
-  const globalCas = yield* loadGlobalSecurityCas(appRoot, networkPlan.caCertPaths);
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -573,7 +560,11 @@ function* assemblePlan(
   yield* assertComposeFieldsSupported(capabilityContext, plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
   yield* assertProjectUserSupported(provider, providerCapabilities, plan.services);
-  if (planCache !== undefined && !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)) {
+  if (
+    planCache !== undefined &&
+    input.readOnly !== true &&
+    !hasSkippedUnsatisfiedVersionConstraint(versionConstraints, CORE_VERSION)
+  ) {
     yield* publishAppPlanCache(planCache, {
       cacheRoot,
       appName: appSlug,
@@ -588,6 +579,16 @@ function* assemblePlan(
   return attachProjectFileSnapshot(plan, resolvedServices);
 }
 
-export const planApp = Effect.fn("AppPlanner.assemble")(assemblePlan, (effect, input) =>
-  effect.pipe(mapFailures((error) => attributePlanningFailure(error, input))),
+export const planApp = Effect.fn("AppPlanner.assemble")(
+  function* (input: PlanAppInput) {
+    return yield* assemblePlan(input, yield* resolveKnownEventSet({ ...(yield* plannerServices), ...input }));
+  },
+  (effect, input) => effect.pipe(mapFailures((error) => attributePlanningFailure(error, input))),
+);
+
+export const planResolvedApp = Effect.fn("AppPlanner.assembleResolved")(
+  function* (input: ResolvedPlanAppInput) {
+    return yield* assemblePlan(input, yield* knownEventSetOf(input.resolution));
+  },
+  (effect, input) => effect.pipe(mapFailures((error) => attributePlanningFailure(error, input))),
 );

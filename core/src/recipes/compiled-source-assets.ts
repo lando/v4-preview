@@ -1,5 +1,5 @@
 import { RecipeManifestValidationError, causeMessage } from "@lando/sdk/errors";
-import type { RecipeFile } from "@lando/sdk/schema";
+import type { RecipeFile, ValidationIssuePath } from "@lando/sdk/schema";
 import { RecipeContentDigest, validationIssue } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { bundledRecipeContentSource } from "./builtin/scaffold-assets.ts";
@@ -29,16 +29,19 @@ export const observedRecipeContent = (raw: string | Uint8Array): ObservedRecipeC
 /** One invocation owns this memo; no observed file survives across resolutions. */
 export const makeRecipeContentObserver = () => {
   const observations = new Map<string, ObservedRecipeContent>();
-  return Effect.fnUntraced(function* (origin: RecipeDeclarationOrigin, file: RecipeFile) {
+  return Effect.fnUntraced(function* (
+    origin: RecipeDeclarationOrigin,
+    file: RecipeFile,
+    authoredPath: ValidationIssuePath,
+  ) {
     const key = JSON.stringify([origin, file.src, origin.kind === "bundled" ? file.dest : undefined]);
     const previous = observations.get(key);
     if (previous !== undefined) return previous;
-    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, file.src);
+    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, file.src, authoredPath);
     const raw = yield* Effect.tryPromise({
       try: () =>
         readAuxiliaryScaffoldContent({
           file: { src: file.src, dest: file.dest },
-          appName: "",
           ...(origin.kind === "bundled"
             ? { contentSource: bundledRecipeContentSource(origin.id) }
             : { sourceRoot: origin.root }),
@@ -47,12 +50,10 @@ export const makeRecipeContentObserver = () => {
         new RecipeManifestValidationError({
           source: origin.kind === "bundled" ? origin.id : origin.root,
           message: `Cannot observe recipe asset ${file.src}: ${causeMessage(cause)}`,
-          issues: [
-            validationIssue(["files", file.dest], "Provide a readable contained regular source file."),
-          ],
+          issues: [validationIssue(authoredPath, "Provide a readable contained regular source file.")],
         }),
     });
-    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, file.src);
+    if (origin.kind === "directory") yield* resolveRecipeDeclarationPath(origin, file.src, authoredPath);
     const observed = observedRecipeContent(raw);
     observations.set(key, observed);
     return observed;

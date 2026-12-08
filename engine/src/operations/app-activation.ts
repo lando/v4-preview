@@ -4,7 +4,7 @@ import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { type ResolvedAppTarget, resolveDesiredAppTargetAtRoot } from "../landofile/app-resolution.ts";
+import { type ResolvedAppTarget, reloadAppTarget } from "../landofile/app-resolution.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
@@ -141,7 +141,7 @@ function activate<A, E, R, TE, TR>(
       appLockTarget(request.target.plan),
       Effect.gen(function* () {
         const reviewed = request.operation === "start" ? request.reviewed : undefined;
-        const target = yield* reconcileAppDataIdentity(yield* resolved);
+        const target = yield* reconcileAppDataIdentity(yield* resolved, { capabilities: "live" });
         const plan = target.plan;
         let scoped = false;
         let selectedPlan = plan;
@@ -391,7 +391,7 @@ export const withAppActivation = <A, E, R>(
     Effect.catchTag("ServiceStorageResetError", (refusal) => Effect.die(refusal)),
   );
 
-/** A confirmed reset replans at the previewed root under the lock; a library reset keeps its target. */
+/** Revalidate reviewed selections under the lock; an unreviewed reset uses its caller's plan. */
 export const withStorageResetActivation = <A, E, R>(
   request: StorageResetActivation,
   body: ActivationBody<A, E, R, AdmittedStorageResetServices>,
@@ -399,7 +399,7 @@ export const withStorageResetActivation = <A, E, R>(
   activate(
     request.reviewed === undefined
       ? Effect.succeed(request.target)
-      : resolveDesiredAppTargetAtRoot(request.reviewed.target.root),
+      : reloadAppTarget(request.reviewed.target, { readOnly: false, capabilities: "live" }),
     request,
     body,
   );

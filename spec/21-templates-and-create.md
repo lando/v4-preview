@@ -125,7 +125,7 @@ Answer sources follow §8.10.3: explicit answers, then defaults under `--yes` or
 
 A `files` step (§23.7) writes a file set: a directory in the template, `files/` by default.
 
-**Which files render.** A file is rendered only when its name ends in a template suffix. `.tmpl` selects the `lando` engine; other suffixes select the engine registered for them (§7.3.2). The suffix is dropped from the output name. Every other file is copied byte for byte. A `rules` entry `{ match, render }` overrides this for the paths its glob matches: `render: false` copies a suffixed file verbatim and keeps its name, and `render: <engine>` renders a file that has no template suffix. Rendering receives `TemplateRenderContext.vars` holding the manifest scopes of §23.4, without secrets unless the file is marked `secret: true`. A missing variable is an error.
+**Which files render.** A file is rendered only when its name ends in a template suffix. `.tmpl` selects the `lando` engine; other suffixes select the engine registered for them (§7.3.2). The suffix is dropped from the output name. Every other file is copied byte for byte. A `rules` entry `{ match, render }` overrides this for the paths its glob matches: `render: false` copies a suffixed file verbatim and keeps its name, and `render: <engine>` renders a file that has no template suffix. Rendering receives `TemplateRenderContext.vars` holding the manifest scopes of §23.4, without secrets unless the file is marked `secret: true`. The `lando` engine treats missing variables as errors. Other registered engines keep their own missing-key semantics; for example, Mustache renders a missing variable as empty text.
 
 **Paths.** A path segment MAY contain `{{ }}` expressions. A segment that renders empty removes that file or subtree, which is how a file is made conditional by name. `rules` entries MAY also carry `when`, `mode`, `replace`, and `secret`. Symlinks in a template tree are rejected. Every output path MUST stay inside the destination after traversal and symlink resolution.
 
@@ -133,7 +133,7 @@ A `files` step (§23.7) writes a file set: a directory in the template, `files/`
 
 **Refused outputs.** A file set MUST NOT write a Landofile basename, a `.lando/scripts/` path, or anything under `.git/`. These fail with `TemplatePolicyError` at planning.
 
-**Merges.** `merges` declares additions to files that may already exist: `{ path, format, set }` for `json`, `yaml`, and `env`, and `{ path, format: text, block }` for a fenced managed block (§10.13) marked with the template and instance. A structured merge adds keys and appends array items that are not present. A merge that would change an existing value is a conflict. YAML merges preserve comments and formatting through source-offset splices (§8.2.1). A merge target that does not exist is created.
+**Merges.** `merges` declares additions to files that may already exist: `{ path, format, set }` for `json`, `yaml`, and `env`, and `{ path, format: text, block }` for a fenced managed block (§10.13) marked with the template and instance. A structured merge adds keys and appends array items that are not present. A merge that would change an existing value is a conflict. YAML merges preserve comments and formatting through source-offset splices (§8.2.1). A merge target that does not exist is created. A merge MAY declare `step`, the id of an explicit `files` step. After inheritance and implicit step insertion, a merge without `step` belongs to the sole files step; zero or multiple files steps make that assignment invalid. A named assignment must resolve to exactly one files step, regardless of its condition. An implicit files step has no id and accepts only unassigned merges. Invalid or ambiguous assignments fail compilation with `TemplateManifestError`.
 
 **Secret files.** A file or merge marked `secret: true` MAY render secret answers. Lando writes it owner-only and refuses it with `TemplatePolicyError` when the path is not git-ignored in the destination.
 
@@ -156,7 +156,26 @@ Recipe support files use the same renderer (§8.8.2).
 | `message` | Emit expression text and record it in the result |
 | `uses` | Run a plugin step kind (§23.14) |
 
-- A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended.
+- A `files` step carries an object with an optional nonempty `directory` string; `files: {}` selects `files/`. A `message` step carries scalar expression text. For example:
+
+  ```yaml
+  steps:
+    - id: base
+      files: {}
+    - id: extras
+      group: project
+      when: answers.extra
+      files:
+        directory: extras
+    - message: 'Welcome {{ answers.name }}'
+  merges:
+    - path: package.json
+      format: json
+      set: { private: true }
+      step: extras
+  ```
+
+- A template MAY have several `files` steps, each naming its own directory, so files can be written before and after a generator. When the list has no `files` step and the template has a `files/` directory, one is prepended. A merge-only template without a `files/` directory MUST declare an explicit `files: {}` step. It selects the default directory and contributes no files, only its assigned merges. The presence of merges does not itself cause an implicit files step to be inserted.
 - When the template has a Lando part and no `lando` step, one is inserted before the first `command`, `exec`, or `task` step, else appended before trailing `message` steps.
 - An `exec` or `task` step MUST be preceded by an `app:start` command step; a manifest that violates this fails compilation. A `task` step MUST NOT name a task that targets the host.
 - The `command` allowlist is generated from `templateStepAllowed` command metadata (§8.3). The built-in members are `app:start`, `app:stop`, `app:restart`, `app:rebuild`, `app:open`, `app:pull`, `app:agent:skills:install`, and `app:destroy`. Plugin commands opt in through their descriptor (§23.14). Flags and args are explicit; outer input is never forwarded. Plugin installation, setup, global configuration, and `meta:*` commands are never allowed.
@@ -197,7 +216,7 @@ Rules:
 - The layout is the same whenever a template is applied. A root Landofile comes from a recipe or from a generator; every template's own contribution is a fragment file. Nothing is merged into the root except the include line.
 - In a new project with a `fragment` and no `recipe`, and in `--add` mode on a project with no Landofile, Lando writes a minimal root holding `name`, `runtime`, and the include.
 - When a root Landofile already exists as the `lando` step runs in a new project, because a generator produced one, the template's `recipe` is skipped and reported, and its `fragment` is still applied.
-- For an editable YAML root, append the project-relative fragment path at the end of `includes:`, creating the list if it is absent. If the root already has an equivalent unconditional native include for the same normalized relative path, leave its bytes unchanged. A declaration for that path with a condition, a different kind, or different options is a conflict, including the Compose and tooling shorthands. A literal `when: true` is equivalent to an omitted condition. The editor MUST preserve existing entries, comments, and formatting and MUST refuse an edit whose source form cannot be safely preserved, including unsupported directives on `includes:`. Its verdict describes the authored root and leaves effective configuration validation and publication to the caller.
+- For an editable YAML root, append the project-relative fragment path at the end of `includes:`, creating the list if it is absent. If the root already has an equivalent unconditional native include for the same fragment, leave its bytes unchanged. Two literal local sources name the same fragment when they resolve to the same path against the root file's directory under the host's path rules; the comparison is lexical (no filesystem reads, symlink resolution, or case folding), so a relative, parent-relative, or absolute spelling of one file matches, and expression-valued and remote sources never match. A declaration for that path with a condition, a different kind, or different options is a conflict, including the Compose and tooling shorthands. A literal `when: true` is equivalent to an omitted condition. The editor MUST preserve existing entries, comments, and formatting and MUST refuse an edit whose source form cannot be safely preserved, including unsupported directives on `includes:`. Its verdict describes the authored root and leaves effective configuration validation and publication to the caller.
 - When the root Landofile is TypeScript or uses a template directive, the editor returns a manual edit receipt with the root path, root form, and relative fragment path. Lando writes the fragment, prints the include line for the user to add, reports `included: false`, and skips the steps that need the app.
 - The Lando part MUST NOT contain host code as defined by §7.9: `:host` execution sites, host-targeted readiness commands, `.lando/scripts` files, or a TypeScript layer. This holds for every source and fails with `TemplatePolicyError` at planning. A template that needs host work depends on a plugin (§23.14).
 - The Lando part MAY contain host exposure as defined by §7.9, such as a mount outside the project. Each such item is listed in the consent prompt, requires trust (§23.11), and is recorded as approved for the project when the user consents.
@@ -205,7 +224,7 @@ Rules:
 
 ### 23.10 Composition
 
-**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
+**Inheritance.** `extends` names one parent template. Questions, values, environments, rules, and merges replace by name or path, and `{ drop: true }` removes an inherited entry. Steps replace by `id`; a child step MAY set `before` or `after` to position itself against a parent step id, and a parent step without an `id` cannot be replaced or targeted. The source composition layer consumes `before` and `after` placement metadata before ordinary step compilation. The composed step schemas exclude placement metadata; they do not define the complete authored manifest schema. Depth is bounded at three. A missing parent, a cycle, or an escape from the acquisition root fails with `TemplateManifestError`.
 
 **Applying another template.** A `template` step names a locator, maps its questions through `answers`, and MAY set `path` and `instance`. The nested template's unmapped questions are asked under the step's id. Its steps run inside the parent's run, journal, and rollback.
 
@@ -283,10 +302,10 @@ Telemetry records the source kind (bundled, local, git, npm, archive, plugin, or
 
 | Manifest key | Contract |
 |---|---|
-| `provides.templates` | Template directories shipped as data: `{ id, path, summary }`. No plugin code runs to produce them. |
-| `provides.recipes` | Recipe directories shipped as data under the same rule. This is a source of inert `RecipeSource` trees, not the removed `RecipeDefinition` runtime contribution (§8.8). |
-| `provides.templateSteps` | Step kinds: `{ id, module, summary }` implementing `TemplateStepKind` with an input schema, a pure `plan` that returns the consent description, and `run`. |
-| `provides.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
+| `contributes.templates` | Template directories shipped as data: `{ id, path, summary }`. No plugin code runs to produce them. |
+| `contributes.recipes` | Recipe directories shipped as data under the same rule. This is a source of inert `RecipeSource` trees, not the removed `RecipeDefinition` runtime contribution (§8.8). |
+| `contributes.templateSteps` | Step kinds: `{ id, module, summary }` implementing `TemplateStepKind` with an input schema, a pure `plan` that returns the consent description, and `run`. |
+| `contributes.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
 | command `templateStepAllowed` | A plugin command descriptor MAY opt in to being called from a `command` step. |
 
 Plugin step kinds and commands run as trusted host code, which is the only way a template causes host work. Every implementation MUST pass the template-step contract suite (§13.1). A step kind MUST report what it will do through `plan`, and MUST NOT run anything in `plan`.

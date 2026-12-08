@@ -26,6 +26,8 @@ const commonImages = [
   "docker.io/library/postgres:18",
   "docker.io/library/httpd:2.4-alpine",
   "docker.io/library/redis:7",
+  "docker.io/library/ruby:3.3-slim",
+  "docker.io/library/python:3.12-slim",
   "docker.io/library/busybox:1.37",
   "docker.io/library/golang:1.22",
   ELASTICSEARCH_DEFAULT_IMAGE,
@@ -50,6 +52,7 @@ const nightlyDatabaseImages = [
   "docker.io/library/postgres:17",
   "docker.io/library/mongo:8.0",
   "docker.io/library/mongo:8.3",
+  `docker.io/library/${phpImageFor("8.4", "apache")}`,
 ] as const;
 
 const dockerHubMirrorConfig = `          # Only CI Podman pulls read this copy; the managed daemon keeps its own registry config.

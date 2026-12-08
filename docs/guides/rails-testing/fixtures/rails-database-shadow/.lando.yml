@@ -1,0 +1,12 @@
+name: rails-database-shadow
+services:
+  web:
+    type: "ruby:3.3"
+    framework: rails
+    environment:
+      DATABASE_URL: postgresql://lando:lando@database:5432/app_development
+      RAILS_ENV: development
+  database:
+    type: postgres
+    creds:
+      database: app_development

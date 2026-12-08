@@ -247,10 +247,14 @@ describe("runtime-wired subsystem doctor", () => {
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
             ...registryService,
-            capabilities: Effect.succeed({
-              ...TestRuntimeProvider.capabilities,
-              agentSocket: { delivery: "bind-directory" as const },
-            }),
+            select: (target) =>
+              Effect.map(registryService.select(target), (provider) => ({
+                ...provider,
+                capabilities: {
+                  ...provider.capabilities,
+                  agentSocket: { delivery: "bind-directory" as const },
+                },
+              })),
           }),
         ),
       );

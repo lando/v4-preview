@@ -1,7 +1,6 @@
 import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
 import {
   type ComposeKeyRejectedError,
   LandofileIncludeError,
@@ -37,6 +36,7 @@ import {
   emptyProvenance,
   normalizeReferencedFiles,
 } from "./provenance.ts";
+import { type SourceFileSnapshot, readSourceFile } from "./source-file.ts";
 import { assertToolingFragment } from "./tooling-fragment.ts";
 import type { NormalizedToolingInclude } from "./tooling-include-entries.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
@@ -71,9 +71,12 @@ export interface ToolingSourceContext {
 const ToolingWire = Schema.Struct({
   tooling: Schema.optionalKey(Schema.Record(Schema.String, Schema.toEncoded(ToolingTaskInput))),
 });
-const readFragmentText = (filePath: string, source: string): Effect.Effect<string, LandofileIncludeError> =>
+const readFragment = (
+  filePath: string,
+  source: string,
+): Effect.Effect<SourceFileSnapshot, LandofileIncludeError> =>
   Effect.tryPromise({
-    try: () => Bun.file(filePath).text(),
+    try: () => readSourceFile(filePath),
     catch: (cause) => includeReadError(filePath, source, cause),
   });
 export const locateFragment = (
@@ -103,7 +106,7 @@ export const loadFragment = Effect.fnUntraced(function* (
   context: ToolingSourceContext,
 ) {
   const layer = context.layer ?? "canonical";
-  const content = yield* readFragmentText(filePath, entry.source);
+  const { content, digest } = yield* readFragment(filePath, entry.source);
   const parsed = yield* parseLandofile({ file: filePath, content, cwd: dirname(filePath) }).pipe(
     mapFailures((error) => withLandofileParseLayer(error, layer)),
   );
@@ -114,7 +117,7 @@ export const loadFragment = Effect.fnUntraced(function* (
           layer,
           form: "yaml",
           content,
-          digest: sha256Hex(content),
+          digest,
           document: parsed,
         },
       ]

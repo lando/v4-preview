@@ -1,3 +1,4 @@
+import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
 
@@ -103,7 +104,7 @@ export const redactSecretField = (
     // and patterns.
     if (isProvenHarmless(scope, value)) return { kind: "ordinary" };
     if (typeof value === "string") {
-      if (scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
+      if (value.length === 0 || scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
       if (isPublicDefaultCredential(value) && redactString(value) === value)
         return { kind: "replace", text: value };
       return { kind: "replace", text: REDACTED };
@@ -246,6 +247,11 @@ export const redactValueWith = (
             childScope = OPAQUE_SCOPE;
             outputKey = redactString(key);
           }
+        }
+        const inlineMask = inlineMountContentMask(current, key);
+        if (inlineMask !== undefined) {
+          output[outputKey] = inlineMask;
+          continue;
         }
         try {
           const field = Reflect.get(current, key);
