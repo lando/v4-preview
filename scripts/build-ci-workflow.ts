@@ -547,6 +547,7 @@ const engineLaneRuns = laneRuns([
   ["providers-ephemeral-data", "ephemeral-data-helpers"],
   ["providers-host-reachability", "host-reachability"],
   ["providers-listener-observation", "listener-observation"],
+  ["providers-create-roundtrip", "create-roundtrip"],
   ["proxy-traefik-certificate-live", "proxy-traefik-certificate-live"],
   ["file-sync-mutagen-live", "file-sync-mutagen-live"],
   ["providers-sqlite-integrity", "sqlite-integrity"],

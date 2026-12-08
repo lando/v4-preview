@@ -272,6 +272,12 @@ export const TEST_SELECTIONS = [
     needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
   },
   {
+    id: "providers-create-roundtrip",
+    paths: ["container-runtime/test/create-inspect-replan.integration.test.ts"],
+    jobs: live,
+    needs: "LANDO_TEST_PODMAN_SOCKET and LANDO_TEST_DOCKER_SOCKET in Linux engine CI",
+  },
+  {
     id: "proxy-traefik-certificate-live",
     paths: [
       "plugins/proxy-traefik/test/router-certificate-publication.integration.test.ts",
