@@ -159,6 +159,7 @@ export const makeAppFeatureContext = (input: {
           ? {}
           : { extraBuildSteps: request.extraBuildSteps.map((step) => ({ ...step })) }),
         ...(request.user === undefined ? {} : { user: request.user }),
+        ...(request.requiresShell === undefined ? {} : { requiresShell: request.requiresShell }),
         ...(request.extraEnv === undefined ? {} : { extraEnv: { ...request.extraEnv } }),
         ...(request.omitConfigKeys === undefined ? {} : { omitConfigKeys: [...request.omitConfigKeys] }),
       });

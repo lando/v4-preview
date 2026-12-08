@@ -1,6 +1,6 @@
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { PlanReplanRequiredError, ServiceExecError } from "@lando/sdk/errors";
-import { ServiceName, clonedServiceParent } from "@lando/sdk/schema";
+import { ServiceName } from "@lando/sdk/schema";
 import {
   RuntimeProviderRegistry,
   StreamFrameSink,
@@ -9,8 +9,45 @@ import {
 } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { type AppliedSchedule, appliedSchedule } from "./applied.ts";
 import { ScheduleJobAmbiguousError, ScheduleJobNotFoundError } from "./errors.ts";
-import { findScheduleJob, jobsFromLandofile } from "./jobs.ts";
+import { type ResolvedScheduleJob, findScheduleJob, jobsFromLandofile } from "./jobs.ts";
+import { scheduleRunArgv } from "./scheduler-argv.ts";
+
+/**
+ * The applied sidecar's state directory when it can run this job manually as
+ * the Landofile now declares it, or why it cannot. A changed `run` is not a
+ * reason: a manual run executes the Landofile's current command. A missing
+ * job, a different user group (which names another sidecar), or a different
+ * overlap policy is, because the scheduler would admit the run under a policy
+ * the Landofile no longer declares.
+ */
+const appliedRunState = (
+  applied: AppliedSchedule,
+  job: ResolvedScheduleJob,
+): { readonly state: string } | { readonly refusal: string } => {
+  const label = `${job.service}.${job.name}`;
+  switch (applied.kind) {
+    case "missing":
+      return {
+        refusal: `Scheduled job ${label} runs in ${job.sidecar}, but the applied plan has no such service cloned from ${job.service}.`,
+      };
+    case "unreadable":
+      return {
+        refusal: `Scheduled job ${label} runs in ${job.sidecar}, which an earlier Lando started with a schedule this one cannot read.`,
+      };
+    case "applied": {
+      const entry = applied.jobs.get(job.name);
+      if (entry === undefined)
+        return { refusal: `Scheduled job ${label} is not in the schedule ${job.sidecar} is running.` };
+      if (entry.overlap !== job.overlap)
+        return {
+          refusal: `Scheduled job ${label} has overlap: ${job.overlap} in the Landofile, but ${job.sidecar} is running it with overlap: ${entry.overlap}.`,
+        };
+      return { state: applied.state };
+    }
+  }
+};
 
 const resolveScheduleJob = Effect.fn("Schedule.resolveJob")(function* (
   name: string,
@@ -82,16 +119,14 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
   // The timer runs this job inside the sidecar for its user group, so run there
   // too: the sidecar already carries the job's user, home, cwd, and environment.
   const sidecarName = ServiceName.make(job.sidecar);
-  const sidecar = planned.services[sidecarName];
-  // A same-named authored service is not this job's timer: exec there would run
-  // an unexpected image as the wrong user, so require the clone provenance.
-  if (sidecar === undefined || clonedServiceParent(sidecar) !== job.service) {
+  const admission = appliedRunState(appliedSchedule(planned, job), job);
+  if ("refusal" in admission) {
     return yield* Effect.fail(
       new PlanReplanRequiredError({
         app: document.name ?? appRoot,
         providerId: planned.provider,
         operation: "schedule run",
-        message: `Scheduled job ${job.service}.${job.name} runs in ${sidecarName}, but the applied plan has no such service cloned from ${job.service}.`,
+        message: admission.refusal,
         remediation: "Run `lando restart` to apply the schedule, then retry.",
       }),
     );
@@ -102,7 +137,12 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
   const result = yield* collectExecStream(
     provider.execStream(
       { app: planned.id, service: sidecarName, plan: planned },
-      { command: typeof job.run === "string" ? ["sh", "-c", job.run] : job.run },
+      {
+        // The client asks the sidecar's scheduler to admit the run, so a manual run of a
+        // `skip` job waits for a run in progress, then runs the job itself under this
+        // supervised exec and reports its result for `schedule:list`.
+        command: scheduleRunArgv({ state: admission.state, job: job.name, run: job.run }),
+      },
     ),
     sink,
     {

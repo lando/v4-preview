@@ -17,8 +17,16 @@ export const manifest = Schema.decodeSync(PluginManifest)({
   contributes: {
     appFeatures: [scheduleCompileFeature.id],
     commands: [
-      { id: "schedule:list", summary: "List scheduled jobs and their next run times.", mcpAllowed: true },
-      { id: "schedule:run", summary: "Run a scheduled job once, now, in the sidecar that schedules it." },
+      {
+        id: "schedule:list",
+        summary: "List scheduled jobs with their next run, last run, and scheduler state.",
+        mcpAllowed: true,
+      },
+      {
+        id: "schedule:run",
+        summary:
+          "Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap.",
+      },
     ],
   },
 });

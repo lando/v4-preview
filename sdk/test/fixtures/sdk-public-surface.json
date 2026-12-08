@@ -945,6 +945,7 @@
       "RouterPortPinMismatch",
       "RouterPortsExhausted",
       "RouterWatcherError",
+      "SERVICE_COPY_CONTAINER_IDENTITY_CHANGED",
       "ScannerError",
       "ScratchAppError",
       "ScratchAppIdInvalidError",

@@ -2,8 +2,9 @@
  * Shared facts about the static in-container helper executable. One Go binary
  * per Linux architecture, bind-mounted read-only at creation, serves the
  * host-proxy client (`lando`), provider log-file follow (`log-file`), the
- * supervised exec process tree (`exec-run`), and the scaffold engine exposed as
- * stable PATH commands `/usr/local/bin/lando-create-project`,
+ * supervised exec process tree (`exec-run`), the service command supervisor
+ * (`service-run`), the job scheduler (`schedule-serve`, `schedule-run`), and the scaffold
+ * engine exposed as stable PATH commands `/usr/local/bin/lando-create-project`,
  * `/usr/local/bin/lando-drupal-scaffold`, `/usr/local/bin/lando-drupal-cms-scaffold`,
  * and `/usr/local/bin/lando-drupal-contrib-sync`.
  *
@@ -111,6 +112,16 @@ export const CONTAINER_HELPER_SERVICE_RUN = "lando-service-run";
 export const CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE = containerHelperCommandEngine(
   CONTAINER_HELPER_SERVICE_RUN,
 );
+
+/**
+ * Role link for scheduled jobs: a schedule sidecar's process is
+ * `schedule-serve`, and `lando schedule:run` execs `schedule-run`, which runs
+ * the job once under the scheduler's admission. Like the service-run link, its
+ * path is stable and no helper digest enters create identity.
+ */
+export const CONTAINER_HELPER_SCHEDULER = "lando-scheduler";
+
+export const CONTAINER_HELPER_SCHEDULER_EXECUTABLE = containerHelperCommandEngine(CONTAINER_HELPER_SCHEDULER);
 
 export const containerHelperCommandShim = (name: string): string =>
   `#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${containerHelperCommandEngine(name)} "$@"\n`;

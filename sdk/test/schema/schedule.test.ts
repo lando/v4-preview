@@ -21,6 +21,24 @@ describe("schedule Landofile schema", () => {
     expect(result._tag).toBe("Success");
   });
 
+  test.each([
+    ["an empty string", "", [0, "run"]],
+    ["an empty list", [], [0, "run", 0]],
+    ["a list whose program is empty", ["", "cron.php"], [0, "run", 0]],
+  ] as const)("rejects %s as a job's run at the run path", (_label, run, path) => {
+    const result = strictDecode(ScheduleConfig, [job({ run })]);
+    expect(result._tag).toBe("Failure");
+    if (Result.isFailure(result)) {
+      const issues = validationIssuesFromSchemaIssue(result.failure.issue);
+      expect(issues.map((issue) => issue.path)).toEqual([path]);
+      expect(issues[0]?.message).toContain("A scheduled job needs a command");
+    }
+  });
+
+  test("accepts a list run whose later arguments are empty", () => {
+    expect(strictDecode(ScheduleConfig, [job({ run: ["printf", ""] })])._tag).toBe("Success");
+  });
+
   test("rejects invalid cron expressions", () => {
     const result = strictDecode(ScheduleConfig, [job({ every: "not a cron" })]);
     expect(result._tag).toBe("Failure");
@@ -118,6 +136,19 @@ describe("schedule Landofile schema", () => {
   test("keeps accepting micro sign and Greek mu duration units", () => {
     for (const every of ["@every 1000000µs", "@every 1000000μs"]) {
       expect(strictDecode(ScheduleConfig, [job({ every })])._tag, every).toBe("Success");
+    }
+  });
+
+  test("accepts skip and allow overlap policies and nothing else", () => {
+    for (const overlap of ["skip", "allow"]) {
+      expect(strictDecode(ScheduleConfig, [job({ overlap })])._tag, overlap).toBe("Success");
+    }
+    const result = strictDecode(ScheduleConfig, [job({ overlap: "queue" })]);
+    expect(result._tag).toBe("Failure");
+    if (Result.isFailure(result)) {
+      expect(validationIssuesFromSchemaIssue(result.failure.issue).map(({ path }) => path)).toEqual([
+        [0, "overlap"],
+      ]);
     }
   });
 });
