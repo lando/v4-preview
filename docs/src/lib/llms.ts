@@ -3,6 +3,8 @@ import { lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import {
   SERIALIZED_FIXTURE_FILES,
+  firstGuideFixture,
+  guideFixtureRoots,
   isSerializedElement,
   projectGuidePresentation,
   propsOf as staticPropsOf,
@@ -103,9 +105,15 @@ const containedPath = (root: string, candidate: string): string => {
 const fixtureNodes = (name: string, options: SerializeOptions, node: Nodes): RootContent[] => {
   if (!Schema.is(GuideId)(name))
     throw new LlmsSerializeError(`Invalid fixture name in ${at(node, options.file)}`);
-  for (const root of options.fixtureRoots ?? []) {
-    const directory = containedPath(root, resolve(root, name));
-    if (!existsSync(directory)) continue;
+  function* sources() {
+    for (const root of options.fixtureRoots ?? []) {
+      const directory = containedPath(root, resolve(root, name));
+      if (existsSync(directory)) yield { name, root, directory };
+    }
+  }
+  const source = firstGuideFixture(name, sources());
+  if (source !== undefined) {
+    const { root, directory } = source;
     const nodes: RootContent[] = [];
     for (const candidate of SERIALIZED_FIXTURE_FILES) {
       const path = containedPath(root, resolve(directory, candidate));
@@ -307,10 +315,9 @@ export const serializeDocsPage = (source: string, options: SerializeOptions): st
 export const fixtureRootsFor = (docsRoot: string, frontmatter: Record<string, unknown>): string[] => {
   const id = typeof frontmatter.id === "string" ? frontmatter.id : undefined;
   if (id !== undefined && !Schema.is(GuideId)(id)) throw new LlmsSerializeError("Invalid guide fixture id");
-  return [
-    ...(id === undefined ? [] : [containedPath(docsRoot, resolve(docsRoot, "guides", id, "fixtures"))]),
-    containedPath(docsRoot, resolve(docsRoot, "guides", "fixtures")),
-  ];
+  return guideFixtureRoots(id, resolve(docsRoot, "guides")).map(({ dir }) =>
+    containedPath(docsRoot, resolve(dir)),
+  );
 };
 
 export type LlmsPage = {

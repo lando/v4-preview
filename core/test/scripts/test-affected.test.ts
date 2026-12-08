@@ -805,6 +805,60 @@ test("a covered source, a guide page, and a fixture each select their guide", as
   expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/app/.lando.yml"])).toEqual(["demo"]);
 });
 
+test("a shared fixture selects all discovered consumers, including unmapped guides and recipe READMEs", async () => {
+  const root = await guideRepository();
+  const consumer = (id: string) =>
+    guideFile(
+      id,
+      `<Scenario id="uses-fixture"><Step name="fixture"><UseFixture name="shared" /><Run command="version" /></Step></Scenario>`,
+    );
+  await put(root, "docs/guides/demo.mdx", consumer("demo"));
+  await put(root, "docs/guides/unmapped.mdx", consumer("unmapped"));
+  await put(root, "recipes/example/README.mdx", consumer("recipe-example"));
+  await put(root, "docs/guides/invalid.mdx", "---\nid: [broken\n---\n");
+  const changed = "docs/guides/fixtures/shared/deleted.txt";
+  await put(root, changed, "removed fixture file\n");
+  await rm(resolve(root, changed));
+  const selection = await selectAffectedGuides({ root, changed: [changed], entries: demoEntries });
+  expect(selection.diagnostics).toEqual([]);
+  expect(selection.guides.map((guide) => guide.guideId)).toEqual(["demo", "unmapped", "recipe-example"]);
+  expect(selection.selectedPaths).toEqual([changed]);
+
+  await put(root, "docs/guides/demo/fixtures/shared/local.txt", "local fixture\n");
+  expect(await guideIdsFor(root, [changed])).toEqual(["unmapped", "recipe-example"]);
+  expect(await guideIdsFor(root, ["docs/guides/demo/fixtures/shared/local.txt"])).toEqual(["demo"]);
+});
+
+test("shared fixture selection keeps directory boundaries and excludes case files", async () => {
+  const root = await guideRepository();
+  await put(
+    root,
+    "docs/guides/demo.mdx",
+    guideFile(
+      "demo",
+      '<Scenario id="uses"><Step name="fixture"><UseFixture name="shared" /><Run command="version" /></Step></Scenario>',
+    ),
+  );
+  for (const changed of [
+    "docs/guides/fixtures/shared-sibling/file.txt",
+    "docs/guides/fixtures/shared/example.cases.ts",
+    "docs/guides/fixtures/unreferenced/file.txt",
+  ]) {
+    expect(await guideIdsFor(root, [changed])).toEqual([]);
+  }
+});
+
+test("a guide page under the shared fixture root is not itself a fixture dependency", async () => {
+  const root = await guideRepository();
+  const changed = "docs/guides/fixtures/nested.mdx";
+  await put(root, changed, guideFile("nested", scenario("runs")));
+  const result = await selectAffectedGuides({ root, changed: [changed], entries: demoEntries });
+  expect(result.diagnostics).toEqual([]);
+  expect(result.guides.map((guide) => [guide.guideId, guide.reasons])).toEqual([
+    ["nested", [`${changed} guide changed`]],
+  ]);
+});
+
 test("a case file and an uncovered source select no guide", async () => {
   const root = await guideRepository();
   expect(await guideIdsFor(root, ["docs/guides/demo/cases.cases.ts"])).toEqual([]);
