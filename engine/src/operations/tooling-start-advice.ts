@@ -53,13 +53,19 @@ export const parkable = (plan: AppPlan, service: ServiceName): boolean => {
 
 /**
  * What to do when the service a step needs stops before the step runs: change the Landofile task
- * so its tool parks the service, or, for a task the Landofile cannot change, park it by hand.
+ * so its tool parks the service, or, for a task the Landofile cannot change or a bracket step
+ * (`index` undefined), whose mode no key of the task decides, park it by hand.
  */
-export const parkedStartAdvice = (task: ToolingStepTask, index: number, service: ServiceName): string => {
+export const parkedStartAdvice = (
+  task: ToolingStepTask,
+  index: number | undefined,
+  service: ServiceName,
+): string => {
   const rerun = `\`lando ${task.tool}\``;
-  const fix = task.authored
-    ? `set \`${whenStoppedKey(task, index)}: park\` so Lando starts ${service} parked for it, then run ${rerun} again`
-    : `run \`lando start -s ${service} --park\`, then run ${rerun} again`;
+  const fix =
+    task.authored && index !== undefined
+      ? `set \`${whenStoppedKey(task, index)}: park\` so Lando starts ${service} parked for it, then run ${rerun} again`
+      : `run \`lando start -s ${service} --park\`, then run ${rerun} again`;
   return `If ${rerun} sets up what ${service}'s command needs, ${fix}. Otherwise run \`lando logs -s ${service}\` to see why ${service}'s command exited.`;
 };
 

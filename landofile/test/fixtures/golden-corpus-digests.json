@@ -1992,6 +1992,10 @@
       "digest": "e9428440bb6271110c980eb54f29938148919d6e1cf0c1922d27a3d54b9b2661"
     },
     {
+      "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
+      "digest": "2195f3709a283099f259f956db44070f4c2003c890e9a9de739b772ca4507510"
+    },
+    {
       "fixture": "docs/guides/task-events/fixtures/bracketed-build",
       "digest": "8e7de357c7c8233f06dcb6729348839a0b812cfc1db1b76c53e70ca0afccd178"
     },

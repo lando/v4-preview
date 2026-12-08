@@ -65,7 +65,8 @@ export interface ToolingStepStartOptions {
  * Partial runtimes can exec but cannot activate. Capture services, not fiber-local references.
  * When a step's service stops on its own command before the step runs, the failure says how to
  * let `task` park it instead; a task that leaves `whenStopped` to its default may also ask to
- * start the service parked and run the step once.
+ * start the service parked and run the step once. A bracket step has no `whenStopped` of its own,
+ * so its failure says to park the service by hand and nobody is asked.
  */
 export const prepareToolingContainerStep = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
@@ -77,7 +78,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
   const activation = Context.makeUnsafe<Context.Service.Identifier<(typeof activationServices)[number]>>(
     context.mapUnsafe,
   );
-  return Effect.fnUntraced(function* (provider, { index, service, whenStopped }) {
+  return Effect.fnUntraced(function* (provider, { index, service, whenStopped, bracket }) {
     const idle: ContainerStepPreparation = { refreshed: false, started: [], parked: [], inconclusive: false };
     const observed = (yield* observeServices(Effect.succeed(provider), target.plan, [service])).get(
       String(service),
@@ -113,6 +114,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
     const retryParked = (cause: Cause.Cause<StartAppError>) => {
       const reason = unscopedFailureReason(cause);
       return confirmParkedStart === undefined ||
+        bracket === true ||
         declaresWhenStopped(task, index) ||
         reason?._tag !== "Fail" ||
         !stoppedOnItsCommand(reason.error)
@@ -127,7 +129,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
         : yield* start(false).pipe(
             mapFailures((error, role) =>
               role === undefined && stoppedOnItsCommand(error)
-                ? withRemediation(error, parkedStartAdvice(task, index, service))
+                ? withRemediation(error, parkedStartAdvice(task, bracket ? undefined : index, service))
                 : error,
             ),
             Effect.catchCause(retryParked),

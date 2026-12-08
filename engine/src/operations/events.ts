@@ -51,6 +51,7 @@ import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } fro
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
+import type { PrepareContainerStep } from "./tooling-compile.ts";
 
 interface EventRedactor {
   readonly redactString: (value: string) => string;
@@ -186,6 +187,8 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   options: {
     readonly signal?: AbortSignal;
     readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+    /** Prepares an idle container target before a step execs; only task brackets pass one. */
+    readonly prepareContainerStep?: PrepareContainerStep<unknown>;
   } = {},
 ): Effect.fn.Return<void, EventRuntimeError> {
   const signal = options.signal ?? (yield* EventInvocationSignal);
@@ -327,6 +330,9 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           plan,
           event,
           ...(options.defaultService === undefined ? {} : { defaultService: options.defaultService }),
+          ...(options.prepareContainerStep === undefined
+            ? {}
+            : { prepareContainerStep: options.prepareContainerStep }),
           ...(signal === undefined ? {} : { signal }),
           events: eventsOption.value,
           privateFileAccess: privateFileAccess.value,

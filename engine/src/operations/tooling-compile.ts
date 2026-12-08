@@ -261,11 +261,16 @@ export interface ContainerStepPreparation {
   readonly inconclusive: boolean;
 }
 
-/** The body step about to run in a container, by its position in the task. */
+/** The step about to run in a container, by its position in the task that compiled it. */
 export interface ContainerStep {
   readonly index: number;
   readonly service: ServiceName;
   readonly whenStopped: ToolingWhenStopped;
+  /**
+   * Set for a `pre-`/`post-` bracket step. Its `index` is not a body step's, and no key of the
+   * invoked task decides its `whenStopped`: an event step has none of its own.
+   */
+  readonly bracket?: true;
 }
 
 export type PrepareContainerStep<E> = (

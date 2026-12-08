@@ -43,7 +43,11 @@ import {
   withStreamedTail,
 } from "./event-step-output.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
-import { compileToolingInvocations, executeToolingInvocations } from "./tooling-compile.ts";
+import {
+  type PrepareContainerStep,
+  compileToolingInvocations,
+  executeToolingInvocations,
+} from "./tooling-compile.ts";
 import { admitToolingTask } from "./tooling-input-admission.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { beginLiveToolingTree } from "./tooling-progress.ts";
@@ -73,6 +77,8 @@ interface EventRuntimeOptions {
   readonly event: LandofileEventName;
   /** Service a bare project `cmd` step inherits; undefined keeps the primary service. */
   readonly defaultService?: Result.Result<string | undefined, ToolingInputError>;
+  /** Prepares an idle container target before each container step, as a task body does. */
+  readonly prepareContainerStep?: PrepareContainerStep<unknown>;
   readonly signal?: AbortSignal;
   readonly events: Context.Service.Shape<typeof EventService>;
   readonly privateFileAccess: PrivateFileAccess;
@@ -227,6 +233,9 @@ const runInvocation = Effect.fnUntraced(function* (
     tool,
     invocations: compiled.invocations,
     requiresProvider: requiresProvider(compiled.normalized),
+    ...(options.prepareContainerStep === undefined
+      ? {}
+      : { prepareContainerStep: options.prepareContainerStep }),
     ...(invocationOptions.redactionTokens === undefined
       ? {}
       : { redactionTokens: invocationOptions.redactionTokens }),
