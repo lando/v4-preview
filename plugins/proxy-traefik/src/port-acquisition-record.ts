@@ -1,12 +1,21 @@
 import { PortNumber, RouterFallbackReason } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 import { acquisitionStateFile } from "./proxy-paths.ts";
 import type { ProxyFileSystem, ProxyPaths } from "./proxy-types.ts";
+import { normalizeRouterBindAddress } from "./router-bind-address.ts";
+
+/** Records written before canonical spelling compare equal to the address resolved now. */
+const RecordedBindAddress = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({ decode: normalizeRouterBindAddress, encode: (address) => address }),
+  ),
+);
 
 const AcquisitionFingerprintSchema = Schema.Struct({
   http: Schema.Array(PortNumber),
   https: Schema.Array(PortNumber),
-  bindAddress: Schema.String,
+  bindAddress: RecordedBindAddress,
 });
 
 const FallbackReasons = Schema.Union([
