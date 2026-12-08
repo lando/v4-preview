@@ -1,4 +1,3 @@
-import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileLoadFailure } from "@lando/sdk/errors";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -13,6 +12,7 @@ import { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { LandofileRuntimeInputs } from "./ports.ts";
 import type { LandofileProvenance, SourceDocument } from "./provenance.ts";
 import { prepareLandofileValue } from "./source.ts";
+import { landofileSourceDigest } from "./source-file.ts";
 
 export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(function* (
   sources: readonly {
@@ -41,17 +41,27 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
       order: position?.order ?? 3,
       basename: position?.basename ?? ".lando",
     };
-    if (source.content !== undefined)
+    // Caller-supplied documents have no file bytes; their digest covers the caller's string.
+    const text =
+      source.content === undefined
+        ? {}
+        : {
+            content: source.content,
+            digest: landofileSourceDigest(new TextEncoder().encode(source.content)),
+          };
+    if (text.content !== undefined)
       rootDocuments.push({
         file: source.file,
         form: source.file.endsWith(".ts") ? "typescript" : "yaml",
         layer: layer.layer,
-        content: source.content,
-        digest: sha256Hex(source.content),
+        ...text,
         document: source.value,
       });
     return prepareLandofileValue({
-      ...source,
+      file: source.file,
+      value: source.value,
+      ...(source.provenance === undefined ? {} : { provenance: source.provenance }),
+      ...text,
       context: {
         appRoot: context.appRoot,
         compilationContext,

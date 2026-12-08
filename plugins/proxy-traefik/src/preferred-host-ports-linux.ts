@@ -1,13 +1,13 @@
 import { systemdServiceFromCgroup } from "./occupied-port-warning.ts";
 import {
   COMM_SCAN_BUDGET_MS,
+  type ListenTarget,
   type ProcWalk,
-  parseListenInodeForPort,
+  listenInodesFor,
   pastDeadline,
+  socketInodeOf,
   systemProcWalk,
 } from "./proc-walk.ts";
-
-export { parseListenInodeForPort } from "./proc-walk.ts";
 
 export type PortHolder = {
   readonly comm: string;
@@ -21,8 +21,8 @@ const cmdlineFrom = (raw: string | undefined): string | undefined => {
   return cmdline.length === 0 ? undefined : cmdline;
 };
 
-const holderForSocketInode = async (
-  inode: string,
+const holderForSocketInodes = async (
+  inodes: ReadonlySet<string>,
   walk: ProcWalk,
   budgetMs: number,
 ): Promise<PortHolder | undefined> => {
@@ -37,8 +37,8 @@ const holderForSocketInode = async (
     if (fds === undefined) continue;
     for (const fd of fds) {
       if (pastDeadline(walk, deadline)) return undefined;
-      const target = await walk.link(`/proc/${pid}/fd/${fd}`);
-      if (target !== `socket:[${inode}]`) continue;
+      const inode = socketInodeOf(await walk.link(`/proc/${pid}/fd/${fd}`));
+      if (inode === undefined || !inodes.has(inode)) continue;
       const comm = await walk.text(`/proc/${pid}/comm`);
       if (comm === undefined) continue;
       const holder: PortHolder = { comm: comm.trim(), pid: Number(pid) };
@@ -49,20 +49,14 @@ const holderForSocketInode = async (
   return undefined;
 };
 
+/** The process holding a listening socket that would refuse a bind to `target`. */
 export const identifyAnyPortHolder = async (
-  port: number,
+  target: ListenTarget,
   walk: ProcWalk = systemProcWalk,
   budgetMs: number = COMM_SCAN_BUDGET_MS,
 ): Promise<PortHolder | undefined> => {
-  const tables = await Promise.all([walk.text("/proc/net/tcp"), walk.text("/proc/net/tcp6")]);
-  for (const table of tables) {
-    if (table === undefined) continue;
-    const inode = parseListenInodeForPort(table, port);
-    if (inode === undefined) continue;
-    const holder = await holderForSocketInode(inode, walk, budgetMs);
-    if (holder !== undefined) return holder;
-  }
-  return undefined;
+  const inodes = await listenInodesFor(walk, target);
+  return inodes.size === 0 ? undefined : holderForSocketInodes(inodes, walk, budgetMs);
 };
 
 export const systemdUnitForPid = async (

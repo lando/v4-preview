@@ -415,6 +415,66 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
 
+### Change one entry in a list
+
+Use an index to edit a field of a list entry, such as a route or scheduled job, without rewriting the list. For example:
+
+```yaml fixture="list-item-edits/.lando.yml"
+name: list-item-edits
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    routes:
+      - hostname: web.lndo.site
+        # API traffic only
+        pathPrefix: /v1
+    schedule:
+      - name: heartbeat
+        every: "@every 5m"
+        run: echo heartbeat
+      - name: report
+        every: "0 6 * * 1-5"
+        run: node --version
+```
+
+Set or remove one field of the first route:
+
+```sh
+lando app:config set 'services.web.routes[0].pathPrefix' /api
+lando app:config unset 'services.web.routes[0].pathPrefix'
+```
+
+Only that field changes; the other fields, comments, and entries keep their exact bytes. New fields go after the entry's last field. Removing the first field moves the `- ` marker onto the next field.
+
+To replace a whole entry, set its index to a mapping with `--type yaml`:
+
+```sh
+lando app:config set 'services.web.schedule[1]' "{name: nightly, every: 0 2 * * *, run: echo nightly}" --type yaml
+```
+
+Lando replaces `report` with the new block mapping and leaves `heartbeat` alone. The resulting `.lando.yml`:
+
+```yaml
+name: list-item-edits
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    routes:
+      - hostname: web.lndo.site
+        # API traffic only
+    schedule:
+      - name: heartbeat
+        every: "@every 5m"
+        run: echo heartbeat
+      - name: nightly
+        every: "0 2 * * *"
+        run: "echo nightly"
+```
+
+`unset` on an index, such as `lando app:config unset 'services.web.schedule[1]'`, removes that whole entry.
+
 ### Set a list or a mapping
 
 Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. The flow spelling works in the command-line argument; `.lando.yml` itself rejects flow mappings, and Lando writes the accepted value back as block YAML.
@@ -1076,6 +1136,47 @@ expect(saved).toContain("x-external: kept");
 expect(saved).toContain("image: nginx");
 expect(saved).not.toContain("x-buffer");
 }`} />
+    </Step>
+  </Scenario>
+  <Scenario id="list-item-field-edits" render>
+    <Step name="scaffold-list-entries">
+      <UseFixture name="list-item-edits" />
+    </Step>
+    <Step name="set-route-field">
+      <Run command="lando app:config set 'services.web.routes[0].pathPrefix' /api" />
+      <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: web\\.lndo\\.site\\n        # API traffic only\\n        pathPrefix: /api\\n    schedule:\\n" }} />
+    </Step>
+    <Step name="unset-route-field">
+      <Run command="lando app:config unset 'services.web.routes[0].pathPrefix'" />
+      <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: web\\.lndo\\.site\\n        # API traffic only\\n    schedule:\\n" }} />
+    </Step>
+    <Hidden reason="A dry run of a list-entry replacement leaves the file byte for byte">
+      <Step name="preview-schedule-entry">
+        <Run command={`lando app:config set 'services.web.schedule[1]' "{name: nightly, every: 0 2 * * *, run: echo nightly}" --type yaml --dry-run --format=json`} />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "      - name: report\\n        every: \"0 6 \\* \\* 1-5\"\\n        run: node --version\\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="replace-schedule-entry">
+      <Run command={`lando app:config set 'services.web.schedule[1]' "{name: nightly, every: 0 2 * * *, run: echo nightly}" --type yaml`} />
+      <Verify file="list-item-edits/.lando.yml" expect={{ regex: "^name: list-item-edits\\nservices:\\n  web:\\n    type: \"node:22\"\\n    port: 3000\\n    routes:\\n      - hostname: web\\.lndo\\.site\\n        # API traffic only\\n    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: echo heartbeat\\n      - name: nightly\\n        every: \"0 2 \\* \\* \\*\"\\n        run: \"echo nightly\"\\n$" }} />
+    </Step>
+    <Hidden reason="Regression for #3289: field insertion, the dash moving to the next field, and entry removal">
+      <Step name="add-a-field-to-an-entry">
+        <Run command="lando app:config set 'services.web.schedule[0].user' node" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: echo heartbeat\\n        user: node\\n      - name: nightly\\n" }} />
+      </Step>
+      <Step name="move-the-marker">
+        <Run command={`lando app:config set 'services.web.schedule[0]' "{user: root, name: heartbeat, every: '@every 5m', run: echo heartbeat}" --type yaml`} />
+        <Run command="lando app:config unset 'services.web.schedule[0].user'" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: \"echo heartbeat\"\\n      - name: nightly\\n" }} />
+      </Step>
+      <Step name="remove-an-entry">
+        <Run command="lando app:config unset 'services.web.schedule[1]'" />
+        <Verify file="list-item-edits/.lando.yml" expect={{ regex: "    schedule:\\n      - name: heartbeat\\n        every: \"@every 5m\"\\n        run: \"echo heartbeat\"\\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-list-entries">
+      <Cleanup />
     </Step>
   </Scenario>
   <Scenario id="config-unset-block-scalar" render={false} reason="Regression for #3060: an indented comment inside a block scalar belongs to its value">

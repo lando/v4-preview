@@ -135,8 +135,13 @@ export type ProviderPurgeHook = (input: {
 
 export interface RuntimeProviderContribution {
   readonly purge?: ProviderPurgeHook;
+  /**
+   * Strict host-wide inventory. With `scope`, a provider may read only that app's records; the result
+   * must still hold every record of that app and every unreadable entry that protects it.
+   */
   readonly appliedStateInventory: (
     ctx: LandoPluginContext,
+    scope?: { readonly appId: AppId },
   ) => Effect.Effect<
     AppliedStateInventory,
     ProviderUnavailableError | AppliedStateVersionError,

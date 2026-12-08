@@ -4,7 +4,7 @@ import type {
   RecipeOptionValue,
 } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
-import type { CompiledRecipe, CompiledRecipeAction } from "./compiled-source.ts";
+import type { CompiledRecipe } from "./compiled-source.ts";
 
 export interface RecipeInitPreparationRequest {
   readonly compiled: CompiledRecipe;
@@ -28,25 +28,19 @@ export interface RecipeInitPreview {
     readonly digest: string;
     readonly bytes: number;
   }[];
-  readonly actions: readonly {
-    readonly index: number;
-    readonly type: string;
-    readonly authorized: boolean;
-  }[];
+  readonly messages: readonly string[];
   readonly conflicts: readonly string[];
   readonly skippedScaffold: readonly string[];
 }
 export interface PreparedRecipeInit {
   readonly status: "ready";
-  readonly compiled: CompiledRecipe;
   readonly appRoot: string;
   readonly appName: string;
   readonly source: typeof LandofileAuthoringFragment.Type;
   readonly destinationAnchor: { readonly path: string; readonly dev: number; readonly ino: number };
   readonly answers: Readonly<Record<string, RecipeOptionValue>>;
-  readonly secretAnswers?: Readonly<Record<string, string>>;
   readonly outputs: readonly PreparedRecipeOutput[];
-  readonly actions: readonly CompiledRecipeAction[];
+  readonly messages: readonly string[];
   readonly skippedScaffold: readonly string[];
   readonly conflicts: readonly string[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
@@ -59,7 +53,6 @@ export interface RecipeInitReview {
   readonly appRoot: string;
   readonly source: typeof LandofileAuthoringFragment.Type;
   readonly outputs: RecipeInitPreview["outputs"];
-  readonly actions: RecipeInitPreview["actions"];
   readonly skippedScaffold: readonly string[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
@@ -86,7 +79,6 @@ export const recipeInitReview = (prepared: PreparedRecipeInit): RecipeInitReview
     appRoot: prepared.appRoot,
     source: prepared.source,
     outputs: prepared.preview.outputs,
-    actions: prepared.preview.actions,
     skippedScaffold: prepared.skippedScaffold,
     diagnostics: prepared.diagnostics,
   });

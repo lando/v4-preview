@@ -55,7 +55,7 @@ const plan: AppPlan = {
   extensions: {},
 };
 
-test("separates active and literal environment bytes in build identities", async () => {
+test("separates active and literal environment bytes in app-step identities only", async () => {
   // Given
   const literal = { ...service, environment: { TOKEN: "${secret:TEST}" } };
   // When
@@ -65,8 +65,8 @@ test("separates active and literal environment bytes in build identities", async
       buildKeyForService(TestRuntimeProvider, literal),
     ]),
   );
-  // Then
-  expect(keys[0]).not.toBe(keys[1]);
+  // Then the image never sees the environment, while app steps run with it.
+  expect(keys[0]).toBe(keys[1]);
   expect(appBuildKeyForStep({ command: ["true"], service, stepId: "app" })).not.toBe(
     appBuildKeyForStep({ command: ["true"], service: literal, stepId: "app" }),
   );

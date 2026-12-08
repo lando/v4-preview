@@ -42,7 +42,5 @@ export const source = {
       config: { tooling: { composer: composerTool, "create-project": createProjectTool } },
     },
   ],
-  postInit: [
-    { type: "message", text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
-  ],
+  messages: [{ text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." }],
 } as const satisfies RecipeSource;

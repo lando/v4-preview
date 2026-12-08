@@ -42,7 +42,6 @@ export const makeRecipeContentObserver = () => {
       try: () =>
         readAuxiliaryScaffoldContent({
           file: { src: file.src, dest: file.dest },
-          appName: "",
           ...(origin.kind === "bundled"
             ? { contentSource: bundledRecipeContentSource(origin.id) }
             : { sourceRoot: origin.root }),

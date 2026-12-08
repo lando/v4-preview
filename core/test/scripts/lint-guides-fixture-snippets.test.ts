@@ -151,6 +151,10 @@ describe("fixture snippet lint", () => {
           await mkdir(dirname(join(root, link)), { recursive: true });
           await symlink(join(root, "outside.txt"), join(root, link), "file");
         }
+        // Each fixture directory carries a stop marker so the docs serializer can print it.
+        for (const path of [...Object.keys(files ?? {}), directory, link])
+          if (path?.includes("/fixtures/") === true)
+            await writeFile(join(root, dirname(path), ".lando.stop"), "");
 
         const { diagnostics } = await lintGuides(root);
 

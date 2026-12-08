@@ -105,7 +105,10 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
   const invocation = yield* CliInvocation;
   const env = options.env ?? invocation.env;
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
-  const rebuild = withDiscoveryCwd(cwd, refreshAppCache({ cwd, env, ...cacheRoot })).pipe(
+  const rebuild = withDiscoveryCwd(
+    cwd,
+    refreshAppCache({ capabilities: "declared", cwd, env, ...cacheRoot }),
+  ).pipe(
     Effect.provide(
       makeLandoRuntime({
         bootstrap: "app",

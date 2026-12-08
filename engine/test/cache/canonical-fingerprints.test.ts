@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileShape } from "@lando/sdk/schema";
 import { Schema } from "effect";
@@ -129,15 +130,25 @@ test("sorts referenced-file sets by UTF-16 while omitting their modification tim
       includeLockfileHash: null,
       includedFragmentShas: [],
       referencedFiles: [
-        { absolutePath: "/a", size: 1, sha256: "a", mtimeMs: 100 },
-        { absolutePath: "/B", size: 1, sha256: "B", mtimeMs: 200 },
+        {
+          absolutePath: "/a",
+          size: 1,
+          sha256: landofileSourceDigest(new TextEncoder().encode("a")),
+          mtimeMs: 100,
+        },
+        {
+          absolutePath: "/B",
+          size: 1,
+          sha256: landofileSourceDigest(new TextEncoder().encode("B")),
+          mtimeMs: 200,
+        },
       ],
     },
   };
   const fingerprint = deriveAppPlanCacheKey(input);
   expect(fingerprint).toBe(
     sha256Hex(
-      `{"appFeatureEnv":{},"appRoot":"/app","cache":"app-plan","config":null,"dataName":"app","hostHome":"/home/fixed","hostProvider":"lando","includedFragmentShas":[],"kind":"user","landoVersion":${JSON.stringify(CORE_VERSION)},"landofile":{"name":"app"},"planningRuntime":"fixed","pluginManifests":[],"providerProjectUserFacts":null,"schemaVersion":${Number(APP_PLAN_CACHE_SCHEMA_VERSION)},"serviceInputs":{},"sourceFingerprint":{"includeLockfileHash":null,"includeSources":[],"includedFragmentShas":[],"landofileContentHashes":[],"referencedFiles":[{"absolutePath":"/B","sha256":"B","size":1},{"absolutePath":"/a","sha256":"a","size":1}]},"versionConstraints":[]}`,
+      `{"appFeatureEnv":{},"appRoot":"/app","cache":"app-plan","config":null,"dataName":"app","hostHome":"/home/fixed","hostProvider":"lando","includedFragmentShas":[],"kind":"user","landoVersion":${JSON.stringify(CORE_VERSION)},"landofile":{"name":"app"},"planningRuntime":"fixed","pluginManifests":[],"providerProjectUserFacts":null,"schemaVersion":${Number(APP_PLAN_CACHE_SCHEMA_VERSION)},"serviceInputs":{},"sourceFingerprint":{"includeLockfileHash":null,"includeSources":[],"includedFragmentShas":[],"landofileContentHashes":[],"referencedFiles":[{"absolutePath":"/B","sha256":"${sha256Hex("B")}","size":1},{"absolutePath":"/a","sha256":"${sha256Hex("a")}","size":1}]},"versionConstraints":[]}`,
     ),
   );
 });

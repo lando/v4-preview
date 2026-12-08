@@ -699,6 +699,7 @@ Flags:
 | `--recipe` | Recipe to apply. |
 | `--registry-url` | Override the registry base URL for --source=registry or --source=npm, including npm recipe parents. |
 | `--source` | Remote recipe source (git, tarball, npm, registry). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--url` | Remote recipe source URL (for --source=git/tarball); git accepts @ref (tag, branch, or full commit SHA). |
 | `--yes, -y` | Accept every prompt's default without asking. |
 
@@ -824,6 +825,7 @@ Flags:
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
 | `--service` | Service to run the command in (default: the app's primary service). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando apps:scratch:start`
 
@@ -851,9 +853,9 @@ Flags:
 | `--no-interactive` | Never prompt; recipe prompts must be satisfied by defaults or --answer. |
 | `--no-local-overrides` | Ignore local and user Landofile layers when forking an app. |
 | `--option` | Alias for --answer in key=value form (repeatable). |
-| `--run-post-init` | Run recipe post-init hooks after materialization. |
 | `--share-global-storage` | Join the shared cross-app network and expose the global app's storage scope. |
 | `--source` | Directory to discover the app to fork from. Requires --fork; defaults to the current directory. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--yes, -y` | Accept every recipe prompt's default without asking. |
 
 Examples:
@@ -1375,8 +1377,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--force` | Re-install even if already present. |
-| `--trust` | Trust the plugin and save that trust by package name (required for non-interactive installs). |
-| `--yes, -y` | Alias of --trust. |
+| `--trust` | Trust the plugin to run as host code and save that trust by package name. |
 
 ## `lando meta:plugin:build`
 
@@ -1490,7 +1491,7 @@ Arguments:
 
 ## `lando meta:recipes:describe`
 
-Print a recipe's prompts and metadata without running it.
+Print a recipe's prompts and metadata.
 
 Aliases: `lando recipes:describe`
 
@@ -1500,6 +1501,13 @@ Arguments:
 | --- | --- |
 | `ref` | Recipe ref: a bundled recipe id or a local path. |
 
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-interactive` | Never ask before evaluating a local recipe.ts; without --trust, it is refused. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
+
 ## `lando meta:recipes:list`
 
 List canonical recipes shipped with the binary.
@@ -1508,7 +1516,7 @@ Aliases: `lando recipes:list`, `lando recipes`
 
 ## `lando meta:recipes:validate`
 
-Validate a recipe.yml against the published schema.
+Validate a recipe against the published schema.
 
 Aliases: `lando recipes:validate`
 
@@ -1516,7 +1524,14 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `path` | Path to a recipe.yml or a recipe directory. |
+| `path` | Path to a recipe source or directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-interactive` | Never ask before evaluating a local recipe.ts; without --trust, it is refused. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando meta:setup`
 

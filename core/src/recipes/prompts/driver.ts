@@ -36,8 +36,8 @@ export class PromptCancelledError extends Error {
  *
  * - `normal`: the standard prompt for its type (text/secret/number/path/
  *   confirm/select/multiselect).
- * - `manual-choice`: a free-text fallback used when dynamic `choicesFrom`
- *   resolution failed; the runtime accepts a manually-entered value.
+ * - `manual-choice`: free-text entry for an array answer whose elements are
+ *   constrained by `validate.items` rather than enumerated choices.
  * - `confirm`: a yes/no confirmation rendered as a boolean control.
  */
 export type PromptDriverMode = "normal" | "manual-choice" | "confirm";

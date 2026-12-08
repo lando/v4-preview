@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { DeprecationNotice } from "./deprecation.ts";
 import { LandofileSourceValue } from "./landofile-source.ts";
 import { PromptChoice, PromptType } from "./prompt.ts";
-import { RecipeFile, RecipePostInitAction, RecipeRequires, RecipeSecretDisposition } from "./recipe.ts";
+import { RecipeFile, RecipeMessage, RecipeRequires, RecipeSecretDisposition } from "./recipe.ts";
 import {
   RecipeContentDigest,
   RecipeId,
@@ -60,7 +60,7 @@ export const RecipeSourceOption = Schema.Union([
       kind: Schema.Literal("secret").annotate({ description: "Nonpersistable secret discriminator." }),
     }).annotate({ description: "Secret descriptor, never recorded as an option." }),
     disposition: RecipeSecretDisposition.annotate({
-      description: "Single approved secret reference or init-only sink.",
+      description: "Approved stored-secret reference destination.",
     }),
     default: Schema.optionalKey(Schema.Never),
     prompt: Schema.optionalKey(
@@ -147,18 +147,12 @@ export const RecipeSource = Schema.Struct({
       description: "Auxiliary file declarations, without hand-authored digests.",
     }),
   ),
-  postInit: Schema.optionalKey(
-    Schema.Array(RecipePostInitAction).annotate({ description: "Ordered post-initialization actions." }),
+  messages: Schema.optionalKey(
+    Schema.Array(RecipeMessage).annotate({ description: "Ordered next-step messages." }),
   ),
   authors: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: "Recipe authors." })),
   tags: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: "Discovery tags." })),
   requires: Schema.optionalKey(RecipeRequires.annotate({ description: "Initialization prerequisites." })),
-  runs: Schema.optionalKey(
-    Schema.Array(Schema.String).annotate({ description: "Allowed command identifiers." }),
-  ),
-  fetchAllowlist: Schema.optionalKey(
-    Schema.Array(Schema.String).annotate({ description: "Allowed download destinations." }),
-  ),
   deprecated: Schema.optionalKey(DeprecationNotice.annotate({ description: "Recipe deprecation guidance." })),
 }).annotate({
   identifier: "RecipeSource",
@@ -177,8 +171,7 @@ export const RecipeSourceCompileContext = Schema.Struct({
       Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/)),
       RecipeContentDigest,
     ).annotate({
-      description:
-        "Digests of non-output inputs by portable logical identifier, such as postInit.0; never paths or bytes.",
+      description: "Digests of non-output inputs by portable logical identifier; never paths or bytes.",
     }),
   ),
   parents: Schema.optionalKey(

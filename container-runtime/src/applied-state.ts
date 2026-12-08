@@ -17,7 +17,11 @@ import {
 import { Effect, Option } from "effect";
 
 import { AppliedPlan, AppliedPlans, requireMigrated } from "./applied-state-codec.ts";
-import { APPLIED_PLAN_NAMESPACE, listAppliedPlanInventory } from "./applied-state-inventory.ts";
+import {
+  APPLIED_PLAN_NAMESPACE,
+  appliedPlanInventoryFromReads,
+  listAppliedPlanInventory,
+} from "./applied-state-inventory.ts";
 import {
   APPLIED_STATE_VERSION,
   migrateAppliedPlanWithCoordinate,
@@ -32,6 +36,7 @@ import {
   inspectAppliedPlansRecordBucket,
   unreadableEntryFromRead,
 } from "./applied-state-read.ts";
+import { makeUnchangedWriteCheck } from "./unchanged-state-write.ts";
 
 export { appliedPlanPath, appliedPlansDir } from "./applied-state-inventory.ts";
 export { APPLIED_STATE_VERSION, migrateAppliedPlan } from "./applied-state-migrate.ts";
@@ -57,19 +62,6 @@ export const protectedSlotError = (providerId: string, entry: UnreadableAppliedS
       entry.reason === "newer-version"
         ? { ...entry, status: "newer-version" }
         : { path: entry.path, status: "unreadable" },
-  });
-
-export const openAppliedPlansRecord = (stateStore: Pick<PluginStateStore, "open">) =>
-  stateStore.open({
-    key: APPLIED_PLANS_KEY,
-    schema: AppliedPlans,
-    version: APPLIED_STATE_VERSION,
-    codec: "json",
-    mode: 0o600,
-    lock: "advisory",
-    onCorrupt: "fail",
-    onVersionMismatch: (raw, version) =>
-      requireMigrated(migrateAppliedPlansRecordWithCoordinate(raw, version), version),
   });
 
 /**
@@ -109,6 +101,7 @@ export interface PerAppAppliedPlanStore extends AppliedPlanOperations {
   readonly listAppliedPlans: (
     stateStore: PluginStateStore,
     stateDir: string,
+    scope?: { readonly appId: AppId },
   ) => Effect.Effect<AppliedStateInventory, AppliedPlanStoreError>;
 }
 
@@ -134,6 +127,8 @@ export function makeAppliedPlanStore(options: {
 export function makeAppliedPlanStore(
   options: AppliedPlanStoreOptions,
 ): PerAppAppliedPlanStore | RecordAppliedPlanStore {
+  const planWrites = makeUnchangedWriteCheck(AppliedPlan);
+  const recordWrites = makeUnchangedWriteCheck(AppliedPlans);
   const mutationError = (operation: "persist" | "remove", cause: StateStoreError, appId?: AppId) => {
     if (cause.reason !== "decode" && cause.reason !== "version" && cause.reason !== "newer-version") {
       return error(operation, cause);
@@ -220,7 +215,7 @@ export function makeAppliedPlanStore(
         lock: "advisory",
         onCorrupt: "fail",
         onVersionMismatch: (raw, version) =>
-          requireMigrated(migrateAppliedPlanWithCoordinate(raw, version), version),
+          planWrites.migrated(requireMigrated(migrateAppliedPlanWithCoordinate(raw, version), version)),
       });
     const inspectAppliedPlan = (stateStore: PluginStateStore, appId: AppId): Effect.Effect<AppliedPlanRead> =>
       inspectAppliedPlanBucket(open(stateStore, appId), `${APPLIED_PLAN_NAMESPACE}/${appId}.json`);
@@ -242,12 +237,16 @@ export function makeAppliedPlanStore(
           }
         }),
       );
-    const list = (stateStore: PluginStateStore, stateDir: string) =>
-      listAppliedPlanInventory(
-        stateDir,
-        (appId) => inspectAppliedPlan(stateStore, appId),
-        (cause) => error("list", cause),
-      );
+    const list = (stateStore: PluginStateStore, stateDir: string, scope?: { readonly appId: AppId }) =>
+      scope === undefined
+        ? listAppliedPlanInventory(
+            stateDir,
+            (appId) => inspectAppliedPlan(stateStore, appId),
+            (cause) => error("list", cause),
+          )
+        : inspectAppliedPlan(stateStore, scope.appId).pipe(
+            Effect.map((read) => appliedPlanInventoryFromReads([{ appId: scope.appId, read }])),
+          );
     return {
       inspectAppliedPlan,
       loadAppliedPlanStrict,
@@ -256,8 +255,15 @@ export function makeAppliedPlanStore(
         open(stateStore, plan.id).pipe(
           Effect.flatMap((bucket) =>
             appliedPlanRecord(plan).pipe(
-              Effect.flatMap((applied) => bucket.set(applied)),
-              Effect.as(bucket.path),
+              Effect.flatMap((applied) =>
+                bucket.mutate((current) =>
+                  Effect.succeed(
+                    planWrites.unchanged(current, applied)
+                      ? { _tag: "Keep" as const, result: bucket.path }
+                      : { _tag: "Set" as const, value: applied, result: bucket.path },
+                  ),
+                ),
+              ),
             ),
           ),
           mapFailures((cause) => mutationError("persist", cause, plan.id)),
@@ -289,7 +295,20 @@ export function makeAppliedPlanStore(
     };
   }
 
-  const open = openAppliedPlansRecord;
+  const open = (stateStore: PluginStateStore) =>
+    stateStore.open({
+      key: APPLIED_PLANS_KEY,
+      schema: AppliedPlans,
+      version: APPLIED_STATE_VERSION,
+      codec: "json",
+      mode: 0o600,
+      lock: "advisory",
+      onCorrupt: "fail",
+      onVersionMismatch: (raw, version) =>
+        recordWrites.migrated(
+          requireMigrated(migrateAppliedPlansRecordWithCoordinate(raw, version), version),
+        ),
+    });
   const inspectRecord = (stateStore: PluginStateStore) =>
     inspectAppliedPlansRecordBucket(open(stateStore), APPLIED_PLANS_KEY);
   const readRecord = (stateStore: PluginStateStore, appId?: AppId) =>
@@ -341,7 +360,14 @@ export function makeAppliedPlanStore(
         Effect.flatMap((bucket) =>
           appliedPlanRecord(plan).pipe(
             Effect.flatMap((applied) =>
-              bucket.modify((current) => [bucket.path, { ...(current ?? {}), [plan.id]: applied }]),
+              bucket.mutate((current) => {
+                const next = { ...(current ?? {}), [plan.id]: applied };
+                return Effect.succeed(
+                  recordWrites.unchanged(current, next)
+                    ? { _tag: "Keep" as const, result: bucket.path }
+                    : { _tag: "Set" as const, value: next, result: bucket.path },
+                );
+              }),
             ),
           ),
         ),

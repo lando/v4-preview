@@ -1,6 +1,8 @@
-import { basename, dirname, posix } from "node:path";
+import { basename, dirname, posix, resolve } from "node:path";
+import { classify } from "@lando/landofile/include-source";
 import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isLandofileOverride, isMergeDirective, isPlainRecord } from "@lando/sdk/landofile";
 import {
   IncludeEntry,
@@ -81,11 +83,14 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
       })),
     );
 
+  // Lexical equivalence: the loader resolves a local source against the declaring file's directory.
+  const root = dirname(file);
+  const target = resolve(root, includePath);
   const matches = (value: unknown): boolean =>
     typeof value === "string" &&
-    !value.startsWith("git@") &&
-    !/[:\\]/u.test(value) &&
-    posix.normalize(value) === normalized;
+    !containsExpressionOpener(value) &&
+    classify(value) === "local" &&
+    resolve(root, value) === target;
   let duplicate = false;
   for (const [index, entry] of decoded.success.entries()) {
     if (!matches(typeof entry === "string" ? entry : entry.source)) continue;
