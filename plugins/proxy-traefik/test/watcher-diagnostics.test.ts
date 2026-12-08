@@ -348,6 +348,43 @@ describe("watcherHostLabel", () => {
 });
 
 describe("watcherRemediations", () => {
+  test.each(["linux", "wsl", "darwin", "win32"] as const)(
+    "%s preserves host scope and manual recovery without prescribing a fixed limit",
+    (platform) => {
+      for (const providerId of ["lando", "docker", "podman"]) {
+        const host = watcherHostLabel({ platform, providerId });
+        for (const failureClass of FAILURE_CLASSES) {
+          const entries = watcherRemediations(failureClass, host, platform);
+          const text = entries.map(({ description }) => description).join(" ");
+          expect(entries.every(({ kind }) => kind === "manual")).toBe(true);
+          expect(entries[0]?.command).toBe("lando global:restart");
+          expect(entries[0]?.description).not.toMatch(/sysctl|sudo/iu);
+          expect(text).not.toMatch(/sysctl\s+fs\.|524288/u);
+          if (platform !== "wsl") expect(text).not.toContain("WSL");
+          if (failureClass === "inotify-limit") {
+            expect(entries[1]?.command).toBe(
+              "cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances",
+            );
+            expect(entries[1]?.description).toContain("do not show current usage");
+            expect(entries.at(-1)?.command).toBeUndefined();
+            expect(text).toContain("Lando never changes sysctl for you.");
+            if (platform === "wsl") {
+              expect(text).toContain("WSL 2 distributions share one kernel");
+              expect(text).toContain("same user ID");
+              expect(text).toContain("across all distributions");
+              expect(text).toContain("shared WSL kernel");
+            } else {
+              expect(text).toContain(host);
+            }
+          } else {
+            expect(text).not.toContain("share one kernel");
+            expect(text).toContain(host);
+          }
+        }
+      }
+    },
+  );
+
   test("returns non-empty manual-only remediations for every failure class", () => {
     // Given: a watcher host label and all four failure classes.
     const watcherHost = "this Linux host";

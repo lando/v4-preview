@@ -613,12 +613,18 @@ describe("watcher diagnostics", () => {
     );
     const failure = watcherFailure(exit);
     expect(failure.message).toBe(
-      "The Traefik router could not watch its route files on WSL: the inotify limit was reached.",
+      "The Traefik router could not watch its route files on WSL: inotify or file-descriptor resources could not be allocated.",
     );
     expect(failure.remediation).toContain("WSL 2 distributions share one kernel");
     expect(failure.remediation).toContain("same user");
     expect(failure.remediation).toContain("across all distributions");
-    expect(failure.remediation).toContain("editors, sync tools");
+    expect(failure.remediation).toContain("editors and sync tools");
+    expect(failure.remediation).toContain(
+      "cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances",
+    );
+    expect(failure.remediation).toContain("do not show current usage");
+    expect(failure.remediation).not.toMatch(/sysctl\s+fs\.|524288/u);
+    expect(failure.remediation.match(/lando global:restart/gu)).toHaveLength(1);
     expect(failure.remediation.indexOf("lando global:restart")).toBeLessThan(
       failure.remediation.indexOf("sysctl"),
     );

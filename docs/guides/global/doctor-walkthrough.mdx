@@ -76,6 +76,10 @@ expect(solutions).toContain("shared WSL kernel");
 expect(solutions).toContain("Lando never changes sysctl for you.");
 expect(watcher.solutions[0].command).toBe("lando global:restart");
 expect(watcher.solutions.every((solution: { readonly kind: string }) => solution.kind === "manual")).toBe(true);
+expect(watcher.solutions[1].command).toBe("cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances");
+expect(watcher.solutions[1].description).toContain("do not show current usage");
+expect(watcher.solutions[2].command).toBeUndefined();
+expect(solutions).not.toMatch(/sysctl\\s+fs\\.|524288/u);
 expect(yield* Effect.promise(() => Bun.file(recordPath).json())).toMatchObject({ watcherHost: "this WSL distribution" });`} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
@@ -85,6 +89,12 @@ expect(yield* Effect.promise(() => Bun.file(recordPath).json())).toMatchObject({
 If the dist file exists but cannot be read, the check fails and tells you to fix permissions or rerun `lando global:reconcile`. Reconcile preserves saved policy and starts no containers. Use `lando global:status --format=json` to inspect desired policy, observed services, and pending cleanup separately; generated configuration alone isn't proof that a disabled service has stopped.
 
 ## Read the router file-watcher check
+
+To read the router's recorded startup failure, run:
+
+```sh
+lando doctor --section provider --format=json
+```
 
 The router reads its route configuration from a directory Lando mounts into the Traefik container and watches with inotify. If that watch never starts, Traefik keeps running but loads no routes, so every app URL fails without saying why. Lando reads the router's own log once after starting it and records any watcher failure it finds. The `router-file-watcher` check reports that record even when doctor selected a different app provider, because Traefik runs on the host provider, not on whatever the app pinned.
 
@@ -106,17 +116,19 @@ The watcher runs on the provider runtime host, which is not always the operating
 | macOS or Windows with the default `lando` provider | the Lando-managed Podman machine |
 | Docker or system Podman as the host provider | that runtime's host or VM |
 
-The check sorts failures into `inotify-limit`, `permission`, `disk`, and `other`. The error wording can be misleading: an inotify watch that fails with "no space left on device" usually means the watch budget ran out, not that the disk is full. Doctor reports that as `inotify-limit`. It is a kernel resource, though, and the same error can come from a related limit, so treat it as "watches or a kernel resource", not a verdict on one number. To read the current watch limit on a Linux runtime host:
+The check sorts failures into `inotify-limit`, `permission`, `disk`, and `other`. An error adding a watch with "no space left on device" means the watch budget or a kernel resource could not be allocated. An error creating a watcher with "too many open files" can involve inotify instances or file-descriptor limits. Both are reported as `inotify-limit`; neither proves that raising the watch count will fix it.
+
+In a Linux shell on the affected runtime host, read the configured watch and instance limits:
 
 ```sh
-cat /proc/sys/fs/inotify/max_user_watches
+cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances
 ```
 
-The first remediation is always something you can do without privileges, such as closing other watch-heavy tools and restarting the app. Lando never runs `sysctl` and never restarts system services for you. Raising a kernel limit is listed last and stays the administrator's call.
+These limits do not show current usage. Reduce unnecessary watchers first. If allocation still fails, ask an administrator to inspect inotify usage, file-descriptor limits, and kernel resources before changing limits. Lando never changes sysctl for you.
 
-On WSL 2, distributions share one Linux kernel. File watchers held by the same user ID in another distribution can exhaust the router's inotify budget, even when the distribution running Lando has few watches. Check editors, sync tools such as Syncthing, and other watch-heavy processes across all distributions, then stop unnecessary watchers. Each distribution has its own process view, so a process listing inside one distribution does not show all consumers. Run `lando global:restart` from the distribution running Lando, then `lando doctor --format=json` to check the router record again.
+On WSL 2, distributions share one kernel. Watchers under the same user ID in another distribution can consume the router's budget. Run `wsl --list --verbose` in Windows PowerShell to find running WSL 2 distributions, then check editors, sync tools such as Syncthing, and watch tasks in those distributions. Each distribution has its own process view. Any administrator-directed inotify limit change applies to the shared kernel.
 
-If an administrator raises an inotify limit from a WSL 2 distribution, the change applies to the shared WSL kernel and affects all distributions using it. Treat this as a WSL-wide change, rather than tuning only the distribution running Lando. Lando never changes sysctl for you.
+After reducing watcher use, run `lando global:restart` from the distribution running Lando (or the CLI host on other platforms). This stops and starts the global app, affecting its other services too. Rerun the focused doctor command above to check the new router observation.
 
 A watcher that starts but never delivers events, which some virtual filesystems cause, is not detected by this check.
 

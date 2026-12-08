@@ -8,7 +8,7 @@ import type { HostPlatform } from "@lando/sdk/schema";
 export type WatcherFailureClass = "inotify-limit" | "disk" | "permission" | "other";
 
 export const WATCHER_FAILURE_SUMMARIES = {
-  "inotify-limit": "the inotify limit was reached",
+  "inotify-limit": "inotify or file-descriptor resources could not be allocated",
   disk: "the filesystem reported an error",
   permission: "access was denied",
   other: "the file watcher failed",
@@ -151,22 +151,18 @@ export const watcherRemediations = (
           kind: "manual",
           description:
             platform === "wsl"
-              ? "WSL 2 distributions share one kernel, so file watchers held by the same user ID in other distributions can exhaust the inotify budget. Check editors, sync tools, and other file watchers across all distributions. Stop unnecessary watchers, then run lando global:restart."
-              : `Reduce what is being watched on ${watcherHost} by stopping other Lando apps or file watchers, then run lando global:restart.`,
+              ? "WSL 2 distributions share one kernel. Stop unnecessary watchers under the same user ID across all distributions, including editors and sync tools, then run lando global:restart."
+              : `Stop unnecessary file watchers on ${watcherHost}, then run lando global:restart.`,
           command: "lando global:restart",
         },
         {
           kind: "manual",
-          description: `Read the current inotify limits on ${watcherHost}.`,
+          description: `Read the configured inotify limits on ${watcherHost}. These limits do not show current usage.`,
           command: "cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances",
         },
         {
           kind: "manual",
-          description:
-            platform === "wsl"
-              ? "An administrator can raise the inotify limits on the shared WSL kernel with sysctl from a WSL 2 distribution. The change affects all distributions sharing that kernel. Lando never changes sysctl for you."
-              : `An administrator can raise the inotify limits on ${watcherHost} with sysctl. Lando never changes sysctl for you.`,
-          command: "sysctl fs.inotify.max_user_watches=524288",
+          description: `If allocation still fails, ask an administrator to inspect inotify usage, file-descriptor limits, and kernel resources on ${platform === "wsl" ? "the shared WSL kernel" : watcherHost} before changing limits. Lando never changes sysctl for you.`,
         },
       ];
     case "permission":
@@ -207,3 +203,12 @@ export const watcherRemediations = (
       ];
   }
 };
+
+export const watcherRemediationText = (entries: ReadonlyArray<WatcherRemediation>): string =>
+  entries
+    .map(({ description, command }) =>
+      command !== undefined && !description.includes(command)
+        ? `${description} Run \`${command}\`.`
+        : description,
+    )
+    .join(" ");
