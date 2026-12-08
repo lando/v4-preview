@@ -262,12 +262,12 @@ If you are looking for a public surface or policy:
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
 | Test and contract-suite layers | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.4 |
-| Distribution forms, CI matrix, and release channels | 13 | §13.5 + §13.7 |
+| Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios), and release channels | 13 | §13.5 + §13.6 + §13.7 |
 | Startup and TTY renderer process-exit overhead gates | 13 | §13.6 |
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, offline catalog generation, and automation failure reporting | 15 | §17.2 |
+| Paired Tomcat image/config maintenance, offline catalog generation, and automation and main CI failure reporting | 15 | §17.2 |
 | Signing, supply chain, update, and installation | 15 | §17.4 + §17.7 |
 | Release workflow and shipping criteria | 15 | §17.8 + §17.9 |
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection | 16 | §18.1 |
