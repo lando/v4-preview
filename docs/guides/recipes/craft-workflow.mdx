@@ -26,7 +26,7 @@ lando exec appserver -- printenv PRIMARY_SITE_URL
 
 ## Install Craft
 
-Run this from a terminal:
+Craft's installer asks questions, so run this in an interactive terminal:
 
 {/* lando-lint: not-e2e Craft's installer prompts need a terminal; the install-path e2e runs the prompt-free install below */}
 
@@ -86,7 +86,7 @@ lando craft help
 lando mariadb -e 'SELECT username, email FROM users;'
 ```
 
-`lando craft help` prints `Welcome to Craft CMS version` with the installed 5.x version, then lists the CLI commands. Craft has no `--help` or `--version` flag, so use `lando craft help <command>` for one command's options. The query's output includes `admin`.
+`lando craft help` prints `Welcome to Craft CMS version` with the installed 5.x version, then lists the CLI commands. Craft has no `--help` or `--version` flag, so use `lando craft help <command>` for one command's options. The query's output includes `admin`. If you init with `--answer=database=mysql:8.0`, use `lando mysql` instead of `lando mariadb`.
 
 Open the HTTPS URL `lando info` prints. A fresh install serves "Welcome to Craft CMS". Add `/admin` to the URL for the control panel and sign in with the admin username and password you chose.
 
