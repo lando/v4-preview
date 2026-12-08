@@ -52,11 +52,10 @@ const failures: readonly {
     | FileSyncSelectionError
     | LandofileParseError
     | LandofileValidationError;
-  readonly capabilities?: typeof RuntimeProviderRegistry.Service.capabilities;
   readonly planning?: ReturnType<typeof AppPlanner.Service.plan>;
   readonly discover?: typeof LandofileService.Service.discover;
 }[] = [
-  { name: "provider capabilities", failure: unavailable, capabilities: Effect.fail(unavailable) },
+  { name: "provider capabilities", failure: unavailable, planning: Effect.fail(unavailable) },
   { name: "engine selection", failure: selectionFailure, planning: Effect.fail(selectionFailure) },
   { name: "Landofile parsing", failure: parseFailure, discover: Effect.fail(parseFailure) },
   { name: "config validation", failure: configFailure, discover: Effect.fail(configFailure) },
@@ -77,13 +76,7 @@ for (const scenario of failures) {
             plan: () => scenario.planning ?? Effect.succeed({ ...plan, valueModel: 1 as const }),
           }),
         ),
-        Effect.provideService(
-          RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({
-            ...harness.runtimeProviderRegistry,
-            capabilities: scenario.capabilities ?? harness.runtimeProviderRegistry.capabilities,
-          }),
-        ),
+        Effect.provideService(RuntimeProviderRegistry, harness.runtimeProviderRegistry),
       );
       try {
         // When observing through the ordinary info operation.
