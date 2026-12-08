@@ -37,19 +37,12 @@ Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
 lando init --source=git --url=<git-url> --path=packages/my-recipe
 ```
 
-A private HTTPS repository asks for credentials. In a terminal, `lando init`
-then asks whether host Git may use your Git credential helper for that server,
-and retries the fetch when you agree. Pass `--git-credential-helper` to agree
-up front, such as in CI or with `--no-interactive`:
-
-```sh
-lando init --source=git --url=https://github.com/acme/private-recipes.git --git-credential-helper
-```
-
-This needs Git installed, and it covers only the recipe URL you named. A
-recipe's `extends:` parents and Landofile includes are always fetched without
-your credentials, and Lando never follows a redirect to another server with
-them. `--yes` answers the question no.
+A private HTTPS repository uses the credentials your Git credential helper
+stores for that server: when the server asks for credentials, Lando retries the
+fetch through host Git, which signs in with them. That needs Git installed, and
+it never prompts. If no stored credentials work, init fails with
+`RecipeSourceError` kind `auth`. Store credentials for the server (on GitHub,
+`gh auth login` followed by `gh auth setup-git`), or use the repository's SSH URL.
 
 ## tarball
 
