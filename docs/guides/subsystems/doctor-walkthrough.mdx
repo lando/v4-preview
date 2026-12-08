@@ -423,6 +423,8 @@ On Windows, `stage: delivery` with `ETIMEDOUT` means the watcher opened but the 
 
 For Linux watch-resource failures, close unnecessary watchers first: extra editors, file-sync daemons, test runners in watch mode. Then rerun doctor. Address storage or permission failures on the reported filesystem instead. If a limit itself is the problem, raising it is an administrator change on the affected host or VM. `lando doctor --fix` never writes sysctl config, raises limits, or kills processes.
 
+When a service fails startup readiness and its logs indicate inotify watch-limit exhaustion, Lando points you to `lando doctor --section filesystem-watch`.
+
 The router has its own, separate watcher record. That one reports what the Traefik container observed on the provider runtime host, and a clean `filesystem-watch` result does not clear it. See [Read the router file-watcher check](../global/doctor-walkthrough.mdx#read-the-router-file-watcher-check).
 
 ## Check the current app
