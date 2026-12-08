@@ -13,7 +13,7 @@ services:
         readOnly: true
   xhgui:
     type: compose
-    image: xhgui/xhgui:0.24
+    image: ghcr.io/perftools/xhgui:0.25
     appMount: false
     mounts:
       - source: "./xhgui-php.ini"

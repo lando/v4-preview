@@ -2544,9 +2544,9 @@
         "digest": "031653c61f162c7c09b55cd0d6a8097da6c5a47538467235c91da55180531e9e"
       },
       "after": {
-        "digest": "1cbd0a29ec92d86fe53f789f2018c78746a1201e51679d901deea5877f196101"
+        "digest": "af280eb5cd8df729aac25d3514058b1bef3c9bc51892533fd3f1f9edc6889df5"
       },
-      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false and adds a read-only PHP ini mount that raises the memory limit for the large-profile troubleshooting configuration. The image moves from 0.23 to 0.24, which carries its own upload limits. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
+      "reason": "Home persistence no longer needs an opt-out on a Landofile-supplied image: planning keeps no home store when it cannot locate a home. The guide fixture dropped its dodge-only home: false and adds a read-only PHP ini mount that raises the memory limit for the large-profile troubleshooting configuration. The image moves from xhgui/xhgui:0.23 to ghcr.io/perftools/xhgui:0.25, which carries its own upload limits. The canonical authored spelling changes the encoded document in this track. The authored primary now names the service at the top level."
     }
   }
 }

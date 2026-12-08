@@ -32,7 +32,7 @@ services:
         readOnly: true
   xhgui:
     type: compose
-    image: xhgui/xhgui:0.24
+    image: ghcr.io/perftools/xhgui:0.25
     appMount: false
     environment:
       XHGUI_SAVE_HANDLER: pdo
@@ -125,7 +125,7 @@ The profiler suppresses upload exceptions during shutdown, so an empty app log d
 
 ## Large profiles disappear without an error
 
-A request that calls many distinct functions can produce a profile of several megabytes, and XHGui decodes the whole profile in memory. The XHGui `0.24` image accepts uploads up to 100M, but PHP's `memory_limit` is still the Alpine default of `128M`, so a large profile can run out of memory while XHGui decodes it. The profiler suppresses its upload exceptions during shutdown, so the app page loads normally without a saved run or an upload error in the app log.
+A request that calls many distinct functions can produce a profile of several megabytes, and XHGui decodes the whole profile in memory. The XHGui `0.25` image accepts uploads up to 100M, but PHP's `memory_limit` is still the Alpine default of `128M`, so a large profile can run out of memory while XHGui decodes it. The profiler suppresses its upload exceptions during shutdown, so the app page loads normally without a saved run or an upload error in the app log.
 
 To generate a large profile, save this as `big.php` next to the Landofile. It defines and calls `n` small functions. Start with `n=120000`; the serialized size depends on the profiler and extension versions, so this count doesn't guarantee a particular upload size:
 
@@ -161,7 +161,7 @@ memory_limit = -1
 services:
   xhgui:
     type: compose
-    image: xhgui/xhgui:0.24
+    image: ghcr.io/perftools/xhgui:0.25
     appMount: false
     mounts:
       - source: "./xhgui-php.ini"
@@ -195,7 +195,7 @@ After the request, check that the log shows a `200` for `POST /run/import`, then
 
 ### Stay on an older image
 
-The `0.23` image sets nginx `client_max_body_size 5M`, so nginx rejects a profile above 5M with HTTP 413 before XHGui sees it. The log shows `client intended to send too large body`. The simplest fix is `image: xhgui/xhgui:0.24`. To stay on `0.23`, copy the image's nginx site config to your app directory:
+The `0.23` image sets nginx `client_max_body_size 5M`, so nginx rejects a profile above 5M with HTTP 413 before XHGui sees it. The log shows `client intended to send too large body`. The simplest fix is `image: ghcr.io/perftools/xhgui:0.25`. To stay on `0.23`, copy the image's nginx site config to your app directory:
 
 ```sh
 lando exec xhgui -- cat /etc/nginx/http.d/default.conf > xhgui-nginx.conf
@@ -240,7 +240,7 @@ These checks exercise the declared services and tooling, with the large-profile 
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"php:8.3\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pecl install xhprof" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"xhgui/xhgui:0.24\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"ghcr.io/perftools/xhgui:0.25\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/etc/php83/conf.d/zz-xhgui.ini" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"profiles\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
@@ -256,7 +256,7 @@ These checks exercise the declared services and tooling, with the large-profile 
     </Step>
   </Scenario>
 
-  <Scenario id="profile-and-import" layer="e2e" timeout={900000} render={false} reason="Profile real requests, prove the 128M memory failure and its fix on 0.24, then the 413 and its fix on 0.23">
+  <Scenario id="profile-and-import" layer="e2e" timeout={900000} render={false} reason="Profile real requests, prove the 128M memory failure and its fix on 0.25, then the 413 and its fix on 0.23">
     <Step name="scaffold">
       <UseFixture name="xhprof-demo" />
     </Step>
