@@ -4,6 +4,7 @@ import type { ServiceShutdownObservation } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
+import { stopObservationFromInspect } from "./podman/inspect-stop.ts";
 import { redactorFor } from "./redact.ts";
 
 export type ShutdownIdentity = Pick<
@@ -23,9 +24,6 @@ const Inspect = Schema.fromJsonString(
     Config: Schema.optionalKey(Schema.Unknown),
   }),
 );
-const StopConfig = Schema.Struct({
-  StopTimeout: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-});
 
 interface ShutdownInspection {
   readonly observation: ServiceShutdownObservation;
@@ -66,8 +64,8 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
     const state = Option.getOrUndefined(
       Option.flatMap(decoded, ({ State: bodyState }) => Schema.decodeUnknownOption(State)(bodyState)),
     );
-    const config = Option.flatMap(decoded, ({ Config }) => Schema.decodeUnknownOption(StopConfig)(Config));
-    const grace = Option.isSome(config) ? { gracePeriodSeconds: config.value.StopTimeout } : {};
+    const gracePeriodSeconds = stopObservationFromInspect(Option.getOrUndefined(decoded))?.gracePeriodSeconds;
+    const grace = gracePeriodSeconds === undefined ? {} : { gracePeriodSeconds };
     const base = {
       ...identity,
       ...(typeof state?.OOMKilled === "boolean" ? { oomKilled: state.OOMKilled } : {}),

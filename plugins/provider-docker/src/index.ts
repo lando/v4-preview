@@ -44,6 +44,7 @@ import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-
 import {
   mountObservationFromInspect,
   publicationObservationFromInspect,
+  stopObservationFromInspect,
 } from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs } from "@lando/container-runtime/podman/logs";
 import {
@@ -708,12 +709,14 @@ const makeRuntimeProviderWithContext = (
 
                   let publications: ServiceRuntimeInfo["publications"] = { status: "unknown" };
                   let mounts: ServiceRuntimeInfo["mounts"];
+                  let stop: ServiceRuntimeInfo["stop"];
                   if (inspectResponse.status >= 200 && inspectResponse.status < 300) {
                     const inspected = yield* parseJson(inspectResponse, "list", DOCKER_CTX);
                     publications = publicationObservationFromInspect(inspected);
                     // The same inspection proves what the container still mounts, so a holder
                     // check does not have to fall back to the applied plan on this provider.
                     mounts = mountObservationFromInspect(inspected);
+                    stop = stopObservationFromInspect(inspected);
                   } else if (inspectResponse.status === 404) {
                     publications = { status: "missing" };
                   }
@@ -731,6 +734,7 @@ const makeRuntimeProviderWithContext = (
                     labels: container.labels,
                     publications,
                     ...(mounts === undefined ? {} : { mounts }),
+                    ...(stop === undefined ? {} : { stop }),
                   };
                 }),
             ),

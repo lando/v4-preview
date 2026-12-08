@@ -71,6 +71,7 @@ import type {
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
 import type { OwnedResourcesCleanupResult, ResourceOwnership } from "../schema/resource-ownership.ts";
+import type { ServiceStopObservation } from "../schema/service-info.ts";
 import type { MountObservation } from "../schema/service-mount.ts";
 import type {
   BringDownOptions,
@@ -393,6 +394,8 @@ export interface ServiceRuntimeFields {
   readonly publications: PublicationObservation;
   /** Mount table from the same container inspection, absent when unsupported. */
   readonly mounts?: MountObservation;
+  /** Stop signal and grace period from the same container inspection, absent when unreported. */
+  readonly stop?: ServiceStopObservation;
   readonly lastStartedAt?: Date;
 }
 
