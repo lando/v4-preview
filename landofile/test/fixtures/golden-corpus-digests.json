@@ -1903,6 +1903,10 @@
       "digest": "790c0297c418cbcfd8adf5ea9b29d84726fe0b53df87e401a2943b2c4943bcef"
     },
     {
+      "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
+      "digest": "6c312674c7dc66ba344268d2f8e25fce11862d778d2bc6b473b678e2787ac948"
+    },
+    {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
       "digest": "7f06f7c6e390de4dcbbbfd774778ee6d8a4b33aec69b7a857ffa01d929fe9089"
     },

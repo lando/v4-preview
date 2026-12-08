@@ -1,0 +1,21 @@
+name: ssh-demo
+primary: appserver
+services:
+  appserver:
+    type: php:8.4
+  sshd:
+    type: php:8.4
+    via: cli
+    command: mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e
+    ports:
+      - 127.0.0.1:2222:22
+    build:
+      artifact:
+        - run: apt-get update && apt-get install -y --no-install-recommends openssh-server rsync && rm -rf /var/lib/apt/lists/*
+          user: root
+        - run: printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/lando.conf && echo 'cd /app' > /etc/profile.d/zz-app-dir.sh && usermod --shell /bin/bash www-data
+          user: root
+events:
+  post-start:
+    - cmd: chmod go-w ~ && install -D -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys && chmod 700 ~/.ssh
+      service: sshd

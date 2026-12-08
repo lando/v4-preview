@@ -18,6 +18,8 @@ Lando starts `bash -l` if bash is on the container's `PATH`; otherwise, it start
 
 Commands you type in that shell run inside the service, not on your host.
 
+`lando ssh` doesn't run an SSH server, so tools that connect over SSH, such as an IDE's remote interpreter, rsync, or sftp, can't use it. For those, see [Connect to a service over SSH](../tooling/ssh-server.mdx).
+
 ## Keep the service `PATH`
 
 Distribution login profiles, such as `/etc/profile` on Debian and Alpine, reset `PATH`. Lando puts it back: a login shell starts from the `PATH` the service runs with, which is the image's `PATH` or your `environment.PATH`, then appends any directories the profiles added that it doesn't already list. `go` in the stock Go image and `bundle` in the stock Ruby image work in `lando ssh` the same way they do in `lando exec`. Files that run later, such as your `~/.bash_profile`, can still put directories in front.
@@ -98,6 +100,7 @@ If your service mounts its own `/etc/ssh/ssh_known_hosts` or an ancestor directo
 
 - [Run commands inside a service](./exec.mdx)
 - [Everyday commands](./everyday-commands.mdx)
+- [Connect to a service over SSH](../tooling/ssh-server.mdx)
 
 <Guide>
   <Scenario id="ssh-command-separator" render={false} reason="Check that SSH passes the inner command's flags and separator unchanged">
