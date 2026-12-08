@@ -1,12 +1,10 @@
 import { decimalNumberText } from "../yaml/scalar-codec.ts";
 import type { SettingsDialect, SettingsProblem, SettingsScalar, SettingsValueText } from "./render.ts";
 
-// ==== PHP INI dialect =========================================================
 // Spelling rules for php.ini drop-ins. Every string reads back through PHP's INI
 // parser as exactly the authored text, except an `error_reporting` constant
 // expression, which PHP evaluates.
 
-/** A php.ini directive name: dotted segments of letters, digits, `_`, and `-`. */
 export const INI_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$/u;
 
 // PHP's INI parser reads these words, in any case, as booleans or null.
@@ -17,7 +15,6 @@ const BARE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
 // extensions define mixed-case names (CURL_SSLVERSION_TLSv1_2), so any identifier is quoted.
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const INTEGER = /^-?[0-9]+$/u;
-const EXPRESSION_DIRECTIVES: ReadonlySet<string> = new Set(["error_reporting"]);
 const REPEATABLE_DIRECTIVES: ReadonlySet<string> = new Set(["extension", "zend_extension"]);
 
 const text = (value: string): SettingsValueText => ({ _tag: "Text", text: value });
@@ -68,7 +65,7 @@ const isConstantExpression = (value: string): boolean => {
 };
 
 const stringText = (key: string, value: string): SettingsValueText => {
-  if (EXPRESSION_DIRECTIVES.has(key)) {
+  if (key === "error_reporting") {
     if (INTEGER.test(value) || isConstantExpression(value)) return text(value.trim());
     return problem({
       reason: "settings.value",

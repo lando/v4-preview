@@ -1,13 +1,9 @@
 import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 
-// ==== Settings values =========================================================
-// A flat settings map: one key per directive, each a scalar or a list of scalars.
-
 export type SettingsScalar = string | number | boolean;
 export type SettingsValue = SettingsScalar | ReadonlyArray<SettingsScalar>;
 export type SettingsEntries = Readonly<Record<string, SettingsValue>>;
 
-/** Stable cause ids for a settings issue. */
 export type SettingsIssueReason =
   | "settings.key"
   | "settings.value"
@@ -24,7 +20,6 @@ export interface SettingsIssue {
 
 export type SettingsProblem = Omit<SettingsIssue, "path">;
 
-/** How a dialect writes one scalar: its exact text, or why it cannot. */
 export type SettingsValueText =
   | { readonly _tag: "Text"; readonly text: string }
   | { readonly _tag: "Problem"; readonly problem: SettingsProblem };
@@ -42,7 +37,6 @@ export interface SettingsDialect {
   /** Whether a list renders as one line per element under the same key. */
   repeatable(key: string): boolean;
   value(key: string, value: SettingsScalar): SettingsValueText;
-  /** One assignment line from an accepted key and value text. */
   line(key: string, valueText: string): string;
 }
 
@@ -65,7 +59,6 @@ const hasControlCharacter = (text: string): boolean => {
   return false;
 };
 
-/** Why text cannot appear inside one line of a settings file, or `undefined`. */
 const lineTextProblem = (text: string, what: "key" | "value"): SettingsProblem | undefined => {
   if (hasControlCharacter(text))
     return {
