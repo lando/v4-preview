@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { GitChangeError, discoverChanges } from "./git-changes.ts";
 import { affectedGuideRunPlan } from "./guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "./guides/affected-guides.ts";
-import { printGuides, printUnitSelection } from "./test-affected-report.ts";
+import { formatSourceOwnershipReport, printGuides, printUnitSelection } from "./test-affected-report.ts";
 import { runAffectedChildren } from "./test-affected-run.ts";
 import { selectAffectedTests } from "./test-affected-selection.ts";
 
@@ -46,6 +46,7 @@ const main = async (): Promise<void> => {
     explicitPaths: args.files.length > 0,
     guideSelectedPaths: new Set(guideSelection.selectedPaths),
   });
+  console.log(formatSourceOwnershipReport(guideSelection));
   if (guideSelection.diagnostics.length > 0) {
     for (const diagnostic of guideSelection.diagnostics)
       console.log(`  home-guide: ${diagnostic.code}: ${diagnostic.message}`);
