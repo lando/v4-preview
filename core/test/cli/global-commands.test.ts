@@ -695,7 +695,6 @@ const makeHarness = async (
         appliedPlansFor: () =>
           Effect.sync(() => (options.missingAppliedState || appliedPlan === undefined ? [] : [appliedPlan])),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -4215,7 +4214,6 @@ describe("meta:global command effects", () => {
         Layer.succeed(
           RuntimeProviderRegistry,
           makeTestRuntimeProviderRegistry({
-            capabilities: Effect.fail(missingProvider),
             select: () => Effect.fail(missingProvider),
           }),
         ),

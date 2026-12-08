@@ -38,12 +38,14 @@ export const previewStoragePrune = Effect.fn("StoragePrune.preview")(function* (
     options?.prepare === true
       ? yield* withAppMutationLock(
           appLockTarget(initial.plan),
-          reloadAppTarget(initial, { readOnly: true }).pipe(
+          reloadAppTarget(initial, { readOnly: true, capabilities: "available" }).pipe(
             Effect.flatMap((current) => observePruneTarget(current, "prepare")),
           ),
         )
       : yield* observePruneTarget(
-          target === undefined ? initial : yield* reloadAppTarget(target, { readOnly: true }),
+          target === undefined
+            ? initial
+            : yield* reloadAppTarget(target, { readOnly: true, capabilities: "available" }),
           "observe",
         );
   const volumes: readonly ListedVolume[] = rows.map(({ listed }) => listed);
@@ -143,7 +145,7 @@ const executePrune = Effect.fnUntraced(function* (input: {
   readonly progress: Ref.Ref<DeletionProgress>;
 }) {
   const owner = yield* observePruneTarget(
-    yield* reloadAppTarget(input.initial, { readOnly: true }),
+    yield* reloadAppTarget(input.initial, { readOnly: true, capabilities: "available" }),
     "prepare",
   );
   const { plan, provider, rows } = owner;

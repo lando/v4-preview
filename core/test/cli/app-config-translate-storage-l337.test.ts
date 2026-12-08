@@ -8,8 +8,8 @@ import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceName, landoAppStoreName, landoServiceStorageName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { withCwd } from "../_support/temp-cwd.ts";
 import { withFixture } from "./translate-lando3-fixture.ts";
@@ -89,9 +89,7 @@ services:
       root,
       () =>
         Effect.runPromise(
-          Effect.flatMap(AppPlanner, (planner) =>
-            planner.plan(compiled, { ...TestRuntimeProvider.capabilities, artifactBuild: true }),
-          ).pipe(
+          planWithCapabilities(compiled, { ...TestRuntimeProvider.capabilities, artifactBuild: true }).pipe(
             Effect.provide(
               AppPlannerLayer.layer.pipe(
                 Layer.provide(Layer.mergeAll(bundledCatalog, Layer.succeed(PathsService, makeLandoPaths()))),

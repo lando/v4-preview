@@ -294,7 +294,7 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
   } else {
     landofile = resolution?.landofile;
     if (landofile === undefined) ({ plan, landofile } = yield* planDesiredApp);
-    else plan = yield* planLoadedApp(landofile);
+    else plan = yield* planLoadedApp(landofile, { capabilities: "available" });
   }
 
   const resolvedApplied =
@@ -308,7 +308,9 @@ export const infoApp = Effect.fn("AppOperation.info")(function* (
     desired =
       landofile === undefined
         ? null
-        : yield* planLoadedApp(landofile).pipe(Effect.catch(() => Effect.succeed(null)));
+        : yield* planLoadedApp(landofile, { capabilities: "available" }).pipe(
+            Effect.catch(() => Effect.succeed(null)),
+          );
   }
   const desiredOnly = new Set(
     Object.keys(desired?.services ?? {}).filter((name) => !Object.hasOwn(observedPlan.services, name)),

@@ -3,8 +3,8 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { services } from "../src/index.ts";
 import { python312ServiceType } from "../src/services/python.ts";
@@ -66,13 +66,11 @@ const planPython = async (overrides: Readonly<Record<string, unknown>> = {}) => 
     services: { web: { type: "python:3.12", home: false, ...overrides } },
   });
   const plan = await Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(compileTestLandofile(landofile), {
-        ...TestRuntimeProvider.capabilities,
-        artifactBuild: true,
-        projectUserMapping: "userns-keep-id",
-      }),
-    ).pipe(
+    planWithCapabilities(compileTestLandofile(landofile), {
+      ...TestRuntimeProvider.capabilities,
+      artifactBuild: true,
+      projectUserMapping: "userns-keep-id",
+    }).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),

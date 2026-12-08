@@ -81,7 +81,6 @@ const baseRegistry = (
     appliedStateInventory: () => Effect.die("Info must not scan inventory to diagnose a targeted read"),
     readAppliedPlanStrict: () => Effect.succeed(undefined),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
     ...overrides,
   });

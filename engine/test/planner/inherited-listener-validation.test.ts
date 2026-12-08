@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { composeExtendedServiceType } from "../../src/services/extends.ts";
@@ -33,12 +33,10 @@ const planInherited = (
       name: "inherited-listeners",
       services: { web: { ...service, type: child.id, home: false, certs: false, routes: [] } },
     });
-    return yield* Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, process.cwd()), {
-        ...TestRuntimeProvider.capabilities,
-        artifactBuild: true,
-      }),
-    ).pipe(
+    return yield* planWithCapabilities(literalTestLandofile(landofile, process.cwd()), {
+      ...TestRuntimeProvider.capabilities,
+      artifactBuild: true,
+    }).pipe(
       Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provideService(PluginRegistry, {
         ...registry,

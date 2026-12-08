@@ -737,7 +737,6 @@ const makeStartLayer = (
         appliedPlansFor: (root) =>
           Effect.sync(() => [...recordedPlans.values()].filter((applied) => applied.root === root)),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(providerCapabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -1067,7 +1066,6 @@ const makeAutoStartLayer = async (options: {
         appliedPlansFor: (root) =>
           Effect.sync(() => [...recordedPlans.values()].filter((applied) => applied.root === root)),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -2557,7 +2555,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -2721,7 +2718,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -2876,7 +2872,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3038,7 +3033,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3211,7 +3205,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3421,7 +3414,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -3608,7 +3600,6 @@ describe("lando start", () => {
         RuntimeProviderRegistry,
         makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),

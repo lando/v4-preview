@@ -187,7 +187,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
             builtImages,
           };
         }
-        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget });
+        return yield* runTeardown(resolution, options, { desired: resolveDesiredAppTarget("available") });
       }),
     );
   },

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { PluginManifest, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as Planner from "../../src/services/planner.ts";
@@ -81,18 +81,16 @@ const plan = async (
               })
             : registry.loadServiceFeature(id),
       };
-      return yield* Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(
-          literalTestLandofile(
-            {
-              name: "artifact-repro",
-              runtime: 4,
-              services: { [ServiceName.make("web")]: { type: "bare", home: false, ...service } },
-            },
-            root,
-          ),
-          { ...TestRuntimeProvider.capabilities, artifactBuild: true },
+      return yield* planWithCapabilities(
+        literalTestLandofile(
+          {
+            name: "artifact-repro",
+            runtime: 4,
+            services: { [ServiceName.make("web")]: { type: "bare", home: false, ...service } },
+          },
+          root,
         ),
+        { ...TestRuntimeProvider.capabilities, artifactBuild: true },
       ).pipe(
         Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
         Effect.provideService(PluginRegistry, customRegistry),

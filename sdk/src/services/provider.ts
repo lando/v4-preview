@@ -112,6 +112,12 @@ export type ProviderError =
   | ServiceCopyError
   | ArtifactTransferError;
 
+/** A provider and the capabilities that provider reported or declared. */
+export interface ProviderPlacement {
+  readonly provider: ProviderId;
+  readonly capabilities: ProviderCapabilities;
+}
+
 export type ProviderSelectionError =
   | NoProviderInstalledError
   | ProviderConfigError
@@ -496,7 +502,6 @@ export class RuntimeProviderRegistry extends Context.Service<
   RuntimeProviderRegistry,
   {
     readonly list: Effect.Effect<ReadonlyArray<ProviderId>, ProviderUnavailableError>;
-    readonly capabilities: Effect.Effect<ProviderCapabilities, ProviderSelectionError>;
     /**
      * Applied plans, across every installed provider contribution, whose `identity.appRoot` exactly
      * equals `root`. Callers pass a canonical root. Filesystem-only: never constructs, initializes,

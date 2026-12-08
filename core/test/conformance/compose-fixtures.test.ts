@@ -13,7 +13,7 @@ import {
   type ProviderCapabilities,
   ServiceName,
 } from "@lando/core/schema";
-import { AppPlanner, PathsService } from "@lando/core/services";
+import { PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
@@ -27,7 +27,7 @@ import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { COMPOSE_FIXTURE_ASSERTIONS } from "./compose-fixture-assertion-metadata.ts";
 import { assertFixtureServiceOutcomes, materializeFixtureEnvFiles } from "./compose-fixture-outcomes.ts";
@@ -141,7 +141,7 @@ const planLandofile = (
   capabilities: ProviderCapabilities = nativeCapabilities,
 ) =>
   Effect.flatMap(compileFixture(landofile, root), (compiled) =>
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, capabilities)),
+    planWithCapabilities(compiled, capabilities),
   ).pipe(
     Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
     Effect.provide(registryLayer),
@@ -150,7 +150,7 @@ const planLandofile = (
 
 const planLandofileExit = (landofile: LandofileShape, root: string, capabilities: ProviderCapabilities) =>
   Effect.flatMap(compileFixture(landofile, root), (compiled) =>
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, capabilities)),
+    planWithCapabilities(compiled, capabilities),
   ).pipe(
     Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
     Effect.provide(registryLayer),

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { AppPlanner, RuntimeProvider, RuntimeProviderRegistry, makeLandoRuntime } from "@lando/core";
+import { RuntimeProvider, RuntimeProviderRegistry, makeLandoRuntime } from "@lando/core";
 import { type LandofileShape, ProviderId, ServiceName } from "@lando/core/schema";
 import { TestRuntimeProvider } from "@lando/core/testing";
-import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestRuntimeProviderRegistry, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { literalLandofile } from "../_support/value-contracts.ts";
@@ -22,8 +22,7 @@ describe("library makeLandoRuntime app bootstrap", () => {
 
       const result = await Effect.runPromise(
         Effect.gen(function* () {
-          const planner = yield* AppPlanner;
-          const plan = yield* planner.plan(
+          const plan = yield* planWithCapabilities(
             literalLandofile(landofile, process.cwd()),
             TestRuntimeProvider.capabilities,
           );

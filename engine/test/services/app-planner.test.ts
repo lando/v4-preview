@@ -37,7 +37,12 @@ import {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  TestFileSyncEngine,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Predicate, References, Schema, Tracer } from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
@@ -1491,7 +1496,6 @@ describe("AppPlannerLayer.layer", () => {
         };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([appPlan.provider]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(provider),
         });
         // When
@@ -1705,7 +1709,7 @@ describe("AppPlannerLayer.layer", () => {
 
       // When
       const appPlan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, providerLandoCapabilities)).pipe(
+        planWithCapabilities(landofile, providerLandoCapabilities).pipe(
           Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
           Effect.provide(PluginRegistryLayer.layer),
           Effect.provide(BunFileSystem.layer),

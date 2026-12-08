@@ -26,7 +26,7 @@ export const resetAppStorage = Effect.fn("AppOperation.storage.reset")(function*
   const ledger = yield* Ref.make(emptyStorageResetLedger);
   const reset = Effect.gen(function* () {
     const reviewed = execution.reviewed;
-    const initialTarget = reviewed?.target ?? target ?? (yield* resolveDesiredAppTarget);
+    const initialTarget = reviewed?.target ?? target ?? (yield* resolveDesiredAppTarget("live"));
     const resetRequest = yield* decodeStorageResetRequest(initialTarget.plan, request);
     return yield* withStorageResetActivation(
       {

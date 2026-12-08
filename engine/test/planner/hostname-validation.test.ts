@@ -14,7 +14,7 @@ import { resolveKnownEventSet } from "../../src/planner/event-set.ts";
 import { validateResolvedLandofile } from "../../src/planner/resolved-validation.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
-import { planApp } from "../plan-app.ts";
+import { placedAs, planApp } from "../plan-app.ts";
 
 const withApp = async (service: unknown, run: (root: string) => Promise<void>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-hostname-validation-"));
@@ -40,6 +40,7 @@ const planning = (root: string) =>
       configService: undefined,
       fileSystem,
       pathsService: undefined,
+      placement: placedAs(TestRuntimeProvider.capabilities),
       appRoot: root,
       file: join(root, ".lando.yml"),
     });

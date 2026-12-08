@@ -3,8 +3,7 @@ import { emptyProvenance } from "@lando/landofile/provenance";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { withValueOrigins } from "@lando/sdk/landofile";
 import { CurrentExecutableAppPlan, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import { adoptDotenvFiles } from "../../src/planner/dotenv.ts";
 import * as Registry from "../../src/plugins/registry.ts";
@@ -17,8 +16,7 @@ const root = process.cwd();
 const planIn = (appRoot: string, landofile: Readonly<Record<string, unknown>>) =>
   Effect.gen(function* () {
     const compiled = yield* compileTestLandofile({ name: "dotenv-plan", ...landofile }, appRoot);
-    const planner = yield* AppPlanner;
-    return yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
   }).pipe(
     Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
     Effect.provide(Registry.layer),

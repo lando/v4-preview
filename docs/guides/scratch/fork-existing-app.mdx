@@ -878,7 +878,6 @@ const provider = LandoCore.RuntimeProvider.of({
 const providerLayers = [
   LandoTesting.withService(LandoCore.RuntimeProvider, provider),
   LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
-    capabilities: Effect.succeed(provider.capabilities),
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),

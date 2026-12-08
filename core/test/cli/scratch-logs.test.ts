@@ -131,7 +131,6 @@ const harness = (input: {
         return input.plan;
       }),
     select: () => Effect.succeed(provider),
-    capabilities: Effect.die("unexpected capabilities"),
     resolveTeardownEvidence: () => Effect.die("unexpected teardown resolution"),
   });
   const layer = Layer.merge(

@@ -12,7 +12,7 @@ import {
   PluginManifest,
 } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, FileSyncEngine } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRuntimeProvider } from "@lando/sdk/test";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, Effect, Layer, Schema } from "effect";
 import { type AppRuntimeServices, makeLandoRuntime } from "../../src/runtime/layer.ts";
 
@@ -84,7 +84,7 @@ test("the generated runtime plans and acquires an explicit engine without resurr
             router: { enabled: false },
             services: { app: { type: "compose", image: "alpine", home: false } },
           });
-          const plan = yield* planner.plan(
+          const plan = yield* planWithCapabilities(
             LoadScopedLandofile.make({
               stage: "load-scoped",
               document,
@@ -96,7 +96,7 @@ test("the generated runtime plans and acquires an explicit engine without resurr
               bindMountPerformance: "slow",
               fileSyncTargets: "prepared-volume",
             },
-          );
+          ).pipe(Effect.provideService(AppPlanner, planner));
           expect(plan.fileSync).toHaveLength(1);
           expect(plan.fileSync[0]).toMatchObject({
             engineId: "explicit-sync",

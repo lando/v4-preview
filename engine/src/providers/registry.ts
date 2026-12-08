@@ -472,7 +472,6 @@ export const makeRuntimeProviderRegistry = (
           );
           return plans.flat();
         }),
-        capabilities: Effect.map(activeProvider, (provider) => provider.capabilities),
         select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlan | ProviderId) {
           if (target === undefined) return yield* activeProvider;
           if (typeof target === "string") return yield* providerFor(target);

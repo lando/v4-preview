@@ -1,8 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema } from "effect";
 import * as AppPlanCache from "../../src/cache/app-plan.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
@@ -33,20 +32,18 @@ test("readiness changes invalidate an otherwise identical app-plan fingerprint",
 });
 
 const runPlan = (healthcheck?: unknown) =>
-  Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(
-      literalTestLandofile(
-        Schema.decodeUnknownSync(LandofileShape)({
-          name: "healthcheck-cache",
-          runtime: 4,
-          services: {
-            web: { type: "python:3.12", home: false, ...(healthcheck === undefined ? {} : { healthcheck }) },
-          },
-        }),
-        tmpdir(),
-      ),
-      TestRuntimeProvider.capabilities,
+  planWithCapabilities(
+    literalTestLandofile(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "healthcheck-cache",
+        runtime: 4,
+        services: {
+          web: { type: "python:3.12", home: false, ...(healthcheck === undefined ? {} : { healthcheck }) },
+        },
+      }),
+      tmpdir(),
     ),
+    TestRuntimeProvider.capabilities,
   ).pipe(
     Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
     Effect.provide(AppCacheService.layer),

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { LandofileShape, PortablePath } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
@@ -41,8 +41,9 @@ test.each([false, true])(
             }),
         };
         // When
-        return yield* Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(literalTestLandofile(landofile, process.cwd()), TestRuntimeProvider.capabilities),
+        return yield* planWithCapabilities(
+          literalTestLandofile(landofile, process.cwd()),
+          TestRuntimeProvider.capabilities,
         ).pipe(
           Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
           Effect.provideService(PluginRegistry, {

@@ -21,6 +21,7 @@ import {
   type AppPlan,
   AppPlan as AppPlanSchema,
   type LandofileShape,
+  type LoadScopedLandofile,
   type MountPlan,
   type NetworkingPlan,
   type ProviderCapabilities,
@@ -38,8 +39,8 @@ import {
   InteractionService,
   ManagedFileTransactionGuard,
   PathsService,
-  PluginRegistry,
   ProcessRunner,
+  type ProviderPlacement,
   RouterService,
   RuntimeCwd,
   RuntimeProviderRegistry,
@@ -55,8 +56,6 @@ import {
   type ScratchSource,
   type ScratchSummary,
   StateStore,
-  refusalAsUnavailable,
-  userAppCapabilities,
 } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
@@ -75,6 +74,7 @@ import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
+import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
@@ -474,7 +474,6 @@ const makeScratchAppService = Effect.fnUntraced(function* (
   const environmentResolver = yield* EnvironmentValueResolver;
   const planner = yield* AppPlanner;
   const providerRegistry = yield* RuntimeProviderRegistry;
-  const pluginRegistry = yield* Effect.serviceOption(PluginRegistry);
   const scratchRegistry = yield* ScratchRegistry;
   const dataMover = yield* DataMover;
   const processRunner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
@@ -509,6 +508,18 @@ const makeScratchAppService = Effect.fnUntraced(function* (
               : scratchAppError("start", "Unable to resolve global app placement.", cause),
           ),
         );
+  // Starting a scratch app activates it: select its provider once, plan against that provider's
+  // capabilities, and apply start flags with the same ones.
+  const placeScratch = Effect.fnUntraced(
+    function* (landofile: LoadScopedLandofile) {
+      const provider = landofile.document.provider ?? (yield* hostProviderId.pipe(Effect.provide(context)));
+      const selected = yield* providerRegistry.select(provider);
+      return { provider, capabilities: selected.capabilities } satisfies ProviderPlacement;
+    },
+    mapFailures((cause) =>
+      scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
+    ),
+  );
   const root = Effect.succeed(AbsolutePath.make(configuredPaths.scratchDir));
 
   const ensureRoot = root.pipe(
@@ -759,22 +770,12 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           document: { ...landofile.document, name: scratchId },
           pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
         };
-        const selected = yield* userAppCapabilities(forkLandofile).pipe(
-          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
-          Effect.provide(
-            Option.isSome(pluginRegistry)
-              ? Context.make(PluginRegistry, pluginRegistry.value)
-              : Context.empty(),
-          ),
-          Effect.provideService(PathsService, configuredPaths),
-          mapFailures((cause) =>
-            scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
-          ),
-        );
-        const capabilities = selected.capabilities;
+        const placement = yield* placeScratch(forkLandofile);
         const planFork = withDiscoveryCwd(
           forkLandofile.context.appRoot,
-          planner.plan(forkLandofile, capabilities, { kind: "scratch" }).pipe(refusalAsUnavailable(selected)),
+          planner
+            .plan(forkLandofile, { kind: "scratch", capabilities: { placed: placement } })
+            .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
         );
         const forkPlan = yield* planFork.pipe(
           mapFailures((cause) =>
@@ -787,7 +788,7 @@ const makeScratchAppService = Effect.fnUntraced(function* (
         const startPlan = yield* applyScratchStartFlags(
           forkPlan,
           input,
-          capabilities,
+          placement.capabilities,
           hostCwd,
           AbsolutePath.make(String(forkLandofile.context.appRoot)),
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
@@ -864,31 +865,19 @@ const makeScratchAppService = Effect.fnUntraced(function* (
           pendingSites: landofile.pendingSites.filter((site) => site.path[0] !== "name"),
         };
 
-        const selected = yield* userAppCapabilities(recipeLandofile).pipe(
-          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
-          Effect.provide(
-            Option.isSome(pluginRegistry)
-              ? Context.make(PluginRegistry, pluginRegistry.value)
-              : Context.empty(),
-          ),
-          Effect.provideService(PathsService, configuredPaths),
-          mapFailures((cause) =>
-            scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
-          ),
-        );
-        const capabilities = selected.capabilities;
+        const placement = yield* placeScratch(recipeLandofile);
         const recipePlan = yield* withDiscoveryCwd(
           scratchPaths.root,
           planner
-            .plan(recipeLandofile, capabilities, { kind: "scratch" })
-            .pipe(refusalAsUnavailable(selected)),
+            .plan(recipeLandofile, { kind: "scratch", capabilities: { placed: placement } })
+            .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
         ).pipe(
           mapFailures((cause) => scratchAppError("start", `Unable to plan scratch app ${scratchId}.`, cause)),
         );
         const startPlan = yield* applyScratchStartFlags(
           recipePlan,
           input,
-          capabilities,
+          placement.capabilities,
           hostCwd,
           scratchPaths.root,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));

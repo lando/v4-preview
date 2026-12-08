@@ -6,6 +6,7 @@ import { loadLandofileLayers } from "@lando/landofile/service";
 import { ConfigExpressionError, LandofileValidationError, ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape } from "@lando/sdk/schema";
 import { FileSystem, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Layer, Result, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
@@ -13,6 +14,7 @@ import { resolveKnownEventSet } from "../../src/planner/event-set.ts";
 import { validateResolvedLandofile } from "../../src/planner/resolved-validation.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { placedAs } from "../plan-app.ts";
 
 const serviceType: ServiceType = {
   id: "validation",
@@ -73,6 +75,7 @@ const planning = (root: string) =>
       configService: undefined,
       fileSystem,
       pathsService: undefined,
+      placement: placedAs(TestRuntimeProvider.capabilities),
       appRoot: root,
       file: join(root, ".lando.yml"),
     });

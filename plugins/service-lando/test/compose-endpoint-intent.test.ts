@@ -4,7 +4,8 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { linuxMvpCapabilities } from "@lando/provider-lando";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
+import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { COMPOSE_FEATURE_ID, composeServiceFeature, composeServiceType } from "../src/services/compose.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
@@ -75,9 +76,7 @@ describe("compose endpoint intent", () => {
 
     // When
     const exit = await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(compileTestLandofile(landofile), linuxMvpCapabilities),
-      ).pipe(
+      planWithCapabilities(compileTestLandofile(landofile), linuxMvpCapabilities).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
         ),

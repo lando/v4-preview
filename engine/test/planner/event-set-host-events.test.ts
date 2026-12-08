@@ -14,7 +14,7 @@ import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as ConfigLayer from "../../src/services/config.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
-import { planApp } from "../plan-app.ts";
+import { placedAs, planApp } from "../plan-app.ts";
 
 const missingPlugin = (id: string) =>
   new PluginLoadError({
@@ -99,6 +99,7 @@ describe("planning host shell dialect", () => {
             configService: undefined,
             fileSystem: yield* FileSystem,
             pathsService: undefined,
+            placement: placedAs(TestRuntimeProvider.capabilities),
             appRoot: root,
             file: join(root, ".lando.yml"),
           });

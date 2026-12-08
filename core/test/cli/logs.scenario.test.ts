@@ -257,8 +257,11 @@ const makeLogsLayer = (
       makeTestRuntimeProviderRegistry({
         appliedPlansFor: () => Effect.succeed(overrides.applied ? [currentPlan] : []),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(defaultProviderCapabilities),
-        select: () => Effect.succeed(provider),
+        // The host provider, selected with no target, can differ from the plan's provider.
+        select: (target) =>
+          Effect.succeed(
+            target === undefined ? { ...provider, capabilities: defaultProviderCapabilities } : provider,
+          ),
       }),
     ),
   );
