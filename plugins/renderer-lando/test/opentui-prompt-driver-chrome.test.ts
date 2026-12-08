@@ -365,6 +365,39 @@ describe("prompt chrome", () => {
     await expect(answer).resolves.toBe("1");
   });
 
+  test("pages a short list's stacked preview in a short narrow terminal", async () => {
+    const testSetup = await makeSetup(50, 13);
+    const driver = await makeDriver(testSetup);
+    const answer = driver.readRaw({
+      prompt: { ...basePrompt, type: "select" },
+      mode: "normal",
+      choices: [
+        { label: "Vanilla", description: "first\nsecond\nthird\nfourth\nfifth\nlast" },
+        { label: "Chocolate", description: "rich" },
+      ],
+    });
+    await waitForBuild(testSetup);
+    const frame = () => testSetup.captureCharFrame();
+    expect(frame()).toContain("Vanilla");
+    expect(frame()).toContain("Chocolate");
+    expect(frame()).toContain("first");
+    expect(frame()).toContain("PgUp/Dn 1-3/6");
+
+    testSetup.mockInput.pressKey("\u001b[6~");
+    await flushInput(testSetup);
+    expect(frame()).toContain("last");
+    expect(frame()).not.toContain("first");
+    expect(frame()).toContain("PgUp/Dn 4-6/6");
+
+    testSetup.mockInput.pressArrow("down");
+    await flushInput(testSetup);
+    expect(frame()).toContain("rich");
+    expect(frame()).not.toContain("PgUp/Dn");
+    testSetup.mockInput.pressEnter();
+    await flushInput(testSetup);
+    await expect(answer).resolves.toBe("2");
+  });
+
   test("hidden described select keeps titles and omits the preview", async () => {
     const testSetup = await makeSetup(60, 12);
     const driver = await makeDriver(testSetup);

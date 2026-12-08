@@ -19,7 +19,8 @@ export interface ConfigDocument<
   readonly parse: (
     text: string,
   ) => Record<string, unknown> | Effect.Effect<Record<string, unknown>, EParse, R>;
-  readonly editCommand: string;
+  /** The command namespace for this document, such as `lando app:config`; refusals name its verbs. */
+  readonly configCommand: string;
   readonly decode: (next: unknown) => D | Effect.Effect<D, EAfter, R>;
   /** Decodes the unchanged file for comparison; must not record warnings. Defaults to `decode`. */
   readonly decodeBaseline?: ((current: unknown) => D | Effect.Effect<D, EAfter, R>) | undefined;

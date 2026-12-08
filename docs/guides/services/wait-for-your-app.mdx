@@ -172,7 +172,7 @@ lando start
 
 The config should retain `target: service` and `user: "1000:1000"`. A successful readiness check means the HTTP request succeeded under that identity, not merely that an identity comparison passed. The user must be valid for the image: accepted forms are a username, numeric UID, or either followed by `:group` or `:GID`. This selects the probe's identity, not the main service process's user. Omitting `target` also means `service`.
 
-Lando waits for readiness during start, restart, rebuild, `service_healthy` dependency gates, and app-build gates. A `service_healthy` gate holds back only a service that is about to start; when `lando start` finds that service already running and unchanged, it skips the gate and lets the readiness check after start prove both services. Selecting a probe user does not enable or disable native health monitoring. Any explicit `user` under `healthcheck`, even the service's usual user, fails before action with `HealthcheckTargetUnsupportedError`. Move that probe to `readiness`; keep a separate native healthcheck if you want periodic monitoring.
+Lando waits for readiness during start, restart, rebuild, `service_healthy` dependency gates, and app-build gates. A `service_healthy` gate holds back only a service that is about to start; when `lando start` finds that service already running and unchanged, it skips the gate and lets the readiness check after start prove both services. `lando restart -s web` holds `web` back on its `service_healthy` dependency too, even though you didn't select `db`: Lando probes the running `db` without restarting it, and fails the restart if `db` never becomes healthy. If `db` is stopped or missing, the restart fails with `ServiceStartError` and tells you to run `lando start -s db` first. A dependency marked `required: false` doesn't hold the service back. Selecting a probe user does not enable or disable native health monitoring. Any explicit `user` under `healthcheck`, even the service's usual user, fails before action with `HealthcheckTargetUnsupportedError`. Move that probe to `readiness`; keep a separate native healthcheck if you want periodic monitoring.
 
 ## Wait for a file on the host
 
@@ -268,7 +268,7 @@ services:
 
 ## Inspect a failed start
 
-If a `service_healthy` dependency exits and the runtime confirms it won't restart, Lando stops retrying that gate. The same exit report applies when a `service_completed_successfully` job finishes nonzero. `ServiceStartError` names the blocked service and the dependency. With `--format=json`, `error.details.dependencyExit` reports the dependency's state and its process exit code when available, even if the container logged nothing.
+If a `service_healthy` dependency exits and the runtime confirms it won't restart, Lando stops retrying that gate. The same exit report applies when a `service_completed_successfully` job finishes nonzero. `ServiceStartError` names the blocked service and the dependency. With `--format=json`, `error.details.dependencyExit` reports the dependency's state and its process exit code when available, even if the container logged nothing. When a selected restart finds an unselected dependency stopped or missing, `error.details.dependencyStopped` names the dependency and its gate instead.
 
 If the dependency is missing, replaced, or unverified just after start, the gate can fail before the probe runs. If the runtime discovers the change while watching for an exit, the readiness probe keeps its original retry budget. If those attempts fail, `error.details.dependencyUnavailable` gives the reason (`missing`, `replaced`, or `unverified`). Lando leaves out logs and listener advice because those would describe a container it couldn't verify. Check the provider with `lando doctor`, then retry start.
 
@@ -344,6 +344,29 @@ Info never executes probes or reports a durable last-readiness proof. `not-obser
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStartError\"[^\\n]*\"dependencyExit\":\\s*\\{[^}]*\"exitCode\":\\s*7" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="selected-restart-unselected-dependency" layer="e2e" render={false} reason="Selected restart gates the consumer on an unselected dependency without restarting it">
+    <Step name="start-both">
+      <UseFixture name="unselected-dependency" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="unhealthy-dependency-blocks">
+      <Run command="lando exec db -- rm /tmp/healthy" />
+      <Verify command="lando restart -s web --format=json" expectExit={1} expect={{ stdout: { regex: "^(?=[\\s\\S]*\"_tag\":\\s*\"ServiceStartError\")(?=[\\s\\S]*dependency gate db:healthy was not satisfied)" } }} />
+      <Verify command="lando exec db -- sh -c 'test ! -e /tmp/healthy && echo db-not-restarted'" expect={{ stdout: { regex: "db-not-restarted" } }} />
+    </Step>
+    <Step name="healthy-dependency-admits">
+      <Run command="lando exec db -- touch /tmp/healthy" />
+      <Run command="lando restart -s web --format=json" />
+    </Step>
+    <Step name="stopped-dependency-blocks">
+      <Run command="lando stop -s db --format=json" />
+      <Verify command="lando restart -s web --format=json" expectExit={1} expect={{ stdout: { regex: "^(?=[\\s\\S]*\"dependencyStopped\":\\s*\\{[^}]*\"gate\":\\s*\"db:healthy\")(?=[\\s\\S]*lando start -s db)" } }} />
+    </Step>
+    <Step name="cleanup-selected-restart">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>

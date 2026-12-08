@@ -124,6 +124,11 @@ export interface ClonedServiceRequest {
    */
   readonly user?: string;
   readonly extraBuildSteps?: ReadonlyArray<ServiceBuildStepIntent>;
+  /**
+   * The clone's process starts a shell (`sh`) at run time. Planning refuses it
+   * on a parent image that has none, as it refuses `extraBuildSteps` there.
+   */
+  readonly requiresShell?: boolean;
   readonly extraEnv?: Readonly<Record<string, EnvironmentValue>>;
   readonly omitConfigKeys?: ReadonlyArray<string>;
 }

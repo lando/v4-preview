@@ -349,15 +349,20 @@ export const materializeClonedServices = (input: {
       });
     }
     const image = parentImage(parent.draft);
-    if ((request.extraBuildSteps?.length ?? 0) > 0 && imageLacksInstallShell(image)) {
+    const addsBuildSteps = (request.extraBuildSteps?.length ?? 0) > 0;
+    if ((addsBuildSteps || request.requiresShell === true) && imageLacksInstallShell(image)) {
       throw new AppFeatureCloneError({
         feature: request.feature,
         service: request.name,
         from: request.from,
         reason: "unsupported-image",
         ...(image === undefined ? {} : { image }),
-        message: `Cannot add build steps to cloned service ${request.name}: parent image ${image ?? "(none)"} has no shell.`,
-        remediation: `Use an image that includes a shell, not distroless or scratch, or omit extra build steps on the clone of ${request.from}.`,
+        message: addsBuildSteps
+          ? `Cannot add build steps to cloned service ${request.name}: parent image ${image ?? "(none)"} has no shell.`
+          : `Cannot clone service ${request.from} to ${request.name}: ${request.name} runs a shell command, but parent image ${image ?? "(none)"} has no shell.`,
+        remediation: addsBuildSteps
+          ? `Use an image that includes a shell, not distroless or scratch, or omit extra build steps on the clone of ${request.from}.`
+          : `Use an image that includes a shell, not distroless or scratch, or give ${request.name} only commands that run without a shell.`,
       });
     }
     seenCloneNames.add(request.name.toLowerCase());

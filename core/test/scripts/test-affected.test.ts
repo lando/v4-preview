@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { discoverChanges } from "../../../scripts/git-changes.ts";
 import {
   affectedGuideRunPlan,
@@ -18,28 +18,12 @@ import {
 } from "../../../scripts/test-affected-run.ts";
 import { selectAffectedTests } from "../../../scripts/test-affected-selection.ts";
 import { collectShardedTestFiles } from "../../../scripts/test-shards.ts";
+import { commitBase, git, put } from "./support/test-affected-repo.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
-
-const put = async (root: string, path: string, content: string): Promise<void> => {
-  const target = join(root, path);
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, content);
-};
-
-const git = async (root: string, ...args: string[]): Promise<string> => {
-  const child = Bun.spawn(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  const [out, error, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(error);
-  return out;
-};
 
 const fixture = async (parent = tmpdir()): Promise<string> => {
   const root = await mkdtemp(join(parent, "test-affected-"));
@@ -306,11 +290,6 @@ test("recovers removed barrel edges and deleted paths from the base commit", asy
   expect(onlyDeleted.unmatched).toEqual(["pkg/src/old.ts"]);
   expect(onlyDeleted.uncertain.some((entry) => entry.includes("omitted rewritten importers"))).toBe(true);
 });
-
-const commitBase = async (root: string): Promise<void> => {
-  await git(root, "add", ".");
-  await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
-};
 
 const exportsFixture = async (parent?: string): Promise<string> => {
   const root = await fixture(parent);

@@ -212,7 +212,11 @@ export interface ApplyOptions {
   readonly complete?: boolean;
   readonly reconcile: boolean;
   readonly recordedPlan?: AppPlan;
-  /** Full dependency graph for completion-intent classification during partial apply; not recorded state. */
+  /**
+   * Full dependency graph for a partial apply; not recorded state. It classifies completion intent
+   * and supplies the services outside the apply whose `service_healthy` or `service_started` gate a
+   * starting consumer observes without starting, stopping, or recreating them.
+   */
   readonly completionPlan?: AppPlan;
   readonly signal?: AbortSignal;
   readonly executeReadinessAttempt?: (

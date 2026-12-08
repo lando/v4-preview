@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import * as Schema from "effect/Schema";
-import { type CiPathSelection, selectPaths } from "./ci-selection.ts";
+import { type CiPathSelection, capMergeGroupSelection, selectPaths } from "./ci-selection.ts";
 
 export class CiGitError extends Error {
   constructor(
@@ -25,12 +25,13 @@ export const selectCi = (input: {
 }): CiPathSelection => {
   if (input.event !== "pull_request" && input.event !== "merge_group")
     return { profile: "runtime", broad: true, reason: "broad event", providerChanges: false };
-  const fallback = (reason: string): CiPathSelection => ({
-    profile: "providers",
-    broad: false,
-    reason,
-    providerChanges: true,
-  });
+  const fallback = (reason: string): CiPathSelection =>
+    capMergeGroupSelection(input.event, {
+      profile: "providers",
+      broad: false,
+      reason,
+      providerChanges: true,
+    });
   if (![input.base, input.head].every((sha) => /^[a-f0-9]{40,64}$/.test(sha)))
     return fallback("missing or unusable SHAs");
   const repoArgs = ["rev-parse", "--git-dir"];
@@ -49,7 +50,7 @@ export const selectCi = (input: {
   const args = ["diff", "--name-only", "-z", "--no-renames", merge.stdout.trim(), input.head, "--"];
   const diff = git(input.cwd, args);
   if (diff.code !== 0) throw new CiGitError(args, diff.code, diff.stderr);
-  return selectPaths(diff.stdout.split("\0").filter(Boolean));
+  return capMergeGroupSelection(input.event, selectPaths(diff.stdout.split("\0").filter(Boolean)));
 };
 
 if (import.meta.main) {

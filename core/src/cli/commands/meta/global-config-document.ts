@@ -1,39 +1,43 @@
 import { dirname, join } from "node:path";
-import { writeFileAtomicViaRename } from "@lando/engine/cache/atomic";
+import { type ConfigWriteAttempt, configStore } from "@lando/engine/config-write/mutation";
 import { assertConfigReadable } from "@lando/engine/config-write/readiness";
 import { emitConfigYaml, writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
+import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/mutation";
 import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
 import { parseLandofile } from "@lando/landofile/parser";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
-import { ConfigError, NotImplementedError } from "@lando/sdk/errors";
+import { ConfigError, type GlobalAppError, NotImplementedError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
 import { Effect, Predicate, Result } from "effect";
 
-export const readGlobalText = (filePath: string): Effect.Effect<string, ConfigError> =>
-  Effect.tryPromise({
-    try: async () => ((await Bun.file(filePath).exists()) ? Bun.file(filePath).text() : ""),
-    catch: (cause) =>
-      new ConfigError({
-        message: `Failed to read ${filePath}`,
-        path: filePath,
-        cause,
-        remediation: `Fix permissions on ${filePath} or recreate it with \`lando config set\`.`,
-      }),
-  });
+type GlobalConfigVerb = "set" | "unset" | "edit";
 
-export const writeGlobalText = (filePath: string, content: string): Effect.Effect<void, ConfigError> =>
-  Effect.tryPromise({
-    try: () => writeFileAtomicViaRename(filePath, content),
-    catch: (cause) =>
+export const globalConfigStore = (file: string, verb: GlobalConfigVerb) =>
+  configStore({
+    file,
+    command: "lando global:config",
+    commandId: "global:config",
+    label: "global Landofile",
+    ready: requireMutableGlobalLandofile(file, verb).pipe(
+      Effect.andThen(assertConfigReadable(dirname(file))),
+    ),
+    readFailure: (cause) =>
       new ConfigError({
-        message: `Failed to write ${filePath}`,
-        path: filePath,
+        message: `Failed to read ${file}`,
+        path: file,
         cause,
-        remediation: `Make ${filePath} writable, then retry the config write.`,
+        remediation: `Fix permissions on ${file} or recreate it with \`lando config set\`.`,
       }),
-  });
+    writeFailure: (cause) =>
+      new ConfigError({
+        message: `Failed to write ${file}`,
+        path: file,
+        cause,
+        remediation: `Make ${file} writable, then retry the config write.`,
+      }),
+  }).lockedBy<GlobalAppError, GlobalMutationServices>(withGlobalMutation);
 
 export const parseGlobalTree = Effect.fnUntraced(function* (filePath: string, content: string) {
   if (content.trim() === "") return {};
@@ -118,25 +122,25 @@ export const decodeGlobalConfigDocument = (filePath: string) => (next: unknown) 
     Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
   );
 
-export const globalConfigDocument = (file: string, verb: "set" | "unset" | "edit") => ({
+export const globalConfigDocument = <ERead, EWrite, RRead>(
+  file: string,
+  verb: GlobalConfigVerb,
+  attempt: ConfigWriteAttempt<ERead, EWrite, RRead>,
+) => ({
   file,
-  readText: assertConfigReadable(dirname(file)).pipe(
-    Effect.andThen(readGlobalText(file)),
-    Effect.flatMap((content) =>
-      verb !== "edit" && detectTemplateDirective(content) !== undefined
-        ? Effect.fail(
-            new NotImplementedError({
-              message: `\`lando global:config ${verb}\` does not support the templated Landofile at ${file}.`,
-              commandId: "global:config",
-              remediation:
-                "Use `lando global:config edit` to preserve the template directive and authored source.",
-            }),
-          )
-        : Effect.succeed(content),
-    ),
-  ),
+  readText:
+    verb !== "edit" && detectTemplateDirective(attempt.text) !== undefined
+      ? Effect.fail(
+          new NotImplementedError({
+            message: `\`lando global:config ${verb}\` does not support the templated Landofile at ${file}.`,
+            commandId: "global:config",
+            remediation:
+              "Use `lando global:config edit` to preserve the template directive and authored source.",
+          }),
+        )
+      : Effect.succeed(attempt.text),
   parse: (text: string) => parseGlobalTree(file, text),
-  editCommand: "lando global:config edit",
+  configCommand: "lando global:config",
   schema: "LandofileShape" as const,
   decode: decodeGlobalConfigDocument(file),
   validateText: (content: string) =>
@@ -144,5 +148,5 @@ export const globalConfigDocument = (file: string, verb: "set" | "unset" | "edit
       Effect.map(Result.succeed),
       Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
     ),
-  writeText: writeGlobalText,
+  writeText: attempt.writeText,
 });

@@ -35,6 +35,7 @@ import {
   type OwnedResourcesCleanupOptions,
   PathsService,
   RouterService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ScratchAppService,
   StateStore,
@@ -51,7 +52,6 @@ import {
   type ForgetEngineRecordsInput,
   type ForgottenEngineRecords,
 } from "../../src/providers/engine-records.ts";
-import { RuntimeCwd } from "../../src/runtime/cwd.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { SCRATCH_DESIRED_PLAN_VERSION } from "../../src/scratch-app/plan.ts";
 import {

@@ -6,7 +6,6 @@ import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -26,6 +25,7 @@ import {
   ProcessRunner,
   type ProcessSpawnOptions,
   Renderer,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   ShellRunner,
   StreamFrameSink,

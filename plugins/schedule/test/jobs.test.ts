@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { ServiceName } from "@lando/sdk/schema";
+import { mergeLandofiles } from "@lando/sdk/landofile";
+import { LandofileShape, ServiceName } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import {
   findScheduleJob,
@@ -138,5 +140,37 @@ describe("schedule jobs", () => {
       },
     });
     expect(jobs[0]?.timezone).toBe("UTC");
+  });
+
+  test("a higher layer's same-name job changes that job's cadence and sidecar", () => {
+    const landofile = Schema.decodeUnknownSync(LandofileShape)(
+      mergeLandofiles([
+        {
+          name: "demo",
+          services: {
+            web: {
+              type: "compose",
+              schedule: [job("tick"), job("report", "node")],
+            },
+          },
+        },
+        {
+          services: {
+            web: {
+              schedule: [
+                { name: "tick", every: "@every 5m" },
+                { name: "report", user: "www-data" },
+              ],
+            },
+          },
+        },
+      ]),
+    );
+    expect(
+      jobsFromLandofile(landofile).map(({ name, every, user, sidecar }) => ({ name, every, user, sidecar })),
+    ).toEqual([
+      { name: "tick", every: "@every 5m", user: undefined, sidecar: "web-schedule" },
+      { name: "report", every: "@hourly", user: "www-data", sidecar: "web-schedule-www-data" },
+    ]);
   });
 });

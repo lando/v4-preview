@@ -528,15 +528,16 @@ const laneRun = (id: TestSelectionId, log: string): string =>
   `              ${testSelectionCommand(id)} 2>&1 | tee /tmp/lando-provider-test-logs/${log}.log || status=$?`;
 const laneRuns = (runs: readonly (readonly [TestSelectionId, string])[]): string =>
   runs.map(([id, log]) => laneRun(id, log)).join("\n");
-// `core/test/live` alone takes about 20 minutes, so the suites that drive the engine
-// directly get their own lane to keep each lane under its timeout cap.
-const providerLaneRuns =
-  laneRuns([
-    ["providers-engine-parity", "engine-parity"],
-    ["providers-core-live", "core-live"],
-  ]) +
+// `core/test/live` alone takes about 38 minutes, so its two halves get their own cells and the
+// suites that drive the engine directly get a third, keeping each cell near 20 minutes.
+const providerLaneRuns = laneRuns([
+  ["providers-engine-parity", "engine-parity"],
+  ["providers-core-live-1", "core-live-1"],
+]);
+const coreLiveLaneRuns =
+  laneRun("providers-core-live-2", "core-live-2") +
   `
-              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live.log; then
+              if ! grep -Eq '^NGINX_ROUTE_CLI_EVIDENCE .*"privateFiles":true[,}]' /tmp/lando-provider-test-logs/core-live-2.log; then
                 echo "Missing private nginx route test evidence" >&2
                 status=1
               fi`;
@@ -571,6 +572,9 @@ const landoRuntimeLiveTestSteps = `      - name: Run provider integration tests
           case "$LANDO_PROVIDER_TEST_SUITE" in
             providers)
 ${providerLaneRuns}
+              ;;
+            core-live)
+${coreLiveLaneRuns}
               ;;
             engine)
 ${engineLaneRuns}
@@ -760,7 +764,7 @@ const renderProviderIntegrationJob = (platform: CiPlatform): string => {
       fail-fast: false
       matrix:
         runs-on: [${linuxX64RunnerList}]
-        suite: [providers, engine, services]
+        suite: [providers, core-live, engine, services]
 `
     : "";
   const runsOn = isLinuxX64 ? "${{ matrix.runs-on }}" : platform.runsOn;

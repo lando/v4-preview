@@ -951,6 +951,66 @@ describe("runServiceStartSchedule", () => {
     expect(result._tag).toBe("Cycle");
   });
 
+  test("consumers of one unscheduled dependency share a single observation and probe", async () => {
+    // Given: db is outside the scheduled plan, running, and never healthy.
+    const [, db] = service("db", { healthcheck: commandHealthcheck });
+    const plan = planOf([
+      service("api", { dependsOn: [dependency("db", "service_healthy")] }),
+      service("web", { dependsOn: [dependency("db", "service_healthy", false)] }),
+    ]);
+    const calls: Array<string> = [];
+
+    // When
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(
+        plan,
+        recordingHandlers(calls, {
+          execHealthcheck: (target: ServicePlan) =>
+            Effect.sync(() => {
+              calls.push(`health:${String(target.name)}`);
+              return { exitCode: 1 };
+            }),
+          observeUnscheduledDependency: (name: ServiceName) =>
+            Effect.sync(() => {
+              calls.push(`observe:${String(name)}`);
+              return { _tag: "Running" as const, service: db };
+            }),
+        }),
+      ),
+    );
+
+    // Then: the required consumer is blocked, the optional one starts on the same verdict.
+    expect(calls).toEqual(["observe:db", "health:db", "start:web"]);
+    expect(result).toMatchObject({
+      _tag: "Settled",
+      blocked: [{ service: "api", dependency: "db", unmetGate: "db:healthy", lastExitCode: 1 }],
+    });
+  });
+
+  test("a running unscheduled dependency meets a service_started edge without a health probe", async () => {
+    // Given: db is outside the scheduled plan and running.
+    const [, db] = service("db", { healthcheck: commandHealthcheck });
+    const plan = planOf([service("web", { dependsOn: [dependency("db", "service_started")] })]);
+    const calls: Array<string> = [];
+
+    // When
+    await Effect.runPromise(
+      runServiceStartSchedule(
+        plan,
+        recordingHandlers(calls, {
+          observeUnscheduledDependency: (name: ServiceName) =>
+            Effect.sync(() => {
+              calls.push(`observe:${String(name)}`);
+              return { _tag: "Running" as const, service: db };
+            }),
+        }),
+      ),
+    );
+
+    // Then: the edge is met on the running state alone.
+    expect(calls).toEqual(["observe:db", "start:web"]);
+  });
+
   test("exposes the service node id vocabulary", () => {
     // Given / When / Then
     expect(serviceStartNodeId(ServiceName.make("db"))).toBe("svc:db");

@@ -1,5 +1,8 @@
+import { join } from "node:path";
 import * as EngineLandofileServiceLayer from "@lando/engine/services/landofile-live";
-import { ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
+import { makeLandoPaths } from "@lando/paths";
+import { ManagedFileTransactionGuard, PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 
@@ -21,6 +24,13 @@ export const testStateStoreLayer = Layer.succeed(
     },
   }),
 );
+
+export const appConfigWriteTestLayer = (directory: string) =>
+  Layer.mergeAll(
+    testStateStoreLayer,
+    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: join(directory, "config-state") })),
+    PrivateFileAccessService.layer,
+  );
 
 const TestLandofileDependencies = Layer.merge(layerTransactionGuard, testStateStoreLayer);
 
