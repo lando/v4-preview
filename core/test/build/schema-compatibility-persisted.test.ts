@@ -6,10 +6,14 @@ import {
   acceptCompatibilityExceptions,
   classifySchemaChange,
 } from "../../../scripts/schema-compatibility/classifier.ts";
-import { parseCompatibilityExceptions } from "../../../scripts/schema-compatibility/exceptions.ts";
+import {
+  flattenCompatibilityReviews,
+  parseCompatibilityReview,
+} from "../../../scripts/schema-compatibility/exceptions.ts";
 import { finding } from "../../../scripts/schema-compatibility/fingerprint.ts";
 import {
   type CompatibilityException,
+  type CompatibilityReview,
   type JsonSchema,
   type JsonValue,
   type PersistedStoreId,
@@ -20,7 +24,7 @@ import {
   readPersistedStoreVersions,
 } from "../../../scripts/schema-compatibility/persisted.ts";
 import { loadBasePersistedStoreVersions } from "../../../scripts/schema-compatibility/store-versions.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
+import { suggestCompatibilityReviews } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
 import { loadWorkingSchemaArtifacts } from "../../../scripts/schema-compatibility-artifacts.ts";
 
 const storeVersions = { "applied-state": 4, "tunnel-registry": 2 } as const;
@@ -36,6 +40,19 @@ const exception = {
   locations: [{ surface: "schema:HostAliasPlan", path: "$" }],
   justification: "Applied-state v4 migrates historical names.",
 } satisfies CompatibilityException;
+const reviewOf = ({
+  justification,
+  persistedState,
+  ...change
+}: CompatibilityException): CompatibilityReview => ({
+  justification,
+  ...(persistedState === undefined ? {} : { persistedState }),
+  changes: [change],
+});
+const roundTrip = (review: CompatibilityReview) =>
+  flattenCompatibilityReviews([
+    { slug: "fixture", review: parseCompatibilityReview(JSON.stringify(review), "fixture") },
+  ]);
 
 test("covers every published ref in the real AppliedAppPlan and tunnel schema documents", async () => {
   const artifacts = await loadWorkingSchemaArtifacts(resolve(import.meta.dir, "../../.."));
@@ -165,7 +182,7 @@ test("parses persisted migration metadata without dropping it", () => {
     ...exception,
     persistedState: { store: "applied-state", version: 4 },
   } satisfies CompatibilityException;
-  expect(parseCompatibilityExceptions(JSON.stringify([entry]), "fixture")).toEqual([entry]);
+  expect(roundTrip(reviewOf(entry))).toEqual([entry]);
 });
 
 test.each([
@@ -174,8 +191,8 @@ test.each([
   { store: "applied-state", version: "4" },
 ])("rejects malformed migration metadata: %j", (persistedState) => {
   expect(() =>
-    parseCompatibilityExceptions(JSON.stringify([{ ...exception, persistedState }]), "fixture"),
-  ).toThrow();
+    parseCompatibilityReview(JSON.stringify({ ...reviewOf(exception), persistedState }), "fixture"),
+  ).toThrow("invalid persistedState");
 });
 
 for (const verdict of ["breaking", "unknown"] as const) {
@@ -248,19 +265,16 @@ test.each([false, true])("requires migrations for every store sharing a surface:
     persistedStoresBySurface: new Map([[surface, new Set(["applied-state", "tunnel-registry"] as const)]]),
   });
   expect(result[0]?.accepted).toBe(complete);
-  expect(parseCompatibilityExceptions(JSON.stringify([entry]), "fixture")).toEqual([entry]);
+  expect(roundTrip(reviewOf(entry))).toEqual([entry]);
 });
 
-test("suggests persisted metadata for every store a merged entry reaches", () => {
-  // Given a reviewed applied-state entry and the same change on a tunnel-registry surface.
-  const existing: CompatibilityException = {
-    ...exception,
-    persistedState: { store: "applied-state", version: 4 },
-  };
+test("suggests persisted metadata for every store a merged review reaches", () => {
+  // Given a reviewed applied-state change and the same change on a tunnel-registry surface.
+  const existing = reviewOf({ ...exception, persistedState: { store: "applied-state", version: 4 } });
   const located = { ...narrowedHostname("unknown"), surface: "schema:TunnelTarget" };
 
-  // When the gate suggests the merged entry.
-  const [suggestion] = suggestCompatibilityExceptions([located], [existing], {
+  // When the gate suggests the updated review.
+  const [suggestion] = suggestCompatibilityReviews([located], [{ slug: "host-alias", review: existing }], {
     storeVersions,
     persistedStoresBySurface: new Map<string, ReadonlySet<PersistedStoreId>>([
       ["schema:HostAliasPlan", new Set(["applied-state"])],
@@ -269,7 +283,7 @@ test("suggests persisted metadata for every store a merged entry reaches", () =>
   });
 
   // Then its persistedState covers both stores at their current versions.
-  expect(suggestion?.persistedState).toEqual([
+  expect(suggestion?.review.persistedState).toEqual([
     { store: "applied-state", version: 4 },
     { store: "tunnel-registry", version: 2 },
   ]);

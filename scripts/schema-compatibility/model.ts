@@ -38,13 +38,32 @@ export interface CompatibilityLocation {
   readonly path: string;
 }
 
+export type PersistedStateDeclaration = PersistedStateRef | ReadonlyArray<PersistedStateRef>;
+
 /** One reviewed change, accepted only at the listed surface paths. */
-export interface CompatibilityException {
+export interface CompatibilityReviewChange {
   readonly fingerprint: string;
   readonly changeKind: string;
   readonly locations: ReadonlyArray<CompatibilityLocation>;
+}
+
+/** One review file: a single justification (and persisted-state proof) for every change it lists. */
+export interface CompatibilityReview {
   readonly justification: string;
-  readonly persistedState?: PersistedStateRef | ReadonlyArray<PersistedStateRef>;
+  readonly persistedState?: PersistedStateDeclaration;
+  readonly changes: ReadonlyArray<CompatibilityReviewChange>;
+}
+
+/** A review together with the file slug it is stored under. */
+export interface CompatibilityReviewFile {
+  readonly slug: string;
+  readonly review: CompatibilityReview;
+}
+
+/** One reviewed change flattened with its review's justification, as acceptance consumes it. */
+export interface CompatibilityException extends CompatibilityReviewChange {
+  readonly justification: string;
+  readonly persistedState?: PersistedStateDeclaration;
 }
 
 export const isJsonObject = (value: unknown): value is JsonObject =>

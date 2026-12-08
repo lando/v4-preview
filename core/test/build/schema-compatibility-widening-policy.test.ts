@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { compareArtifactSets } from "../../../scripts/check-schema-compatibility.ts";
-import type { JsonSchema, SchemaPolarity } from "../../../scripts/schema-compatibility/model.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
+import { flattenCompatibilityReviews } from "../../../scripts/schema-compatibility/exceptions.ts";
+import type {
+  CompatibilityReview,
+  JsonSchema,
+  SchemaPolarity,
+} from "../../../scripts/schema-compatibility/model.ts";
+import { suggestCompatibilityReviews } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
 
 const surface = "schema:Mode";
 const store = "applied-state";
@@ -10,6 +15,8 @@ const artifact = (polarity: SchemaPolarity, schema: JsonSchema) =>
   new Map([[surface, { surface, polarity, schema }]]);
 const before = (polarity: SchemaPolarity) => artifact(polarity, { enum: ["plain"] });
 const after = (polarity: SchemaPolarity) => artifact(polarity, { enum: ["plain", "styled"] });
+const reviewedChanges = (review: CompatibilityReview) =>
+  flattenCompatibilityReviews([{ slug: "mode", review }]);
 
 test.each([
   ["output", "breaking"],
@@ -23,35 +30,28 @@ test.each([
       baseStoreVersions: { [store]: 1 },
     };
     const unreviewed = compareArtifactSets(before(polarity), after(polarity), { ...policy, exceptions: [] });
-    const [entry] = suggestCompatibilityExceptions(unreviewed, [], policy);
-    if (entry === undefined) throw new Error("Expected a review suggestion for the public contract.");
-    const review = { ...entry, justification: "Consumers can ignore the new mode." };
+    const [suggestion] = suggestCompatibilityReviews(unreviewed, [], policy);
+    if (suggestion === undefined) throw new Error("Expected a review suggestion for the public contract.");
+    const review = { ...suggestion.review, justification: "Consumers can ignore the new mode." };
 
     expect(unreviewed).toEqual([expect.objectContaining({ verdict, accepted: false })]);
-    expect(entry).toMatchObject({
-      changeKind: "enum-widened",
-      locations: [{ surface, path: "$" }],
+    expect(suggestion.review).toMatchObject({
+      changes: [{ changeKind: "enum-widened", locations: [{ surface, path: "$" }] }],
       persistedState: [{ store, version: 2 }],
     });
+    const { persistedState: _dropped, ...withoutPersistedState } = review;
     const withoutMetadata = compareArtifactSets(before(polarity), after(polarity), {
       ...policy,
-      exceptions: [
-        {
-          fingerprint: review.fingerprint,
-          locations: review.locations,
-          changeKind: review.changeKind,
-          justification: review.justification,
-        },
-      ],
+      exceptions: reviewedChanges(withoutPersistedState),
     });
     const withoutBump = compareArtifactSets(before(polarity), after(polarity), {
       ...policy,
       baseStoreVersions: { [store]: 2 },
-      exceptions: [review],
+      exceptions: reviewedChanges(review),
     });
     const reviewed = compareArtifactSets(before(polarity), after(polarity), {
       ...policy,
-      exceptions: [review],
+      exceptions: reviewedChanges(review),
     });
     expect(withoutMetadata).toEqual([expect.objectContaining({ verdict, accepted: false })]);
     expect(withoutBump).toEqual([expect.objectContaining({ verdict, accepted: false })]);
@@ -67,22 +67,23 @@ test.each([
   (_label, baseStoreVersions, storeVersions, accepted) => {
     const policy = { persistedStoresBySurface, baseStoreVersions, storeVersions };
     const unreviewed = compareArtifactSets(before("input"), after("input"), { ...policy, exceptions: [] });
-    const [entry] = suggestCompatibilityExceptions(unreviewed, [], policy);
-    if (entry === undefined) throw new Error("Expected a suggestion when the version check is inconclusive.");
+    const [suggestion] = suggestCompatibilityReviews(unreviewed, [], policy);
+    if (suggestion === undefined)
+      throw new Error("Expected a suggestion when the version check is inconclusive.");
     const reviewed = compareArtifactSets(before("input"), after("input"), {
       ...policy,
-      exceptions: [
-        {
-          ...entry,
-          justification: "Stored values remain readable.",
-          persistedState: { store, version: 2 },
-        },
-      ],
+      exceptions: reviewedChanges({
+        ...suggestion.review,
+        justification: "Stored values remain readable.",
+        persistedState: { store, version: 2 },
+      }),
     });
 
     expect(unreviewed).toEqual([expect.objectContaining({ verdict: "unknown", accepted: false })]);
-    expect(entry).toMatchObject({ changeKind: "enum-widened", locations: [{ surface, path: "$" }] });
-    expect(entry.persistedState).toEqual(accepted ? [{ store, version: 2 }] : undefined);
+    expect(suggestion.review.changes).toMatchObject([
+      { changeKind: "enum-widened", locations: [{ surface, path: "$" }] },
+    ]);
+    expect(suggestion.review.persistedState).toEqual(accepted ? [{ store, version: 2 }] : undefined);
     expect(reviewed).toEqual([expect.objectContaining({ verdict: "unknown", accepted })]);
   },
 );

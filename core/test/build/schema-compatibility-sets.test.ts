@@ -6,7 +6,7 @@ import type {
   PersistedStoreId,
   SchemaPolarity,
 } from "../../../scripts/schema-compatibility/model.ts";
-import { suggestCompatibilityExceptions } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
+import { suggestCompatibilityReviews } from "../../../scripts/schema-compatibility/suggest-exceptions.ts";
 
 const structure = (member: JsonSchema): JsonSchema => ({
   type: "object",
@@ -219,7 +219,7 @@ test.each(
         accepted: publicAccepted,
       }),
     ]);
-    expect(suggestCompatibilityExceptions(findings, [], policy)).toEqual([]);
+    expect(suggestCompatibilityReviews(findings, [], policy)).toEqual([]);
   },
 );
 

@@ -7,7 +7,11 @@ import {
   acceptCompatibilityExceptions,
   classifySchemaChange,
 } from "./schema-compatibility/classifier.ts";
-import { loadCompatibilityExceptions } from "./schema-compatibility/exceptions.ts";
+import {
+  COMPATIBILITY_REVIEWS_DIR,
+  flattenCompatibilityReviews,
+  loadCompatibilityReviews,
+} from "./schema-compatibility/exceptions.ts";
 import { changeFingerprint } from "./schema-compatibility/fingerprint.ts";
 import type { JsonSchema } from "./schema-compatibility/model.ts";
 import { normalizeJsonSchema } from "./schema-compatibility/normalize.ts";
@@ -17,7 +21,11 @@ import {
   readPersistedStoreVersions,
 } from "./schema-compatibility/persisted.ts";
 import { loadBasePersistedStoreVersions } from "./schema-compatibility/store-versions.ts";
-import { suggestCompatibilityExceptions } from "./schema-compatibility/suggest-exceptions.ts";
+import {
+  type CompatibilityReviewSuggestion,
+  formatReviewSuggestions,
+  suggestCompatibilityReviews,
+} from "./schema-compatibility/suggest-exceptions.ts";
 import {
   SCHEMA_ARTIFACT_FAMILIES,
   type SchemaArtifactFamily,
@@ -29,7 +37,7 @@ import { regenerateBaseSchemaArtifacts } from "./schema-compatibility-baseline.t
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_BASE_REF = "origin/main";
-const EXCEPTIONS_PATH = resolve(REPO_ROOT, "sdk/compatibility-exceptions.json");
+const REVIEWS_PATH = resolve(REPO_ROOT, COMPATIBILITY_REVIEWS_DIR);
 
 export interface SurfaceCompatibilityFinding extends CompatibilityFinding {
   readonly surface: string;
@@ -39,8 +47,8 @@ export interface SchemaCompatibilityResult {
   readonly baseRef: string;
   readonly findings: ReadonlyArray<SurfaceCompatibilityFinding>;
   readonly skips: ReadonlyArray<SchemaCompatibilitySkip>;
-  /** Entries to review and record for every finding no exception covers. */
-  readonly suggestions: ReadonlyArray<CompatibilityException>;
+  /** Review files to write for every finding no reviewed change covers. */
+  readonly suggestions: ReadonlyArray<CompatibilityReviewSuggestion>;
   readonly ok: boolean;
 }
 
@@ -163,10 +171,9 @@ export const checkSchemaCompatibility = async (
   baseRef = process.env.LANDO_SCHEMA_COMPATIBILITY_BASE_REF ?? DEFAULT_BASE_REF,
 ): Promise<SchemaCompatibilityResult> => {
   await buildPersistedSchemaSnapshot();
-  const [after, exceptions] = await Promise.all([
-    loadWorkingSchemaArtifacts(REPO_ROOT),
-    loadCompatibilityExceptions(EXCEPTIONS_PATH),
-  ]);
+  const reviews = loadCompatibilityReviews(REVIEWS_PATH);
+  const exceptions = flattenCompatibilityReviews(reviews);
+  const after = await loadWorkingSchemaArtifacts(REPO_ROOT);
   const storeVersions = readPersistedStoreVersions();
   const before = await regenerateBaseSchemaArtifacts({ repoRoot: REPO_ROOT, baseRef });
   const baseStoreVersions = await loadBasePersistedStoreVersions(REPO_ROOT, baseRef, before.artifacts);
@@ -191,9 +198,9 @@ export const checkSchemaCompatibility = async (
     baseRef,
     findings,
     skips,
-    suggestions: suggestCompatibilityExceptions(
+    suggestions: suggestCompatibilityReviews(
       findings,
-      exceptions,
+      reviews,
       withArtifactStores(baseline, comparable, policy),
     ),
     ok: findings.every((entry) => entry.accepted || entry.verdict === "compatible"),
@@ -224,11 +231,7 @@ const main = async (): Promise<void> => {
   process.stdout.write(
     `[schema-compatibility] base=${result.baseRef} compatible=${counts.compatible} breaking=${counts.breaking} unknown=${counts.unknown} accepted=${counts.accepted} skipped=${counts.skipped}\n`,
   );
-  if (result.suggestions.length > 0) {
-    process.stdout.write(
-      `[schema-compatibility] ${result.suggestions.length} unreviewed change(s). After review, add each entry below to sdk/compatibility-exceptions.json (an entry whose fingerprint already exists replaces it) and write its justification:\n${JSON.stringify(result.suggestions, null, 2)}\n`,
-    );
-  }
+  if (result.suggestions.length > 0) process.stdout.write(formatReviewSuggestions(result.suggestions));
   if (!result.ok) process.exitCode = 1;
 };
 
