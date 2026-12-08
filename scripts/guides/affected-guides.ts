@@ -89,16 +89,20 @@ const guideIdIndex = async (
  * Selects the guides a change set affects: a covered source selects every
  * feature that owns it, a guide page selects itself, and a fixture under
  * `docs/guides/<id>/fixtures/` selects the guide with that frontmatter id.
+ * A shared fixture selects every discovered guide that consumes it.
  * Reasons accumulate, so one path can be both a covered source and a guide or
  * fixture change. Case files (`.cases.ts`) select nothing.
  */
 export const selectAffectedGuides = async (
   input: SelectAffectedGuidesInput,
 ): Promise<AffectedGuidesSelection> => {
-  const registry = await loadHomeGuideRegistry(
-    input.root,
-    input.entries === undefined ? {} : { entries: input.entries },
-  );
+  const changed = [...new Set(input.changed.map(normalize))].sort();
+  const registry = await loadHomeGuideRegistry(input.root, {
+    ...(input.entries === undefined ? {} : { entries: input.entries }),
+    includeUnmappedGuides: changed.some(
+      (path) => path.startsWith("docs/guides/fixtures/") && !path.endsWith(".cases.ts"),
+    ),
+  });
   // A map that cannot be trusted must fail selection before any guide is
   // selected or parsed, so the caller prints every diagnostic instead of a stack.
   if (registry.diagnostics.length > 0) {
@@ -109,7 +113,6 @@ export const selectAffectedGuides = async (
       selectedPaths: [],
     };
   }
-  const changed = [...new Set(input.changed.map(normalize))].sort();
   const discovered = await discoverGuideMdxFiles(input.root);
   const discoveredSet = new Set(discovered.map(normalize));
   const reasons = new Map<string, string[]>();
@@ -141,6 +144,10 @@ export const selectAffectedGuides = async (
         select(guidePath, `${path} fixture of guide ${id}`);
         matched = true;
       }
+    }
+    for (const owner of registry.sharedFixtureOwnersOf(path)) {
+      select(owner.guidePath, `${path} shared fixture of guide ${owner.guideId}`);
+      matched = true;
     }
     if (matched) selectedPaths.add(path);
   }
