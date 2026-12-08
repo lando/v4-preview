@@ -191,11 +191,9 @@ describe("ci runbook", () => {
     }
 
     for (const surface of [runbook, betaDecisions]) {
-      expect(surface).toContain(floor);
       expect(surface).toContain("--bytecode");
     }
 
-    expect(repository).toContain(`current minimum is Bun ${pinned}`);
     expect(repository).toContain("bytecode for all six release targets");
     expect(repository).toContain("./decisions.md#bun-floor-decision");
 

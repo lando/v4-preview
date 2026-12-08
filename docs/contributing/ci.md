@@ -97,7 +97,7 @@ General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build
 
 ## Static checks
 
-CI pins Bun via `.bun-version` at 1.4.5; the Bun floor is `>=1.4.5`, matching workspace `package.json#engines.bun`. Update `.bun-version` first when validating a new Bun release. Workflows read that file rather than embedding a compiler version.
+CI pins Bun via `.bun-version`. The Bun floor is `engines.bun` in the root and every workspace `package.json`, and it equals `>=` plus that pinned version. Update `.bun-version` first when validating a new Bun release. Workflows read that file rather than embedding a compiler version.
 
 Non-broad pull requests run portable static checks once on Linux x64. Broad runs, including PRs changing the root `.bun-version`, retain the six-platform static matrix. The final `ci` check validates the static and test matrices directly.
 
