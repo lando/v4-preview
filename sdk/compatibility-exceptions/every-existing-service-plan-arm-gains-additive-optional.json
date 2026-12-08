@@ -1,0 +1,21 @@
+{
+  "justification": "Every existing ServicePlan arm gains only additive optional dataVersion. The arms keep their previous required fields and constraints; applied-state v14 decodes v13 records unchanged with the contract absent.",
+  "persistedState": [
+    {
+      "store": "applied-state",
+      "version": 14
+    }
+  ],
+  "changes": [
+    {
+      "fingerprint": "sha256:59c994b5b481c17140a74e2b23d892da1fdfee735540d31c06bb69bd33f482fc",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

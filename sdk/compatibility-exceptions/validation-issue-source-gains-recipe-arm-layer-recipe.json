@@ -1,0 +1,411 @@
+{
+  "justification": "Unreleased. ValidationIssueSource gains the recipe arm { layer: \"recipe\", recipe, file?, path } so recipe compile diagnostics name the recipe in an extends chain that declared each failing option, layer, file, or action. Every previously emitted source still decodes unchanged; consumers that switch on layer see one additional discriminant.",
+  "changes": [
+    {
+      "fingerprint": "sha256:eb6c539d56af098822f023d9cb0bcc231f65269d6cfb9feab445717220d1e51c",
+      "changeKind": "union-widened",
+      "locations": [
+        {
+          "surface": "command:app:cache:refresh",
+          "path": "$.unavailableTasks.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:cache:refresh",
+          "path": "$.unavailableTasks.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:config:lint",
+          "path": "$.violations.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:config:lint",
+          "path": "$.violations.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:includes:verify",
+          "path": "$.failures.items.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:includes:verify",
+          "path": "$.failures.items.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:includes:verify",
+          "path": "$.failures.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:includes:verify",
+          "path": "$.failures.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[2].loadError.anyOf[1].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf[1].related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf[1].source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:mcp",
+          "path": "$.diagnostics.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "command:meta:mcp",
+          "path": "$.diagnostics.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:CommandResultEnvelope",
+          "path": "$.error.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:CommandResultEnvelope",
+          "path": "$.error.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:CommandResultEnvelope",
+          "path": "$.error.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:CommandResultEnvelope",
+          "path": "$.error.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ConfigLintResult",
+          "path": "$.violations.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ConfigLintResult",
+          "path": "$.violations.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ConfigLintViolation",
+          "path": "$.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ConfigLintViolation",
+          "path": "$.source.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:RegisteredCommand",
+          "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:RegisteredCommand",
+          "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf[1].envelope.error.issues.items.related.items.source.anyOf"
+        },
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf[1].envelope.error.issues.items.source.anyOf"
+        }
+      ]
+    }
+  ]
+}

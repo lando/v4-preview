@@ -1,0 +1,2625 @@
+{
+  "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite.",
+  "persistedState": [
+    {
+      "store": "applied-state",
+      "version": 15
+    }
+  ],
+  "changes": [
+    {
+      "fingerprint": "sha256:f20aab43a0abe24f13ec8c9d1983271f25ebccb55f5f362a1557548a29b687a3",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatabaseClientCreds",
+          "path": "$.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatabaseClientCreds",
+          "path": "$.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatabaseConnection",
+          "path": "$.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatabaseConnection",
+          "path": "$.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatabaseLocalCheck",
+          "path": "$.environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:Environment",
+          "path": "$.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EnvironmentValue",
+          "path": "$.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventStepPlan",
+          "path": "$.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventStepPlan",
+          "path": "$.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventStepPlan",
+          "path": "$.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventStepPlan",
+          "path": "$.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventStepPlan",
+          "path": "$.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventsPlan",
+          "path": "$.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventsPlan",
+          "path": "$.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventsPlan",
+          "path": "$.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventsPlan",
+          "path": "$.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:EventsPlan",
+          "path": "$.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.cmds.items.anyOf[0].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.vars.additionalProperties.anyOf[0].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.toolingDefaults.env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[35].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[36].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[49].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[50].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[53].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[75].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[76].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[89].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[90].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf[93].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.cmds.items.anyOf[0].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.vars.additionalProperties.anyOf[0].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.toolingDefaults.env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[35].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[36].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[49].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[50].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[53].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[75].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[76].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[89].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[90].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf[93].plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RouteText",
+          "path": "$.parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:RouteUrlPart",
+          "path": "$.member"
+        },
+        {
+          "surface": "schema:ServiceCreds",
+          "path": "$.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceCreds",
+          "path": "$.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceCredsConfig",
+          "path": "$.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceCredsConfig",
+          "path": "$.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.additionalProperties.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-destroy.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-init.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-rebuild.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-restart.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-start.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.post-stop.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-destroy.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-init.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-rebuild.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-restart.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-start.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.events.pre-stop.items.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.cmds.items.anyOf[0].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.tooling.additionalProperties.vars.additionalProperties.anyOf[0].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.toolingDefaults.env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[10].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[6].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[7].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[8].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.events.additionalProperties.items.step.anyOf[9].env.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[0].connection.creds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[0].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[1].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.password.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[1].nonSqlCreds.rootPassword.anyOf[1].parts.items.anyOf[0].member"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties.anyOf[2].environment.additionalProperties.anyOf[1].parts.items.anyOf[0].member"
+        }
+      ]
+    }
+  ]
+}

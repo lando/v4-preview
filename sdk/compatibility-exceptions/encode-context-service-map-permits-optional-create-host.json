@@ -1,0 +1,15 @@
+{
+  "justification": "The encode context's service map permits optional createHostPath on expanded bind mounts without changing service identifiers or other fields.",
+  "changes": [
+    {
+      "fingerprint": "sha256:7f012de6daf6f45aba882119ceb2bd995b80a4fa7d21dd7fdd672113bf75697e",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

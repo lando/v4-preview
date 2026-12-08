@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Service schedule lists now merge across Landofile layers by job name, so the published keyed-merge identity set gains schedule-name. Every rule a reader saw before is still emitted unchanged; only the schedule collection's x-lando-merge moves from replace to this new keyed identity.",
+  "changes": [
+    {
+      "fingerprint": "sha256:483b7c24b9704e6b6751c3957468956c9487d3342b82ad6250f1576a90957edc",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "schema:LayerMergeRule",
+          "path": "$.anyOf[0].identity"
+        }
+      ]
+    }
+  ]
+}

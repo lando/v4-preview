@@ -1,0 +1,19 @@
+{
+  "justification": "Unreleased. The message.warn arm gains an optional issues array using ValidationIssue, which now carries an optional authored line. No previously valid event is rejected.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2842d61b84e38120fe7389de3d919e4e218565d64d971ca6d3428dc8c362372c",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

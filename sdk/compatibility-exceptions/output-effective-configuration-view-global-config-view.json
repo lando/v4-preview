@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased, output only. The effective configuration view (`GlobalConfigView`) gains the optional `commandAliases` object (`enabled`, `disabled`, `custom`), the new global alias policy; configs without it render unchanged. Existing command branches and fields are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:377358d016649f49e8439e9120ee4de0bb271a9268e54ccf0728d1e02deae5c7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:config",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

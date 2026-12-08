@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. A compiled Landofile embeds the authored service config, which gains the optional dotenv object as one union arm. Previously compiled documents decode unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:ce3bd0ff2563525302bf9cb375639abadf4fdde6d6ffddcef099d8e8772e02ec",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

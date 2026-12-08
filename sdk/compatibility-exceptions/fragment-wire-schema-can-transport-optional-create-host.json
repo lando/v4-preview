@@ -1,0 +1,15 @@
+{
+  "justification": "The fragment wire schema can transport optional createHostPath on expanded bind mounts. Override envelope tags and existing wire forms are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2deaf232315b05f0c338f102c772d1d6248cbed3fafbc5b614548bf367c52509",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

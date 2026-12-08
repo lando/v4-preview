@@ -1,0 +1,77 @@
+{
+  "justification": "AppPlan and AppliedAppPlan services, including the same plans embedded in events and other surfaces, gain only the additive optional ServicePlan.dataVersion field. Applied-state v14 reads v13 records unchanged with the contract absent.",
+  "persistedState": [
+    {
+      "store": "applied-state",
+      "version": 14
+    }
+  ],
+  "changes": [
+    {
+      "fingerprint": "sha256:2047bf0bb7fe56199df170a24f6e4a54b52759289bb0b8e4bf84b257d877605d",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties"
+        }
+      ]
+    }
+  ]
+}

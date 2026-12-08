@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Storage listing now supplies opaque approval tokens directly; callers no longer construct or depend on engine identity records.",
+  "changes": [
+    {
+      "fingerprint": "sha256:d486bed2418b72d0d7816d25abe8bf42e58cee385014355b0da86d1df1691f37",
+      "changeKind": "surface-removed",
+      "locations": [
+        {
+          "surface": "schema:StoragePruneCandidate",
+          "path": "$"
+        }
+      ]
+    }
+  ]
+}

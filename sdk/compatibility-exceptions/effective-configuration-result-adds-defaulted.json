@@ -1,0 +1,15 @@
+{
+  "justification": "The effective configuration result adds the defaulted installation router.portHelper boolean when router settings are present. Existing command branches and fields are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e7d56d17fa96fe94ca8f793b12fb065b703d258b74777b47845cbeabe9c96650",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:config",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

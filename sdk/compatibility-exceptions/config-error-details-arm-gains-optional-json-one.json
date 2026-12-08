@@ -1,0 +1,15 @@
+{
+  "justification": "The ConfigError details arm gains optional-in-JSON one-based line and column fields for unparseable YAML. Existing report variants and fields are unchanged, and errors without an authored location omit both fields.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a4f7f5486d502fb2af052dc494e0a4ef560f8d7798f64732e97e04058cbc7456",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf"
+        }
+      ]
+    }
+  ]
+}

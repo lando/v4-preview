@@ -1,0 +1,31 @@
+{
+  "justification": "Unreleased. The authored service map's patternProperties schema widens with one optional field, services.<name>.dotenv. No pattern, required key, or accepted value changes, so every previously valid Landofile decodes unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:0a0001b9ac128749ffb4f7ff01a19b02058c681751bd81fb7eabbb12849621f3",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    }
+  ]
+}

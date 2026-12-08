@@ -1,0 +1,45 @@
+{
+  "justification": "Unreleased. The derived authoring projections gain services.<name>.dotenv and its expression slot. Previously authored values, including documents with no dotenv, decode unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:446d3f5446928363048adf16882404203bab1f1c8510e569094e669968817d96",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:52fea75f73a4487315a012f11d1df68223693bc482cdc8602162321002712ae0",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9136119d850a8f2cb8ebfe52a89ef35cab8459aa1371fc6987857e13785136d0",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:e9b279c578f7b41b9b385aea64d8a153235220076a8b84872dff0670e027a2ed",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "justification": "Unreleased. Listing adds an optional approval string to prune candidates in the observed inventory. Other rows and the unavailable-inventory variant are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e7f4d45103ef6ec11a421557cd260c2526a706ea9daeed1ca738a1e9f6dc9ef3",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:storage:list",
+          "path": "$.unused.anyOf"
+        },
+        {
+          "surface": "schema:StorageListResult",
+          "path": "$.unused.anyOf"
+        }
+      ]
+    }
+  ]
+}

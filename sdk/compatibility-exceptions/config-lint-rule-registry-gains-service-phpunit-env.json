@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The config-lint rule registry gains `service.phpunit-env`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a PHP service that shadows a PHPUnit `<env>` name reports the new warning.",
+  "changes": [
+    {
+      "fingerprint": "sha256:dd1232dc74026277e160febf891622bcd5fa1b6189b43428472b3170da961863",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigLintRuleId",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

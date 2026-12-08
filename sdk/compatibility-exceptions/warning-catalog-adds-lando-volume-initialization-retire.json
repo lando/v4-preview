@@ -1,0 +1,15 @@
+{
+  "justification": "The warning catalog adds LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED for a storage reset's best-effort receipt retirement. Existing codes remain valid and the event and command envelope still accept arbitrary publisher codes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:85b0c53a3397d7738c278dc3a077ad9ae84d30b374037e093069f2a54cf861da",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

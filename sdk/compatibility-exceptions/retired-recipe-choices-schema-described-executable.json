@@ -1,0 +1,15 @@
+{
+  "justification": "The retired RecipeChoicesFrom schema described an executable command. Declarative prompt choices do not execute a host command.",
+  "changes": [
+    {
+      "fingerprint": "sha256:6311bb1b9cf5af7f2a24636153b2b648b4612aadd217312e081a4ee36d875892",
+      "changeKind": "surface-removed",
+      "locations": [
+        {
+          "surface": "schema:RecipeChoicesFrom",
+          "path": "$"
+        }
+      ]
+    }
+  ]
+}

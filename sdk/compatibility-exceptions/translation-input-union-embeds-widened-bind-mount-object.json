@@ -1,0 +1,15 @@
+{
+  "justification": "The translation input union embeds the widened bind mount object. Its existing variants and mount forms remain accepted.",
+  "changes": [
+    {
+      "fingerprint": "sha256:524192ba4165248ed3f38f84ea0cc60d326a1a6a9599044d44c2c751fdc0a3d2",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

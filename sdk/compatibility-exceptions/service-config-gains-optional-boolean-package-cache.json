@@ -1,0 +1,183 @@
+{
+  "justification": "Unreleased. ServiceConfig gains optional boolean packageCache so a catalog-owned Node service can turn off Lando's shared npm and pnpm download cache, and every surface that embeds the authored service union gains that arm. Every previously accepted document still decodes; an omitted packageCache keeps the cache. The field is authoring-only and is not persisted in a store.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2c869e20d8fa612aa768b55ad91ad4dedda08a1a7f817eb01fd1bdfd0a381fc6",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:43ee748f3e9089d76c83249926596c55ce0225514d8a9df9ffef7e173932f1bb",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:52992e867a33c2499c0281ecc2c5f1703e46a0aa8342f983a6955e0949b7621c",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:5f28a7861f409e00e6046275d151f6317df22a4dca8e9f206ebef768729c94d0",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:7a37c0e45a79ab5a43215f59cc66aa3a229e0b58153ee50956efb0625ba2918d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:7ea55a763d764d6001e62ea90d6a82e09dd5190bed3334141626826e46629c9d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c41eee874028d66888dc64827819ce1d83d395732664e16caf09e6e59930494d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:d84b7d4441da00bf7a45e087f4b569460700eb09771f31a2991e0298a7297257",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:e8cf680dcd9fde2d64af85402d85f8bdc5789691ea257f70b17839410f9897ad",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f536e17cc5f2b5b6f33ea6363ac14be4167008b69969c62621d8cf52f6ad5813",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f6bb73125357df2b3a55b4f08daf8b77662b1b19ee73a101f2b1c836e23498ea",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

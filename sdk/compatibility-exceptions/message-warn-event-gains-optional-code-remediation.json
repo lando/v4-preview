@@ -1,0 +1,19 @@
+{
+  "justification": "MessageWarnEvent gains optional code, remediation, and string-valued context, all additive. No event tag, required field, or previous event shape changes, so existing publishers and consumers keep working; the renderer's event view widens by the same optional fields.",
+  "changes": [
+    {
+      "fingerprint": "sha256:f658e23c04ea505d9eacd6189fc33befbd9dc85f7f2236eae6496e9e0bcc4ed5",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

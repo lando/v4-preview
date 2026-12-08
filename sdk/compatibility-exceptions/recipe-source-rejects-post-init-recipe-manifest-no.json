@@ -1,0 +1,19 @@
+{
+  "justification": "RecipeSource rejects postInit and RecipeManifest no longer carries executable actions. Ordered conditional messages replace authored hooks.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2fbbe6a3aa8227033a884ba418e99263dc0689679611a29afc7937c1b0ac31dc",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "schema:RecipeManifest",
+          "path": "$.postInit"
+        },
+        {
+          "surface": "schema:RecipeSource",
+          "path": "$.postInit"
+        }
+      ]
+    }
+  ]
+}

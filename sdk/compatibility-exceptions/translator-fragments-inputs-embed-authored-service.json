@@ -1,0 +1,55 @@
+{
+  "justification": "Unreleased. Translator fragments and inputs embed the authored service config, which gains the optional dotenv object as one union arm per fragment. Previously captured fragments remain valid and an omitted dotenv changes nothing.",
+  "changes": [
+    {
+      "fingerprint": "sha256:4e503366d5b30c493264a153fb0b8d1e696d2bebd2465d3204d5d91f8ed5c7de",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:859cf442c983c4bc23fb67d4c0ce109f0352814543a40c0e4c31663c3967c8a7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9197180c02b801075d56d9ce2144dfd383df3380668bc6da413341bc796e1ca8",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    }
+  ]
+}

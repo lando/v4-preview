@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The warning-code catalog gains `LANDO_PHPUNIT_ENV_SHADOWED`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app whose PHP service environment shadows a PHPUnit `<env>` name emits the new one.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e435dc4449946a398b95b68aa58928e35c94620c5cf164443ef1733e927699b4",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "justification": "Unreleased. services.<name>.dotenv adds an optional project-file object to the authored service config, and the app-config command inputs embed that authored union, so each gains one arm. Every previously accepted document still decodes; an omitted dotenv changes nothing and the field carries no default.",
+  "changes": [
+    {
+      "fingerprint": "sha256:01e19ee145a2b430d930a8d974ea15bcd460a7c2d0bc89fc8d4cc58681214eed",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

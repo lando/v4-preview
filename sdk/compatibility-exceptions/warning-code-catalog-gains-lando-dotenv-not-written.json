@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The warning-code catalog gains LANDO_DOTENV_NOT_WRITTEN, so the CommandWarningCode literal union gains one arm. Every previously published warning code remains valid; only a scratch or global app that declares a dotenv file emits the new one.",
+  "changes": [
+    {
+      "fingerprint": "sha256:53c44fdfea6ff8409935f3e39494b319941a470536be848df9995b90f51192a0",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

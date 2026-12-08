@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The warning-code catalog gains `LANDO_RAILS_DATABASE_CONFIG`, so the `CommandWarningCode` literal union gains one arm. Every previously published warning code remains valid; only a user app with a Rails service whose container environment or config/database.yml has a database isolation or mismatch hazard emits the new one.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2ee61ad000a6922ba03758ccd59bf739f210ca82efc4e02ac05ab0a94afc0ebe",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

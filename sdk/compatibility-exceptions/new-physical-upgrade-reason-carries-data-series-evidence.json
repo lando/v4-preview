@@ -1,0 +1,15 @@
+{
+  "justification": "The new physical upgrade reason carries data-series evidence, which is separate from an observed server version. Existing server and SQLite snapshots keep their recorded version and all ownership and generation fields.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a46a1b83694b995b98e10dbd776fdf8e3fde12c851242d772b913cd6b0917ee3",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:SnapshotInfo",
+          "path": "$.metadata.anyOf"
+        }
+      ]
+    }
+  ]
+}

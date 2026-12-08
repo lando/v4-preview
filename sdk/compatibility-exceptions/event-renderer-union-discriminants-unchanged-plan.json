@@ -1,0 +1,19 @@
+{
+  "justification": "Unreleased. Event and renderer union discriminants are unchanged. Plan-bearing payloads replace per-service primary booleans with the optional app-wide primaryService so a plan cannot name competing defaults.",
+  "changes": [
+    {
+      "fingerprint": "sha256:d7af44acd88440b0c742a254228c3be3f2ee435dca073960399c7600523a9eea",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

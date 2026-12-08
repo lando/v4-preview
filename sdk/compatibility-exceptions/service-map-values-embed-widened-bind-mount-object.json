@@ -1,0 +1,31 @@
+{
+  "justification": "Service-map values embed the widened bind mount object. The service-name pattern is unchanged and no existing service configuration becomes invalid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a8baf5dbfa18c41ce3e3e520b9caaf41c9b92d0a9f375e3c9eb423e9c96407dc",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    }
+  ]
+}

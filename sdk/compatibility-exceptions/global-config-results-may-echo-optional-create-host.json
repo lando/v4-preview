@@ -1,0 +1,31 @@
+{
+  "justification": "Global config results may echo optional createHostPath on expanded bind mounts, including the bundled SSH sidecar. Result variants and previously valid mount forms remain unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:29eeb8a60937bf68c02bf136afec04c8586b247656daa39fa893c9cf947e5a6d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

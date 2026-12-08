@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The config-lint rule registry gains `service.rails-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a Rails service with a database configuration hazard reports the new warning.",
+  "changes": [
+    {
+      "fingerprint": "sha256:b6e1c75a77d1257c9170c60d4400ef559650a8552339ef1b8acf3f65b79e4444",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigLintRuleId",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

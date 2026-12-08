@@ -1,0 +1,35 @@
+{
+  "justification": "Translated and decomposed fragments can carry optional createHostPath on expanded bind mounts. Existing fragments and directive encodings remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e8e316a4e8156fb04a7669e042e73615a2ddf827a1e3c49a5ec714cc4c392522",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    }
+  ]
+}

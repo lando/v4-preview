@@ -1,0 +1,31 @@
+{
+  "justification": "App config results may echo optional createHostPath on expanded bind mounts. Result variants, existing fields, and default bind behavior are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:b19cdd50e95a89645fcbeab8e6dd3c416b5e91b86f8e13412f7bf557d662dff7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

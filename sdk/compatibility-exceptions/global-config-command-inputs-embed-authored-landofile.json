@@ -1,0 +1,31 @@
+{
+  "justification": "Unreleased. Global-config command inputs embed the authored Landofile union, which gains the optional services.<name>.dotenv object. Every previously accepted document still decodes; an omitted dotenv changes nothing and the field carries no default.",
+  "changes": [
+    {
+      "fingerprint": "sha256:13b5b02d43a373e84f600bed5d758284ffb61518bceba3e5eda068333314e210",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

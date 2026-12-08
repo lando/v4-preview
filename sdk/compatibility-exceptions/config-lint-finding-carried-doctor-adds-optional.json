@@ -1,0 +1,15 @@
+{
+  "justification": "The config lint finding carried by doctor adds optional duplicate YAML key positions. No existing detail variant or required field changes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a03d7596d11b5898205ab1b1a07b0e0df47cb81f098ac7c96c7f4c2a8d13f0f8",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf"
+        }
+      ]
+    }
+  ]
+}

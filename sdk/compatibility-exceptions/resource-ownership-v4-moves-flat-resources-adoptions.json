@@ -1,0 +1,51 @@
+{
+  "justification": "Resource ownership v4 moves the flat resources and adoptions lists into groups keyed by the engine that holds them, so an app's retained resources stay attributed to one engine. The migration turns every v1-v3 file into a single unattributed group, which keeps today's behavior, and drops the unused members snapshot the summary always derived.",
+  "persistedState": [
+    {
+      "store": "resource-ownership",
+      "version": 4
+    }
+  ],
+  "changes": [
+    {
+      "fingerprint": "sha256:39e5f525a85e1edaebf0f5d506b48df3ec61fe33a29b43e660e4e19e1c376626",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "persisted:resource-ownership",
+          "path": "$.adoptions"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:3d4c11136494b13c88a84e02f723ca8e563197856c8a31bb97a17f672a54737f",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "persisted:resource-ownership",
+          "path": "$.members"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:450cd0e522755737b24c78b021413df17df35ee9ca014bab7850609f0316a6ff",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "persisted:resource-ownership",
+          "path": "$.resources"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9a71d5eba32aaaa414d368ed4b3f5af314e08164e359ea81322458462aa1b142",
+      "changeKind": "property-added",
+      "locations": [
+        {
+          "surface": "persisted:resource-ownership",
+          "path": "$.groups"
+        }
+      ]
+    }
+  ]
+}

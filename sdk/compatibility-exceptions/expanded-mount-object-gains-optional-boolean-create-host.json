@@ -1,0 +1,75 @@
+{
+  "justification": "The expanded mount object gains optional boolean createHostPath for binds. Omitting it preserves the previous behavior, and the shorthand branch and existing properties are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a4d34e4f8940ff16cde5e1101e90e06844bb35e8b2ebcde833be53918722b456",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:AdminerServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:DotnetServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:LocalStackServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:MailhogServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:MailpitServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:MinIOServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:MountInput",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:MssqlServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:MysqlServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PhpMyAdminServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:PhpServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:RabbitMQServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfigInput",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:TomcatServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        },
+        {
+          "surface": "schema:VarnishServiceConfig",
+          "path": "$.mounts.items.anyOf"
+        }
+      ]
+    }
+  ]
+}

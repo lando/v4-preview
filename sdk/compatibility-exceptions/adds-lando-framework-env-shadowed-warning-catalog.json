@@ -1,0 +1,15 @@
+{
+  "justification": "Adds `LANDO_FRAMEWORK_ENV_SHADOWED` to the warning catalog for services whose container environment shadows Django, Flask, Node, or Symfony project or test defaults. Existing warning codes remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:38f6960e80344ed75554b2cf042fc26f8d64f5b040a91016116c122824f524a5",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "justification": "Unreleased. The embedded ValidationIssueSource union gains the recipe declaration arm { layer: \"recipe\", recipe, file?, path }. No existing arm, field, or Landofile variant changes or is removed.",
+  "changes": [
+    {
+      "fingerprint": "sha256:0a7dcca630fe9623b523c9fa02c4be8173ce5795ef947ab97fe34a00d8f14a3d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:d595fcbfd2082b165fcd625573e2dd82351367669d6ba3c7161cfecdea90d3ca",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ComposedCompiledLandofile",
+          "path": "$.pendingSites.items.source.anyOf"
+        },
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.pendingSites.items.source.anyOf"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.pendingSites.items.source.anyOf"
+        },
+        {
+          "surface": "schema:ParsedPendingSite",
+          "path": "$.source.anyOf"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.pendingSites.items.source.anyOf"
+        },
+        {
+          "surface": "schema:SourceCompiledLandofile",
+          "path": "$.pendingSites.items.source.anyOf"
+        }
+      ]
+    }
+  ]
+}

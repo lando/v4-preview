@@ -1,0 +1,15 @@
+{
+  "justification": "Adds `service.framework-env` to ConfigLintRuleId for container environment variables that shadow framework or test-runner defaults. Existing rule IDs remain unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:80ce43f5ab53c23244335339251c77d96777eb85d536c575c997e26d7544885d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigLintRuleId",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

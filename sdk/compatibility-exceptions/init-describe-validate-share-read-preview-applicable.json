@@ -1,0 +1,23 @@
+{
+  "justification": "Init, describe and validate share a read-only preview of the applicable messages. Recipes no longer declare executable actions to preview.",
+  "changes": [
+    {
+      "fingerprint": "sha256:cffae6a3580044a5a33524cbbb466641dbe37f8a33fa4a89f08544f5fc20b391",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "command:apps:init",
+          "path": "$.preview.actions"
+        },
+        {
+          "surface": "command:meta:recipes:describe",
+          "path": "$.preview.actions"
+        },
+        {
+          "surface": "command:meta:recipes:validate",
+          "path": "$.preview.actions"
+        }
+      ]
+    }
+  ]
+}

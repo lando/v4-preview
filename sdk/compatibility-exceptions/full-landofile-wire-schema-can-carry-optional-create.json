@@ -1,0 +1,15 @@
+{
+  "justification": "The full Landofile wire schema can carry optional createHostPath on expanded binds without changing existing encoded service or mount forms.",
+  "changes": [
+    {
+      "fingerprint": "sha256:279cc3552b898574f9a9987a35001da27f380bf69bfe0dbf07846b710a9143cc",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

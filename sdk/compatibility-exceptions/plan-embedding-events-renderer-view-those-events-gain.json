@@ -1,0 +1,19 @@
+{
+  "justification": "Plan-embedding events and the renderer's view of those events gain only additive optional ServicePlan.dataVersion fields inside the embedded plan. No event tag, required field, or previous event shape changes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:b4d4bc04f7f4efd10a8b933abb0d44f2e658e686e9323451685c7a13b6af3e67",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

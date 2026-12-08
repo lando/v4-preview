@@ -1,0 +1,15 @@
+{
+  "justification": "Init emits conditional next-step messages. Its result reports emitted messages rather than receipts for executable hooks, which recipes no longer support.",
+  "changes": [
+    {
+      "fingerprint": "sha256:f318a476a15dfc7a31cd5b4c3953e057750dae5dc53e5039bf2663af8f940ace",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "command:apps:init",
+          "path": "$.postInit"
+        }
+      ]
+    }
+  ]
+}

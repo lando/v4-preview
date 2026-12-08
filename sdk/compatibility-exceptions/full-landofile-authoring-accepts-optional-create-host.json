@@ -1,0 +1,15 @@
+{
+  "justification": "Full Landofile authoring accepts optional createHostPath on expanded binds. Existing service options, shorthand mounts, and defaults are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:f28c4dbc11e68139221827f2bf3dcae4b2d0d024a291dc2713a8621bad511f7b",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

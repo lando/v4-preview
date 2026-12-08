@@ -1,0 +1,15 @@
+{
+  "justification": "The setup result keeps the same variants and only adds an optional timeoutMs to forward host-change plan steps. Existing plans still decode, and undo receipts are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:46f0dd4c262c08ae2282c9a16974904bf9bf98793194e2919e3a47bd74ff112f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:setup",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

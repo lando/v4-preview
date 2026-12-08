@@ -1,0 +1,15 @@
+{
+  "justification": "`lando config edit` results gain an output-only `merged` boolean that reports a three-way merge with changes made while the editor was open (#3352); read results forbid it. Consumers that ignore unknown fields are unaffected.",
+  "changes": [
+    {
+      "fingerprint": "sha256:825c56128c21edf96f0a6e61b34c726b905d397f3dfe5b5479d751df98741886",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:config",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

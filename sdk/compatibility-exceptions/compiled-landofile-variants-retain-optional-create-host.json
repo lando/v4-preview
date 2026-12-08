@@ -1,0 +1,15 @@
+{
+  "justification": "Compiled Landofile variants retain optional createHostPath on expanded bind mounts. No Landofile variant or previously valid mount is removed.",
+  "changes": [
+    {
+      "fingerprint": "sha256:aad14269fa1353c545d445e5140f2fc0b77ce9203a0172518cac77b86a516e3b",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

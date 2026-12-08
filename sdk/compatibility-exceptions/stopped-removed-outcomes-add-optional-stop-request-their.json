@@ -1,0 +1,15 @@
+{
+  "justification": "The stopped and removed outcomes add only an optional stopRequest to their existing container receipts. Existing receipts and all outcome discriminants remain valid, and the no-op outcome is unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:354b70e9f6e2bd4610eb39708150180cf40f0f211e7ae249256675818f524831",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

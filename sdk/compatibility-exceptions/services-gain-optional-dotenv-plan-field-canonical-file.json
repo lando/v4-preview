@@ -1,0 +1,87 @@
+{
+  "justification": "Unreleased. Services gain the optional dotenv plan field (canonical file, optional seed, merged literal values), carried by ServicePlan and every plan carrier (AppPlan, AppliedAppPlan, CurrentExecutableAppPlan, datasets, lifecycle events, tunnel requests). Absence means the service declares no dotenv file; applied-state v16 marks the widening and v15 records decode unchanged, so no rewrite is needed. Applied containers are replaced once because their create fingerprint now covers dotenv content.",
+  "persistedState": [
+    {
+      "store": "applied-state",
+      "version": 16
+    }
+  ],
+  "changes": [
+    {
+      "fingerprint": "sha256:9f9da7ee099c0c2443b4121affbfd6082d56a1ead8a7368c9451b8d1e45ba51c",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ServicePlan",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:ea8061a19a815c96dcb77f2037379b535eaf60d94305a20b78ecb1145a7f9d9e",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.services.additionalProperties"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.services.additionalProperties"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.services.additionalProperties"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.services.additionalProperties"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.services.additionalProperties"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "justification": "Adds LANDO_ROUTER_HELPER_CLEANUP_PENDING for an approved but unfinished helper removal. Existing warning codes and their meaning are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:49adf3b17d0a204674a20dc06227f25c2b13ce62a1b0dfc11813e2596d616765",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

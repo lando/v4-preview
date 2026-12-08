@@ -1,0 +1,15 @@
+{
+  "justification": "The terminal result's tagged diagnostic adds optional duplicate YAML key positions. Stream frame variants and existing result records remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:ecafba54eb4e28401667f29a7870e94556034c48a8271ac35245dd0620bc3836",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

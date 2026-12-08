@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. The config-lint rule registry gains `service.system-database`, so `ConfigLintRuleId` gains one arm. Every previously registered rule identifier remains valid; only a database service whose `creds.database` names a system database of its family reports the new error.",
+  "changes": [
+    {
+      "fingerprint": "sha256:6d2f96cb7e45846d730a489662caeb5d2a384fe3a1e082a73c1b08251488800d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigLintRuleId",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

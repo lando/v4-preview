@@ -1,0 +1,31 @@
+{
+  "justification": "`lando global:config edit` results gain an output-only `merged` boolean that reports a three-way merge with changes made while the editor was open (#3352). Consumers that ignore unknown fields are unaffected.",
+  "changes": [
+    {
+      "fingerprint": "sha256:c5b3624960566d7d367ac4ae7dc5fb32a403b2de560824ee6eda7eeda19f9e78",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

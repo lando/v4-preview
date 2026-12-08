@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Registered command diagnostics embed ValidationIssue, which gains an optional authored line. Existing command descriptors remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:edf95cb91732e23e7a79e4e37e11c4573530f2de47f794d773cc6dfed1398f7e",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:RegisteredCommand",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

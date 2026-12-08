@@ -1,0 +1,19 @@
+{
+  "justification": "Unreleased. Events and renderer panel contexts embed plans or Landofiles that gain the optional service dotenv field. Existing payloads decode unchanged; absence means no dotenv file.",
+  "changes": [
+    {
+      "fingerprint": "sha256:6275c61a91af5482db0a42f60cfeca270c4c940abf4d146c9c8e178890cde814",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Doctor check details embed validation issues with an optional authored line. Existing detail members are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:f9619d81de63af79387f3cbeea0cba4583cc2ec8ea432a46faf2d976f6e68e15",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf"
+        }
+      ]
+    }
+  ]
+}

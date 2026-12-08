@@ -1,0 +1,51 @@
+{
+  "justification": "Unreleased. Embedded validation issues gain an optional authored line. No existing shutdown observation member or discriminator changes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e305b31019d24f07c1c747d00106e1cf28eed9e5b6701088dc4563d8811d1638",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf"
+        }
+      ]
+    }
+  ]
+}

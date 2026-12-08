@@ -1,0 +1,15 @@
+{
+  "justification": "ProviderSetupPlan and its closed provider-only change union are replaced by the open HostChange contract (with HostChangePlanEntry and HostChangeOutcome), which covers provider, CA, router, and core host changes with exact commands, consent class, requirement, and undo. The removed schema was never persisted and never shipped in a release.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e6fc8e5eea3ef67e2e0ccaa76dcd1e51aa3149709f9e21430f0f3a4bedaca28f",
+      "changeKind": "surface-removed",
+      "locations": [
+        {
+          "surface": "schema:ProviderSetupPlan",
+          "path": "$"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,211 @@
+{
+  "justification": "Unreleased. `app:config:lint` registers the `service.phpunit-env` rule, so `ConfigLintRuleId` gains one arm and every command result that embeds a validation issue's rule widens with it. Previously published rules and findings remain valid; consumers that switch on known rules can ignore the new one.",
+  "changes": [
+    {
+      "fingerprint": "sha256:ca67a08d2b55bb81438ae4dc998e24eb6ba31f085167b80616c55099a734439c",
+      "changeKind": "union-widened",
+      "locations": [
+        {
+          "surface": "command:app:cache:refresh",
+          "path": "$.unavailableTasks.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:config:lint",
+          "path": "$.violations.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:includes:verify",
+          "path": "$.failures.items.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:includes:verify",
+          "path": "$.failures.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf[1].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:meta:doctor",
+          "path": "$.checks.items.details.anyOf[1].rule.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:meta:global:destroy",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:meta:global:stop",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "command:meta:mcp",
+          "path": "$.diagnostics.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[0].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[1].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf[2].shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:CommandResultEnvelope",
+          "path": "$.error.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:CommandResultEnvelope",
+          "path": "$.error.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:ConfigLintResult",
+          "path": "$.violations.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:ConfigLintViolation",
+          "path": "$.rule.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:FileSyncQuiesceResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:ObservedBringDown",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:RegisteredCommand",
+          "path": "$.anyOf[2].diagnostic.anyOf[0].issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:ServiceShutdownObservation",
+          "path": "$.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.shutdownObservations.items.anyOf[2].diagnostic.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf[1].envelope.error.additionalErrors.items.issues.items.rule.anyOf"
+        },
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf[1].envelope.error.issues.items.rule.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "justification": "Authored support files select rendering by suffix and can use an options-only when condition instead of template or engine keys. Inherited-file drops remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:1f6fcd855a39c69efa572a10da1a6a417a22c5a43840b395529d70a5a9a84952",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:RecipeSource",
+          "path": "$.files.items.anyOf"
+        }
+      ]
+    }
+  ]
+}

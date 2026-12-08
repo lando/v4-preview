@@ -1,0 +1,15 @@
+{
+  "justification": "Help adds optional built-in examples and optional attachedValue metadata so callers can distinguish same-token value syntax from a mandatory flag. Existing help results still validate; no existing property or variant is removed.",
+  "changes": [
+    {
+      "fingerprint": "sha256:f07845b5644389bd904df7397f7dad6b02802072452c62b62f19054c7affb816",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

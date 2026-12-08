@@ -1,0 +1,15 @@
+{
+  "justification": "The optional router mapping in the effective global configuration reports its resolved port-helper policy. Existing router fields and authored files remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:f985f67f2dfc17cf7a61908cea5d815d3eb9644d0a3b4b4c491de9069064313d",
+      "changeKind": "property-added",
+      "locations": [
+        {
+          "surface": "schema:GlobalConfigView",
+          "path": "$.router.portHelper"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "justification": "Scratch registry v3 records whether a scratch owns a managed instance root or a historical source-root identity. Version 3 migrates v1 and v2 rows to layout legacy while preserving their recorded root, so destroy still withdraws the old route owner.",
+  "persistedState": [
+    {
+      "store": "scratch-registry",
+      "version": 3
+    }
+  ],
+  "changes": [
+    {
+      "fingerprint": "sha256:30746961593d48f95a9fad7efe9e9cd630f99e4621cd2cf421d9bd47d60c789b",
+      "changeKind": "property-added",
+      "locations": [
+        {
+          "surface": "persisted:scratch-registry",
+          "path": "$.items.layout"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,471 @@
+{
+  "justification": "RouteUrlPart.member gains publicPort and scheme so {{ services.<name>.publicPort }} and {{ services.<name>.scheme }} lower from the same route and authority as the URL. Every previously accepted value remains accepted. Applied-state v15 records the members; v14 records decode unchanged and need no rewrite.",
+  "changes": [
+    {
+      "fingerprint": "sha256:1059700fcf4bdfb65325f3b4c35938f4fa1ecc32982bca1b41274a3c8140780a",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:1285e9daabb908c32605069bb79e696cde481aefcdea29bedc4fc46176dfd7f1",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ToolingTaskInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:18b78a119ff9cefe6539f8d3074de0ca1faa77395c676517acc6942dbacf7625",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:1a9dd2dbe19311884936f5db311837bb5bd958738a193c66fa6ae1f866d2e1fa",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.toolingDefaults.anyOf"
+        },
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.toolingDefaults.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:33596574fb78d93fcff18cdf91fc8c41acd8859f5a2b686ce024ce795b9423f0",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:496709d3a144e273cc6a9f4088b11ae909e0915d90bfd9f1b9d1f011e68436c5",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.tooling.anyOf"
+        },
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.tooling.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:49957304057bfaaa70b89b57de2f98a9e7e6bd679e74a2efddac151b4189d6d6",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.additionalProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:51227b2792a9b9f51086837f09f4a26d1ea9741b091da8510f42837ef8a8cfbf",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ToolingVar",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:52e6e6aae1c4c81080173d5a3cb20f3ef69ba806e3b91b356db7e6ac22c1a84f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:690ff23be434e80377d8ea3ebbb5a52280b7eb4fa7d9f60796bd2590997c2ae3",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:AdminerServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:DotnetServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.toolingDefaults.env.anyOf"
+        },
+        {
+          "surface": "schema:LocalStackServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:MailhogServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:MailpitServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:MinIOServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:MssqlServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:MysqlServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:PhpMyAdminServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:PhpServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:RabbitMQServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfigInput",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.toolingDefaults.env.anyOf"
+        },
+        {
+          "surface": "schema:TomcatServiceConfig",
+          "path": "$.environment.anyOf"
+        },
+        {
+          "surface": "schema:ToolingDefaultsShape",
+          "path": "$.env.anyOf"
+        },
+        {
+          "surface": "schema:ToolingStepShape",
+          "path": "$.env.anyOf"
+        },
+        {
+          "surface": "schema:ToolingTaskShape",
+          "path": "$.env.anyOf"
+        },
+        {
+          "surface": "schema:VarnishServiceConfig",
+          "path": "$.environment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:696918242eece05b695c09f5a75e2762306a0066cbb986b7ec665393ce408946",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ToolingTaskShape",
+          "path": "$.cmds.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:7ce09687f75f10beea8373a799c3b28d6861be65ca2e4411b2d60919678f458e",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:a9f2a453a7b5567256123444fab22080cc8f02994a22f4c88eb837615a937be2",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.events.anyOf"
+        },
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.events.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:abd62667df9676750202d62e1ba8e2a7b8f00522c90dd2bddad238d17505613e",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:ToolingTaskShape",
+          "path": "$.vars.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c20a1dcc549eb9ea6a59529d55a0efb6e77a94413300fba232e63d89c24a633d",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.tooling.additionalProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.tooling.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c359630cefe8a878dab71241dd722444f7744b0247e629c1ee9e43ced6405443",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c6c45495e237671b3ce0f71f211745e889b7f02b656cd1595b96127f8b491890",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:e310a460b8b647cd716466b8a80eac615c4fd91fb8e6d46ecf589898121a501b",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:eb6a7d99814bbe316b0c5af340ea03444590e8ff92c67966fd976b37efabee3c",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.events.pre-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-init.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-start.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.post-stop.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-destroy.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-init.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-rebuild.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-restart.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-start.items.anyOf"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.events.pre-stop.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f32b6ae2ef742d02c289509d29538ce3bff8759b260baac8bb16570c6a2e640f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:faa58c628f0f3b65c9b33e3234733191b5bd4d34cb1da84fb542a10073b08357",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    }
+  ]
+}

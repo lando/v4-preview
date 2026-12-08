@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Embedded validation issues gain an optional authored line. No existing outcome member or discriminator changes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:08e526743cd59a2018149ca765ddd51ce147f6765029042c7544f5b0fe724050",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

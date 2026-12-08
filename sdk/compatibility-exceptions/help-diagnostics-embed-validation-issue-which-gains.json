@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Help diagnostics embed ValidationIssue, which gains an optional authored line, and the rebuild-failed tooling metadata error gains optional nested `failures` summaries (_tag, message, issues) so help shows every Landofile load failure. Existing help data remains valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:0425a5329b0522583098e030bd9f66688084ae9bab08df780fac05ce96842df9",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

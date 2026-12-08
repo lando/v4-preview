@@ -1,0 +1,15 @@
+{
+  "justification": "The source store adds file/<sha256>/ entries for pinned single-file build downloads, so GC reports them with kind \"file\". Existing git and archive rows and their meaning are unchanged; a consumer that switches on kind sees one new value.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e56d31e3f0d7af1f9d6be47278c17fce1d25d8dc0ca7a1aba53e4e2d7b213a47",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "command:meta:sources:gc",
+          "path": "$.entries.items.kind"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "justification": "The catalog adds 25 warning codes for previously uncoded Lando diagnostics. Existing codes, including the third-party fallback, remain valid; the event and command envelope still accept arbitrary publisher codes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:c9dc3d1ed6fc7ea2a539dc27a87522d00c3ae284d9354ed7334d68003b91856f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CommandWarningCode",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

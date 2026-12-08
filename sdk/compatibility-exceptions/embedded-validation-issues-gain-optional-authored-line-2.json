@@ -1,0 +1,35 @@
+{
+  "justification": "Unreleased. Embedded validation issues gain an optional authored line. Existing outcome members and discriminators are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:851f6d71d56af10dc070a87e77dde12e54c09ffd51271b2df3ad59449acd1a49",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:destroy",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "command:app:stop",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "command:apps:poweroff",
+          "path": "$.apps.items.landofileEvents.anyOf"
+        },
+        {
+          "surface": "schema:DestroyAppResult",
+          "path": "$.landofileEvents.anyOf"
+        },
+        {
+          "surface": "schema:LandofileEventsOutcome",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:StopAppResult",
+          "path": "$.landofileEvents.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "justification": "Unreleased. A Bun Shell script's cached load diagnostic now carries located, bounded, redacted front-matter issues so CLI help and MCP can name the key to fix; the help descriptor's tooling loadError union gains that arm. Existing arms are unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:902c86e424ef01dc776684753c05b8aabf3294e24506e4d238d30eba81eaf2eb",
+      "changeKind": "union-widened",
+      "locations": [
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].all.items.anyOf[1].loadError.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.common.items.anyOf[1].loadError.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.more.items.anyOf[1].loadError.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[0].sections.thisApp.items.anyOf[1].loadError.anyOf"
+        },
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf[1].target.anyOf[1].loadError.anyOf"
+        }
+      ]
+    }
+  ]
+}

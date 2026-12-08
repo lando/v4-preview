@@ -1,0 +1,15 @@
+{
+  "justification": "The meta:setup result becomes a union discriminated by dryRun: `lando setup --dry-run` returns the planned host changes (each with its exact commands and, when a step reads input, the manual commands a person can run instead), what this run would do with each (`approval`: approved, will-ask, will-skip, blocked, or not-offered) and the flags that approve it without a terminal (`approvedBy`), and how a run would get administrator access (`elevation`), while a finished setup adds dryRun: false and one hostChanges outcome per planned change, with the digest of any input a step piped to root. Consumers that read a finished setup keep every field they read before.",
+  "changes": [
+    {
+      "fingerprint": "sha256:75487d2b3b34df4dc3d0a8ad8412526be6cffea197511377c353ddbdd09f22d4",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:setup",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

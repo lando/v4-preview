@@ -1,0 +1,27 @@
+{
+  "justification": "Recipe init runs no authored commands and reads only declared support files from the acquired source. Author-controlled run and fetch allowlists are no longer applicable.",
+  "changes": [
+    {
+      "fingerprint": "sha256:0d1a8958c87d4604f7a257cd0a1b8c26391102a4491e450a7374b0bae2fe6910",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "schema:RecipeManifest",
+          "path": "$.fetchAllowlist"
+        },
+        {
+          "surface": "schema:RecipeManifest",
+          "path": "$.runs"
+        },
+        {
+          "surface": "schema:RecipeSource",
+          "path": "$.fetchAllowlist"
+        },
+        {
+          "surface": "schema:RecipeSource",
+          "path": "$.runs"
+        }
+      ]
+    }
+  ]
+}

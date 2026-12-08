@@ -1,0 +1,15 @@
+{
+  "justification": "RuntimeProvider.destroy is replaced by bringDown; its receipt is BringDownOutcome, whose removed arm carries the same volume counts, skipped volumes, and shutdown observations plus per-container receipts. No persisted state or command result embeds DestroyOutcome.",
+  "changes": [
+    {
+      "fingerprint": "sha256:e3a31ff71c2a207813701620699e6980c4e87a21848f7dff4b5e48eb571d1e85",
+      "changeKind": "surface-removed",
+      "locations": [
+        {
+          "surface": "schema:DestroyOutcome",
+          "path": "$"
+        }
+      ]
+    }
+  ]
+}

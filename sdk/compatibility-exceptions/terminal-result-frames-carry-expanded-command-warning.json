@@ -1,0 +1,15 @@
+{
+  "justification": "Unreleased. Terminal result frames carry the expanded CommandWarning with an optional issues array and ValidationIssue with an optional authored line; existing frames remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:3a612a41c7dbed7bafa30aff25197ed8c0d85e4bb2c957da61aad0e611f62067",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:StreamFrame",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

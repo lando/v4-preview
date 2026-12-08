@@ -1,0 +1,53 @@
+{
+  "justification": "Unreleased. Router routes are reported in a required `routes` list beside `connections`; `connections` holds listeners and publications only. A wildcard route is a `hostMatch: pattern` entry with no `url`. Scratch route entries use the same address fields (`host`, `protocol`, `pathPrefix`, `hostMatch`) in place of `hostname` and `scheme`. No persisted store embeds these shapes.",
+  "changes": [
+    {
+      "fingerprint": "sha256:10e1a7b7d05c78c09c71b229d7465162a76c79882247f0312d34c2bb170c5b23",
+      "changeKind": "union-narrowed",
+      "locations": [
+        {
+          "surface": "schema:ServiceInfo",
+          "path": "$.connections.items.anyOf"
+        },
+        {
+          "surface": "schema:StartedService",
+          "path": "$.connections.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:29a9f8e8f61be274ba3e87bba45621940e1b11c997ab655ccec86c61b1a180d1",
+      "changeKind": "property-added",
+      "locations": [
+        {
+          "surface": "schema:ServiceInfo",
+          "path": "$.routes"
+        },
+        {
+          "surface": "schema:StartedService",
+          "path": "$.routes"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:3f3fbc997520cd8343c7a31525bdef180816f510b6949bee7ce78bc86e6b8460",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:apps:scratch:info",
+          "path": "$.routes.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c19085596235bb598224f12a8b7519198903d80d5da8e9c8cebfde576c27ed26",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ServiceConnection",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

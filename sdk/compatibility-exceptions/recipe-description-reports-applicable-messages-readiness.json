@@ -1,0 +1,15 @@
+{
+  "justification": "Recipe description reports applicable messages in its readiness preview. It no longer exposes a separate list of executable hooks.",
+  "changes": [
+    {
+      "fingerprint": "sha256:d02a7f5bebb353bded8c42b85abc5b8c76c36951501e33b4a5f3d869870147d0",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "command:meta:recipes:describe",
+          "path": "$.postInit"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "justification": "Unreleased. LandoEvent and the renderer panel context carry CommandWarningCode, which gains the LANDO_DOTENV_NOT_WRITTEN arm. Existing event payloads decode unchanged.",
+  "changes": [
+    {
+      "fingerprint": "sha256:1e7fabaae9fa098d2e8c8c8a09f18cdf4857e26fee8bcb767374158c6a99b2db",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

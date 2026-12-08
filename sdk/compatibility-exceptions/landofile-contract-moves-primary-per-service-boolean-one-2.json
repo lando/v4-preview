@@ -1,0 +1,23 @@
+{
+  "justification": "Unreleased Landofile contract moves primary from a per-service boolean to one optional top-level service name. Removed authored keys receive a source-located rename diagnostic; other fields and union discriminants retain their meaning. Separately, a registered safe whole-file suffix opts a recipe support file into rendering, so plain sources copy byte-for-byte without a template flag.",
+  "changes": [
+    {
+      "fingerprint": "sha256:3c32c1df9c8a796d1341474d3e9917f94381971af8f9abf006a12b89a158f2c4",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "schema:RecipeManifest",
+          "path": "$.files.items.template"
+        },
+        {
+          "surface": "schema:ServiceConfig",
+          "path": "$.primary"
+        },
+        {
+          "surface": "schema:ServiceConfigInput",
+          "path": "$.primary"
+        }
+      ]
+    }
+  ]
+}

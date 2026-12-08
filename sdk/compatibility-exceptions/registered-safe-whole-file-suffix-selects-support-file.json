@@ -1,0 +1,15 @@
+{
+  "justification": "A registered safe whole-file suffix selects the support-file engine. The recipe cannot override that choice with an engine field.",
+  "changes": [
+    {
+      "fingerprint": "sha256:442ad6cb765babff44faaf5d487bbbf1fff2fa921ea70b8d00828bc6e8fe5509",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "schema:RecipeManifest",
+          "path": "$.files.items.engine"
+        }
+      ]
+    }
+  ]
+}

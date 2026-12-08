@@ -1,0 +1,31 @@
+{
+  "justification": "`lando app:config edit` results gain an output-only `merged` boolean that reports a three-way merge with changes made while the editor was open (#3352). The union's other members are unchanged; consumers that ignore unknown fields are unaffected.",
+  "changes": [
+    {
+      "fingerprint": "sha256:d1dea99d326baf6fa7debf3634089eaf6cc886dfa0551ff1ac097cdd25bac24d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

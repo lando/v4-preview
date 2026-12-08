@@ -1,0 +1,253 @@
+{
+  "justification": "Unreleased. A scheduled job's run now rejects an empty command: an empty string, an empty list, or a list whose first item is empty, because the scheduler in Lando's container helper cannot start one and the Landofile load must refuse what the scheduler refuses. Every other previously accepted run still decodes. The same unreleased branch adds the optional schedule job overlap key, an added optional field with no default that changes nothing when omitted. Each listed surface embeds the service schedule schema, so each union changed by those two edits alone.",
+  "changes": [
+    {
+      "fingerprint": "sha256:27e48e120a2d350be30501d13f1a85e43c188418ae52f88dd372d91c73908a26",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:51c449816a0059e95ed1fa1841d7d5bcde170365fdf8c3c25e81b4e89501be98",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:5d676fe6e52995f0e565e180417adc8adbc8873934c9747b9268c7641e1b1475",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:7011e277a9e5b210dc44dd4c1f32e1e3ddc9a78b63a348bbbe3c04993570a994",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:9c937eb7f6e03ceace9b63d2facc181bb618a1de9ca12d8ff85a14620c27fc6e",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:a117b14845933c1e37facf38d742760622d03faebe5eb217e9d8e08acc3c197e",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.services.patternProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.services.patternProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.services.patternProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:a86dc739a2a71e5ef280a496d0869ce5eb0c0c0d6248662906f3e4023547bc70",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:ddc54af3118465075ec56f51b62c9c3ac6eda2c4ce5e01cb8381dccfa6db1d75",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:AdminerServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:DotnetServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:LocalStackServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:MailhogServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:MinIOServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:MssqlServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:MysqlServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:PhpMyAdminServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:PhpServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:RabbitMQServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:ScheduleConfig",
+          "path": "$.items.run.anyOf"
+        },
+        {
+          "surface": "schema:ScheduleJob",
+          "path": "$.run.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:ServiceConfigInput",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:TomcatServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        },
+        {
+          "surface": "schema:VarnishServiceConfig",
+          "path": "$.schedule.items.run.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:de88665d1dadcf54c8ded03c489a18dcc8fc6d4e2b06ad08260f790b1d958f85",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:dfde23c73f0eab3d8ca67dfe3e08c513b9a4870dd1d6ac6b0d02ab9640beed0c",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:ed5f0551f654cdc6eea254e1bd582c670287721daa2e4740b02461b1251da1a8",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.services.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f26717d063cbc08897fa79c4e8b31dd3ce1c57903aba4100751cb3c3ea883c91",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "justification": "Recipe prompts use literal choices. The retired choicesFrom field executed a command; declarative choice sources are tracked separately in #2511.",
+  "changes": [
+    {
+      "fingerprint": "sha256:de172e3030474f130dd5307aace84f72e6f371bd14a6ae23c0fc1fb2175e619f",
+      "changeKind": "property-removed",
+      "locations": [
+        {
+          "surface": "schema:PromptSpec",
+          "path": "$.choicesFrom"
+        },
+        {
+          "surface": "schema:RecipeManifest",
+          "path": "$.prompts.items.choicesFrom"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "justification": "The tagged diagnostic nested in shutdown observations adds optional duplicate YAML key positions. Existing bring-down outcomes remain valid.",
+  "changes": [
+    {
+      "fingerprint": "sha256:0d7608fdac438112d08e2cfc5953ec14250fe2bcb618ea31f0223b3b9827fc64",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:BringDownOutcome",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

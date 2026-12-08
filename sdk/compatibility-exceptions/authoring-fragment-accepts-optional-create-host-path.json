@@ -1,0 +1,15 @@
+{
+  "justification": "The authoring fragment accepts optional createHostPath on expanded bind mounts and its usual layered expressions and directives. Previously authored fragments still validate.",
+  "changes": [
+    {
+      "fingerprint": "sha256:48fca07d31a181ba4afec3240cdb77a8158b89035a5f27529936b4bf6aa0fd52",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    }
+  ]
+}

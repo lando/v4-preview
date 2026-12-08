@@ -1,0 +1,15 @@
+{
+  "justification": "RuntimeProvider.removeObservedService is replaced by bringDownObserved; its receipt is ObservedBringDown, which reports the per-container action with the same optional shutdown observations. No persisted state or command result embeds ObservedServiceRemoval.",
+  "changes": [
+    {
+      "fingerprint": "sha256:43430e15d11d83ee90f5aa79ac01074420307ccec3d6137498ccc0d0c8a1ccb6",
+      "changeKind": "surface-removed",
+      "locations": [
+        {
+          "surface": "schema:ObservedServiceRemoval",
+          "path": "$"
+        }
+      ]
+    }
+  ]
+}
