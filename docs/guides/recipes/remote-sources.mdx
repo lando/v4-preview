@@ -322,15 +322,15 @@ lando init --source=git --url=https://github.com/acme/lando-recipes.git@v2.1.0 -
 
 A recipe's `extends:` takes the same suffix, such as `extends: github:acme/lando-recipes/drupal@v2.1.0`.
 
-Public HTTP and HTTPS Git sources work without installing Git on your host, including recipes inherited through `extends:`. SSH and local Git repositories still use host Git. See [Init from a remote recipe](../cli/init-from-remote.mdx#git) if the HTTPS repository requires credentials.
+Lando fetches HTTP and HTTPS repositories itself, so they work without Git installed on your host, including recipes inherited through `extends:`. SSH URLs and local repository paths use host Git, and Lando lets host Git use only the protocol the URL names, so a `url.<base>.insteadOf` rewrite in your Git config can't send an SSH source over another transport. Other URL forms, such as `ext::`, fail with `invalid-locator` before Git runs. If a server moves the repository and redirects to its new URL, Lando follows the redirect for the whole fetch but refuses one from HTTPS to plain HTTP. See [Init from a remote recipe](../cli/init-from-remote.mdx#git) if the HTTPS repository requires credentials.
 
 Lando fetches the selected ref, shallow and without following other tags, drops the `.git` directory, and stores the tree in the source store under your user cache root at `sources/git/<commitSha>/`. Tarball and npm recipes land in the same store at `sources/archive/<sha256>/`, where `<sha256>` is the digest of the downloaded archive. Landofile remote includes and plugin installs use the same store, so one fetch serves all of them. A full commit SHA that's already stored is reused without touching the network, as is a tarball whose `--checksum` matches a stored archive.
 
 For a branch, tag, or default branch, Lando checks the remote's current commit on every init. Annotated tags resolve to the commit they point to. If that commit is already stored, Lando reuses its tree; otherwise it fetches the ref. Ambiguous names go through fetch so Git resolves them.
 
-If an HTTP(S) fetch fails temporarily, for example because the connection times out or the server is temporarily unavailable, `lando init` can warn and reuse a cached commit for the same URL and ref. That also applies to a remote `extends:` parent on a branch or tag. Authentication failures, missing repositories, malformed responses, and integrity failures do not trigger this HTTP(S) fallback. Host Git can still reuse a cached floating ref after a fetch failure. A full commit SHA never substitutes another commit.
+If an HTTP(S) fetch fails temporarily, for example because the connection times out or the server is temporarily unavailable, `lando init` warns and reuses the commit it cached for the same URL and ref. That also applies to a remote `extends:` parent on a branch or tag. Authentication failures, missing repositories, malformed responses, and integrity failures don't fall back. An SSH fetch falls back the same way after any failure other than authentication. A full commit SHA never substitutes another commit.
 
-Host Git does not prompt interactively. Authentication failures surface as `RecipeSourceError` with kind `auth`. An invalid ref fails before acquisition begins.
+Git never prompts for a password or passphrase. An authentication failure surfaces as `RecipeSourceError` with kind `auth`, after `lando init` has offered your Git credential helper for an HTTPS recipe URL you named. An invalid ref fails before acquisition begins.
 
 Init copies the recipe files out of the store into your app, so nothing in your app points back at it. Store entries are immutable once written.
 

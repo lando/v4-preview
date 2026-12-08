@@ -27,10 +27,8 @@ lando init --source=git --url=<git-url>
 ```
 
 Fetches the repository's default branch, then reads `recipe.yml` from its
-root. Public HTTP and HTTPS Git sources work without installing Git. SSH
-sources use host Git. If the HTTPS server asks for credentials, pass
-`--git-credential-helper` to allow your configured host Git helper for that
-direct recipe URL. This does not grant helpers to inherited recipes or redirects.
+root. Lando fetches HTTP and HTTPS repositories itself, so you don't need Git
+installed for them. SSH URLs and local repository paths use host Git.
 Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
 `--url=https://github.com/acme/lando-recipes.git@v2.1.0`. Add `--path` when
 `recipe.yml` lives in a subdirectory of a monorepo:
@@ -38,6 +36,20 @@ Append `@ref` to the URL for a tag, branch, or full commit SHA, such as
 ```sh
 lando init --source=git --url=<git-url> --path=packages/my-recipe
 ```
+
+A private HTTPS repository asks for credentials. In a terminal, `lando init`
+then asks whether host Git may use your Git credential helper for that server,
+and retries the fetch when you agree. Pass `--git-credential-helper` to agree
+up front, such as in CI or with `--no-interactive`:
+
+```sh
+lando init --source=git --url=https://github.com/acme/private-recipes.git --git-credential-helper
+```
+
+This needs Git installed, and it covers only the recipe URL you named. A
+recipe's `extends:` parents and Landofile includes are always fetched without
+your credentials, and Lando never follows a redirect to another server with
+them. `--yes` answers the question no.
 
 ## tarball
 

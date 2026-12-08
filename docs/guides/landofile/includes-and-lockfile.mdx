@@ -246,9 +246,10 @@ includes:
 `github:acme/lando-shared/fragments/php.yml@v1.2.0` is the same include as
 one string. Git sources can also be `https://`, `git+https://`, `ssh://`,
 `git+ssh://`, or `git@host:owner/repo.git` URLs with the fragment in `path:`;
-put `@ref` after the URL. Public HTTP and HTTPS Git sources work without
-host Git. HTTPS includes do not invoke Git credential helpers; for a private
-repository, use its explicit SSH URL with host Git. For an npm include,
+put `@ref` after the URL. Lando fetches `https://` includes itself, without
+host Git and without your Git credentials, so a project's Landofile can't sign
+in to a server as you. For a private repository, use its SSH URL: Lando runs
+host Git for it, which signs in with your SSH keys. For an npm include,
 `version:` is an exact
 published version or a dist-tag, such as `version: 1.2.0` or `version: next`
 on `source: npm:@acme/lando-fragments`; a semver range such as `^1.2.0` is

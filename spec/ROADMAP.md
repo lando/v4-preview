@@ -98,7 +98,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | One source locator for `init` | §23.3 | Not started | `init` still uses `--source` flags. Tracked in #2503. |
 | `lando` whole-file blocks; interpreter-only bundled engines | §7.3 | Partial | The core engine and bundled Mustache run in the compiled CLI. Handlebars is no longer bundled. The project-template file consumer is tracked separately below. |
 | Project host approval | §7.9 | Not started | Tracked in #2498. |
-| Git over HTTPS without host git | §12.8 | Not started | Source acquisition spawns host `git`. |
+| Git over HTTPS without host git | §12.8 | Built | HTTP(S) recipes, `extends:` parents, includes, and build sources use the bundled Git implementation; SSH and local sources use host Git. Template run snapshots and `gitInit` use it when `lando create` steps land (#2469). |
 | Readiness scheduler extraction | §5.3, §10.5.1 | Not started | Providers still run readiness attempts inline. |
 | Durable readiness last-proof storage | §6.10 | Not started | Needs an identity and invalidation design first. |
 | Full Bun config-source isolation for child processes | §9.6 | Not started | Network and CA projection are built. |
