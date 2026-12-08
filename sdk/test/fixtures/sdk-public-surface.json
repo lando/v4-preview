@@ -976,6 +976,7 @@
       "SqlConfirmRequiredError",
       "SqlCredentialAdminAuthError",
       "SqlCredentialApplyError",
+      "SqlCredentialFailureKind",
       "SqlCredentialMember",
       "SqlCredentialTargetError",
       "SqlDatabasePathError",

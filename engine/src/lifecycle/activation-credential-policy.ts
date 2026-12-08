@@ -29,6 +29,7 @@ export type CredentialFailure = {
     | "unavailable";
   readonly detail: string;
   readonly guidance?: string;
+  readonly kind?: SqlCredentialApplyError["kind"];
   readonly mutation?: SqlCredentialApplyError["mutation"];
   readonly completed?: SqlCredentialApplyError["completed"];
   readonly exitCode?: number;
@@ -114,7 +115,7 @@ export const credentialGateError = (
   { consumer, dependency }: HealthyDependency,
   failure: CredentialFailure,
 ) => {
-  const { reason, mutation, completed, exitCode } = failure;
+  const { reason, kind, mutation, completed, exitCode } = failure;
   return new ServiceStartError({
     providerId,
     operation: "database-credential-convergence",
@@ -122,6 +123,7 @@ export const credentialGateError = (
     details: {
       dependency,
       reason,
+      ...(kind === undefined ? {} : { kind }),
       ...(mutation === undefined ? {} : { mutation }),
       ...(completed === undefined ? {} : { completed }),
       ...(exitCode === undefined ? {} : { exitCode }),

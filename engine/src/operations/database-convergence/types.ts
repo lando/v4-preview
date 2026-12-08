@@ -1,4 +1,8 @@
-import type { SqlCredentialApplyError, SqlCredentialMember } from "@lando/sdk/errors";
+import type {
+  SqlCredentialApplyError,
+  SqlCredentialFailureKind,
+  SqlCredentialMember,
+} from "@lando/sdk/errors";
 import type { DatabaseClientCheckState, DatabaseConnection, ServiceName } from "@lando/sdk/schema";
 import type { Effect } from "effect";
 
@@ -43,7 +47,11 @@ export interface AdapterContext {
   };
   readonly service: ServiceName;
   readonly run: (request: ClientRequest) => Effect.Effect<ClientResult, SqlCredentialApplyError>;
-  readonly failure: (message: string, exitCode?: number, kind?: "transient") => SqlCredentialApplyError;
+  readonly failure: (
+    message: string,
+    exitCode?: number,
+    kind?: SqlCredentialFailureKind,
+  ) => SqlCredentialApplyError;
 }
 
 export interface CredentialAdapter {
