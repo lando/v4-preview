@@ -29,6 +29,11 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
+import {
+  attemptActivationCredential,
+  boundCredentialAttempt,
+  credentialBudgetMs,
+} from "../../src/lifecycle/activation-credential-attempt.ts";
 import { makeActivationCredentialWorker } from "../../src/lifecycle/activation-credentials.ts";
 import {
   readCredentialConvergenceFailures,
@@ -891,6 +896,75 @@ test("converges after a transient preflight exec failure", async () => {
   expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).not.toContain(
     "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
   );
+});
+
+test.each([
+  { dispatched: false, retried: true, expected: { kind: "verified" } },
+  {
+    dispatched: true,
+    retried: false,
+    expected: { kind: "failed", failure: { reason: "apply", kind: "transient", mutation: "possible" } },
+  },
+] as const)(
+  "a transient refusal of a read is retried only while no write was dispatched (dispatched: $dispatched)",
+  async ({ dispatched, retried, expected }) => {
+    const { target, db, provider, withServices } = activation("mssql");
+    if (db.connection === undefined) throw new TypeError("Expected the fixture connection");
+    const desired = db.connection;
+    const exec = mssqlExec({ databaseExists: false });
+    let refused = 0;
+    const attempt = await Effect.runPromise(
+      withServices(
+        boundCredentialAttempt({
+          providerId: provider.id,
+          budgetMs: credentialBudgetMs("mssql"),
+          work: (evidence) =>
+            Effect.gen(function* () {
+              // The read below is the first exec this attempt makes; only the evidence differs.
+              if (dispatched)
+                yield* evidence.run(
+                  Effect.succeed({ stdout: "", stderr: "", exitCode: 1, state: "unverified" }),
+                );
+              return yield* attemptActivationCredential({
+                plan: target,
+                service: db,
+                provider: {
+                  ...provider,
+                  execStream: (execTarget, options) => {
+                    if (refused++ === 0) return sqlcmdReply(sqlServerLoginTimeout);
+                    return exec(execTarget, options);
+                  },
+                },
+                desired,
+                session: resolvingSession,
+                adminSeedRoot: "/nonexistent",
+                mutationEvidence: evidence,
+              });
+            }),
+        }),
+      ),
+    );
+
+    expect(attempt).toMatchObject(expected);
+    expect(refused > 1).toBe(retried);
+  },
+);
+
+test("a refusal while verifying acknowledged writes reports the verify phase and is not retried", async () => {
+  const { run, warnings } = activation("mssql");
+  const state = {
+    databaseExists: false,
+    verificationResponse: sqlcmdReply(sqlServerLoginTimeout),
+  };
+  await run("created", mssqlExec(state));
+
+  expect(await Effect.runPromise(warnings.list)).toMatchObject([
+    { code: "LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE" },
+    {
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      context: { reason: "verify", kind: "transient", mutation: "partial", completed: "database" },
+    },
+  ]);
 });
 
 const sqlcmdReply = (stderr: string, exitCode = 1) =>

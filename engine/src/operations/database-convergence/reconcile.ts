@@ -131,27 +131,31 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   });
   if (systemDatabase !== undefined) return yield* systemDatabase;
   const observed = yield* observeTarget(input);
-  let phase: SqlCredentialApplyError["phase"] = "preflight";
   const evidence = input.mutationEvidence ?? makeCredentialMutationEvidence();
-  const failure: AdapterContext["failure"] = (message, exitCode, kind) => {
-    const snapshot = evidence.snapshot();
-    return new SqlCredentialApplyError({
-      service: service.name,
-      family,
-      phase,
-      message,
-      ...snapshot,
-      ...(kind === undefined ? {} : { kind }),
-      ...(kind === "transient" && phase === "preflight" && snapshot.mutation === "none"
-        ? { retryable: true }
-        : {}),
-      ...(exitCode === undefined ? {} : { exitCode }),
-      remediation:
-        snapshot.mutation !== "none"
-          ? "Preview the database state before retrying; do not reset the volume."
-          : remediationBeforeWrite(kind),
-    });
-  };
+  // The write evidence, not the code position, decides whether a failure may be retried:
+  // until a write is dispatched every failure is preflight, afterwards apply. Verification
+  // builds its own failures, so a check after the writes always reports `verify`.
+  const failureIn =
+    (stage: "converge" | "verify"): AdapterContext["failure"] =>
+    (message, exitCode, kind) => {
+      const snapshot = evidence.snapshot();
+      const phase = stage === "verify" ? "verify" : snapshot.mutation === "none" ? "preflight" : "apply";
+      return new SqlCredentialApplyError({
+        service: service.name,
+        family,
+        phase,
+        message,
+        ...snapshot,
+        ...(kind === undefined ? {} : { kind }),
+        ...(kind === "transient" && phase === "preflight" ? { retryable: true } : {}),
+        ...(exitCode === undefined ? {} : { exitCode }),
+        remediation:
+          snapshot.mutation !== "none"
+            ? "Preview the database state before retrying; do not reset the volume."
+            : remediationBeforeWrite(kind),
+      });
+    };
+  const failure = failureIn("converge");
   const resolve = Effect.fnUntraced(function* (value: typeof creds.rootPassword, required: boolean) {
     if (value === undefined) return undefined;
     const result = yield* settleOrdinaryFailure(
@@ -186,7 +190,9 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
   const oldPassword = yield* resolve(old.password, false);
   const oldRoot = yield* resolve(old.rootPassword, false);
   const target = { app: plan.id, service: service.name, plan, expectedContainerId: observed.containerId };
-  const run = credentialClient({ provider, target, family, failure });
+  const clientFor = (stageFailure: AdapterContext["failure"]) =>
+    credentialClient({ provider, target, family, failure: stageFailure });
+  const run = clientFor(failure);
   let managedPassword: string | undefined;
   if (family === "postgres") managedPassword = "";
   else {
@@ -367,8 +373,6 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
             ? yield* managedAccess.adoption(admin, managed)
             : undefined;
         if (!Equal.equals(adoption, confirmedAdoption)) return yield* stale;
-        // Everything above only reads; the first write below ends the preflight.
-        phase = "apply";
         if (confirmedAdoption !== undefined && managedAccess !== undefined && managed !== undefined) {
           yield* sameObservation();
           const result = yield* evidence.run(run(confirmedAdoption));
@@ -385,8 +389,14 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
           if (response.exitCode !== 0)
             return yield* failure("The database declined a credential change.", response.exitCode);
         }
-        phase = "verify";
         yield* sameObservation();
+        const verifyFailure = failureIn("verify");
+        const verification = adapters[family]({
+          ...context,
+          failure: verifyFailure,
+          run: clientFor(verifyFailure),
+        });
+        const verifyingManaged = managed === undefined ? undefined : verification.managed;
         const verifier =
           (family === "mssql" && admin.user === "sa" && changedMembers.includes("password")) ||
           ((family === "postgres" || family === "mongodb") &&
@@ -400,12 +410,14 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
               ? { ...admin, password: rootPassword }
               : admin;
         if (
-          !(managed !== undefined && managedAccess !== undefined
-            ? yield* managedAccess.prove(managed)
-            : (yield* adapter.admin(verifier)) === "accepted") ||
-          (yield* adapter.verify(managed ?? verifier)).length !== 0
+          !(managed !== undefined && verifyingManaged !== undefined
+            ? yield* verifyingManaged.prove(managed)
+            : (yield* verification.admin(verifier)) === "accepted") ||
+          (yield* verification.verify(managed ?? verifier)).length !== 0
         ) {
-          return yield* failure("The database catalog or fresh login did not match the requested changes.");
+          return yield* verifyFailure(
+            "The database catalog or fresh login did not match the requested changes.",
+          );
         }
         return {
           ...preview,
