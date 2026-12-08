@@ -1,4 +1,4 @@
-import type { LandofileLoadFailure, LandofileValidationError } from "@lando/sdk/errors";
+import type { CapabilityError, LandofileLoadFailure, LandofileValidationError } from "@lando/sdk/errors";
 import { type LogSource, type PortNumber, ServiceName, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { loadTopLevelEnvFiles } from "./env-files.ts";
@@ -28,6 +28,9 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const appSlug =
     input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name ?? "app", appRoot);
   const issues: PlannerIssue[] = [];
+  // A service type's capability refusal stays typed for planning, so a caller holding a stricter
+  // capability set can ask a provider that may have the capability.
+  const capabilityRefusals: CapabilityError[] = [];
   const record = (error: LandofileValidationError) => {
     const attributed = error.issues.map((issue) =>
       attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
@@ -104,8 +107,8 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       context,
     }).pipe(
       Effect.map((seed) => ({ _tag: "Resolved" as const, seed })),
-      Effect.catchTag(["LandofileValidationError", "ConfigExpressionError"], (error) =>
-        error._tag === "LandofileValidationError" || input.mode === "diagnostic"
+      Effect.catchTag(["LandofileValidationError", "CapabilityError", "ConfigExpressionError"], (error) =>
+        error._tag !== "ConfigExpressionError" || input.mode === "diagnostic"
           ? Effect.succeed({ _tag: "Unavailable" as const, error })
           : Effect.fail(error),
       ),
@@ -121,6 +124,19 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
         case "LandofileValidationError":
           unavailable.set(name, record(resolved.error));
           break;
+        case "CapabilityError": {
+          const { key, message, remediation } = resolved.error;
+          const issue = attributePlannerIssue(input.provenance, {
+            path: ["services", name, ...(key === undefined ? [] : key.split("."))],
+            rule: "landofile.capability",
+            message,
+            suggestion: remediation,
+          });
+          if (input.mode === "diagnostic") issues.push(issue);
+          else capabilityRefusals.push(resolved.error);
+          unavailable.set(name, [issue]);
+          break;
+        }
       }
       continue;
     }
@@ -146,6 +162,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     topLevelEnvFiles,
     serviceCredsScope,
     issues,
+    capabilityRefusals,
     unavailable,
     skippedServices,
     document: { ...landofile, services: documents },

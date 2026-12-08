@@ -338,6 +338,8 @@ export const resolveKnownEventSet = Effect.fn("AppPlanner.discover")(function* (
       if (invalid !== undefined) return yield* Effect.fail(invalid);
     }
   }
+  const [refusal] = result.resolution.capabilityRefusals;
+  if (refusal !== undefined) return yield* Effect.fail(refusal);
   const invocationSites = yield* invocationSitesOf(result.resolution);
   const issues = [
     ...(result._tag === "Invalid" ? result.issues : []),
