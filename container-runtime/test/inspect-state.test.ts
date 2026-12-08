@@ -40,7 +40,7 @@ const plan: AppPlan = {
   extensions: {},
 };
 
-test("projects mounts and connections from one container inspect request", async () => {
+test("projects mounts, connections, and stop settings from one container inspect request", async () => {
   const requests: string[] = [];
   const result = await Effect.runPromise(
     inspect(
@@ -55,6 +55,7 @@ test("projects mounts and connections from one container inspect request", async
                 status: 200,
                 body: JSON.stringify({
                   State: { Running: true },
+                  Config: { StopSignal: "2", StopTimeout: 7 },
                   Mounts: [{ Type: "volume", Name: "db", Destination: "/data", RW: true }],
                   NetworkSettings: { Ports: { "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "8080" }] } },
                 }),
@@ -74,6 +75,7 @@ test("projects mounts and connections from one container inspect request", async
     status: "present",
     bindings: [{ port: 80, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 8080 }],
   });
+  expect(result.stop).toEqual({ signal: "SIGINT", gracePeriodSeconds: 7 });
 });
 
 test("marks mounts missing only when the container is absent", async () => {
@@ -89,6 +91,7 @@ test("marks mounts missing only when the container is absent", async () => {
   );
   expect(result.status).toBe("absent");
   expect(result.mounts).toEqual({ status: "missing" });
+  expect(result).not.toHaveProperty("stop");
 });
 
 test.each([{}, { State: {} }, { State: { Status: "unrecognized" } }])(

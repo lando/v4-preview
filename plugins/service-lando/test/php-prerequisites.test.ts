@@ -7,6 +7,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import {
   PHP_APT_PACKAGE_PINS,
+  PHP_BASELINE_STEP_ID,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
   PHP_FEATURE_ID,
@@ -110,10 +111,6 @@ describe("stock PHP prerequisite plan", () => {
     expect(wpCli?.user).toBe("root");
     expect(wpCli?.buildKeyInputs).toEqual({
       wpCli: { version: PHP_WP_CLI.version, sha256: PHP_WP_CLI.sha256 },
-      wordpressIni: {
-        path: "/usr/local/etc/php/conf.d/50-lando-wordpress.ini",
-        content: "memory_limit = 512M\n",
-      },
     });
     expect(wpCli?.acquisitions).toMatchObject([
       {
@@ -127,19 +124,15 @@ describe("stock PHP prerequisite plan", () => {
     expect(plan.environment.WP_CLI_ALLOW_ROOT).toBe("1");
   });
 
-  for (const via of ["apache", "fpm", "cli"]) {
-    test(`provisions overridable WordPress memory defaults when serving via ${via}`, async () => {
-      // Given / When: compose stock PHP 8.4 for each WordPress serving mode.
-      const plan = await composePhpPlan({ framework: "wordpress", via }, php84ServiceType);
-      const wpCli = buildStepsFor(plan).find((step) => step.id === "service-lando.php:wp-cli");
+  test("leaves WordPress PHP settings to the stock baseline instead of a framework ini", async () => {
+    // Given / When: compose stock PHP with the WordPress framework.
+    const steps = buildStepsFor(await composePhpPlan({ framework: "wordpress" }, php84ServiceType));
+    const wpCli = steps.find((step) => step.id === "service-lando.php:wp-cli");
 
-      // Then: PHP receives a newline-terminated drop-in before user zz-custom.ini files.
-      expect(wpCli?.command).not.toMatch(/[\r\n\p{Cc}]/u);
-      expect(wpCli?.command).toContain(
-        "printf '%s\\n' 'memory_limit = 512M' > /usr/local/etc/php/conf.d/50-lando-wordpress.ini",
-      );
-    });
-  }
+    // Then: the WP-CLI step writes no ini drop-in; the framework-neutral baseline still applies.
+    expect(JSON.stringify(wpCli?.command)).not.toContain("conf.d");
+    expect(steps.some((step) => step.id === PHP_BASELINE_STEP_ID)).toBe(true);
+  });
 
   for (const overrides of [
     {},

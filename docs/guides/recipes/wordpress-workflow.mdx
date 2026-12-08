@@ -30,7 +30,7 @@ lando exec appserver -- printenv WP_HOME
 
 ## Confirm the tools
 
-`framework: wordpress` installs pinned WP-CLI on stock PHP services and sets `WP_CLI_ALLOW_ROOT=1`, so `lando wp` works with Lando's root tooling user. It also writes `/usr/local/etc/php/conf.d/50-lando-wordpress.ini` with `memory_limit = 512M` for WP-CLI and web requests. Custom images supply their own tools and settings. Want a different limit? [Mount a later drop-in](../services/php-customization.mdx#mount-a-custom-phpini) such as `zz-custom.ini`.
+`framework: wordpress` installs pinned WP-CLI on stock PHP services and sets `WP_CLI_ALLOW_ROOT=1`, so `lando wp` works with Lando's root tooling user. Like every stock PHP service, `appserver` also gets [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 512M memory limit for WP-CLI and web requests, and uploads of up to 100 MB in the media library. Custom images supply their own tools and settings. Want different limits? Set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx) and [Change upload size limits](../services/php-upload-limits.mdx).
 
 ```sh
 lando wp --info
@@ -77,7 +77,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, `memory_limit = 512M`, Apache on port `80`, depends on `database` (and `cache` with Redis) |
+| `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80`, depends on `database` (and `cache` with Redis) |
 | `database` | `type: mariadb` (MariaDB 11.4) |
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
 | Tooling | `lando wp`, `lando wp-install`, `lando wp-replace-url`, and `lando composer` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
@@ -292,6 +292,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
 - [Run a WordPress multisite network on subdomains](wordpress-multisite.mdx)
 - [Compile PHP theme assets with Node](../services/node-theme-assets.mdx)
 - [Install an extra PHP extension](../services/php-customization.mdx)
+- [Change upload size limits](../services/php-upload-limits.mdx)
 - [Run build steps as root or as your app user](../services/build-steps.mdx)
 - [Import and export app databases](../tooling/db-import-export.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

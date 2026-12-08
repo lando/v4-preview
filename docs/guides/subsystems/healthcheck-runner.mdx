@@ -19,6 +19,8 @@ Execution metadata `target: service | host` and `user: ContainerUser` survives e
 
 Literal `false` reads back as `false` in `lando app:config`. Disabled objects (`disable: true`, `test: [NONE]`, `kind: none`) retain normalized settings and execution metadata as `kind: none` when any remain; an otherwise empty disabled object becomes `false`. Executable fields are dropped, but malformed commands, retries, or durations still fail validation, and disabling cannot hide unsupported native execution metadata. Conflicting Lando and Compose fields in one source fail validation. Across layers, lint warns and Lando fields take precedence, so an inherited `command:` wins over `disable: true`. Use literal `false` to replace a lower probe and turn it off. Disabled objects merge as ordinary mappings and inherited siblings remain subject to validation.
 
+Native `healthcheck` durations must be 0 or at least 1 ms of whole nanoseconds after rounding, and fit the safe-integer nanosecond range. Lint and planning report any other authored value as `landofile.healthcheck` with reason `duration-out-of-range` at the field the author wrote (`interval` or `intervalSeconds`, and so on), after expressions resolve and Lando-over-Compose precedence applies. A disabled native probe lowers only its start interval, so only `start_interval` or `startIntervalSeconds` is checked there. Container lowering applies the same rule and refuses a contributed probe that planning never saw with `ProviderConfigError` before provider action. Readiness timing has no floor.
+
 ```yaml
 services:
   db:
@@ -63,7 +65,7 @@ Lando 3 API-4 and raw-service conversion maps every supported top-level `healthc
 
 A type-owned command probe can carry `target: EndpointRef` for one of its declared listeners. Port and transport identify the listener. The shared compiler supplies `LANDO_PROBE_HOST` and `LANDO_PROBE_PORT` from managed network intent: the service alias on a private bridge, or its canonical qualified alias on a shared-only network. It never discovers an interface address or falls back to loopback. Unavailable topology and reserved or overridden service DNS fail planning before provider action. A contributed probe keeps dialling the service's own listener even when the author narrowed or hid its `endpoints:`, because those replace exposure and routing, not the port the daemon listens on. Custom untargeted commands receive no injected target.
 
-Direct runner calls with a targeted probe must pass the full app plan as the fourth argument: `runner.run(probe, appPlan.id, serviceName, appPlan)`. Provider create requests, Compose output, dependency gates, and the engine runner share the compiler, so their target and command cannot drift independently.
+Direct runner calls with a targeted probe must pass the full app plan as the fourth argument: `runner.run(probe, appPlan.id, serviceName, appPlan)`. Provider create requests, dependency gates, and the engine runner share the compiler, so their target and command cannot drift independently.
 
 ## Distinguish inspection from a successful gate
 

@@ -36,6 +36,7 @@ jobs:
       reason: ${{ steps.select.outputs.reason }}
       provider_changes: ${{ steps.select.outputs.provider_changes }}
       merge_queue: ${{ steps.select.outputs.merge_queue }}
+      arm64_planning_changes: ${{ steps.select.outputs.arm64_planning_changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -399,7 +400,7 @@ jobs:
           retention-days: 14
   container-helper-arm64:
     needs: [selection, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -693,7 +694,7 @@ jobs:
 
   guide-scenarios-linux-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -756,7 +757,7 @@ jobs:
 
   guide-scenarios-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -823,7 +824,7 @@ jobs:
 
   guide-e2e-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['build-linux-x64'].result == 'success' && needs['runtime-bundle-linux-x64'].result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1067,7 +1068,7 @@ jobs:
 
   guide-scenarios-windows-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -1484,7 +1485,7 @@ jobs:
 
   build-linux-x64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]
-    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || (needs.selection.outputs.merge_queue == 'true' && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) && needs['schema-snapshot'].result == 'success' && needs['library-and-recipe-tests'].result == 'success' && needs['container-helper'].result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -2463,6 +2464,7 @@ jobs:
               bun run test:selection providers-ephemeral-data 2>&1 | tee /tmp/lando-provider-test-logs/ephemeral-data-helpers.log || status=$?
               bun run test:selection providers-host-reachability 2>&1 | tee /tmp/lando-provider-test-logs/host-reachability.log || status=$?
               bun run test:selection providers-listener-observation 2>&1 | tee /tmp/lando-provider-test-logs/listener-observation.log || status=$?
+              bun run test:selection providers-create-roundtrip 2>&1 | tee /tmp/lando-provider-test-logs/create-roundtrip.log || status=$?
               bun run test:selection proxy-traefik-certificate-live 2>&1 | tee /tmp/lando-provider-test-logs/proxy-traefik-certificate-live.log || status=$?
               bun run test:selection file-sync-mutagen-live 2>&1 | tee /tmp/lando-provider-test-logs/file-sync-mutagen-live.log || status=$?
               bun run test:selection providers-sqlite-integrity 2>&1 | tee /tmp/lando-provider-test-logs/sqlite-integrity.log || status=$?
@@ -2741,6 +2743,7 @@ jobs:
           CI_PROFILE: ${{ needs.selection.outputs.profile }}
           CI_BROAD: ${{ needs.selection.outputs.broad }}
           CI_MERGE_QUEUE: ${{ needs.selection.outputs.merge_queue }}
+          CI_ARM64_PLANNING_CHANGES: ${{ needs.selection.outputs.arm64_planning_changes }}
           CI_NEEDS: ${{ toJSON(needs) }}
         run: bun run scripts/validate-ci.ts
 

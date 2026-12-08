@@ -12,6 +12,7 @@ import {
   type BoundedLogTail,
   SERVICE_LOG_TAIL_NOTICE,
   SERVICE_LOG_TAIL_REPORT,
+  indicatesWatchLimitExhaustion,
   redactedLogTail,
 } from "@lando/container-runtime/log-tail";
 import { isSupervisedService } from "@lando/container-runtime/supervision";
@@ -141,6 +142,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
               terminal === undefined
                 ? raw.split("\n")
                 : startupFailureLogLines(chunks, terminal.since.getTime(), tail);
+            const watchLimitExhausted = indicatesWatchLimitExhaustion(shown);
             const dataVersion =
               terminal !== undefined && contract !== undefined
                 ? classifyDataVersionRefusal(contract, {
@@ -174,6 +176,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
                     },
               notice: redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_NOTICE),
               credentialState: classifyCredentialState(service?.connection, runtime?.exitCode, raw),
+              watchLimitExhausted,
               dataVersion: sameIncarnation ? dataVersion : undefined,
             };
           }),
@@ -190,6 +193,9 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
   const commands = readinessCommands(target);
   const dataVersion = logEvidence?.dataVersion;
   const credentials = credentialRemediation(service?.connection, logEvidence?.credentialState);
+  const watchRemediation = logEvidence?.watchLimitExhausted
+    ? " Startup logs indicate inotify watch-limit exhaustion. Run `lando doctor --section filesystem-watch` to check the CLI host; the provider runtime or VM may need separate inspection. Stop unnecessary file watchers first (on WSL, check all distributions), or ask an administrator to raise `fs.inotify.max_user_watches` on the affected kernel."
+    : "";
   const diagnostic =
     listener !== undefined && service !== undefined ? listenerDiagnostic(listener, service) : undefined;
   const action = diagnostic?.action ?? (diagnose ? listenerAuthorityAction(service) : undefined);
@@ -210,7 +216,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
           )
         : evidence.reason === "inspect-failed"
           ? "Run `lando doctor` to diagnose and restore the provider, then retry start."
-          : `${action === undefined ? "" : `${redactor.redactString(action)}\n`}${diagnostic?.authority === undefined ? "" : `${redactor.redactString(diagnostic.authority)}\n`}Run \`${commands.logs}\` to diagnose the service and fix it.${commands.retry === undefined || credentials.length > 0 ? "" : ` Then retry \`${commands.retry}\`.`}${healthcheckRemediation}${credentials}`,
+          : `${action === undefined ? "" : `${redactor.redactString(action)}\n`}${diagnostic?.authority === undefined ? "" : `${redactor.redactString(diagnostic.authority)}\n`}Run \`${commands.logs}\` to diagnose the service and fix it.${commands.retry === undefined || credentials.length > 0 ? "" : ` Then retry \`${commands.retry}\`.`}${healthcheckRemediation}${credentials}${watchRemediation}`,
     ...(listener === undefined ? {} : { listener }),
     ...(dataVersion === undefined ? {} : { dataVersion: dataVersion.finding }),
     ...(evidence.runtime?.exitCode === undefined ? {} : { exitCode: evidence.runtime.exitCode }),

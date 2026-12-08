@@ -1,5 +1,4 @@
 import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
-import { composeAdaptersFor } from "@lando/container-runtime/provider-assembly";
 import { standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { runtimeRemediation } from "@lando/container-runtime/transport";
 
@@ -15,5 +14,3 @@ export const providerContextForEnv = (env: ProviderErrorContext["env"]): Provide
   env,
   redactor: standaloneSecretsRedactor(env),
 });
-
-export const { renderCompose, emitCompose, composePath } = composeAdaptersFor(LANDO_CTX);

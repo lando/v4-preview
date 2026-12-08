@@ -83,6 +83,11 @@ export const CONFIG_LINT_RULES = {
         id: "environment.reserved-name",
         summary: "An environment map key or assignment name is `__proto__`.",
       },
+      {
+        id: "environment.equals-in-name",
+        summary:
+          "An environment map key contains `=`, which the container would read as the end of the name.",
+      },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
       {
@@ -97,6 +102,15 @@ export const CONFIG_LINT_RULES = {
       {
         id: "key.renamed",
         summary: "An authored key uses a removed spelling; the suggestion names the canonical key.",
+      },
+      {
+        id: "settings.key",
+        summary: "A settings map such as `ini` has a key that is not a directive name of the target file.",
+      },
+      {
+        id: "settings.nested-map",
+        summary:
+          "A settings map such as `ini` nests a map under a key. Directive names are flat: write `date.timezone` as one key.",
       },
     ],
   },
@@ -123,12 +137,50 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` on a type without support, and endpoint declarations.",
-    examplePaths: ["services.db.environment.PGPORT", "services.web.endpoints", "primary"],
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` or `ini` on a type without support, settings a service type cannot render, and endpoint declarations.",
+    examplePaths: [
+      "services.db.environment.PGPORT",
+      "services.web.endpoints",
+      "primary",
+      "services.appserver.ini",
+    ],
     reasons: [
       {
         id: "unknown-primary-service",
         summary: "The app primary names a service the effective app does not define.",
+      },
+      {
+        id: "settings.key",
+        summary: "A settings key the service type's file format cannot hold as a directive name.",
+      },
+      {
+        id: "settings.value",
+        summary:
+          "A settings value the directive cannot take, such as an `error_reporting` string that is not a constant expression, or an empty list.",
+      },
+      {
+        id: "settings.unrepresentable",
+        summary:
+          "A settings value or key the file format cannot write literally, such as text with a control character, or PHP text with both a single quote and `${`.",
+      },
+      {
+        id: "settings.not-repeatable",
+        summary:
+          "A list for a directive that takes one value; for PHP only `extension` and `zend_extension` repeat.",
+      },
+      {
+        id: "settings.managed-key",
+        summary:
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+      },
+      {
+        id: "settings.reserved-mount",
+        summary: "An authored mount would replace or hide the file Lando writes the service's settings to.",
+      },
+      {
+        id: "settings.unproven-runtime",
+        summary:
+          "Settings on a custom image or build whose layout Lando cannot prove, so it does not know where the runtime reads them.",
       },
     ],
   },
@@ -236,8 +288,20 @@ export const CONFIG_LINT_RULES = {
   "landofile.healthcheck": {
     stages: ["resolve", "planning"],
     severities: ["error"],
-    summary: "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command.",
-    examplePaths: ["services.web.healthcheck.url", "services.web.healthcheck.port"],
+    summary:
+      "Invalid native healthcheck policy, such as a missing HTTP URL, TCP listener port, or command, or a duration a container engine cannot take.",
+    examplePaths: [
+      "services.web.healthcheck.url",
+      "services.web.healthcheck.port",
+      "services.web.healthcheck.interval",
+    ],
+    reasons: [
+      {
+        id: "duration-out-of-range",
+        summary:
+          "A native `interval`, `timeout`, `start_period`, or `start_interval` (or its `...Seconds` spelling) is positive but under 1 ms, or past the nanosecond range a container engine accepts. 0 is allowed.",
+      },
+    ],
   },
   "landofile.readiness": {
     stages: ["resolve", "planning"],

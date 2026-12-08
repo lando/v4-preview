@@ -10,12 +10,14 @@ import {
 } from "../../../scripts/guides/affected-guide-run.ts";
 import { selectAffectedGuides } from "../../../scripts/guides/affected-guides.ts";
 import type { HomeGuideEntry } from "../../../scripts/guides/home-guide-registry.ts";
+import { printUnitSelection } from "../../../scripts/test-affected-report.ts";
 import {
   affectedRunOutcome,
   affectedTestCommand,
   nothingExecutedReport,
   unitTestEnvironment,
 } from "../../../scripts/test-affected-run.ts";
+import type { Selection } from "../../../scripts/test-affected-selection.ts";
 import { selectAffectedTests } from "../../../scripts/test-affected-selection.ts";
 import { collectShardedTestFiles } from "../../../scripts/test-shards.ts";
 import { commitBase, git, put } from "./support/test-affected-repo.ts";
@@ -579,6 +581,55 @@ test("reports shadowed computed calls as uncertain, with stable zero selection",
 
 test("forms exact test paths for Bun so similarly named suites cannot match", () => {
   expect(affectedTestCommand(["pkg/test/one.test.ts"]).slice(-1)).toEqual(["./pkg/test/one.test.ts"]);
+});
+
+const printedUnitSelection = (changed: readonly string[]): readonly string[] => {
+  const selection: Selection = {
+    changed,
+    eligibleCount: 0,
+    selected: [],
+    witnesses: new Map(),
+    fixtureTests: [],
+    priorTests: [],
+    sharedPreloadTests: [],
+    preloadGlobalTests: [],
+    unmatched: [],
+    uncertain: [],
+    manifestFields: new Map(),
+  };
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: readonly unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    printUnitSelection({
+      result: selection,
+      base: "origin/main",
+      explicitPaths: false,
+      guideSelectedPaths: new Set(),
+    });
+  } finally {
+    console.log = original;
+  }
+  return lines;
+};
+
+test("names the schema-contracts preset when a schema path changed", () => {
+  for (const path of [
+    "sdk/src/schema/landofile.ts",
+    "sdk/compatibility-exceptions.json",
+    "scripts/schema-compatibility/internal-stores.ts",
+  ]) {
+    const hint = printedUnitSelection([path]).find((line) => line.includes("schema-contracts"));
+    expect(hint ?? "", path).toContain("bun run test:selection schema-contracts");
+    expect(hint ?? "", path).toContain("bun run codegen");
+  }
+});
+
+test("prints no schema-contracts hint for a change outside the schema paths", () => {
+  const lines = printedUnitSelection(["core/src/cli/run.ts"]);
+  expect(lines.some((line) => line.includes("schema-contracts"))).toBe(false);
 });
 
 test("reports unresolved workspace exports", async () => {

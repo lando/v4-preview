@@ -243,19 +243,35 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
   ): Effect.fn.Return<readonly CredentialStep[], ReturnType<AdapterContext["failure"]>> {
     const { desired } = context;
     if (desired.user === "root") {
-      return yield* Effect.fail(context.failure("The application database login cannot be root."));
+      return yield* Effect.fail(
+        context.failure("The application database login cannot be root.", undefined, "credential-config"),
+      );
     }
     if (desired.database.includes("%") || desired.database.includes("\\")) {
-      return yield* Effect.fail(context.failure("The desired database name cannot be granted exactly."));
+      return yield* Effect.fail(
+        context.failure(
+          "The desired database name cannot be granted exactly.",
+          undefined,
+          "credential-config",
+        ),
+      );
     }
     if (!isSafeName(desired.user, USER_MAX) || !isSafeName(desired.database, DATABASE_MAX)) {
       return yield* Effect.fail(
-        context.failure("The desired database or login name cannot be represented safely."),
+        context.failure(
+          "The desired database or login name cannot be represented safely.",
+          undefined,
+          "credential-config",
+        ),
       );
     }
     if (desired.rootPassword === "") {
       return yield* Effect.fail(
-        context.failure("A root password change was requested without a desired root password."),
+        context.failure(
+          "A root password change was requested without a desired root password.",
+          undefined,
+          "credential-config",
+        ),
       );
     }
 

@@ -98,7 +98,7 @@ describe("recipe diagnostics", () => {
     const results = reasons.map((reason) => unsupportedRecipe({ legacyId: "legacy", reason, occurrence }));
     expect(results.map((result) => result.message)).toEqual([
       "recipe legacy is a hosting-platform recipe with no Lando 4 counterpart.",
-      "recipe legacy is not a bundled Lando 4 recipe.",
+      "recipe legacy is not a Lando 3 recipe that Lando 4 can convert.",
       "recipe must be a plain string id.",
       "recipe legacy targets a major version Lando 4 does not ship.",
     ]);

@@ -11,7 +11,6 @@ import {
 } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
 import { commonContainerLabels, containerCreateBodyFragment } from "../src/plan.ts";
-import { renderCompose } from "../src/podman/compose.ts";
 import { compileServiceProbe } from "../src/service-probe.ts";
 import { type ScheduledStart, runServiceStartSchedule } from "../src/service-start-schedule.ts";
 
@@ -66,14 +65,8 @@ test.each([{ executionTarget: "host" as const }, { user: ContainerUser.make("100
     const lifecycle = { ...service, healthcheck: { ...cheap, ...execution } };
     // When
     const create = () => containerCreateBodyFragment(plan, lifecycle);
-    const compose = () =>
-      renderCompose(
-        { ...plan, services: { [service.name]: lifecycle } },
-        { providerId: "test", remediation: "retry", env: {} },
-      );
     // Then
     expect(create).toThrow(HealthcheckTargetUnsupportedError);
-    expect(compose).toThrow(HealthcheckTargetUnsupportedError);
   },
 );
 
@@ -84,14 +77,8 @@ test.each([{ executionTarget: "host" as const }, { user: ContainerUser.make("100
     const lifecycle = { ...service, readiness: { ...cheap, command: ["private-ready"], ...execution } };
     // When
     const body = containerCreateBodyFragment(plan, lifecycle);
-    const compose = renderCompose(
-      { ...plan, services: { [service.name]: lifecycle } },
-      { providerId: "test", remediation: "retry", env: {} },
-    );
     // Then
     expect(body.Healthcheck).toEqual(containerCreateBodyFragment(plan, service).Healthcheck);
-    expect(compose).not.toContain("private-ready");
-    expect(compose).toContain('- "bash"');
   },
 );
 
@@ -162,15 +149,11 @@ test.each([0, 1])("gates dependents on strong readiness with exit=%s, not cheap 
   expect(result._tag).toBe("Settled");
 });
 
-test("keeps native and Compose health cheap with the same compiler target", () => {
+test("keeps native health cheap with the shared compiler target", () => {
   const native = containerCreateBodyFragment(plan, service);
   expect(native.Healthcheck).toMatchObject({
     Test: ["CMD", "env", "LANDO_PROBE_HOST=db", "LANDO_PROBE_PORT=27017", "bash", "-c", "exit 0"],
   });
-  const compose = renderCompose(plan, { providerId: "test", remediation: "retry", env: {} });
-  expect(compose).toContain('"LANDO_PROBE_HOST=db"');
-  expect(compose).toContain('"LANDO_PROBE_PORT=27017"');
-  expect(compose).not.toContain('"strong"');
 });
 
 test("fingerprints startup command and canonical shared target changes without environment changes", () => {

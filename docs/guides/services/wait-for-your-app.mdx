@@ -98,6 +98,8 @@ services:
 
 `CMD` becomes an argv command. `CMD-SHELL` takes one shell string. `NONE` shows up as `false`. A duration such as `5s` becomes seconds. `lando app:config --format=json` prints that stored object, not the spelling you typed.
 
+Native `healthcheck` durations have a 1 ms floor. Container engines count `interval`, `timeout`, `start_period`, and `start_interval` in whole nanoseconds and refuse a shorter positive value, so `lando app:config:lint` and `lando start` report one such as `interval: 500us` at the field you wrote. `0` still works where the field allows it, and `readiness` timing has no floor because Lando runs those probes itself. See [Lint a Landofile](../landofile/config-lint.mdx#fix-healthcheck-warnings) for the finding.
+
 Use one dialect per probe. If you wrote `command:` with `interval: 1s` or `timeout: 1s` in the same Landofile, `lando app:config:lint` and `lando start` report the conflicting keys. Keep `command:` and replace those durations with `intervalSeconds: 1` and `timeoutSeconds: 1`. To keep the Compose durations instead, use `test:` with a `CMD` or `CMD-SHELL` marker in place of `command:`. Run `lando app:config:lint` again to check the edit.
 
 If the two dialects come from different files or layers, lint warns with `readiness.mixed-dialects` (or `healthcheck.mixed-dialects`). The Lando command and timing fields still take precedence in that case. Match the lower layer's dialect when overriding individual fields, or use `!override` to replace the whole probe. The shared `target`, `user`, and `retries` fields work with either dialect.
@@ -288,6 +290,8 @@ Dependency init exited with code 7. Service web could not start because dependen
 ```
 
 Start, restart, and rebuild normally wait for effective readiness. If it exhausts its attempts, the command fails with `ServiceNotReadyError` and retains the applied app, routes, and volumes. When a restart policy allows recovery, an exit or observed restart can instead produce a warning and a `restarting` result before the probe passes.
+
+If the failed service's startup logs indicate inotify watch-limit exhaustion, Lando suggests `lando doctor --section filesystem-watch` to help diagnose it. See [Check filesystem watches on this host](../subsystems/doctor-walkthrough.mdx#check-filesystem-watches-on-this-host).
 
 When the failing check targets a TCP port, Lando looks at the ports the service is actually listening on and leads the error with what it found:
 

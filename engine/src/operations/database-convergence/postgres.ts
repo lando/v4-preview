@@ -225,7 +225,11 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
       /^postgres(?:ql)?:\/\//u.test(desired.database)
     ) {
       return yield* Effect.fail(
-        context.failure("The desired database or login name cannot be represented safely."),
+        context.failure(
+          "The desired database or login name cannot be represented safely.",
+          undefined,
+          "credential-config",
+        ),
       );
     }
     // Every PostgreSQL apply ends with a TCP password proof, so refuse before any write when the

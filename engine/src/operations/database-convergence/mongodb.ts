@@ -123,7 +123,11 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
     const { desired } = context;
     if (!isSafeName(desired.user) || !isSafeName(desired.database)) {
       return yield* Effect.fail(
-        context.failure("The desired database or login name cannot be represented safely."),
+        context.failure(
+          "The desired database or login name cannot be represented safely.",
+          undefined,
+          "credential-config",
+        ),
       );
     }
 

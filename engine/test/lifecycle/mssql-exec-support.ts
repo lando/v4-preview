@@ -18,7 +18,12 @@ export const mssqlExec =
     loseWriteResponse?: boolean;
     writeResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
     verificationResponse?: ReturnType<RuntimeProviderShape["execStream"]>;
-    recovery?: { remaining: number; creates: number; state: "RECOVERING" | "ONLINE" };
+    recovery?: {
+      remaining: number;
+      creates: number;
+      /** Catalog state, or the SQL Server error the login sees while the catalog says ONLINE. */
+      state: "RECOVERING" | "ONLINE" | "922" | "18401";
+    };
   }): RuntimeProviderShape["execStream"] =>
   (_target, options) =>
     Stream.unwrap(
@@ -68,11 +73,15 @@ export const mssqlExec =
           }
           if (options.command[options.command.indexOf("-d") + 1] === "appdb") {
             state.recovery.remaining--;
+            const odbc = "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server :";
+            const refusal = {
+              RECOVERING: `${odbc} Cannot open database "appdb" requested by the login. The login failed..\n${odbc} Login failed for user 'sa'..\n`,
+              ONLINE: `${odbc} Cannot open database "appdb" requested by the login. The login failed..\n${odbc} Login failed for user 'sa'..\n`,
+              "922": `${odbc} Database 'appdb' is being recovered. Waiting until recovery is finished..\n`,
+              "18401": `${odbc} Login failed for user 'sa'. Reason: Server is in script upgrade mode. Only administrator can connect at this time..\n`,
+            }[state.recovery.state];
             return Stream.make(
-              {
-                kind: "stderr" as const,
-                chunk: new TextEncoder().encode('Cannot open database "appdb" requested by the login.'),
-              },
+              { kind: "stderr" as const, chunk: new TextEncoder().encode(refusal) },
               { exitCode: 1 },
             );
           }

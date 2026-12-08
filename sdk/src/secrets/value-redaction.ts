@@ -1,3 +1,4 @@
+import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
 
@@ -246,6 +247,11 @@ export const redactValueWith = (
             childScope = OPAQUE_SCOPE;
             outputKey = redactString(key);
           }
+        }
+        const inlineMask = inlineMountContentMask(current, key);
+        if (inlineMask !== undefined) {
+          output[outputKey] = inlineMask;
+          continue;
         }
         try {
           const field = Reflect.get(current, key);

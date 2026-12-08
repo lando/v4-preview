@@ -14,6 +14,7 @@ import {
   AbsolutePath,
   AppId,
   AppPlan,
+  ComposeDurationSecondsField,
   GlobalConfig,
   LandofileShape,
   LogSource,
@@ -37,7 +38,7 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { TestFileSyncEngine, TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Option, References, Schema, Tracer } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Predicate, References, Schema, Tracer } from "effect";
 import { APP_PLAN_CACHE_HEADER_BYTES, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import { appPlanCachePath } from "../../src/cache/paths.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
@@ -4447,35 +4448,44 @@ describe("AppPlannerLayer.layer", () => {
     expect(servicePlan?.healthcheck).not.toHaveProperty("startIntervalSeconds");
   });
 
-  test("retains Lando startIntervalSeconds in the plan and emits native start_interval", async () => {
-    // Given
-    const landofile = Schema.decodeUnknownSync(LandofileShape)({
-      name: "lando-start-interval-seconds",
-      runtime: 4,
-      services: {
-        web: {
-          image: "node:lts",
-          home: false,
-          healthcheck: {
-            command: ["true"],
-            startIntervalSeconds: 2,
+  test.each([2, 0.0015])(
+    "retains Lando startIntervalSeconds %p in the plan and emits a native start_interval of the same duration",
+    async (startIntervalSeconds) => {
+      // Given
+      const landofile = Schema.decodeUnknownSync(LandofileShape)({
+        name: "lando-start-interval-seconds",
+        runtime: 4,
+        services: {
+          web: {
+            image: "node:lts",
+            home: false,
+            healthcheck: {
+              command: ["true"],
+              startIntervalSeconds,
+            },
           },
         },
-      },
-    });
+      });
 
-    // When
-    const appPlan = await plan(landofile, composePreservedPathCapabilities);
+      // When
+      const appPlan = await plan(landofile, composePreservedPathCapabilities);
 
-    // Then the Lando timing and native lowering remain separate.
-    const servicePlan = appPlan.services[ServiceName.make("web")];
-    expect(servicePlan?.extensions).toMatchObject({
-      compose: { healthcheck: { start_interval: "2s" } },
-    });
-    expect(servicePlan?.healthcheck).not.toHaveProperty("startInterval");
-    expect(servicePlan?.healthcheck?.startIntervalSeconds).toBe(2);
-    expect(servicePlan?.healthcheck).not.toHaveProperty("start_interval");
-  });
+      // Then the Lando timing and native lowering remain separate, and the native value
+      // decodes to the authored duration rather than to unparseable exponent notation.
+      const servicePlan = appPlan.services[ServiceName.make("web")];
+      const compose = servicePlan?.extensions.compose;
+      const nativeStartInterval =
+        Predicate.isObject(compose) && Predicate.isObject(compose.healthcheck)
+          ? compose.healthcheck.start_interval
+          : undefined;
+      expect(Schema.decodeUnknownSync(ComposeDurationSecondsField)(nativeStartInterval)).toBe(
+        startIntervalSeconds,
+      );
+      expect(servicePlan?.healthcheck).not.toHaveProperty("startInterval");
+      expect(servicePlan?.healthcheck?.startIntervalSeconds).toBe(startIntervalSeconds);
+      expect(servicePlan?.healthcheck).not.toHaveProperty("start_interval");
+    },
+  );
 
   test("does not emit readiness startIntervalSeconds as native start_interval", async () => {
     // Given readiness is Lando-run, not a container healthcheck.

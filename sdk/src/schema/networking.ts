@@ -22,12 +22,9 @@ const HOST_PROXY_GATEWAY_HOSTNAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-
  */
 export const EndpointPlan = EndpointPlanSchema;
 export type EndpointPlan = typeof EndpointPlan.Type;
+export { BindAddress, canonicalBindAddress } from "./bind-address.ts";
 export { ComposeKnobCapabilities, ComposeServiceKnobKey } from "./compose-knob-capabilities.ts";
-export {
-  BindAddress,
-  InternalEndpoint,
-  PublishedEndpoint,
-} from "./endpoint.ts";
+export { InternalEndpoint, PublishedEndpoint } from "./endpoint.ts";
 
 /**
  * Route reference attached to a service — points at AppPlan.routes by index.

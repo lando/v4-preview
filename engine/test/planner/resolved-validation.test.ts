@@ -403,6 +403,203 @@ test.each([{ target: "host" }, { target: "host", command: "true", user: "root" }
   },
 );
 
+const lintOf = (root: string) =>
+  Effect.runPromise(
+    appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer), Effect.provide(BunFileSystem.layer)),
+  );
+
+test.each([
+  {
+    case: "a Compose interval",
+    healthcheck: { test: ["CMD", "true"], interval: "500us" },
+    field: "interval",
+  },
+  {
+    case: "a Lando interval",
+    healthcheck: { command: "true", intervalSeconds: 0.0005 },
+    field: "intervalSeconds",
+  },
+  { case: "a Compose timeout", healthcheck: { test: ["CMD", "true"], timeout: "1us" }, field: "timeout" },
+  {
+    case: "a Lando timeout",
+    healthcheck: { command: "true", timeoutSeconds: 1e-7 },
+    field: "timeoutSeconds",
+  },
+  {
+    case: "a Compose start period",
+    healthcheck: { test: "true", start_period: "1ns" },
+    field: "start_period",
+  },
+  {
+    case: "a Lando start period",
+    healthcheck: { command: "true", startPeriodSeconds: 0.0009 },
+    field: "startPeriodSeconds",
+  },
+  {
+    case: "a Compose start interval",
+    healthcheck: { test: "true", start_interval: "1us" },
+    field: "start_interval",
+  },
+  {
+    case: "a Lando start interval",
+    healthcheck: { command: "true", startIntervalSeconds: 1e-6 },
+    field: "startIntervalSeconds",
+  },
+  {
+    case: "an expression-resolved Lando interval",
+    healthcheck: { command: "true", intervalSeconds: "{{ 0.0005 }}" },
+    field: "intervalSeconds",
+  },
+  {
+    case: "an expression-resolved Compose interval",
+    healthcheck: { test: "true", interval: "{{ '500us' }}" },
+    field: "interval",
+  },
+  {
+    case: "the start interval of a disabled probe",
+    healthcheck: { test: ["NONE"], interval: "500us", start_interval: "500us" },
+    field: "start_interval",
+  },
+  {
+    case: "a Compose interval past 104 days",
+    healthcheck: { test: "true", interval: "2778h" },
+    field: "interval",
+  },
+  {
+    case: "a Lando interval past 104 days",
+    healthcheck: { command: "true", intervalSeconds: 1e7 },
+    field: "intervalSeconds",
+  },
+])("lint and planning report $case at the authored field", async ({ healthcheck, field }) => {
+  // Given
+  await withApp(
+    emitYamlDocument({ services: { web: { type: "validation", healthcheck } } }),
+    async (root) => {
+      // When
+      const { lint } = await compareIssues(root, [["services", "web", "healthcheck", field]]);
+      // Then
+      expect(lint.violations).toContainEqual(
+        expect.objectContaining({
+          rule: "landofile.healthcheck",
+          reason: "duration-out-of-range",
+          suggestion: expect.stringMatching(/1 ms/u),
+        }),
+      );
+    },
+  );
+});
+
+test.each([
+  { case: "a Lando probe", probe: { command: "true", intervalSeconds: 0.0005 }, field: "intervalSeconds" },
+  { case: "a Compose probe", probe: { test: "true", interval: "500us" }, field: "interval" },
+])(
+  "lint and planning report $case loaded whole at the field the loaded data spells",
+  async ({ probe, field }) => {
+    // Given a healthcheck object read from a file, so the Landofile spells no timing field itself
+    await withApp(
+      emitYamlDocument({
+        services: { web: { type: "validation", healthcheck: "{{ load('./healthcheck.json') }}" } },
+      }),
+      async (root) => {
+        await writeFile(join(root, "healthcheck.json"), JSON.stringify(probe));
+        // When
+        const { lint } = await compareIssues(root, [["services", "web", "healthcheck", field]]);
+        // Then
+        expect(lint.violations).toContainEqual(
+          expect.objectContaining({ rule: "landofile.healthcheck", reason: "duration-out-of-range" }),
+        );
+      },
+    );
+  },
+);
+
+test.each([
+  {
+    case: "zero durations",
+    healthcheck: { test: "true", interval: "0s", start_period: "0s", start_interval: "0s" },
+  },
+  {
+    case: "zero Lando durations",
+    healthcheck: { command: "true", intervalSeconds: 0, startPeriodSeconds: 0 },
+  },
+  {
+    case: "a duration that rounds up to 1 ms",
+    healthcheck: { command: "true", intervalSeconds: 0.0009999999 },
+  },
+  {
+    case: "the timing of a disabled probe",
+    healthcheck: { test: ["NONE"], interval: "500us", timeout: "1us" },
+  },
+])("lint and planning accept $case", async ({ healthcheck }) => {
+  // Given
+  await withApp(
+    emitYamlDocument({ services: { web: { type: "validation", image: "alpine:3.22", healthcheck } } }),
+    async (root) => {
+      // When
+      const lint = await lintOf(root);
+      const planned = await Effect.runPromise(planning(root).pipe(Effect.result));
+      // Then
+      expect(lint.violations.filter((issue) => issue.severity === "error")).toEqual([]);
+      expect(Result.isSuccess(planned)).toBe(true);
+    },
+  );
+});
+
+test("readiness keeps sub-millisecond timing because Lando paces it", async () => {
+  // Given
+  await withApp(
+    emitYamlDocument({
+      services: {
+        web: {
+          type: "validation",
+          image: "alpine:3.22",
+          readiness: { command: "true", intervalSeconds: 0.0005 },
+        },
+      },
+    }),
+    async (root) => {
+      // When
+      const lint = await lintOf(root);
+      const planned = await Effect.runPromise(planning(root).pipe(Effect.result));
+      // Then
+      expect(lint.valid).toBe(true);
+      expect(Result.isSuccess(planned)).toBe(true);
+    },
+  );
+});
+
+test("an overlaid Lando probe reports its own timing, not the Compose timing it discards", async () => {
+  // Given
+  await withApp(
+    emitYamlDocument({
+      services: { web: { type: "validation", healthcheck: { test: ["CMD", "true"], interval: "500us" } } },
+    }),
+    async (root) => {
+      await writeFile(
+        join(root, ".lando.local.yml"),
+        emitYamlDocument({
+          services: { web: { healthcheck: { command: "true", timeoutSeconds: 0.0005 } } },
+        }),
+      );
+      // When
+      const lint = await lintOf(root);
+      const planned = await Effect.runPromise(planning(root).pipe(Effect.result));
+      // Then
+      const path = ["services", "web", "healthcheck", "timeoutSeconds"];
+      expect(lint.violations.filter((issue) => issue.severity === "error")).toEqual([
+        expect.objectContaining({
+          path,
+          reason: "duration-out-of-range",
+          source: expect.objectContaining({ layer: "local" }),
+        }),
+      ]);
+      if (Result.isSuccess(planned) || !(planned.failure instanceof LandofileValidationError))
+        throw new Error("Expected a located duration failure");
+      expect(planned.failure.issues.map((issue) => issue.path)).toEqual([path]);
+    },
+  );
+});
+
 test("declared timestamped log sources lint and resolve successfully", async () => {
   await withApp(
     "services:\n  web: {type: validation, image: 'alpine:3.22', logs: [{id: app, path: /tmp/app.log, timestamps: true}]}\n",

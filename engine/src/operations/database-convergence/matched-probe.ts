@@ -26,7 +26,7 @@ SQL
 [ "$admin" = t ]
 [ "$(PGPASSWORD="$PASSWORD" pg -h "$addr" -U "$USER_NAME" -d "$DATABASE" -c 'SELECT 1')" = 1 ]
 if denied=$(PGPASSWORD="$PASSWORD.lando-negative-control" pg -h "$addr" -U "$USER_NAME" -d "$DATABASE" -c 'SELECT 1' 2>&1); then exit 1; fi
-case "$denied" in *'password authentication failed'*) ;; *) exit 1 ;; esac
+printf '%s\n' "$denied" | grep -Fxq "psql: error: connection to server at \\"$addr\\", port $PORT failed: FATAL:  password authentication failed for user \\"$USER_NAME\\""
 `;
 
 const mysqlFamily = (family: MysqlFamily) =>

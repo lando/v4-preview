@@ -36,18 +36,14 @@ import {
   type StartFailureRemediation,
   isMissingImageCreateResponse,
 } from "@lando/container-runtime/podman/bring-up";
-import type {
-  EmitComposeResult,
-  EmitComposeOptions as RuntimeEmitComposeOptions,
-} from "@lando/container-runtime/podman/compose";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
 import {
   mountObservationFromInspect,
   publicationObservationFromInspect,
+  stopObservationFromInspect,
 } from "@lando/container-runtime/podman/inspect";
 import { containerConsoleLogs } from "@lando/container-runtime/podman/logs";
 import {
-  composeAdaptersFor,
   makeResourceOwnershipStore,
   notImplementedError,
   providerHostInputs,
@@ -131,8 +127,6 @@ const DOCKER_CTX_BASE = {
     "Run `lando doctor --provider=docker` to inspect the Docker provider, then retry `lando start`.",
 } as const;
 
-const DOCKER_CTX: ProviderErrorContext = { ...DOCKER_CTX_BASE, env: {} };
-
 const dockerContextForEnv = (env: ProviderErrorContext["env"]): ProviderErrorContext => ({
   ...DOCKER_CTX_BASE,
   env,
@@ -159,9 +153,6 @@ export interface ProviderLayerOptions {
   /** File-mode bind staging root without enabling data-root ownership scoping (used by SDK contract harnesses). */
   readonly fileModeStagingRoot?: string;
 }
-
-export type EmitComposeOptions = Omit<RuntimeEmitComposeOptions, "ctx">;
-export type { EmitComposeResult };
 
 const unavailable = (
   operation: string,
@@ -406,8 +397,6 @@ const unsupportedEndpointUnavailable = (error: UnsupportedDockerEndpointError) =
     details: { ...unsupportedEndpointDetails(error), reason: error.reason },
     cause: error,
   });
-
-export const { renderCompose, emitCompose, composePath } = composeAdaptersFor(DOCKER_CTX);
 
 const dockerEnsureImage = (
   api: DockerApiClient,
@@ -708,12 +697,14 @@ const makeRuntimeProviderWithContext = (
 
                   let publications: ServiceRuntimeInfo["publications"] = { status: "unknown" };
                   let mounts: ServiceRuntimeInfo["mounts"];
+                  let stop: ServiceRuntimeInfo["stop"];
                   if (inspectResponse.status >= 200 && inspectResponse.status < 300) {
                     const inspected = yield* parseJson(inspectResponse, "list", DOCKER_CTX);
                     publications = publicationObservationFromInspect(inspected);
                     // The same inspection proves what the container still mounts, so a holder
                     // check does not have to fall back to the applied plan on this provider.
                     mounts = mountObservationFromInspect(inspected);
+                    stop = stopObservationFromInspect(inspected);
                   } else if (inspectResponse.status === 404) {
                     publications = { status: "missing" };
                   }
@@ -731,6 +722,7 @@ const makeRuntimeProviderWithContext = (
                     labels: container.labels,
                     publications,
                     ...(mounts === undefined ? {} : { mounts }),
+                    ...(stop === undefined ? {} : { stop }),
                   };
                 }),
             ),
