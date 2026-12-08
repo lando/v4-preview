@@ -79,8 +79,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     if (service.environment?.COMPOSER_CACHE_DIR === undefined) ctx.addEnv("COMPOSER_CACHE_DIR", target);
   }
   if (stock) {
-    const baseline = phpBaselineBuildStep();
-    if (baseline !== undefined) ctx.addBuildStep(baseline);
+    ctx.addBuildStep(phpBaselineBuildStep());
     for (const step of phpPrerequisiteBuildSteps(service.composer)) ctx.addBuildStep(step);
     if (service.framework === "wordpress") {
       ctx.addBuildStep(PHP_WP_CLI_STEP);

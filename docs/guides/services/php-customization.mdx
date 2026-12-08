@@ -147,11 +147,23 @@ the same image, so a manually compiled extension can depend on the apt
 packages Lando already installed. A `build.artifact` edit changes the
 build key, so the next `lando start` rebuilds that image. Bare `restart` also stop/starts and applies it. `lando restart -s app` applies it to that one service: it rebuilds the image and replaces the container.
 
-## See the security baseline
+## See the PHP baseline
 
-Stock PHP services write `/usr/local/etc/php/conf.d/10-lando-baseline.ini` during the image build. Custom images and replacement context builds skip that file. An authored startup command alone keeps the stock image's baseline.
+Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building stock Apache, FPM, and CLI PHP images. Custom images and replacement context builds skip it. An authored startup command alone keeps the stock image's baseline.
 
-The current baseline sets `session.upload_progress.enabled = 0` on every PHP version Lando ships, following the [php.net 23 Oct 2026 informational advisory](https://www.php.net/archive/2026.php#2026-10-23-1) for CVE-2026-115560 (GHSA-658j-r8rw-q6mx). The risk requires upload progress to be enabled, `session.serialize_handler` configured as `php_binary` or `php_serialize`, and application code that switches it to `php` with `ini_set()` before `session_start()`.
+### Development defaults
+
+| Setting | Baseline | PHP's own default | Why |
+| --- | --- | --- | --- |
+| `memory_limit` | `512M` | `128M` | The Drupal CMS installer needs more than 128M, and so do Drush, WP-CLI, and resizing large uploaded images |
+| `upload_max_filesize` | `100M` | `2M` | Media libraries and import forms routinely take files larger than 2 MB |
+| `post_max_size` | `128M` | `8M` | It caps the whole request, so it has to sit above `upload_max_filesize` |
+
+These are local development values, not a recommendation for production. To change one, [mount a drop-in](#mount-a-custom-phpini) whose name sorts after `10-lando-baseline.ini`, such as `zz-custom.ini`. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
+
+### Security setting
+
+The baseline also sets `session.upload_progress.enabled = 0` on every PHP version Lando ships, following the [php.net 23 Oct 2026 informational advisory](https://www.php.net/archive/2026.php#2026-10-23-1) for CVE-2026-115560 (GHSA-658j-r8rw-q6mx). The risk requires upload progress to be enabled, `session.serialize_handler` configured as `php_binary` or `php_serialize`, and application code that switches it to `php` with `ini_set()` before `session_start()`.
 
 PHP 8.2.36, 8.3.37, 8.4.28, 8.5.13, and 8.6.0 fix the vulnerability and already default the setting to `0`, so on those releases the baseline matches PHP's own default. PHP 8.1 is end-of-life and gets no fix, so Lando keeps the baseline on every version while it ships 8.1. The stock tags follow each patch release. An image built before a patch release picks it up on `lando rebuild` or the next weekly registry check, once the registry has published the patch and the pull succeeds. [Pick up a PHP security release](./php-security-updates.mdx) covers what to check when it doesn't. The baseline does not replace installing PHP security updates.
 
@@ -187,7 +199,7 @@ services:
         readOnly: true
 ```
 
-php.ini drop-ins are read alphabetically after the base `php.ini`. Name your custom file so it sorts after any Lando-provided drop-in you want to override. For example, `zz-custom.ini` loads after the security baseline `10-lando-baseline.ini`, after the Drupal CMS recipe default `50-lando-drupal-cms.ini`, and after the `50-lando-wordpress.ini` that `framework: wordpress` builds into the image. Mark the mount read-only. The container never needs to write back to your source `php.ini`.
+php.ini drop-ins are read alphabetically after the base `php.ini`. Name your custom file so it sorts after any Lando-provided drop-in you want to override. For example, `zz-custom.ini` loads after Lando's baseline `10-lando-baseline.ini`, so a value you set there replaces the baseline's. Mark the mount read-only. The container never needs to write back to your source `php.ini`.
 
 ## Grant a php.ini with Compose configs
 
@@ -272,7 +284,7 @@ FPM startup, not a Lando-generated PHP launcher.
 
 For both custom images and contextual builds, Lando skips its PHP prerequisite
 packages, built-in extension compilation, Composer binary install, database
-clients, WordPress WP-CLI and settings, and Xdebug extension install. It also
+clients, the PHP baseline, WordPress WP-CLI, and Xdebug extension install. It also
 skips generated Apache, FPM, and CLI launchers. Your image's `CMD`/`ENTRYPOINT`
 runs unless you author `command:` or `entrypoint:`. For custom Apache, configure
 the document root, listener, modules, and logs yourself. `port:` still selects
@@ -461,4 +473,5 @@ configuration and planning; use the extension and HTTP checks above after start.
 ## Next
 
 - [Run Magento Open Source with Mage-OS](./magento.mdx) for a full app built on these customizations
+- [Change upload size limits](./php-upload-limits.mdx)
 - [Pick up a PHP security release](./php-security-updates.mdx)

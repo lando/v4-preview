@@ -18,7 +18,7 @@ lando wp --info
 lando info
 ```
 
-`--yes` uses PHP 8.4 and no Redis cache. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`. The 512M limit lives in the image as `50-lando-wordpress.ini`; mount a later drop-in like `zz-custom.ini` to change it.
+`--yes` uses PHP 8.4 and no Redis cache. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`. The 512M memory limit and 100 MB upload limit come from Lando's stock PHP baseline (`10-lando-baseline.ini`); mount a later drop-in such as `zz-custom.ini` to change them.
 
 Pass `--answer=cron=true` at init to run due WP-Cron events every five minutes as `www-data`. Scheduled cron is off by default. During installation, after creating `wp-config.php`, run `lando wp config set DISABLE_WP_CRON true --raw` to stop page loads from spawning WP-Cron. After installation, `lando schedule:run wp-cron` runs the due events immediately.
 

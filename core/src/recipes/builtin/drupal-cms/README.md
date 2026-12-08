@@ -10,9 +10,10 @@ Initialization configures the stack. The first `lando start` scaffolds Drupal CM
 
 ## Bootstrapping the codebase
 
-The recipe writes a Landofile and `.lando/php/drupal-cms.ini` (a 512M PHP
-memory limit for Drush and web requests). After the first `lando start` scaffolds
-the project, install and open the site:
+The recipe writes a Landofile. Lando's stock PHP baseline
+(`conf.d/10-lando-baseline.ini`) gives Drush and web requests a 512M memory limit
+and accepts 100 MB uploads; a later drop-in such as `zz-custom.ini` changes them.
+After the first `lando start` scaffolds the project, install and open the site:
 
 ```bash
 lando start

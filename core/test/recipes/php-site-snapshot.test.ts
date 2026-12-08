@@ -24,13 +24,7 @@ test.each(["drupal", "drupal-cms", "drupal-contrib"])(
       type: "nginx",
     });
     if (id === "drupal-cms") {
-      expect(second?.mounts).toEqual(first?.mounts);
       expect(second?.build?.artifact).toEqual(first?.build?.artifact);
-      expect(second?.mounts).toContainEqual({
-        source: "./.lando/php/drupal-cms.ini",
-        target: "/usr/local/etc/php/conf.d/50-lando-drupal-cms.ini",
-        readOnly: true,
-      });
     }
   },
 );
