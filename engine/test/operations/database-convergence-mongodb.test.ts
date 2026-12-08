@@ -12,6 +12,7 @@ import type {
   ClientResult,
   CredentialStep,
 } from "../../src/operations/database-convergence/types.ts";
+import { observedDelta } from "./database-convergence-support.ts";
 
 const SECRET = "mongo-s3cret-value";
 const ADMIN_SECRET = "admin-s3cret-value";
@@ -192,7 +193,7 @@ describe("mongodb credential adapter delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toEqual([]);
   });
 
@@ -210,7 +211,7 @@ describe("mongodb credential adapter delta", () => {
         },
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toEqual([]);
     expect(calls.some((call) => evalOf(call).includes("createCollection"))).toBe(false);
     expect(calls.some((call) => evalOf(call).includes("createUser"))).toBe(false);
@@ -222,7 +223,7 @@ describe("mongodb credential adapter delta", () => {
         handle: catalogHandler({ usersInfo: "0" }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(1);
     expect([...firstStep(steps).members]).toEqual(["user", "password"]);
     expect(isCreateUser(firstStep(steps).request)).toBe(true);
@@ -241,7 +242,7 @@ describe("mongodb credential adapter delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(1);
     expect([...firstStep(steps).members]).toEqual(["password"]);
     expect(isChangePassword(firstStep(steps).request)).toBe(true);
@@ -259,7 +260,7 @@ describe("mongodb credential adapter delta", () => {
         },
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(called).toBe(0);
   });
@@ -281,7 +282,7 @@ describe("mongodb credential adapter delta", () => {
         },
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps.map((step: CredentialStep) => [...step.members])).toEqual([["password"]]);
     expect(steps.every((step) => isChangePassword(step.request))).toBe(true);
   });
@@ -303,7 +304,7 @@ describe("mongodb credential adapter delta", () => {
           },
         }),
       );
-      const exit = await runExit(adapter.delta(admin));
+      const exit = await runExit(observedDelta(adapter, admin));
       expect(Exit.isFailure(exit)).toBe(true);
       expect(calls.some((call) => isCreateUser(call))).toBe(false);
       expect(calls.some((call) => isChangePassword(call))).toBe(false);
@@ -319,7 +320,7 @@ describe("mongodb credential adapter delta", () => {
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -330,7 +331,7 @@ describe("mongodb credential adapter delta", () => {
         handle: catalogHandler({ usersInfo: "0" }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     for (const step of steps) {
       expect(JSON.stringify(step.request.argv)).not.toContain(CANARY);
       expect(evalOf(step.request)).not.toContain(CANARY);

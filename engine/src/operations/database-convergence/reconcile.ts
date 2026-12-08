@@ -29,6 +29,7 @@ import {
 } from "./mutation-evidence.ts";
 import { mysqlFamily } from "./mysql-family.ts";
 import { postgres } from "./postgres.ts";
+import { retryTransientRead } from "./probe-policy.ts";
 import { type ActivatedDatabaseTarget, observeTarget, targetError } from "./target.ts";
 import type { AdapterContext, CredentialStep } from "./types.ts";
 
@@ -317,16 +318,19 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     managedWorks = yield* managedAccess.prove(managed);
     if (managedWorks) admin = managed;
   }
-  const delta = yield* adapter.delta(admin);
-  const adoption =
-    managed !== undefined && managedAccess !== undefined && !managedWorks
-      ? yield* managedAccess.adoption(admin, managed)
-      : undefined;
+  const stale = targetError(
+    "target-changed",
+    "The database target or pending changes no longer match the preview.",
+    service.name,
+  );
+  const adopt = managed !== undefined && managedAccess !== undefined && !managedWorks ? managed : undefined;
+  const adoptRequest = adopt === undefined ? {} : { adopt };
+  const observation = yield* adapter.observe(admin, { ...adoptRequest, siblings: true });
+  // Only an observation that proves its own login can be unproven; this one asks for no proof.
+  if (observation.kind === "unproven") return yield* stale;
+  const { delta, adoption } = observation;
   const changedMembers = changed(delta);
-  const siblings =
-    changedMembers.includes("database") && adapter.listSiblings !== undefined
-      ? (yield* adapter.listSiblings(admin)).filter((name) => name !== creds.database).sort()
-      : undefined;
+  const siblings = observation.siblings?.filter((name) => name !== creds.database).sort();
   const databaseCreation =
     siblings === undefined
       ? undefined
@@ -342,11 +346,6 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
     ...(adoption === undefined ? {} : { adminAdoption: true }),
     ...(databaseCreation === undefined ? {} : { databaseCreation }),
   };
-  const stale = targetError(
-    "target-changed",
-    "The database target or pending changes no longer match the preview.",
-    service.name,
-  );
   const sameObservation = Effect.fnUntraced(function* () {
     const current = yield* observeTarget(input);
     if (!Equal.equals(current, observed)) return yield* stale;
@@ -363,20 +362,30 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       },
       Effect.gen(function* () {
         yield* sameObservation();
-        const authenticated =
-          managedWorks && managedAccess !== undefined
-            ? yield* managedAccess.prove(admin)
-            : (yield* adapter.admin(admin)) === "accepted";
-        if (!authenticated || !Equal.equals(yield* adapter.delta(admin), delta)) return yield* stale;
-        const confirmedAdoption =
-          adoption !== undefined && managedAccess !== undefined && managed !== undefined
-            ? yield* managedAccess.adoption(admin, managed)
-            : undefined;
-        if (!Equal.equals(adoption, confirmedAdoption)) return yield* stale;
+        // Read the catalog again under the lock; nothing observed before it is reused.
+        const confirmed = yield* adapter.observe(admin, {
+          ...adoptRequest,
+          proof: managedWorks ? "managed" : "administrator",
+        });
+        if (
+          confirmed.kind === "unproven" ||
+          !Equal.equals(confirmed.delta, delta) ||
+          !Equal.equals(confirmed.adoption, adoption)
+        )
+          return yield* stale;
+        const confirmedAdoption = confirmed.adoption;
         if (confirmedAdoption !== undefined && managedAccess !== undefined && managed !== undefined) {
           yield* sameObservation();
           const result = yield* evidence.run(run(confirmedAdoption));
-          if (result.exitCode !== 0 || !(yield* managedAccess.prove(managed))) {
+          const proven =
+            result.exitCode === 0 &&
+            (yield* retryTransientRead({
+              id: `database-admin-adoption:${service.name}`,
+              family,
+              read: managedAccess.prove(managed),
+              unfinished: failure("Could not prove the Lando-owned database administrator in time."),
+            }));
+          if (!proven) {
             return yield* failure(
               "Could not establish the Lando-owned database administrator.",
               result.exitCode,
@@ -396,7 +405,6 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
           failure: verifyFailure,
           run: clientFor(verifyFailure),
         });
-        const verifyingManaged = managed === undefined ? undefined : verification.managed;
         const verifier =
           (family === "mssql" && admin.user === "sa" && changedMembers.includes("password")) ||
           ((family === "postgres" || family === "mongodb") &&
@@ -409,12 +417,11 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
                 changedMembers.includes("rootPassword")
               ? { ...admin, password: rootPassword }
               : admin;
-        if (
-          !(managed !== undefined && verifyingManaged !== undefined
-            ? yield* verifyingManaged.prove(managed)
-            : (yield* verification.admin(verifier)) === "accepted") ||
-          (yield* verification.verify(managed ?? verifier)).length !== 0
-        ) {
+        const verified =
+          managed !== undefined && verification.managed !== undefined
+            ? yield* verification.verify(managed, "managed")
+            : yield* verification.verify(verifier, "administrator");
+        if (verified.kind === "unproven" || verified.delta.length !== 0) {
           return yield* verifyFailure(
             "The database catalog or fresh login did not match the requested changes.",
           );

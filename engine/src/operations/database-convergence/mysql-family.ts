@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import { step } from "./client.ts";
 import { mysqlAdminProofSql } from "./mysql-admin-proof.ts";
 import { type MysqlTestSchemaGrant, mysqlTestSchemaGrants } from "./mysql-test-grants.ts";
+import { createsDatabase, proveThenObserve } from "./observation.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -16,6 +17,7 @@ import type {
   ClientResult,
   CredentialAdapter,
   CredentialStep,
+  ObservationRequest,
 } from "./types.ts";
 
 const NATIVE_PLUGINS = new Set([
@@ -199,7 +201,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
   if (!isMysqlContext(context)) {
     return {
       admin: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
-      delta: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
+      observe: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
       verify: () => Effect.fail(context.failure("mysqlFamily only serves mysql and mariadb.")),
     };
   }
@@ -515,5 +517,18 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
     if (result.exitCode !== 0) return yield* context.failure("Could not read the MySQL database inventory.");
     return lines(result.stdout);
   });
-  return { admin, delta, verify: delta, listSiblings, managed: { prove, adoption } };
+  const facts = Effect.fnUntraced(function* (adminCredential: AdminCredential, request: ObservationRequest) {
+    const steps = yield* delta(adminCredential);
+    const adoptionRequest =
+      request.adopt === undefined ? undefined : yield* adoption(adminCredential, request.adopt);
+    const siblings =
+      request.siblings === true && createsDatabase(steps) ? yield* listSiblings(adminCredential) : undefined;
+    return {
+      delta: steps,
+      ...(adoptionRequest === undefined ? {} : { adoption: adoptionRequest }),
+      ...(siblings === undefined ? {} : { siblings }),
+    };
+  });
+  const access = { admin, managed: { prove } };
+  return { ...access, ...proveThenObserve(access, facts) };
 };

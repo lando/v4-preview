@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
 import { mongoAdminProof } from "./mongodb-admin-proof.ts";
+import { proveThenObserve } from "./observation.ts";
 import type {
   AdapterContext,
   AdminCredential,
@@ -8,6 +9,7 @@ import type {
   ClientResult,
   CredentialAdapter,
   CredentialStep,
+  ObservationRequest,
 } from "./types.ts";
 
 const NAME_MAX = 63;
@@ -79,7 +81,7 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
   if (context.family !== "mongodb") {
     return {
       admin: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
-      delta: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
+      observe: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
       verify: () => Effect.fail(context.failure("mongodb adapter only serves mongodb.")),
     };
   }
@@ -255,5 +257,13 @@ export const mongodb = (context: AdapterContext): CredentialAdapter => {
       managed.password,
     );
   });
-  return { admin, delta, verify: delta, managed: { prove, adoption } };
+  const facts = Effect.fnUntraced(function* (adminCredential: AdminCredential, request: ObservationRequest) {
+    const steps = yield* delta(adminCredential);
+    // Database-name-only drift never creates anything, so MongoDB reports no other databases.
+    const adoptionRequest =
+      request.adopt === undefined ? undefined : yield* adoption(adminCredential, request.adopt);
+    return { delta: steps, ...(adoptionRequest === undefined ? {} : { adoption: adoptionRequest }) };
+  });
+  const access = { admin, managed: { prove } };
+  return { ...access, ...proveThenObserve(access, facts) };
 };

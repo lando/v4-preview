@@ -14,6 +14,7 @@ import type {
   ClientResult,
   CredentialStep,
 } from "../../src/operations/database-convergence/types.ts";
+import { observedDelta } from "./database-convergence-support.ts";
 
 const SECRET = "app-s3cret-value";
 const ROOT_SECRET = "root-s3cret-value";
@@ -250,7 +251,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toEqual([]);
   });
 
@@ -263,7 +264,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps.map((step) => [...step.members])).toEqual([
       ["database"],
       ["user", "password"],
@@ -291,7 +292,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(1);
     const alter = firstStep(steps);
     expect([...alter.members]).toEqual(["password"]);
@@ -308,7 +309,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(3);
     expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"], ["user"]]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`;");
@@ -327,7 +328,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(2);
     expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"]]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
@@ -347,7 +348,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(3);
     expect(stdinOf(steps)[0]).toContain("ON `app\\_development\\_test%`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[1]).toContain("ON `app\\_test%`.* TO `lando`@`%`;");
@@ -365,7 +366,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     const grants = steps.filter((step) => step.request.stdin?.includes("GRANT "));
     expect(grants).toHaveLength(3);
     expect(grants[0]?.request.stdin).toContain("ON `my\\_db`.* TO");
@@ -384,7 +385,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     const grants = steps.filter((step) => step.request.stdin?.includes("GRANT "));
     expect(grants).toHaveLength(3);
     expect(grants[0]?.request.stdin).toContain("ON `my_db`.* TO");
@@ -407,7 +408,7 @@ describe("mysqlFamily delta", () => {
           }),
         }),
       );
-      expect(await runAdmin(alreadyTest.delta(admin))).toEqual([]);
+      expect(await runAdmin(observedDelta(alreadyTest, admin))).toEqual([]);
     }
 
     const exactFit = "a".repeat(58);
@@ -421,7 +422,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const exactSteps = await runAdmin(exactFitAdapter.delta(admin));
+    const exactSteps = await runAdmin(observedDelta(exactFitAdapter, admin));
     expect(exactSteps).toHaveLength(2);
     expect(stdinOf(exactSteps)[0]).toContain(`ON \`${exactFit}\\_test\`.* TO`);
     expect(stdinOf(exactSteps)[0]).not.toContain("_test%");
@@ -439,7 +440,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    expect(await runAdmin(tooLongAdapter.delta(admin))).toEqual([]);
+    expect(await runAdmin(observedDelta(tooLongAdapter, admin))).toEqual([]);
   });
 
   test("quotes identifiers and literals with doubled metacharacters", async () => {
@@ -453,7 +454,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     const sql = stdinOf(steps).join("\n");
     expect(sql).toContain("CREATE DATABASE `db``y`;");
     expect(sql).toContain("CREATE USER `u``x`@`%` IDENTIFIED BY 'p''ass`word';");
@@ -467,7 +468,7 @@ describe("mysqlFamily delta", () => {
           handle: catalogHandler({}),
         }),
       );
-      const exit = await runExit(adapter.delta(admin));
+      const exit = await runExit(observedDelta(adapter, admin));
       expect(Exit.isFailure(exit)).toBe(true);
     }
   });
@@ -479,7 +480,7 @@ describe("mysqlFamily delta", () => {
         handle: catalogHandler({}),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -492,7 +493,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -504,7 +505,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -517,7 +518,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) {
       const message = String(exit.cause);
@@ -540,7 +541,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     const rootSteps = steps.filter((step) => step.members.includes("rootPassword"));
     expect(steps.slice(-2)).toEqual(rootSteps);
     expect(rootSteps).toHaveLength(2);
@@ -561,7 +562,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps.some((step) => step.members.includes("rootPassword"))).toBe(false);
   });
 
@@ -577,7 +578,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 
@@ -590,7 +591,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(1);
     expect([...firstStep(steps).members]).toEqual(["password"]);
   });
@@ -607,7 +608,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const steps = await runAdmin(adapter.delta({ user: "root", password: ROOT_SECRET }));
+    const steps = await runAdmin(observedDelta(adapter, { user: "root", password: ROOT_SECRET }));
     expect(steps).toEqual([]);
   });
 
@@ -624,7 +625,7 @@ describe("mysqlFamily delta", () => {
         },
       }),
     );
-    const steps = await runAdmin(adapter.delta(admin));
+    const steps = await runAdmin(observedDelta(adapter, admin));
     for (const step of steps) {
       expect(step.request.stdin?.startsWith("SET SESSION sql_mode")).toBe(true);
       expect(step.request.argv.some((part) => part.includes(SECRET))).toBe(false);
@@ -654,8 +655,8 @@ describe("mysqlFamily delta", () => {
         },
       }),
     );
-    await runAdmin(mysql.delta(admin));
-    await runAdmin(maria.delta(admin));
+    await runAdmin(observedDelta(mysql, admin));
+    await runAdmin(observedDelta(maria, admin));
     expect(
       mysqlCalls.some((argv) => argv.includes("127.0.0.1") && argv.includes("--skip-ssl-verify-server-cert")),
     ).toBe(false);
@@ -672,7 +673,7 @@ describe("mysqlFamily delta", () => {
         }),
       }),
     );
-    const exit = await runExit(adapter.delta(admin));
+    const exit = await runExit(observedDelta(adapter, admin));
     expect(Exit.isFailure(exit)).toBe(true);
   });
 });

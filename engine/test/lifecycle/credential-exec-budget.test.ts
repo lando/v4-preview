@@ -1,0 +1,134 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type RuntimeProviderShape, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
+import { Effect } from "effect";
+import { activation } from "./activation-credentials-support.ts";
+import { replyStream } from "./database-fake-support.ts";
+import { mssqlExec } from "./mssql-exec-support.ts";
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+const seededActivation = async (...[family, options]: Parameters<typeof activation>) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-credential-budget-"));
+  roots.push(root);
+  return activation(family, { ...options, userDataRoot: root, privateFileAccess: true });
+};
+
+/**
+ * Every target revalidation inspects the container once: before reading, again under the volume
+ * lock, before each write, and before verification. Execs between two inspections share a phase.
+ */
+const countPhases = (
+  fixture: { readonly calls: { readonly inspect: number } },
+  execStream: RuntimeProviderShape["execStream"],
+) => {
+  const segments: number[] = [];
+  const counted: RuntimeProviderShape["execStream"] = (target, options) => {
+    segments.push(fixture.calls.inspect);
+    return execStream(target, options);
+  };
+  const phases = () => {
+    const verify = Math.max(...segments);
+    const count = (inPhase: (segment: number) => boolean) => segments.filter(inPhase).length;
+    return {
+      prepare: count((segment) => segment === 1),
+      lock: count((segment) => segment === 2),
+      writes: count((segment) => segment > 2 && segment < verify),
+      verify: count((segment) => segment === verify),
+    };
+  };
+  const verifySessions = <T>(sessions: readonly T[]) =>
+    sessions.slice(segments.indexOf(Math.max(...segments)));
+  return { counted, phases, verifySessions };
+};
+
+test("a cold SQL Server start adopts the administrator and creates the database within its exec budget", async () => {
+  const fixture = await seededActivation("mssql");
+  const state = { databaseExists: false, writes: [] as string[], sessions: [] as string[] };
+  const { counted, phases, verifySessions } = countPhases(fixture, mssqlExec(state));
+
+  expect(await fixture.run("created", counted, true)).toEqual([]);
+
+  expect(state.writes.map((write) => write.split(" WITH ")[0])).toEqual([
+    "CREATE LOGIN [lando_admin]",
+    "ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]",
+    "CREATE DATABASE [appdb]",
+  ]);
+  expect(phases()).toEqual({ prepare: 6, lock: 2, writes: 3, verify: 2 });
+  // Verification proves the Lando-owned administrator, then logs in fresh as the desired sa.
+  expect(verifySessions(state.sessions)).toEqual(["lando_admin@master", "sa@appdb"]);
+  expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
+});
+
+test("a login timeout on the read right after a write is retried without repeating the write", async () => {
+  const fixture = await seededActivation("mssql");
+  const state = { databaseExists: false, writes: [] as string[], sessions: [] as string[] };
+  const exec = mssqlExec(state);
+  let timedOut = 0;
+  // SQL Server 2022 can briefly stop answering logins just after it first accepts one.
+  const stalling: RuntimeProviderShape["execStream"] = (target, options) => {
+    if (state.writes.length > 0 && !state.databaseExists && timedOut === 0) {
+      timedOut++;
+      return replyStream({
+        stderr:
+          "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired.\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : TCP Provider: Timeout error [258]. .\n",
+        exitCode: 1,
+      });
+    }
+    return exec(target, options);
+  };
+  const { counted, phases } = countPhases(fixture, stalling);
+
+  expect(await fixture.run("created", counted, true)).toEqual([]);
+
+  expect(timedOut).toBe(1);
+  expect(state.writes.map((write) => write.split(" WITH ")[0])).toEqual([
+    "CREATE LOGIN [lando_admin]",
+    "ALTER SERVER ROLE [sysadmin] ADD MEMBER [lando_admin]",
+    "CREATE DATABASE [appdb]",
+  ]);
+  // The adoption proof is read twice; the writes run once each.
+  expect(phases()).toEqual({ prepare: 6, lock: 2, writes: 4, verify: 2 });
+  expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
+});
+
+const lockedBy =
+  (key: string, onLock: () => void) =>
+  (store: StateStoreShape): StateStoreShape => ({
+    ...store,
+    withLock: (lockKey, body, options) =>
+      store.withLock(
+        lockKey,
+        lockKey === physicalVolumeLockKey(key) ? Effect.sync(onLock).pipe(Effect.andThen(body)) : body,
+        options,
+      ),
+  });
+
+test.each(["catalog", "generation"] as const)(
+  "a %s change while acquiring the volume lock refuses before any write",
+  async (change) => {
+    const state = { databaseExists: false, writes: [] as string[] };
+    let generation = "fixture-generation";
+    const fixture = await seededActivation("mssql", {
+      generation: () => generation,
+      stateStore: lockedBy("fixture-volume-key", () => {
+        if (change === "catalog") state.databaseExists = true;
+        else generation = "replacement-generation";
+      }),
+    });
+
+    await fixture.run("created", mssqlExec(state), true);
+
+    expect(state.writes).toEqual([]);
+    expect(await Effect.runPromise(fixture.warnings.list)).toMatchObject([
+      {
+        code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+        context: { reason: "target-changed", mutation: "none" },
+      },
+    ]);
+  },
+);

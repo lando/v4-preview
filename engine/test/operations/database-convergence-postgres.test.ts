@@ -13,6 +13,7 @@ import type {
   ClientRequest,
   ClientResult,
 } from "../../src/operations/database-convergence/types.ts";
+import { observedDelta } from "./database-convergence-support.ts";
 
 const SECRET = "desired-s3cret";
 const ADMIN_SECRET = "admin-s3cret";
@@ -73,10 +74,10 @@ const runAdmin = (ctx: AdapterContext, candidate: AdminCredential) =>
   Effect.runPromise(postgres(ctx).admin(candidate));
 
 const runDelta = (ctx: AdapterContext, admin: AdminCredential) =>
-  Effect.runPromise(postgres(ctx).delta(admin));
+  Effect.runPromise(observedDelta(postgres(ctx), admin));
 
 const runDeltaExit = (ctx: AdapterContext, admin: AdminCredential) =>
-  Effect.runPromiseExit(postgres(ctx).delta(admin));
+  Effect.runPromiseExit(observedDelta(postgres(ctx), admin));
 
 const argvText = (request: ClientRequest | undefined): string => request?.argv.join(" ") ?? "";
 const sqlText = (request: ClientRequest | undefined): string => request?.stdin ?? argvText(request);
@@ -194,7 +195,7 @@ describe("postgres credential adapter", () => {
       Effect.runPromise(adapter.admin({ user: "lando", password: ADMIN_SECRET, explicit: true })),
     ).resolves.toBe("accepted");
     const steps = await Effect.runPromise(
-      adapter.delta({ user: "lando", password: ADMIN_SECRET, explicit: true }),
+      observedDelta(adapter, { user: "lando", password: ADMIN_SECRET, explicit: true }),
     );
     expect(steps.map((step) => step.members)).toEqual([["database"]]);
     expect(requests.every((request) => request.argv.includes("10.89.0.7"))).toBe(true);

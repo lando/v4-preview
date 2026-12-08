@@ -1,6 +1,7 @@
 import { quotePostgresIdentifier } from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
+import { createsDatabase, proveThenObserve } from "./observation.ts";
 import { postgresAdminAdoptionBlockedSql, postgresManagedAdminProofSql } from "./postgres-admin-policy.ts";
 import type {
   AdapterContext,
@@ -9,6 +10,7 @@ import type {
   ClientResult,
   CredentialAdapter,
   CredentialStep,
+  ObservationRequest,
 } from "./types.ts";
 
 const SOCKET = "/var/run/postgresql";
@@ -180,7 +182,7 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
   if (context.family !== "postgres") {
     return {
       admin: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
-      delta: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
+      observe: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
       verify: () => Effect.fail(context.failure("postgres adapter only serves postgres.")),
     };
   }
@@ -378,5 +380,17 @@ export const postgres = (context: AdapterContext): CredentialAdapter => {
       return yield* context.failure("Could not read the PostgreSQL database inventory.");
     return result.stdout.trim().split("\n").filter(Boolean);
   });
-  return { admin, delta, verify: delta, listSiblings, managed: { prove, adoption } };
+  const facts = Effect.fnUntraced(function* (adminCredential: AdminCredential, request: ObservationRequest) {
+    const steps = yield* delta(adminCredential);
+    const adoptionRequest = request.adopt === undefined ? undefined : yield* adoption(adminCredential);
+    const siblings =
+      request.siblings === true && createsDatabase(steps) ? yield* listSiblings(adminCredential) : undefined;
+    return {
+      delta: steps,
+      ...(adoptionRequest === undefined ? {} : { adoption: adoptionRequest }),
+      ...(siblings === undefined ? {} : { siblings }),
+    };
+  });
+  const access = { admin, managed: { prove } };
+  return { ...access, ...proveThenObserve(access, facts) };
 };
