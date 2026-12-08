@@ -14,7 +14,7 @@ const EVIDENCE_LINES = 30;
 const EVIDENCE_LINE_CHARS = 240;
 
 /** The permissions and env a reporter job needs for {@link renderFailureIssueStep}. */
-export const renderFailureIssueAccess = (): string => `    permissions:
+const renderFailureIssueAccess = (): string => `    permissions:
       actions: read
       issues: write
     env:
@@ -31,7 +31,7 @@ export const renderFailureIssueAccess = (): string => `    permissions:
  * `needs` rather than an `if:` list. `!cancelled()` keeps whole-run cancellations
  * from filing anything.
  */
-export const renderFailureIssueStep = (issue: FailureIssue): string => {
+const renderFailureIssueStep = (issue: FailureIssue): string => {
   // Search, not the newest-100 window: the tracking issue may be older than 100 open issues.
   const search = `in:title ${JSON.stringify(issue.title)} sort:created-asc`;
   const query = `[.[] | select(.title == ${JSON.stringify(issue.title)})] | .[0].number // ""`;
@@ -111,3 +111,20 @@ export const renderFailureIssueStep = (issue: FailureIssue): string => {
           # Quoted log bytes can make GitHub reject the body; the summary alone must still land.
           post "$BODY_FILE" || post "$SUMMARY_FILE"`;
 };
+
+type FailureReportJob = {
+  readonly needs: readonly string[];
+  /** The job's `if:` expression; it must include `!cancelled()`. */
+  readonly condition: string;
+  readonly issue: FailureIssue;
+};
+
+/** The `report-failure` job: the only job in its workflow granted `issues: write`. */
+export const renderFailureReportJob = (job: FailureReportJob): string => `  report-failure:
+    needs: [${job.needs.join(", ")}]
+    if: \${{ ${job.condition} }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+${renderFailureIssueAccess()}
+    steps:
+${renderFailureIssueStep(job.issue)}`;
