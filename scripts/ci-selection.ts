@@ -7,6 +7,15 @@ export type CiTier = CiProfile | "broad";
 export type CiSelection = { readonly profile: CiProfile; readonly broad: boolean; readonly reason: string };
 export type CiPathSelection = CiSelection & { readonly providerChanges: boolean };
 
+export const capMergeGroupSelection = (event: string, selection: CiPathSelection): CiPathSelection =>
+  event === "merge_group" && selection.profile === "providers" && !selection.broad
+    ? {
+        ...selection,
+        profile: "runtime",
+        reason: `${selection.reason}; merge queue caps providers at runtime`,
+      }
+    : selection;
+
 // Job-level policy only. The guide tier includes the complete binary prerequisite closure.
 export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "static-checks-platform": "docs",
